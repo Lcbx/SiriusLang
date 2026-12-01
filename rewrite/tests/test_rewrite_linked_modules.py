@@ -59,6 +59,10 @@ def main() -> None:
                 'Main': 'import Numbers alias N\nimport Middle alias M\nlet VALUE = 100\nrec Box(VALUE: i64)\ndef main() -> i64\n\tprint(N.ZERO)\n\tprint(M.COPY)\n\tprint(N.MIN)\n\tprint(N.MAX)\n\tprint(M.inferred())\n\tprint(N.combine(9))\n\tprint(VALUE)\n\tif true\n\t\tlet VALUE = 13\n\t\tlet N = Box(27)\n\t\tprint(VALUE)\n\t\tprint(N.VALUE)\n\tprint(N.VALUE)\n\tprint(VALUE)\n\treturn 0\n',
             }, b'0\n-5\n-9223372036854775808\n9223372036854775807\n0\n4\n100\n13\n27\n-5\n100\n'),
         ]
+        cases.append(({
+            'Types': 'export rec Box(items: Array[string])\nexport def empty() -> Array[Box]\n\treturn []\nexport def count(items: Array[Box]) -> i64\n\treturn len(items)\nexport def generic(items: Array[string], other) -> i64\n\treturn len(items) + other\n',
+            'Main': 'import Types alias T\ndef main() -> i64\n\tlet box = T.Box([])\n\tlet boxes: Array[T.Box] = []\n\tprint(len(box.items))\n\tprint(len(boxes))\n\tprint(len(T.empty()))\n\tprint(T.count([]))\n\tprint(T.generic([], 5))\n\treturn 0\n',
+        }, b'0\n0\n0\n0\n5\n'))
         # Bootstrap smoke: compile the real lexer with R1, using no CLI I/O.
         cases.append(({
             'lexer': (SOURCE / 'lexer.sirius').read_text(encoding='utf-8'),
@@ -97,6 +101,7 @@ def main() -> None:
               'Main': 'import Other alias O\ndef main() -> i64\n\treturn 0\n'}, 'cyclic source import'),
         ]
         invalid += [
+            ({'Main': 'def count(xs) -> i64\n\treturn len(xs)\ndef main() -> i64\n\treturn count([])\n'}, 'empty array literal requires an array context'),
             ({'Lib': 'let hidden = 3\n', 'Main': 'import Lib alias L\ndef main() -> i64\n\treturn L.hidden\n'}, 'unknown or private constant'),
             ({'Lib': 'export let VALUE = 3\n', 'Main': 'import Lib alias L\ndef main() -> i64\n\treturn VALUE\n'}, 'unknown name'),
             ({'Lib': 'let hidden = 3\n', 'Main': 'import Lib alias L\nlet X = L.hidden\ndef main() -> i64\n\treturn 0\n'}, 'unknown or nonconstant name'),

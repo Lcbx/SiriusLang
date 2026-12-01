@@ -52,9 +52,10 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: address untyped empty array literals and
-   implement compiler I/O (milestone 6). Integer constants and enum source
-   migration are complete; rerun R1 after each fix.
+1. Unblock the actual source graph: resolve imported qualified labels in
+   enum/union index expressions and implement compiler I/O (milestone 6).
+   Integer constants, enum source migration and contextual empty array literals
+   are complete; rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -87,8 +88,10 @@ label constructors in `ir.sirius` and `parser.sirius`. The original bootstrap
 compiler requires explicit typed bindings before reassigning enum locals;
 those sites use a short-lived typed `let`. No new enum syntax or payload-bearing
 union behavior was added. R1 builds successfully from the migrated sources.
-Full-graph compilation now stops at `src/ir.sirius:25` with
-`empty array literal requires Array[T]()`. R2 is not yet produced.
+Contextual empty array literals now use the expected `Array[T]` descriptor,
+resolving the `src/ir.sirius:25` blocker. Full-graph compilation advances to
+`src/parser.sirius:205`: `unknown or private constant: Lex.InvalidChar` in
+`Lex.TokenKind.index(Lex.InvalidChar)`. R2 is not yet produced.
 
 ## Ordered milestones
 
@@ -372,10 +375,17 @@ functions, lambdas and general callback inference are not needed by today's grap
   Replace 44 wrappers with direct label calls and explicitly typed locals for
   reassignment, preserving payload-bearing union wrappers. R1 rebuilds and
   native enum, union, match and linked-module regression cases pass.
-- [ ] Resolve the next source-graph blocker: contextual empty array literals
-  (`ir.sirius:25`, `TypeDescriptor(..., [], ...)`). Decide whether to implement
-  contextual typing for `[]` or use explicit `Array[T]()` where appropriate;
-  preserve rejection of untyped empty literals and rerun the real graph.
+- [x] Resolve contextual empty array literals (`ir.sirius:25`,
+  `TypeDescriptor(..., [], ...)`) using the existing expected-type propagation
+  for annotated bindings, typed returns/calls, record constructors, nested
+  literals and explicit optional payloads. Keep unconstrained `[]` invalid;
+  no default element type or new inference pass. Reuse typed `MakeArray` IR.
+  Reassignment and receiver-derived contexts remain deferred.
+- [ ] Resolve qualified enum/union labels in `.index(...)` across imports:
+  the real graph now stops at `parser.sirius:205` (`Lex.TokenKind.index(Lex.InvalidChar)`),
+  with `unknown or private constant: Lex.InvalidChar`. Check label identity,
+  visibility, existing value/label forms, and local shadowing before modifying
+  parser or name resolution.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.

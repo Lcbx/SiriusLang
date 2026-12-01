@@ -760,20 +760,20 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					type = resolved.type
 					element = IR.array_element(type_table, type)
 				else
-					if node.right == 0
-						error = "empty array literal requires Array[T]()"
-					else
-						element = types[!parsed.nodes[!node.left].left]
 					let expected = contexts.get(i) or IR.NO_TYPE
 					if IR.is_array(type_table, expected)
 						element = IR.array_element(type_table, expected)
 						if IR.runtime_type(type_table, element)
 							type = expected
-					if type == IR.NO_TYPE and IR.runtime_type(type_table, element)
-						let interned = IR.intern_array(type_table, element)
-						type_table = interned.table
-						type = interned.id
-				if type == IR.NO_TYPE
+					elif node.right == 0
+						error = "empty array literal requires an array context or Array[T]()"
+					else
+						element = types[!parsed.nodes[!node.left].left]
+						if IR.runtime_type(type_table, element)
+							let interned = IR.intern_array(type_table, element)
+							type_table = interned.table
+							type = interned.id
+				if type == IR.NO_TYPE and error == ""
 					error = "unsupported array element type"
 				var arg = node.left
 				while arg >= 0

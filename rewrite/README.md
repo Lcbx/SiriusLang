@@ -389,11 +389,17 @@ canonical aliases, constructor order, invalid records and managed-field ARC.
 `Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
 `bool`, `string`, a previously declared record, or another supported array
 type (for example, `Array[Array[Token]]`). Nonempty
-literals (`[1, 2]`), `Array[i64]()` for empty arrays, annotations, function
+literals (`[1, 2]`), `Array[T]()` for explicitly typed empty arrays, annotations, function
 parameters and results, `len(array)`, `.append(value)`, checked `[!index]`
 reads, `for item in array`, and mutable local indexed updates (`a[!i] = value`,
 `a[!i] += value`, etc.) work through the native backend. Negative indices count
 from the end for both checked `[!index]` and optional `[?index]` reads.
+An empty literal `[]` takes its element type from an expected array type in an
+annotated binding, typed return, typed function argument, record constructor,
+nested contextually typed array literal, or explicit optional payload. This
+also works for imported signatures and constructors. Unconstrained `[]` is
+rejected; there is no default element type. Reassignment and receiver-derived
+contexts (such as `.append([])`) do not yet propagate an expected array type.
 Out-of-range optional reads return `None` while checked reads and writes trap. Array iteration snapshots
 its receiver once and binds an immutable element on each iteration. Copies and
 function parameters preserve prior values through reference counting and CoW.

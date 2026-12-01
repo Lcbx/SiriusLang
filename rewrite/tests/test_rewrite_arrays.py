@@ -111,11 +111,56 @@ def main() -> i64
 \tprint(xs[!1])
 \treturn 0
 ''', b'10\n20\n20\n'),
+        # Expected types flow through typed bindings, parameters, returns,
+        # constructors, nested literals, and explicitly typed optional payloads.
+        ('''rec Box(items: Array[string])
+rec Item(value: i64)
+def empty() -> Array[Item]
+	return []
+def size(values: Array[bool]) -> i64
+	return len(values)
+def main() -> i64
+	let integers: Array[i64] = []
+	var words: Array[string] = []
+	let saved = words
+	words = words.append("managed")
+	let box = Box([])
+	let nested: Array[Array[string]] = [[], ["inner"], []]
+	let present = Array[string]?([])
+	print(len(integers))
+	print(len(saved))
+	print(words[!0])
+	print(len(box.items))
+	print(len(empty()))
+	print(size([]))
+	print(len(nested[!0]))
+	print(nested[!1][!0])
+	print(len(nested[!2]))
+	print(len(present!))
+	return 0
+''', b'0\n0\nmanaged\n0\n0\n0\n0\ninner\n0\n0\n'),
+        ('''rec A(value: i64)
+rec B(value: string)
+let U = A | B
+def take(values: Array[U], n: i64) -> i64
+	return len(values) + n
+def main() -> i64
+	let items: Array[U] = []
+	let filled = items.append(B("ok"))
+	print(len(items))
+	print(U.index(filled[!0]))
+	print(take([], 7))
+	return 0
+''', b'0\n1\n7\n'),
     ]
     # String arrays are valid now; managed ownership is also checked in
     # test_rewrite_managed_arrays.py. Keep this suite for integer regressions.
     invalid = [
         'let x = []\n\treturn 0',
+        'let x: i64 = []\n\treturn 0',
+        'let x: Array[i64] = [[]]\n\treturn 0',
+        'let x = [[], []]\n\treturn 0',
+        'print(len([]))\n\treturn 0',
         'let x = [1, true]\n\treturn 0',
         'let x: Array[i64] = 3\n\treturn 0',
         'let x = [1]\n\tprint(str(x))\n\treturn 0',
@@ -159,6 +204,8 @@ def main() -> i64
             source.write_text('def main() -> i64\n\t' + body + '\n')
             result = invoke(compiler, source, output)
             assert result.returncode == 1 and b'ERROR ' in result.stderr, (index, result)
+            if index < 5:
+                assert b'empty array literal requires an array context' in result.stderr, (index, result)
         print(f'PASS Array[i64]: {len(invalid)} invalid programs rejected', flush=True)
         for index, body in enumerate(traps):
             source.write_text('def main() -> i64\n\t' + body + '\n\treturn 0\n')
