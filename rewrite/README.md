@@ -69,10 +69,10 @@ compiler ARC validation and other platforms. R1-built drivers remain supported.
 
 | Area | Rewrite today | Design target |
 | --- | --- | --- |
-| IR and execution | Checked syntax, flat typed per-function IR, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
+| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
-| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, return cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
+| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, implicit overwrite and return cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, hash-slot iteration | Library implementation over buffers, structural hashable keys, fixed seed and insertion order (§6.5, §7.6, §10) |
 | Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
@@ -625,9 +625,21 @@ intersect words. CFG storage still grows with instructions times slot words.
 Timing measurements are deferred until the rewrite is complete.
 C output is assembled as fragments and joined once. Lowering removes unreachable
 block markers after exits and remaps jumps before verification. The existing
-checked representation and flat IR are not yet the full target HIR/MIR with
-explicit `dup`/`drop`; avoid replacing them purely for terminology. Self-compilation
-and additional types remain to be built.
+checked representation and flat IR are not yet the full target HIR/MIR. A
+conservative ownership elaboration pass expands borrowed `ArrayAppend` and
+`DictInsert` into `Dup` of the buffer reference and `ArrayAppendTake` or
+`DictInsertTake`. Take consumes only its receiver; the remaining operands are
+borrowed and the result is owned. The C emitter clears the consumed cell before
+storing the result, including when input and destination are the same slot.
+Control-flow verification removes consumed slots from definite availability,
+then adds the destination; any later use must have a new definition on every
+incoming path. The pass remaps branches, jumps, short-circuit and optional-default
+targets, and verifies both the raw and expanded programs. All 21 native accumulation
+configurations preserve their pre-elaboration counters exactly. No last-use
+optimization or aggregate wrapper reference counting is introduced. Explicit
+general drops, moves, parameter ownership and overwrite/return policy remain
+future work. See `rewrite/tests/test_rewrite_ownership_ir.py` and
+[ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.
 The flat expression arena stores a logical start before the right operand and
 a final copy after it; one conditional-copy IR instruction skips that operand.

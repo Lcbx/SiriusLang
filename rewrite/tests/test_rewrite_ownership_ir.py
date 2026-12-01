@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Conservative buffer ownership elaboration, verifier kills and native ARC."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+from benchmark_rewrite_ownership import parse_profile
+from build_support import BuildCache, C_FLAGS, execute, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+
+
+def run(command, expected=b''):
+    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=240)
+    assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
+
+
+def main():
+    cache = BuildCache(require_cc())
+    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+    compiler = Path(override) if override else cache.native_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    with tempfile.TemporaryDirectory(prefix='rewrite-ownership-ir-') as tmp:
+        root = Path(tmp)
+        for path in MODULES:
+            shutil.copyfile(path, root / path.name)
+        shutil.copyfile(DRIVERS / 'ownership_ir_test_driver.sirius', root / 'Main.sirius')
+        driver_c = root / 'driver.c'
+        driver = executable_path(root / 'driver')
+        generated = root / 'expanded.c'
+        direct = root / 'direct.c'
+        program = executable_path(root / 'program')
+        audited = root / 'runtime.o'
+        profiled = root / 'profiled.o'
+        run([compiler, '--compile-modules', root, 'Main', driver_c])
+        compile_rewrite_c(cache.cc, driver_c, driver, RUNTIME_C)
+        run([driver, generated, direct], b'PASS ownership IR\n')
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profiled)])
+        for path, expected, clones in [(generated, b'1\n1\n', 1), (direct, b'2\n1\n', 0)]:
+            code = path.read_text()
+            assert 's_array_i64_append_take(receiver,' in code and 's_dict_insert(receiver,' in code
+            assert 's_array_i64_append_take(s_array_i64_retain(' not in code
+            assert 's_dict_insert(s_dict_retain(' not in code
+            compile_rewrite_c(cache.cc, path, program, audited)
+            run([program], expected)
+            compile_rewrite_c(cache.cc, path, program, profiled)
+            result = subprocess.run([program], capture_output=True, timeout=30)
+            assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), result
+            counts = parse_profile(result.stderr)
+            assert counts['i64_clone'] == counts['dict_clone'] == clones, counts
+            assert counts['i64_retain'] == counts['dict_retain'] == clones, counts
+    print('PASS explicit buffer ownership: expansion, branch/loop verification, use after take, slot 63, idempotence, ARC, exact direct-take counters')
+
+
+if __name__ == '__main__':
+    main()

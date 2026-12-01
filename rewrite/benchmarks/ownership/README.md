@@ -9,6 +9,8 @@ From the repository root:
 
 ```sh
 python tools/benchmark_rewrite_ownership.py --json .build/ownership-current.json
+# Require the conservative pass to preserve every counter (same fixtures/runtime):
+python tools/benchmark_rewrite_ownership.py --expect-counters rewrite/benchmarks/ownership/baseline-linux-clang17.json
 # Linux, with separate whole-process peak RSS measurements:
 python tools/benchmark_rewrite_ownership.py --rss --json .build/ownership-current.json
 # A faster correctness/instrumentation check (also in the rewrite test suite):
@@ -125,6 +127,15 @@ allocates per entry, magnifying the effect of cloning.
    separately, and run representative compiler workloads before extrapolating
    these microbenchmarks to self-compilation.
 
-No optimization is introduced by this baseline. Dictionary overwrite-heavy
+The first conservative MIR receiver elaboration (`Dup`, `ArrayAppendTake`,
+`DictInsertTake`) was measured with the same compiler flags and fixtures at the
+three baseline sizes. All 27 counters across all 21 configurations match exactly;
+all seven separate ARC-audited runs pass. No timing improvement is claimed.
+`--expect-counters` checks the runtime/header and fixture hashes and exact
+counters for every measured row, rejecting missing or changed baselines. Omit
+it when measuring intentional ownership/runtime changes.
+
+No optimization is introduced by this baseline or the conservative pass.
+Dictionary overwrite-heavy
 and managed-key workloads, physical-root auditing and full compiler-process
 performance remain separate extensions.

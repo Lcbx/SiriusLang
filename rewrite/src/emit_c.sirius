@@ -481,7 +481,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.ArrayAppendTake | IR.DictInsertTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -579,16 +579,20 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				lines = lines.append("{ const void *item = " + lookup + "; O" + str(type) + " value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, payload, "*(" + c + "const *)item") + "; }\n")
 				lines = lines.append(store_value(table, type, result, "value"))
 				lines = lines.append("}\n")
+			IR.Dup(dst, input)
+				let type = function.types[!dst]
+				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, names[!input])))
 			IR.CopyDict(dst, input)
 				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_retain(" + names[!input] + "));\n")
 			IR.DictLength(dst, input)
 				lines = lines.append(names[!dst] + " = (uint64_t)s_dict_length(" + names[!input] + ");\n")
-			IR.DictInsert(dst, input, key, value)
+			IR.DictInsertTake(dst, input, key, value)
 				let value_type = function.types[!value]
 				var value_expr = "&" + names[!value]
 				if value_type == IR.TYPE_BOOL
 					value_expr = "&(bool){" + names[!value] + " != 0}"
-				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_insert(s_dict_retain(" + names[!input] + "), &" + names[!key] + ", " + value_expr + "));\n")
+				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
+				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ")); }\n")
 			IR.DictRead(dst, input, key)
 				let value_type = function.types[!dst]
 				let c = c_type(value_type, table)
@@ -666,15 +670,21 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 						lines = lines.append("store_array(&" + names[!dst] + ", " + read + ");\n")
 				else
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")));\n")
-			IR.ArrayAppend(dst, input, item)
-				let element = IR.array_element(table, function.types[!input])
-				if managed_array(table, function.types[!input])
+			IR.ArrayAppendTake(dst, input, item)
+				let type = function.types[!input]
+				let element = IR.array_element(table, type)
+				lines = lines.append("{ " + c_type(type, table) + "receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
+				if managed_array(table, type)
 					if element == IR.TYPE_BOOL
-						lines = lines.append("{ bool array_item = " + names[!item] + " != 0; store_managed_array(&" + names[!dst] + ", s_array_append(s_array_retain(" + names[!input] + "), &array_item)); }\n")
+						lines = lines.append("bool array_item = " + names[!item] + " != 0; store_managed_array(&" + names[!dst] + ", s_array_append(receiver, &array_item));\n")
 					else
-						lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_append(s_array_retain(" + names[!input] + "), &" + names[!item] + "));\n")
+						lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_append(receiver, &" + names[!item] + "));\n")
 				else
-					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_append_take(s_array_i64_retain(" + names[!input] + "), signed_value(" + names[!item] + ")));\n")
+					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_append_take(receiver, signed_value(" + names[!item] + ")));\n")
+				lines = lines.append("}\n")
+			IR.ArrayAppend | IR.DictInsert
+				# emit() elaborates all borrowed updates before reaching here.
+				return ""
 			IR.ArraySet(input, index, item)
 				let element = IR.array_element(table, function.types[!input])
 				if managed_array(table, function.types[!input])
@@ -946,10 +956,14 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-export def emit(module: IR.Module) -> Result
-	let error = IR.verify_module(module)
+export def emit(raw: IR.Module) -> Result
+	let error = IR.verify_module(raw)
 	if error != ""
-		return Result("", error, module.line)
+		return Result("", error, raw.line)
+	let module = IR.elaborate_ownership(raw)
+	let ownership_error = IR.verify_module(module)
+	if ownership_error != ""
+		return Result("", "ownership elaboration: " + ownership_error, module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	var has_strings = false
 	for function in module.functions
@@ -977,7 +991,10 @@ export def emit(module: IR.Module) -> Result
 	for id in 0..len(module.functions)
 		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
 	for id in 0..len(module.functions)
-		lines = lines.append(emit_function(module.functions[!id], id, module.type_table))
+		let code = emit_function(module.functions[!id], id, module.type_table)
+		if code == ""
+			return Result("", "unelaborated ownership instruction", module.line)
+		lines = lines.append(code)
 	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f" + str(module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
 

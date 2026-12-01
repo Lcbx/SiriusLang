@@ -56,6 +56,25 @@ def parse_profile(stderr):
     return counts
 
 
+def require_counter_match(report, baseline):
+    """Conservative elaboration must preserve every measured lifetime counter."""
+    for key in ('schema', 'runtime_sha256', 'runtime_header_sha256'):
+        if report[key] != baseline[key]:
+            raise RuntimeError(f'incompatible counter baseline: {key}')
+    expected = {(row['case'], row['n']): row for row in baseline['rows']}
+    for row in report['rows']:
+        key = (row['case'], row['n'])
+        previous = expected.get(key)
+        if previous is None or previous['fixture_sha256'] != row['fixture_sha256']:
+            raise RuntimeError(f'missing or changed baseline fixture: {key}')
+        if previous['counts'] != row['counts']:
+            differences = {name: (previous['counts'].get(name), value)
+                           for name, value in row['counts'].items()
+                           if previous['counts'].get(name) != value}
+            raise RuntimeError(f'ownership counters changed for {key}: {differences}')
+    print(f'PASS exact baseline counters: {len(report["rows"])} configurations', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sizes', nargs='+', type=int, default=[512, 1024, 2048])
@@ -68,6 +87,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=120, help='per native run/translation, seconds')
     parser.add_argument('--rss', action='store_true', help='separate GNU time peak RSS run (Linux)')
     parser.add_argument('--json', type=Path, help='save metadata, exact counters and raw times')
+    parser.add_argument('--expect-counters', type=Path, help='require exact counter agreement with a compatible JSON baseline')
     args = parser.parse_args()
     if min(args.sizes) < 1 or args.repeats < 1 or args.audit_size < 0 or args.timeout <= 0:
         parser.error('positive sizes/repeats/timeout and nonnegative audit size required')
@@ -164,6 +184,8 @@ def main():
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    if args.expect_counters:
+        require_counter_match(report, json.loads(args.expect_counters.read_text(encoding='utf-8')))
 
 
 if __name__ == '__main__':

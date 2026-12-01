@@ -56,11 +56,13 @@ retain their history; execute remaining work in this order:
    One cell per typed slot, no untyped arena holes, shared layout for references,
    initialization and cleanup. R2 reproduces its C at the default 8 MiB stack
    limit; verify on other platforms during independent bootstrap validation.
-2. **Accumulation baselines done:** see [ownership benchmarks](benchmarks/ownership/README.md).
-   Next, elaborate conservative ownership explicitly in MIR (`dup`, `drop`, move/consume and
-   borrowed operands). Remove implicit lifetime decisions from the C emitter
-   incrementally. Verify ownership across calls, branches, loops, overwrites,
-   early exits and returns before optimizing transfers (milestone 6A).
+2. **Ownership elaboration in progress:** [accumulation benchmarks](benchmarks/ownership/README.md)
+   and the first explicit buffer `Dup`/consuming append and insert operations are
+   implemented. All 27 counters match the baseline in all 21 configurations.
+   Next, elaborate explicit copies/moves, drops, borrowed operands and return
+   ownership for strings and inline aggregates; replace implicit overwrite and
+   exit cleanup incrementally. Verify ownership across calls, branches, loops,
+   overwrites, early exits and returns before optimizing transfers (milestone 6A).
 3. Implement liveness/last-use transfers and deterministic scope drops;
    measure retain/release, clone and copied-element counts plus native time and
    memory. Preserve shared snapshots and runtime CoW fallback. Infer borrowed
@@ -487,9 +489,11 @@ to get a one-off build.
 
 ### 6A. Explicit MIR ownership and last-use transfers (pre-bootstrap)
 
-The emitter currently inserts retains/releases around managed calls, copies,
-returns and container updates. Typed IR verification checks initialization,
-types and control flow, but does not establish ownership balance. Retaining a
+The emitter still inserts retains/releases around managed calls, copies,
+returns and other container operations. Borrowed append/insert receivers are
+now explicitly duplicated and consumed in MIR; other lifetime decisions remain
+implicit. Typed IR verification checks definite availability, including consumed
+slots, but does not yet establish complete ownership balance. Retaining a
 container just before a consuming runtime operation defeats uniqueness even
 when its old value is dead. A focused runtime probe with ten dictionary inserts
 measured ten clones and 45 existing entries copied with retain-before-insert,
@@ -508,7 +512,20 @@ has the same structural risk; measure it independently.
   updates and shared snapshots. At 2,048 updates, all cases clone 2,048 times
   and copy 2,096,128 elements/entries. Preserve the recorded pre-MIR profile
   when evaluating ownership elaboration and subsequent transfers.
-- [ ] Introduce explicit typed MIR ownership operations (`dup`, `drop`, and
+- [x] Elaborate borrowed `ArrayAppend`/`DictInsert` into `Dup` plus
+  `ArrayAppendTake`/`DictInsertTake` with a fresh typed temporary; remap all
+  branch targets, verify the result and clear consumed slots before storing
+  the result in C. The definite-initialization worklist kills consumed slots
+  on outgoing edges, then marks the result available. Direct malformed IR
+  covers use after transfer, repeated consumption, branch joins, loop backedges
+  and packed state bit 63. Native ARC and exact baseline counter tests preserve
+  conservative behavior; direct Take on unique buffers produces zero clones.
+  The pass runs after raw IR verification at the emitter entry; both raw and
+  elaborated IR are currently verified. General scope/overwrite cleanup is
+  still implicit. R1 and R2 emitted byte-identical full-graph C (2,839,053
+  bytes) at the default Linux 8 MiB stack limit. See
+  `rewrite/tests/test_rewrite_ownership_ir.py`.
+- [ ] Introduce the remaining explicit typed MIR ownership operations (`dup`, `drop`, and
   transfers/moves or equivalent consuming operands) on the existing flat IR.
   First elaborate the conservative current behavior without optimization;
   distinguish initialization, overwrites, borrowed reads and owned results.

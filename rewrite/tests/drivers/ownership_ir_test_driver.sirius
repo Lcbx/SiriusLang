@@ -1,0 +1,77 @@
+import ir alias IR
+import emit_c alias Emit
+
+def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	return IR.Module([IR.Function("main", IR.Program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+
+def invalid(module: IR.Module) -> bool
+	return IR.verify_module(module) == "main: undefined input slot" and Emit.emit(module).error != ""
+
+def main() -> i64
+	let array = IR.find_array(IR.runtime_types(), IR.TYPE_I64)
+	let dict = IR.intern_dict(IR.runtime_types(), IR.TYPE_I64, IR.TYPE_I64)
+	let table = dict.table
+	let types = [IR.TYPE_I64, array, array, IR.TYPE_I64, IR.TYPE_BOOL, dict.id, dict.id]
+	# Consuming a separate receiver must make it unreadable even if its C cell
+	# was initialized at an earlier instruction. Re-initialization is legal.
+	let use_after = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(2, 1, 0), IR.ArrayLength(3, 1), IR.Return(0)], types)
+	if not invalid(use_after)
+		return 1
+	let double_take = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(2, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.Return(0)], types)
+	if not invalid(double_take)
+		return 2
+	let dict_after = entry(table, [IR.Constant(0, 0), IR.MakeDict(5), IR.DictInsertTake(6, 5, 0, 0), IR.DictLength(3, 5), IR.Return(0)], types)
+	if not invalid(dict_after)
+		return 3
+	let join = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Constant(4, 1), IR.Branch(4, 5), IR.ArrayAppendTake(2, 1, 0), IR.ArrayLength(3, 1), IR.Return(0)], types)
+	if not invalid(join)
+		return 4
+	let loop = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Constant(4, 1), IR.ArrayAppendTake(2, 1, 0), IR.Branch(4, 3), IR.Return(0)], types)
+	if not invalid(loop)
+		return 5
+	let bad_dup = entry(table, [IR.Constant(0, 0), IR.Dup(3, 0), IR.Return(0)], types)
+	if IR.verify_module(bad_dup) != "main: dup requires buffer type"
+		return 6
+	let wrong_dup = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Dup(5, 1), IR.Return(0)], types)
+	if IR.verify_module(wrong_dup) != "main: slot type mismatch"
+		return 7
+	# Branch directly to a borrowed update: expansion must target Dup, not Take.
+	# The old destination may alias the receiver; Dup preserves the old value.
+	let raw = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeDict(5), IR.Constant(4, 0), IR.Branch(4, 6), IR.Nop(), IR.ArrayAppend(1, 1, 0), IR.DictInsert(5, 5, 0, 0), IR.ArrayLength(3, 1), IR.Output(3, IR.Integer(), false), IR.DictLength(3, 5), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
+	if IR.verify_module(raw) != ""
+		return 8
+	let expanded = IR.elaborate_ownership(raw)
+	if IR.verify_module(expanded) != "" or expanded.functions[!0].body.slots != len(types) + 2
+		return 9
+	let code = expanded.functions[!0].body.instructions
+	if len(code) != 15 or IR.Instruction.index(code[!6]) != IR.Instruction.index(IR.Dup) or IR.Instruction.index(code[!7]) != IR.Instruction.index(IR.ArrayAppendTake) or IR.Instruction.index(code[!8]) != IR.Instruction.index(IR.Dup) or IR.Instruction.index(code[!9]) != IR.Instruction.index(IR.DictInsertTake)
+		return 10
+	let emitted = Emit.emit(raw)
+	if emitted.error != "" or Emit.emit(expanded).code != emitted.code
+		return 11
+	# Valid takes into the same slot and distinct slots, including subsequent
+	# re-initialization of a consumed slot. No implicit retain is necessary.
+	let direct = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(1, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.MakeArray(1, []), IR.ArrayLength(3, 2), IR.Output(3, IR.Integer(), false), IR.MakeDict(5), IR.DictInsertTake(5, 5, 0, 0), IR.DictInsertTake(6, 5, 0, 0), IR.MakeDict(5), IR.DictLength(3, 6), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
+	let direct_c = Emit.emit(direct)
+	if direct_c.error != ""
+		return 12
+	# Test bit 63 in both straight-line and CFG paths.
+	var wide = Array[i64]()
+	for i in 0..64
+		wide = wide.append(IR.NO_TYPE)
+	wide[!0] = IR.TYPE_I64
+	wide[!1] = array
+	wide[!2] = IR.TYPE_I64
+	wide[!3] = IR.TYPE_BOOL
+	wide[!63] = array
+	let high = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
+	if not invalid(high)
+		return 13
+	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
+	if not invalid(high_cfg)
+		return 14
+	let args = arguments()
+	if not write_text(args[!1], emitted.code) or not write_text(args[!2], direct_c.code)
+		return 15
+	print("PASS ownership IR")
+	return 0
