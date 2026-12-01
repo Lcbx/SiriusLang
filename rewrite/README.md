@@ -413,16 +413,18 @@ reads, `for item in array`, and mutable local indexed updates (`a[!i] = value`,
 `a[!i] += value`, etc.) work through the native backend. Negative indices count
 from the end for both checked `[!index]` and optional `[?index]` reads.
 An empty literal `[]` takes its element type from an expected array type in an
-annotated binding, typed return, typed function argument, record constructor,
-nested contextually typed array literal, explicit optional payload, or
+annotated binding, reassignment to a mutable array binding, typed return,
+typed function argument, record constructor, nested contextually typed array
+literal, explicit optional payload, or
 collection method argument (`.append([])` on `Array[Array[T]]` and
 `.insert(key, [])` on `Dict[K, Array[T]]`). The resolved receiver supplies
 the argument context before checking its literal, including nested array
 literals and contextual union elements. This works for chained calls and
 specialized generic bodies, and the original contexts also work for imported
 signatures and constructors. Unconstrained `[]` is rejected; there is no
-default element type. Reassignment does not yet propagate an expected array
-type.
+default element type. Plain reassignment uses the existing binding type,
+including in shadowed scopes and specialized generic bodies; this does not
+yet propagate context from field or indexed assignment targets.
 Out-of-range optional reads return `None` while checked reads and writes trap. Array iteration snapshots
 its receiver once and binds an immutable element on each iteration. Copies and
 function parameters preserve prior values through reference counting and CoW.

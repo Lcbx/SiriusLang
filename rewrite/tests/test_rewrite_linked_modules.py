@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cross-module exported calls/types, ownership, visibility and source diagnostics."""
 import subprocess
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -17,7 +18,8 @@ def run(args):
 
 def main() -> None:
     cache = BuildCache(require_cc())
-    compiler = cache.native_driver('rewrite-linked-modules-v3', ENTRY, extra_modules=MODULES)
+    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+    compiler = Path(override) if override else cache.native_driver('rewrite-linked-modules-v3', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-linked-') as tmp:
         root = Path(tmp)
         out = root / 'generated.c'
@@ -63,6 +65,10 @@ def main() -> None:
             'Types': 'export rec Box(items: Array[string])\nexport def empty() -> Array[Box]\n\treturn []\nexport def count(items: Array[Box]) -> i64\n\treturn len(items)\nexport def generic(items: Array[string], other) -> i64\n\treturn len(items) + other\n',
             'Main': 'import Types alias T\ndef main() -> i64\n\tlet box = T.Box([])\n\tlet boxes: Array[T.Box] = []\n\tprint(len(box.items))\n\tprint(len(boxes))\n\tprint(len(T.empty()))\n\tprint(T.count([]))\n\tprint(T.generic([], 5))\n\treturn 0\n',
         }, b'0\n0\n0\n0\n5\n'))
+        cases.append(({
+            'Lib': 'export def clear(items) -> i64\n\tvar copy = items\n\tcopy = []\n\tprint(len(items))\n\treturn len(copy)\n',
+            'Main': 'import Lib alias L\ndef main() -> i64\n\tprint(L.clear([1, 2]))\n\tprint(L.clear(["a"]))\n\treturn 0\n',
+        }, b'2\n0\n1\n0\n'))
         # Bootstrap smoke: compile the real lexer with R1, using no CLI I/O.
         cases.append(({
             'lexer': (SOURCE / 'lexer.sirius').read_text(encoding='utf-8'),

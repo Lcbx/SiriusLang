@@ -19,6 +19,42 @@ def run(*items):
 
 
 VALID = [
+    ('reassignment contexts preserve managed snapshots and lexical shadowing', '''def main() -> i64
+    var rows = [["old"]]
+    let snapshot = rows
+    rows = [[], ["new"]]
+    if true
+        var rows = [7]
+        rows = []
+        rows = rows.append(8)
+        print(rows[!0])
+    else
+        rows = []
+    print(len(rows[!0]))
+    print(rows[!1][!0])
+    for i in 0..2
+        rows = []
+        rows = rows.append(["loop"])
+    print(snapshot[!0][!0])
+    print(rows[!0][!0])
+    rows = []
+    print(len(rows))
+    return 0
+''', b'8\n0\nnew\nold\nloop\n0\n'),
+    ('reassignment context preserves union labels', '''rec A(value: string)
+rec B(value: string)
+let U = A | B
+def main() -> i64
+    var values: Array[U] = [A("old")]
+    let snapshot = values
+    values = [B("next"), A("last")]
+    print(U.index(snapshot[!0]))
+    print(U.index(values[!0]))
+    print(U.index(values[!1]))
+    values = []
+    print(len(values))
+    return 0
+''', b'0\n1\n0\n0\n'),
     ('receiver-derived contexts for empty nested arrays and snapshots', '''rec Holder(rows: Array[Array[string]])
 def build() -> Holder
     return Holder([])
@@ -164,6 +200,38 @@ def main() -> i64
 ]
 
 INVALID = [
+    ('unknown reassignment target', '''def main() -> i64
+    missing = []
+    return 0
+''', b'unknown name: missing'),
+    ('immutable shadow cannot use outer mutable binding', '''def main() -> i64
+    var rows = [1]
+    if true
+        let rows = ["inner"]
+        rows = []
+    return 0
+''', b'cannot assign to immutable binding: rows'),
+    ('parameter remains immutable', '''def clear(rows: Array[i64]) -> i64
+    rows = []
+    return 0
+def main() -> i64
+    return 0
+''', b'cannot assign to immutable binding: rows'),
+    ('scalar reassignment cannot type empty array', '''def main() -> i64
+    var value = 1
+    value = []
+    return 0
+''', b'empty array literal requires an array context'),
+    ('nested assignment mismatch', '''def main() -> i64
+    var rows = [["old"]]
+    rows = [[], [1]]
+    return 0
+''', b'array element type mismatch'),
+    ('explicit array constructor keeps own type on assignment', '''def main() -> i64
+    var rows = ["old"]
+    rows = Array[i64]()
+    return 0
+''', b'assignment type mismatch'),
     ('unconstrained empty receiver stays invalid', '''def main() -> i64
     return len([].append([1]))
 ''', b'empty array literal requires an array context'),

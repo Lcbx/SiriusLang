@@ -52,12 +52,13 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: support reassignment-derived empty-array
-   contexts (`parameters = []`) and implement compiler I/O (milestone 6).
+1. Unblock the actual source graph: implement compiler I/O, starting with
+   `read_text` (milestone 6).
    Integer constants, enum source migration, initial contextual empty array
    literals, same-module qualified index labels, direct qualified enum
-   constructors, match alternatives and receiver-derived collection argument
-   contexts are complete; rerun R1 after each fix.
+   constructors, match alternatives, receiver-derived collection argument
+   contexts and plain reassignment-derived array contexts are complete;
+   rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -101,8 +102,10 @@ attempt advanced past `match_coverage.insert(node.left, [])` after adding
 receiver-derived collection argument contexts. R1 builds from the new sources
 (8,907,720 bytes of C with the original compiler). The latest full-graph
 attempt stops at `src/semantic.sirius:962`, `parameters = []`, with
-`empty array literal requires an array context or Array[T]()`. R2 is not yet
-produced.
+`empty array literal requires an array context or Array[T]()`. Plain
+reassignment now supplies the binding type before checking its literal; the
+next full-graph attempt reaches `src/modules.sirius:95` (`read_text`) with
+`unknown or ambiguous function/enum label: read_text`. R2 is not yet produced.
 
 ## Ordered milestones
 
@@ -421,10 +424,11 @@ functions, lambdas and general callback inference are not needed by today's grap
   when the receiver type is known in the existing evaluation-order pass.
   Retain ordinary type checks, explicit constructor types and rejection of
   unconstrained `[]`. R1 advances beyond the `match_coverage.insert` blocker.
-- [ ] Propagate the known mutable binding type to the right-hand expression of
-  reassignment, starting with `parameters = []` (`semantic.sirius:962`).
-  Respect lexical scope and mutability, including shadowed bindings; reject
-  incompatible assignments and avoid inferring a type for unbound names.
+- [x] Propagate the known mutable binding type to array literals on the
+  right-hand side of plain reassignment, including `parameters = []`. Record
+  the first RHS node in the assignment AST and seed context from the live
+  lexical binding before checking the literal. Respect mutability, shadowing
+  and incompatible assignments. R1 advances to compiler I/O.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.

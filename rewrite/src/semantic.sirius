@@ -545,6 +545,10 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# precedes all its arguments. Index its consumer so its resolved type
 	# can seed argument contexts before those arguments are checked.
 	var collection_methods = Dict[i64, i64]()
+	# A plain assignment records the first RHS node, where its lexical
+	# target binding is already checked but the RHS is not. Only array
+	# literals currently consume this context.
+	var assignment_contexts = Dict[i64, i64]()
 	for fid in 0..len(parsed.functions)
 		let function = parsed.functions[!fid]
 		for id in function.start..function.end
@@ -580,6 +584,9 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 						position -= 1
 						contexts = context_for(parsed, parsed.nodes[!argument].left, parameters[!position], type_table, contexts)
 						argument = parsed.nodes[!argument].right
+			elif Parser.kind_is(node.kind, Parser.Assign()) and node.right >= 0
+				if Parser.kind_is(parsed.nodes[!node.left].kind, Parser.ArrayLiteral())
+					assignment_contexts = assignment_contexts.insert(node.right, id)
 			elif Parser.kind_is(node.kind, Parser.ArrayAppend()) or Parser.kind_is(node.kind, Parser.DictInsert())
 				collection_methods = collection_methods.insert(node.left, id)
 			elif Parser.kind_is(node.kind, Parser.OptionalConstruct()) and node.left >= 0
@@ -605,6 +612,19 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			references = references.append(-1)
 			types = types.append(IR.NO_TYPE)
 			continue
+		let assignment_id = assignment_contexts.get(i) or -1
+		if assignment_id >= 0
+			let assignment = parsed.nodes[!assignment_id]
+			let target = name(parsed, assignment.token)
+			let binding = bindings.get(target) or Binding(-1, false, -1)
+			var assignment_error = ""
+			if binding.node < 0 and constant_rule(parsed, target).type != integer
+				assignment_error = "unknown name: " + target
+			elif not binding.mutable
+				assignment_error = "cannot assign to immutable binding: " + target
+			if assignment_error != ""
+				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, assignment_error, parsed.tokens[!assignment.token].line)
+			contexts = context_for(parsed, assignment.left, types[!binding.node], type_table, contexts)
 		let node = parsed.nodes[!i]
 		var reference = -1
 		var type = IR.NO_TYPE

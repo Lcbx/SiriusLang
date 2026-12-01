@@ -942,6 +942,9 @@ def block(initial: State, loop_start: i64) -> State
 				p = read.state
 				left = read.node
 			p.index += 1
+			# For plain reassignment, retain the first RHS node so checking can
+			# supply the target type before visiting any expression children.
+			let rhs_start = len(p.nodes)
 			var value = expression(p, PREC_OR)
 			if op != "="
 				var kind: NodeKind = Add()
@@ -955,7 +958,10 @@ def block(initial: State, loop_start: i64) -> State
 					let selected_kind: NodeKind = Divide()
 					kind = selected_kind
 				value = node(value.state, kind, left, value.node, operator_token)
-			p = node(value.state, Assign(), value.node, -1, token).state
+			var context_start = -1
+			if op == "="
+				context_start = rhs_start
+			p = node(value.state, Assign(), value.node, context_start, token).state
 		else
 			# A guard is an if on the negated condition with one exit statement.
 			let condition = expression(p, PREC_OR)
