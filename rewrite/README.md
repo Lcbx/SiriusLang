@@ -1,19 +1,47 @@
 # Compiler rewrite
 
-This directory contains an incomplete compiler implemented in Sirius. The
-feature inventory in [FEATURES.md](FEATURES.md) describes the existing
-compiler, not the rewrite. The existing bootstrap does not use this directory.
+This directory contains the active, incomplete compiler rewrite implemented in
+Sirius. [LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md) is authoritative for intended
+semantics; this README describes the **implemented subset**, including temporary
+differences from that design. Source and tests establish current behavior.
+[TODO.md](TODO.md) tracks work toward independent self-compilation.
+[FEATURES.md](FEATURES.md) and Appendix B of the design describe the original
+compiler, which still builds the rewrite. The original bootstrap does not use
+this directory, and there is no rewrite interpreter or independent C seed yet.
 
 ## Layout
 
 - [`src/`](src/) — rewrite compiler modules, with [`main.sirius`](src/main.sirius) as the entry point.
 - [`tests/`](tests/) — Python native/ARC/invalid-program regression suites; [`tests/drivers/`](tests/drivers/) contains standalone Sirius IR and frontend drivers.
 - [`benchmarks/`](benchmarks/) — Sirius lexer comparison drivers, invoked by `tools/benchmark_rewrite_lexer.py`.
-- [`README.md`](README.md), [`TODO.md`](TODO.md), [`FEATURES.md`](FEATURES.md) — current behavior, self-compilation plan, and original-language inventory.
+- [`LANGUAGE_DESIGN.md`](LANGUAGE_DESIGN.md) — intended semantics and unresolved decisions.
+- [`README.md`](README.md), [`TODO.md`](TODO.md), [`reusable.md`](reusable.md), [`FEATURES.md`](FEATURES.md) — current behavior, active plan, reuse guide, and original-compiler inventory.
 
 Run `python tools/test_all.py --group rewrite` from the repository root, or
 `python rewrite/tests/test_rewrite_match.py` for a single suite. The original
 compiler's bootstrap and source tree are unchanged.
+
+## Design targets versus current implementation
+
+| Area | Rewrite today | Design target |
+| --- | --- | --- |
+| IR and execution | Checked syntax, flat typed per-function IR, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
+| Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
+| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
+| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, return cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
+| Dictionaries | Native runtime, `i64`/`string` keys, hash-slot iteration | Library implementation over buffers, structural hashable keys, fixed seed and insertion order (§6.5, §7.6, §10) |
+| Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
+| Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
+| Functions | Direct calls, bounded module specialization | Noncapturing first-class functions, pure functional callbacks with transitive effect checks, structural constraints (§5.5, §6.4) |
+| Modules | Linked acyclic source graph | Compile-time constants, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
+
+This table is a gap inventory, not a commitment to implement everything before
+self-compilation. `Any`, runtime reflection, general pointers and GPU execution
+are non-goals. Do not assume that old compiler artifact formats or every old
+language extension must be restored. Proposed features and open decisions in
+§14 are not settled guarantees.
+
+## Source modules and specialization
 
 Source-module loading and initial linking live in
 [`src/modules.sirius`](src/modules.sirius), [`src/semantic.sirius`](src/semantic.sirius)
@@ -54,9 +82,9 @@ it has a statically determined result rule. For example:
 ```sirius
 # Utility.sirius
 export def identity(value)
-    return value
+	return value
 export def length(values)
-    return len(values)
+	return len(values)
 ```
 
 A result may be inferred from a returned parameter (including an imported or
@@ -103,7 +131,9 @@ to be checked eagerly. Modules must form an acyclic graph. See
 [`tests/test_rewrite_linked_modules.py`](tests/test_rewrite_linked_modules.py),
 and [`tests/test_rewrite_imported_unions.py`](tests/test_rewrite_imported_unions.py).
 
-The first component is a lexer with compact integer kinds derived from
+## Lexer and executable subset
+
+The lexer with compact integer kinds derived from
 `TokenKind.index(label)`. These indices are internal to the rewrite, not
 compatible with the existing compiler's serialized codes. Token positions are
 byte offsets. Test with `python rewrite/tests/test_rewrite_lexer.py`.
@@ -118,22 +148,24 @@ bindings, assignments (`=`, `+=`, `-=`, `*=`, `/=`), integer `print`,
 and `for i in start..end`. Guards evaluate the condition once and evaluate the
 exit only when it is false. They reuse ordinary branch and exit nodes.
 
+## Enums, unions, matching and equality
+
 Payload-free enums support ordered labels and a dedicated scalar tag type:
 
 ```sirius
 enum Color
-    Red
-    Green
-    Blue
+	Red
+	Green
+	Blue
 
 def main() -> i64
-    let red = Red()                  # Color.Red() also works
-    let green = Color.Green()
-    let index = Color.index(green)   # 1: declaration order
-    let fixed = Color.index(Red)     # 0: label without construction
-    print(index)
-    print(fixed)
-    return 0
+	let red = Red()                  # Color.Red() also works
+	let green = Color.Green()
+	let index = Color.index(green)   # 1: declaration order
+	let fixed = Color.index(Red)     # 0: label without construction
+	print(index)
+	print(fixed)
+	return 0
 ```
 
 Enums have canonical structural types based on their *ordered* label sequences.
@@ -151,11 +183,11 @@ rec Feet(value: i64)
 let Distance = Meters | Feet
 
 def main() -> i64
-    let first: Distance = Distance.Meters(Meters(7))
-    let second = Distance.Feet(Feet(8))
-    print(Distance.index(first))   # 0
-    print(Distance.index(second))  # 1
-    return 0
+	let first: Distance = Distance.Meters(Meters(7))
+	let second = Distance.Feet(Feet(8))
+	print(Distance.index(first))   # 0
+	print(Distance.index(second))  # 1
+	return 0
 ```
 
 The stored tag is the label's **declaration-order index**, even when record
@@ -192,10 +224,10 @@ rec Word(value: string)
 let Item = Number | Word
 
 def main() -> i64
-    let raw = [Word("first"), Word("second")]
-    let tagged: Array[Item] = raw
-    print(Item.index(tagged[!0]))  # 1
-    return 0
+	let raw = [Word("first"), Word("second")]
+	let tagged: Array[Item] = raw
+	print(Item.index(tagged[!0]))  # 1
+	return 0
 ```
 
 For a changed array/dictionary element type, conversion allocates a **new**
@@ -212,9 +244,11 @@ and invalid-program checks.
 `==` and `!=` compare records, optionals, enums and unions structurally:
 records compare corresponding canonical fields, unions compare both their
 label and payload, and optionals distinguish absent from present values.
-Nested arrays and dictionaries compare their contents (dictionary insertion
-order is irrelevant), without copying or consuming owned payloads. Direct
-array and dictionary comparison remains disallowed. Ordered comparisons of
+Nested arrays and dictionaries currently compare their contents (dictionary
+insertion order is irrelevant), without copying or consuming owned payloads.
+Direct array and dictionary comparison remains disallowed. Nested dictionary
+equality is a current implementation extension relative to §6.5 of the design;
+its intended status needs clarification before broadening it. Ordered comparisons of
 these aggregate types are rejected. `tests/test_rewrite_equality.py` exercises
 native semantics, invalid programs and ARC; `tests/drivers/equality_ir_test_driver.sirius`
 checks typed instruction verification.
@@ -227,11 +261,11 @@ rec Feet(value: i64)
 let Distance = Meters | Feet
 
 def length(value: Distance) -> i64
-    match value
-        Meters(n)
-            return n
-        Feet(n)
-            return n * 2
+	match value
+		Meters(n)
+			return n
+		Feet(n)
+			return n * 2
 ```
 
 Arms are checked by **label**, not by structural record shape, and every
@@ -263,6 +297,8 @@ wildcard/default arms remain unsupported.
 `tests/drivers/union_ir_test_driver.sirius` checks type/IR verification.
 `python rewrite/tests/test_rewrite_enums.py` checks enum native execution, invalid
 sources and ARC; `tests/drivers/enum_ir_test_driver.sirius` checks enum typed IR invariants.
+
+## Functions, optionals and records
 
 The compiler supports multiple functions with annotated parameters
 and results (`i64`, `bool`, `string`, `Optional[T]` for executable payload types, record types, and
@@ -333,6 +369,8 @@ direct record formatting remains unimplemented.
 `python rewrite/tests/test_rewrite_records.py` covers native behavior,
 canonical aliases, constructor order, invalid records and managed-field ARC.
 
+## Arrays and dictionaries
+
 `Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
 `bool`, `string`, a previously declared record, or another supported array
 type (for example, `Array[Array[Token]]`). Nonempty
@@ -372,8 +410,9 @@ values and uses CoW when an earlier snapshot exists. Dictionaries can be passed
 to functions and embedded in records or arrays. `for key in dict` iterates
 over keys (not values), with owned string keys and a stable snapshot of the
 source dictionary even if a mutable binding is subsequently reassigned.
-Iteration order follows hash slots and is not specified; do not rely on it
-for deterministic output. Dictionary literals are not yet implemented.
+Iteration order currently follows hash slots and is not specified; do not rely on
+it for deterministic output. This is a known gap against the insertion-order,
+fixed-seed dictionary target (§7.6, §10). Dictionary literals are not yet implemented.
 Run `python rewrite/tests/test_rewrite_dictionaries.py`
 and `python rewrite/tests/test_rewrite_optionals.py` for ARC, snapshots, missing-key
 behavior, invalid types and managed defaults.
@@ -406,6 +445,8 @@ field reads/replacement, copied snapshots, function frames and bounds traps.
 The `tests/test_rewrite_arrays.py` suite preserves integer-array regressions, while
 `tests/drivers/array_ir_test_driver.sirius` verifies integer, string, nested integer and record-array IR.
 
+## Control flow, strings and arithmetic
+
 Ranges are ascending and
 half-open and bind an immutable local `i`. Bound expressions are evaluated
 before iteration; for compatibility with the existing compiler, a bare mutable
@@ -427,6 +468,8 @@ IR verification rejects mixing string and scalar storage. String `.slice(start,
 end)`, `.starts_with(prefix)` and `.ends_with(suffix)` support chaining on any
 string expression. Slice offsets are bytes and must satisfy
 `0 <= start <= end <= len(text)`; empty slices and empty prefixes/suffixes work.
+The current byte-oriented runtime does not establish the design’s validated
+UTF-8 and code-point-boundary invariants (§9, D22).
 `separator.join(Array[string])` assembles strings in one runtime operation,
 preserving UTF-8 bytes and embedded NULs; an empty array produces an empty
 string. The separator is inserted only between elements.
@@ -449,11 +492,13 @@ Expressions retain the surrounding scope and original source positions. Strings
 remain single-line, without inline format specifiers. Interpolation lowers to
 formatting and ordinary string concatenation, with the same ownership rules.
 Direct optional printing remains unsupported.
-`str(Optional[T])` is currently available only for `T = i64`.
+`str(Optional[T])` is currently available only for `T = i64`. The general
+recursive formatting contract in §9 is a target, not implemented yet.
 Scalar-only C
 programs need no string slots.
 Boolean literals, bindings, `not`, printing, and scalar comparisons can
 supply conditions. Nested blocks have local scopes.
+Integer addition, subtraction, multiplication and negation wrap modulo 2^64.
 Division truncates toward zero; remainder has the numerator's sign. Both trap
 on a zero divisor or minimum `i64` divided by `-1`, including remainder.
 Shifts require counts from 0 through 63; left shifts wrap and right shifts
@@ -465,7 +510,11 @@ Field/index paths through supported types accept `=`, `+=`,
 `-=`, `*=`, and `/=`.
 Integer literals must fit in the positive `i64` range; in particular, a literal spelling of the
 minimum `i64` is not yet supported. The compiler checks names, duplicate
-bindings and mutability. It lowers the flat syntax arena to a scalar IR
+bindings and mutability.
+
+## IR, verification and testing
+
+It lowers the checked flat syntax arena to typed per-function IR
 used by C generation (`rewrite input.sirius output.c`).
 AST nodes store `NodeKind` enum values, with exhaustive matches in semantic
 analysis and lowering. IR instructions are labeled unions with exhaustive
@@ -478,8 +527,10 @@ each instruction. Facts are bitsets with one `i64` word per 64 slots; joins
 intersect words. CFG storage still grows with instructions times slot words.
 Timing measurements are deferred until the rewrite is complete.
 C output is assembled as fragments and joined once. Lowering removes unreachable
-block markers after exits and remaps jumps before verification. Typed HIR,
-block-based MIR, other types and self-hosting remain to be built.
+block markers after exits and remaps jumps before verification. The existing
+checked representation and flat IR are not yet the full target HIR/MIR with
+explicit `dup`/`drop`; avoid replacing them purely for terminology. Self-compilation
+and additional types remain to be built.
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.
 The flat expression arena stores a logical start before the right operand and
 a final copy after it; one conditional-copy IR instruction skips that operand.
@@ -496,8 +547,8 @@ with the existing native compiler.
 Run the rewrite tests with `python tools/test_all.py --group rewrite`.
 `python tools/benchmark_rewrite_compiler.py` measures a small supported program;
 its results do not represent full compiler performance.
-Use `--bindings 1000` to exercise many distinct local names. On the measured
-workload, replacing linear name scans with dictionary lookup reduced median
+Use `--bindings 1000` to exercise many distinct local names. In a historical measurement of this
+workload (not rerun for the current snapshot), replacing linear name scans with dictionary lookup reduced median
 rewrite compilation time from 0.065 s to 0.057 s (five runs each). This includes
 the entire current compilation slice and process startup, not just lookup.
 After adding branches and verification, this workload measured 0.063 s with

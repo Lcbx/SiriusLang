@@ -1,8 +1,16 @@
-# Self-compilation plan
+# Rewrite development plan
 
 The goal is for the rewrite to compile its own Sirius sources to C11 and rebuild
 itself reproducibly. A system C compiler and the existing C runtime remain build
 dependencies. Python handles test/build orchestration only.
+
+[LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md) defines the intended language. This
+plan orders work for the active rewrite, not compatibility with the original
+compiler. [README.md](README.md) records current behavior; completed checklist
+items describe implemented subsets, not necessarily full design conformance.
+The original compiler and its [roadmap](../ROADMAP.md) are historical references.
+The design’s general M0–M6 milestones are not a requirement to build an
+interpreter before the rewrite can self-compile.
 
 ## Baseline and completion criteria
 
@@ -38,6 +46,38 @@ Self-compilation is complete when:
 - A separate rewrite C seed can reproduce that fixed point without the original
   compiler or its MIR runner.
 
+## Current priority order (2026-12-01 audit)
+
+Independent self-compilation remains the immediate goal, but do not postpone
+ownership architecture until after bootstrap. The numbered milestones below
+retain their history; execute remaining work in this order:
+
+1. Unblock the actual source graph: module-level constants and compiler I/O
+   (milestone 6); rerun R1 after each fix and record the next concrete blocker.
+2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
+   (milestone 6A). Interleave with source-graph fixes where needed.
+3. Complete specialization and result inference needed by the graph (milestone 5).
+4. Correct dictionary iteration order before establishing the independent seed
+   (milestone 6B). Fix UTF-8 and equality discrepancies in focused changes;
+   if deferred, retain explicit conformance failures rather than bless them.
+5. Establish independent self-compilation, audited generations and a fixed
+   point (milestone 7).
+6. Generalize type descriptors, method/operation resolution and array layout
+   boundaries (milestone 8); do these earlier if a bootstrap task would otherwise
+   enlarge the existing special cases.
+7. Complete the remaining design workstreams below, including ranked arrays,
+   SoA, pure callbacks, fusion and SIMD.
+
+Audit evidence: the original compiler successfully emitted R1 C (7,430,412 bytes),
+which built as native C11. R1 failed compiling the rewrite graph with
+`ERROR main:5: expected union alternative` at `let EXIT_COMPILE_ERROR = 1`.
+The parser treats module-level `let` as a union alias. R2 was not produced.
+Separate probes rejected `arguments()`, floating literals, explicit rank-one
+annotations, ordinary literal indexing and user-defined methods; these are not
+all bootstrap blockers. Array snapshot preservation passed. See the focused
+ownership and semantic findings in milestones 6A–6B. The audit was not a full
+regression run or an end-to-end performance benchmark.
+
 ## Ordered milestones
 
 ### 1. Functions and a shared type model
@@ -50,7 +90,7 @@ Self-compilation is complete when:
   types, resolved names and call targets into per-function IR; do not recover
   types from syntax during C emission. `IR.TypeTable` interns `Optional` descriptors
   by payload type ID, including nested types; three scalar IDs are reserved.
-  The checker and both IR consumers share the table. Noncanonical caches,
+  The checker, verifier and native emitter share the table. Noncanonical caches,
   duplicate descriptors and invalid/cyclic payload links fail verification.
   `tests/test_rewrite_types.py` covers interning, table snapshots and different optional
   IDs across native execution and C emission, with ARC checks. Managed optional
@@ -172,6 +212,8 @@ overwrites, loop exits and early returns.
   key order; native lowering uses the existing dictionary cursor runtime.
   Cover `i64` and `string` keys, nested loops, CoW and managed symbol-table
   values with ARC-audited native tests.
+  Current hash-slot iteration is transitional; deterministic insertion order
+  is a pre-bootstrap conformance task (milestone 6B; §7.6, §10).
 - [ ] Migrate the rewrite's symbol-table operations to rewrite-built native
   code as later source features become available.
 - [x] Add separator `.join(Array[string])`, reusing the existing runtime
@@ -240,7 +282,9 @@ missing lookups, managed defaults and shared updates are covered.
 - [x] Implement `==` and `!=` for enums, records, tagged unions and optionals
   using typed descriptors, without nominalizing records. Recursive record
   fields compare arrays and dictionaries by value; direct collection comparison
-  remains reserved. Cover malformed typed IR, ARC and CoW snapshots in
+  remains reserved. Nested dictionary equality is existing behavior beyond
+  the design’s stated dictionary equality policy (§6.5); clarify it before
+  extending it. Cover malformed typed IR, ARC and CoW snapshots in
   `tests/test_rewrite_equality.py` and its IR driver.
 
 Exit check: the token/node enums and instruction union shapes can be declared,
@@ -263,10 +307,16 @@ invalid payloads and incompatible grouped binders fail.
   and annotated locals still require explicit results.
   Covered by `tests/test_rewrite_inferred_generics.py`
   with native ARC/CoW checks.
-- [ ] Extend inference to other computed aggregates, optional reads, and
-  general recursive result dependencies; allow generic specialization in standalone
-  single-file compilation. Templates currently instantiate only through the
-  source-module linker.
+- [ ] Compile actual generic usages in the rewrite source graph, extending
+  result inference only where needed for that graph. Templates currently
+  instantiate only through the source-module linker. The current `ResultRule`
+  mechanism approximates result types (including fixed `i64` arithmetic and
+  projection paths). Do not grow it into a second type checker. Infer results
+  by checking the specialized body with concrete argument types and the normal
+  expression checker; require annotations for unresolved recursive results
+  initially. Preserve specialization caching, deterministic output and checks
+  for inconsistent return types. Standalone single-file specialization can
+  follow independently.
 - [ ] Implement the generic comparison and output operations required by
   compiler sources, specializing native C operations by checked type.
   Reject unsupported operations during checking.
@@ -293,9 +343,16 @@ functions, lambdas and general callback inference are not needed by today's grap
 - [x] Implement cross-module specialization of explicitly result-typed
   generic functions with omitted parameter annotations and source-local
   visibility. Intern concrete type descriptors and eliminate unused templates.
-- [ ] Extend the bounded generic result inference to remaining expression
-  forms beyond checked index/field projections, and implement constructs
-  required by the rewrite's own compiler graph.
+- [x] Build R1 and attempt to compile the full rewrite source graph with it.
+  The initial audit stops at `src/main.sirius:5` (module-level integer constant).
+- [ ] Distinguish constant declarations from union aliases in module parsing;
+  resolve constants in their defining module with visibility and type checking.
+  Module `let` evaluation is a compile-time operation (§11); start with the
+  needed constant subset rather than introducing runtime init. Test references,
+  shadowing, import visibility, invalid expressions and union alias regressions.
+- [ ] Compile the lexer and then the full graph with the rewrite itself;
+  rerun after each fix, inventory remaining unsupported constructs and address
+  actual source requirements rather than guessing at the complete blocker list.
 - [ ] Support `arguments()`, `read_text` and `write_text`, including failure
   results, argument arrays, and `Optional[string]` early exits used by the CLI.
 - [x] Add `--compile-modules root Entry output.c`, rooted at the entry
@@ -308,21 +365,133 @@ imports, cycles, colliding names and I/O errors. Track each remaining source
 construct as a concrete blocker rather than flattening modules or stripping types
 to get a one-off build.
 
+### 6A. Explicit MIR ownership and last-use transfers (pre-bootstrap)
+
+The emitter currently inserts retains/releases around managed calls, copies,
+returns and container updates. Typed IR verification checks initialization,
+types and control flow, but does not establish ownership balance. Retaining a
+container just before a consuming runtime operation defeats uniqueness even
+when its old value is dead. A focused runtime probe with ten dictionary inserts
+measured ten clones and 45 existing entries copied with retain-before-insert,
+versus zero clones with direct ownership transfer. This is a runtime call-pattern
+measurement, not an end-to-end compiler speedup. Repeated array accumulation
+has the same structural risk; measure it independently.
+
+- [ ] Establish baseline native accumulation fixtures for arrays, dictionaries
+  and managed aggregate updates. Record allocation/clone/copied-entry counts
+  and scaling; retain shared-snapshot cases that must copy. Use existing runtime
+  profiling where available, including `S_DICT_PROFILE`.
+- [ ] Introduce explicit typed MIR ownership operations (`dup`, `drop`, and
+  transfers/moves or equivalent consuming operands) on the existing flat IR.
+  First elaborate the conservative current behavior without optimization;
+  distinguish initialization, overwrites, borrowed reads and owned results.
+  Cover managed strings, arrays, dictionaries, records, unions and optionals.
+  Move cleanup policy out of C emission incrementally; it should translate the
+  elaborated operations rather than independently infer lifetimes (§8, §13.1).
+- [ ] Add control-flow ownership verification: valid use of live slots, balanced
+  ownership across joins and loops, correct overwrites, early exits and returns,
+  no double drops or use after transfer. Add malformed-IR tests. Account for
+  borrowed values and their owners, including nested aggregate operations.
+- [ ] Compute liveness/last use and replace unnecessary duplicates with
+  transfers to consuming runtime operations. Handle `a = a.append(x)`,
+  dictionary insertion, string construction and nested updates; preserve old
+  values whenever aliases or later uses require them. Keep runtime CoW fallback
+  when uniqueness is unproven. Add early drops where justified by the analysis.
+- [ ] Infer borrowed/consumed parameter conventions incrementally (§8.3), with
+  owned results and consistent recursive-call contracts. Do not conflate source
+  binding immutability with a calling convention. Record conventions for
+  eventual module interfaces, without introducing a portable ABI yet.
+- [ ] Resolve existing compiler-process ARC audit failures and run audited
+  compiler workloads in addition to generated-program tests. Measure before/after
+  accumulation counts and actual self-compilation time/memory where feasible;
+  revert optimizations that do not improve their intended workload.
+
+Exit check: emitter ownership policy is represented and checked in MIR for the
+supported subset; unshared accumulation no longer clones on every update;
+shared snapshots, nested updates, branches, loops, recursion and early returns
+remain correct under ARC auditing. No SSA conversion is required. Consult the
+original compiler's ownership and verifier passes for reusable algorithms, not
+as authoritative semantics. Copy diagnostics and more advanced uniqueness
+optimization remain follow-up work.
+
+### 6B. Observable semantic corrections
+
+- [ ] Implement insertion-order dictionary iteration (§7.6, §10). A native
+  probe inserting keys 1–10 yielded `3,4,1,7,9,8,10,2,5,6` instead of insertion
+  order. Keep the native runtime during bootstrap. Prefer dense key/value
+  columns with a hash index into them if a focused runtime change suffices;
+  a smaller order-tracking change is acceptable. Test growth/rehashing,
+  replacement without reordering, CoW and iteration snapshots, managed keys and
+  values. Migration to the Sirius library can wait for generic infrastructure.
+- [ ] Enforce valid UTF-8 strings (§9). A native probe accepted `"é".slice(0, 1)`
+  and returned byte 195 as an invalid string. Check literal/input boundaries
+  and slice/find boundaries; distinguish raw bytes from strings and retain
+  byte-oriented lexing and `byte_at`. Test multibyte text, NUL, malformed input
+  and I/O failure behavior. Keep unresolved raw-byte/API details (D22) open.
+- [ ] Centralize recursive equality eligibility (§6.5). Direct dictionary and
+  function equality are prohibited; reject composite equality requiring such
+  comparisons (interpretation of the recursive rules; clarify if needed).
+  Keep nested array equality distinct from prohibited direct array equality.
+  Audit existing pointer-identity shortcuts before enabling floating-point
+  elements: shared storage must not make NaN compare equal to itself.
+  Test checked IR as well as native behavior; preserve separate key equivalence.
+
 ### 7. Self-compilation and a separate seed
 
 - [ ] Add a rewrite-specific build/fixed-point test under `rewrite/`. Pin the
   source graph, entry module, runtime, compiler options and deterministic output;
   bypass stale caches when checking generations.
-- [ ] Use the original compiler once to build rewrite compiler R1. R1 compiles
+- [x] Build native rewrite compiler R1 using the original compiler (audit).
+- [ ] Rebuild R1 after source changes. R1 compiles
   the same rewrite sources to R2 C; build R2. R2 emits R3 C; build R3. R3 emits
   R4 C. Require R3 C and R4 C to match byte-for-byte, allowing only a documented
   line-ending normalization, and investigate rather than hide differences.
-- [ ] Run rewrite tests with R2/R3 as the compilers under test. Add a standalone
+- [ ] Extend the existing `SIRIUS_REWRITE_COMPILER` override (currently present
+  in only some suites) to the remaining applicable suites. Build compiler and
+  IR drivers with the new generations where feasible; avoid silently falling
+  back to the original compiler. Run rewrite tests with R2/R3 as the compilers
+  under test. Add a standalone
   path that needs only the rewrite seed, runtime and system C compiler; include
   ARC-audited compiler executions as well as generated programs.
 - [ ] After those checks pass, commit a separate rewrite C seed and document its
   regeneration/check procedure. Leave the original `bootstrap/compiler.c` and
   its tooling unchanged until a separately reviewed compiler cutover.
+
+### 8. Architectural preparation for the full design
+
+Keep these changes incremental; no new IR framework or storage rewrite solely
+for future flexibility. The existing typed flat IR and canonical IDs are useful.
+
+- [ ] Generalize `TypeDescriptor` and its interning/verification in
+  [ir.sirius](src/ir.sirius) to carry kind-specific information: scalar category,
+  width/signedness; array element and rank; record fields; ordered union labels
+  and payloads; optional payload; function signature and relevant guarantees;
+  dictionary key/value types while intrinsic. Distinguish `Array[T, 2]` from
+  `Array[Array[T]]`; `Array[T]` and `Array[T, 1]` must intern identically.
+  Rank-one execution can remain the initial subset. Keep physical layout and
+  inferred borrow/consume conventions separate from logical type identity;
+  portable interfaces must not depend on process-local IDs.
+- [ ] Parse member calls generally in [parser.sirius](src/parser.sirius) and
+  resolve them in [semantic.sirius](src/semantic.sirius), rather than reserving
+  built-in method names in syntax. Resolve ordinary methods with a `this`
+  parameter (§5.3), intrinsic operations and eventually callable fields where
+  supported by the design. Keep existing typed IR operations as lowering
+  targets; check unknown, ambiguous and inaccessible methods semantically.
+  Extend the same approach to operators and generic type applications as needed.
+- [ ] Separate logical array operations from C runtime layout selection in
+  [emit_c.sirius](src/emit_c.sirius). Add layout-independent indexing, updates,
+  construction and projection operations before changing storage. Preserve AoS
+  fallback and managed-element copy/drop behavior while introducing SoA.
+- [ ] Parse ordinary indexing; require a static bounds proof for `[i]` while
+  retaining `[!i]` and `[?i]`. Start with literals and simple loop bounds (§7.1).
+- [ ] Review enum identity against empty-record unions (§6.3). Preserve compact
+  integer layout while investigating a unified logical sum-type representation;
+  do not change constructor visibility or label identity by accident.
+
+Exit check: canonical descriptor tests distinguish nested and ranked arrays,
+rank-one aliases share an ID, general member-call tests cover valid and invalid
+resolution, and existing generated-program ARC/CoW and fixed-point checks pass.
+Do not require all future scalar, callable or array kinds to execute at once.
 
 ## Working rules and deferred work
 
@@ -333,13 +502,71 @@ Add ARC/CoW tests with each managed type, rather than deferring ownership until
 the end. Keep the rewrite buildable by the original compiler during the transition.
 
 Use the current arena IDs, dictionary lookup and bitset facts where suitable.
-Separate semantic checking from lowering as types grow, but avoid speculative
-frameworks or storage rewrites. Defer profiling until the rewrite is complete,
-as requested; measure later optimizations and revert unsuccessful experiments.
+Separate semantic checking, lowering and ownership elaboration as types grow,
+but avoid speculative frameworks or storage rewrites. Broad profiling can wait
+until independent self-compilation; targeted measurement of ownership changes
+is required now because the audit identified a concrete accumulation problem.
+Use comparable workloads, record regressions and revert unsuccessful experiments.
 
-Full compatibility with the original compiler is a later target: floating-point
-computing, broader collection APIs, first-class functions, package serialization,
-source-free generics, optimization passes and parallel execution do not block
-self-compilation unless the rewrite sources acquire a concrete dependency.
+Compatibility with the original compiler is **not** a separate language goal.
+Restore only features that serve the authoritative design. Floating-point
+computing, broader collections, first-class functions, portable packages,
+optimization passes, MIR interpretation and parallel execution do not block
+self-compilation unless the active source graph needs them.
+
+## After independent self-compilation
+
+The following are design-conformance workstreams, not an exhaustive backlog or
+fixed order. Validate behavior first, then improve representation and costs.
+Preserve the self-compilation fixed point throughout.
+
+- **Core semantics (§4–6, §9, §11):** audit tab indentation and continuation,
+  record literals/spread/delete, computed constructor fields, named destructuring,
+  methods, guaranteed self-tail recursion, numeric conversions, full union
+  coercion (including record fields), pattern binder ordering, and source
+  re-exports and compile-time module constants. Extend `str` to all types and
+  implement the UTF-8 invariants. Multiple assignment, recursive types and
+  generic syntax retain their open-decision status (D8, D9, D14, D26).
+- **Deterministic collections and numerics (§6.1, §6.5, §7.6, §10):** implement
+  the additional integer widths and floating types, exact decimal parsing and
+  strict explicit conversions; preserve wrapping and traps. Implement structural
+  hashing/key equivalence, including NaNs and signed zeros; use fixed-seed,
+  insertion-ordered dictionaries. Revisit nested dictionary equality against
+  the design rather than extending it by precedent. Grow library collections
+  over safe buffer primitives. Implement integer widths and `f32`/`f64` after
+  scalar descriptors support them; no implicit promotions or `-ffast-math`.
+  Disable implicit floating-point contraction (`-ffp-contract=off` or equivalent)
+  when floating-point execution is introduced; only explicit FMA may fuse.
+- **IR and execution (§13, D29):** build on the explicit ownership MIR from
+  milestone 6A; separate checked HIR and lowering further where justified.
+  The reference interpreter executes unoptimized MIR and serves as a semantic
+  oracle; compile-time effects are permitted, and staging remains open (D28).
+  Portable MIR and mixed execution are later requirements, not a commitment
+  to preserve old opcodes or ABI. The interpreter is not in the current rewrite
+  self-compilation scope.
+- **Array model and functional operations (§5.5, §7):** add static rank and
+  dynamic shape, array projections and default SoA for records. Build on
+  milestone 8: start with flat primitive record columns, then column projection
+  and CoW, then nested columns and gathering escaped elements. Keep AoS fallback;
+  defer segment flattening, complex union layouts and general strided views until
+  justified. Implement first-class noncapturing functions and transitive callback
+  purity together with functional array operations; add broadcasting and library
+  numerics. Establish correct unfused behavior before fusion, SIMD or parallel
+  lowering. Fixed-shape reduction trees and explicit FMA preserve deterministic
+  results; virtual lane width and `@fast` scope remain open (D16, D17).
+- **Memory and diagnostics (§8):** extend the ownership groundwork in 6A with
+  more precise uniqueness analysis, buffer reuse and copy tracing. Keep CoW
+  fallback correct without analysis; copy warnings and opt-in strictness are
+  the target. Handles, arenas, frozen `Shared[T]`, auto-boxing and layout
+  annotations require their own design/validation where unresolved.
+- **Tooling and interfaces (§11–13):** carry layout and ownership conventions
+  across module interfaces, establish portable artifact formats and FFI rules
+  after D29–D33 are resolved, and add benchmarks/dogfooding. Use source-level
+  conformance tests instead of requiring binary compatibility with the original
+  compiler.
+
+Do not add dynamic `Any`, user-facing reflection, a tracing GC, general pointer
+semantics, GPU support or v1 escaping closures. Keep D1–D33 in the design as
+open decisions; do not silently settle them in an implementation checklist.
 
 Current regression command: `python tools/test_all.py --group rewrite`.

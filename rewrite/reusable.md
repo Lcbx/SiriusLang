@@ -4,6 +4,10 @@ Inspected 2026-11-02 at repository revision `33542df`. Paths below are relative
 to this directory; line ranges describe that snapshot. Function names are the
 more durable search keys. This is a source inspection and migration guide, not
 a claim that the listed components compile unchanged with the rewrite.
+The active design is [LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md), not the old
+compiler’s semantics. Prefer the design when they differ; consult
+[README.md](README.md) for current coverage and [TODO.md](TODO.md) for priorities.
+The source references remain a historical inspection map, not a fresh benchmark.
 
 The original compiler is the Sirius implementation in `../src`, supported by
 `../runtime`, `../stdlib`, and `../tools`. Its MIR-to-C backend is the active old
@@ -15,19 +19,40 @@ would also import its representation and dependency costs.
 
 ## Current rewrite boundary
 
-- The rewrite already has canonical composite types, recursive aggregate
-  layouts, CoW updates, dictionaries, managed optionals, and scalar enums.
-  These are existing assets, not reasons to replace its implementation.
-- The next self-compilation gaps in [TODO.md](TODO.md) are payload-bearing
-  unions/matching/equality, generic specialization, source modules, compiler
-  I/O, and a separate reproducible seed.
-- Current source is native-only: there is no `interpreter.sirius` here, and
-  [main.sirius](main.sirius) invokes C emission. Historical references to a
-  rewrite interpreter should not be used as evidence of current coverage.
-- Type IDs, token codes, parser nodes and instructions differ between the two
-  compilers. Sharing an integer representation does not make them compatible.
+- Already implemented: canonical composite types, recursive aggregates, CoW,
+  managed optionals, dictionaries, enums and inline tagged payloads, contextual
+  union injection, collection rewrapping, exhaustive grouped/qualified matches,
+  aggregate equality, source-module linking and bounded generic specialization.
+  Reuse old algorithms to close specific gaps or add fixtures, not to replace
+  these existing implementations.
+- Remaining self-compilation work includes compiler I/O, constructs and inference
+  needed by the full source graph, compiler-process ARC auditing and a separate
+  reproducible seed. Establish blockers by attempting real source compilation.
+- Native-only current scope: [src/main.sirius](src/main.sirius) invokes C emission.
+  There is no rewrite interpreter; the original MIR runner can be a reference
+  for shared semantics, not an implementation prerequisite. The design’s MIR
+  interpreter is a later target.
+- Type IDs, token codes, parser nodes and instructions differ between compilers.
+  Sharing an integer representation does not make them compatible.
 
-## Highest-value reuse for self-compilation
+## Semantic filters for reuse
+
+| Original behavior or implementation | Rewrite design constraint |
+| --- | --- |
+| Heap-backed records/unions and pervasive ARC | Inline values and deterministic drop; buffer RC and CoW, inferred borrowed/consumed conventions (§6.6, §8) |
+| Array-of-struct generic storage and rank-1 numerical wrappers | Transitional implementation; static rank, dynamic shape, default SoA and fusion (§7) |
+| Runtime dictionary and hash-slot iteration | Library-first `Dict`/`Set`, fixed seed, insertion order; structural key equivalence (§6.5, §7.6, §10) |
+| Sequential functional library and unchecked callback purity | Pure noncapturing transformation callbacks; transitive purity checks, explicit context, order-independent execution and fixed reduction trees (§5.5, §7.6) |
+| Byte-oriented strings and partial formatting | Validated UTF-8, checked code-point-boundary slicing, general `str` (§9, D22) |
+| Dynamic-type/reflection proposals and old serialized descriptors | Canonical internal descriptors only; no `Any` or user-facing reflection; portable interfaces still need layout/conventions (§6.8, §11, D29–D33) |
+| Native/interpreted numerical results that may differ | Strict conversions, defined wrap/traps, correct rounding and no implicit FMA or fast-math (§6.1, §7.6, §13.4) |
+
+## Reuse candidates and references
+
+Sections 1–5 largely describe algorithms for capabilities already present in
+the rewrite. Keep them as conformance, extension and regression references.
+Sections 6 and the build tooling below are more directly relevant to the next
+self-compilation milestone.
 
 ### 1. Labeled unions and composable type identity
 
@@ -45,8 +70,10 @@ unless a concrete rewrite requirement needs it.
 
 The essential invariant is that two alternatives with the same record shape
 remain distinguishable by label, while the records themselves remain
-structural. The rewrite currently gives enums their own descriptor; decide how
-that relates to empty-record unions before implementing payload-bearing types.
+structural. The rewrite already gives enums their own descriptor and uses inline tagged
+payloads for nonempty unions. Check their relationship to the design’s
+empty-record union semantics when extending type compatibility; do not rework
+the representation without a concrete reason.
 
 Suggested improvement: share one canonical descriptor key/index across
 composite kinds instead of adding more linear `find_array`/`find_dict`-style
@@ -64,8 +91,9 @@ Keep label decisions and conversion requirements in the rewrite's checked
 representation. The C emitter should consume resolved alternatives and typed
 operations, not infer constructor identity from a structural payload.
 Conversions inside optional defaults must stay in the lazy fallback branch.
-This avoids adding unions separately to every aggregate and then discovering
-that they fail when nested.
+The rewrite already handles contextual injection and collection rewrapping;
+use the old plans as a reference for remaining recursive record conversions
+and contextual forms, with unchanged dictionary key types.
 
 ### 3. Exhaustive matching and payload bindings
 
@@ -90,10 +118,11 @@ Preserve the rewrite verifier's definite-initialization guarantees at arm joins.
 | [hir_specialize.sirius:81–197](../src/hir_specialize.sirius#L81-L197) | Worklist expansion, deduplicated callee requests, resolved specialization call targets, and annotated recursive-result requirements. |
 | [hir_parametric.sirius:14–132](../src/hir_parametric.sirius#L14-L132) | Optional later reference for checking generic bodies before all concrete types are known. Not required for the first concrete-specialization path. |
 
-Start with omitted parameter types and concrete call sites needed by compiler
-sources. Do not import `hir_analyze`'s callback probing, first-class function
-inference, overloads, or lambdas as prerequisites. None is required by the
-current self-compilation plan.
+The rewrite already specializes omitted parameter types at linked call sites
+and supports bounded result rules. Extend only concrete source-graph gaps
+first. Do not import `hir_analyze`'s callback probing, first-class function
+inference, overloads, or lambdas as self-compilation prerequisites. Later
+callback work must enforce the design’s purity guarantees.
 
 Suggested improvement: use a structured specialization state and a stable
 module/declaration ID, not a body-node ID outside its owning module. Cache
@@ -114,8 +143,9 @@ recursive inference cycles explicitly instead of repeatedly expanding them.
 | [module_interface.sirius:7–74](../src/module_interface.sirius#L7-L74) | Recursively re-intern foreign types; module-local TypeIds cannot be copied directly. |
 | [module_interface.sirius:78–97](../src/module_interface.sirius#L78-L97) | Remap constant value graphs along with their types when constants cross module boundaries. |
 
-For the first whole-source build, a single shared type table can avoid repeated
-foreign-type imports. Keep module namespaces and declaration identities
+The linked rewrite already uses a shared type table, avoiding repeated
+foreign-type imports. For later separate compilation, preserve the design’s
+layout and inferred parameter conventions in interfaces. Keep module namespaces and declaration identities
 explicit even if all modules eventually emit into one C translation unit.
 Traverse imports in source order; never derive symbol IDs from hash iteration.
 
@@ -156,6 +186,11 @@ the caller's owner through a pointer; callback copies create owned elements.
 The runtime snapshots borrowed replacement data before growth, CoW or dropping
 an old value. Preserve that ordering for self-assignment and nested aliases.
 
+These are transitional runtime assets, not a mandate to retain AoS buffers
+or a C-implemented dictionary indefinitely. The target ownership model is
+scope-based drop and RC on buffers; `Shared[T]` is the explicit shared-data
+mechanism, not general mutable aliasing.
+
 Functional-but-in-place reuse depends on the generated ownership flow too:
 an unnecessary retained temporary can make an otherwise unique array appear
 shared. Reusing the runtime alone does not prove an update avoids copying.
@@ -194,8 +229,12 @@ Do not copy `S_MirRecord` boxing, union coallocation or inline-union thresholds
 as the rewrite's default layout. Those helpers depend on the old backend's
 heap ABI. Implement correct tag-plus-payload semantics first; measure physical
 slot counts, stack use, retain/release traffic and allocation counts before
-porting layout optimizations. Future floating equality needs explicit NaN and
-signed-zero tests, especially when reused for dictionary keys.
+porting layout optimizations. Future floating equality needs explicit NaN and signed-zero tests: IEEE
+comparison differs from dictionary key equivalence (all NaNs equal as keys,
+including inside composites; signed zeros equal in both). Preserve union
+labels in hashing. Direct array equality is unresolved (D15); dictionaries
+have no equality in §6.5, so clarify current nested-dictionary comparison
+before porting more of the old behavior.
 
 ## Useful later, or as a reference rather than a transplant
 
@@ -210,14 +249,16 @@ signed-zero tests, especially when reused for dictionary keys.
 | [mir_wire.sirius:20–86](../src/mir_wire.sirius#L20-L86) | Small checked integer/length-prefixed string readers, including full signed-i64 boundaries. Suitable building blocks if rewrite artifacts are later needed. |
 | [mir_wire.sirius:88–257](../src/mir_wire.sirius#L88-L257), [mir_link.sirius:13–97](../src/mir_link.sirius#L13-L97) | Serialization and type/function relocation algorithms. Old opcodes and object layouts prevent artifact compatibility by simple copying. |
 | [hir_call_graph.sirius:143–241](../src/hir_call_graph.sirius#L143-L241), [mir_emit_c.sirius:1872–1936](../src/mir_emit_c.sirius#L1872-L1936) | Reachable-root discovery/emission and diagnostics. Later code-size work; preserve validation of unused rewrite functions rather than adopting a different checking policy accidentally. |
-| [Std/Functional.sirius:20–137](../stdlib/Std/Functional.sirius#L20-L137), [Std/Numeric.sirius:20–92](../stdlib/Std/Numeric.sirius#L20-L92), [Std/Filesystem.sirius:59–103](../stdlib/Std/Filesystem.sirius#L59-L103) | Ordinary Sirius library algorithms, not compiler machinery. Reuse when modules, callbacks, floats and unions required by each function are supported. No capturing-closure implementation is needed. |
+| [Std/Functional.sirius:20–137](../stdlib/Std/Functional.sirius#L20-L137), [Std/Numeric.sirius:20–92](../stdlib/Std/Numeric.sirius#L20-L92), [Std/Filesystem.sirius:59–103](../stdlib/Std/Filesystem.sirius#L59-L103) | Ordinary Sirius library algorithms, not compiler machinery. Reuse when modules, callbacks, floats and unions required by each function are supported. No capturing-closure implementation is needed for v1; numerical algorithms and reduction order must conform to §7, and transformation callbacks to §5.5. |
 
 Defer the old artifact/package stack (`mir_library`, `mir_generic`,
 `mir_template`, `mir_semantic`, `mir_bundle`, plus the package branches of
 `module_build`) until the rewrite needs independent compilation or distribution.
 Self-compilation from an acyclic source graph does not require those formats.
-Likewise, `mir_interpreter` can remain a semantic oracle; importing its heap,
-recursive execution and step/depth limits would be a separate feature decision.
+Likewise, the original `mir_interpreter` can remain a semantic oracle for
+shared behavior. A later rewrite interpreter should run unoptimized typed MIR
+with value semantics; old step/depth limits are not mandatory compile-time
+execution restrictions (§13.3).
 
 ## Tests and build tooling: reuse before rewriting infrastructure
 
@@ -236,29 +277,29 @@ runtime_errors}`, `../tests/language`, and `../tests/mir`. In particular, use
 the ownership/update drivers as behavioral specifications. Adapt harness entry
 points; old serialized MIR and internal slot assertions are not rewrite tests.
 
-Suggested improvement: allow rewrite test harnesses to select an externally
-built compiler. Otherwise passing tests can continue exercising the original-
+Some suites already accept `SIRIUS_REWRITE_COMPILER`. Extend this override to
+remaining applicable suites and ensure drivers can also exercise rewrite-built
+generations. Otherwise passing tests can continue exercising the original-
 compiler-built rewrite instead of R2/R3, hiding a self-compilation defect.
 Keep generated-program ARC checks distinct from auditing the compiler process;
 the latter remains a documented blocker in `TODO.md`.
 
 ## Recommended order
 
-1. Adapt labeled-union identity, checked alternatives and matching helpers;
-   add structural equality needed by compiler sources. Test same-shaped labels,
-   grouped binders, invalid payloads and managed snapshots from the start.
-2. Add the minimal specialization registry/worklist. Prove repeated calls reuse
-   one body and recursive result inference fails cleanly without an annotation.
-3. Adapt source discovery, namespaces and runtime I/O. Compile the rewrite lexer
-   with a driver first, then the full compiler graph, with deterministic order.
-4. Reuse build helpers for a separate rewrite fixed point and run the existing
-   rewrite suites through the newly built generations. Do not replace the old
-   bootstrap until the rewrite seed is independently reproducible.
-5. Profile real compiler workloads, then port only justified liveness/move/slot
-   improvements. Preserve one value model and in-place reuse where ownership
-   permits it; report copy/allocation counts alongside elapsed time.
+1. Use the existing linked compiler against the actual lexer and full source
+   graph. Identify missing builtins, module constants and inference/construct
+   gaps. Reuse the I/O and focused semantic references above as needed.
+2. Reuse build helpers and applicable external-compiler test overrides for an
+   independent rewrite fixed point. Keep the original seed until the new one
+   is reproducible and tests pass, including compiler-process ARC checks.
+3. Revisit outstanding design conformance using the checked subset and old
+   source fixtures. Port only algorithms whose semantics still agree; add
+   independent expectations where the design differs.
+4. After the self-compilation milestone, profile real workloads and port only
+   justified liveness/move/slot improvements. Introduce explicit ownership,
+   SoA and fusion in support of the design rather than transplanting the old
+   heap ABI. Measure copies, allocations and execution time together.
 
-Validation for this document: inspected implementation, current rewrite source,
-milestones and representative test harnesses; checked referenced files and line
-ranges. No compiler/runtime behavior was changed, and no execution or performance
-claim was established by this inspection.
+See [TODO.md](TODO.md) for the active milestone sequence. The tables above are
+reuse candidates, not an implementation checklist or a claim of measured
+performance improvement.

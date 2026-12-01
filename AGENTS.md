@@ -1,29 +1,58 @@
-Project overview
-Sirius is a statically typed, compiled-first, functional-first language with Python-like syntax, immutable values, structural typing, and NumPy-like numerical computing. Local imperative control flow expresses sequential algorithms and local state.
+# Sirius — project directives
 
-Features:
-  Immutable values: records and arrays have value semantics; copy-on-write makes updates efficient.
-  Local imperatives: mutation is confined to local bindings and loops.
-  Functional transformations: pure array operations express independent computations, eligible for   fusion, SIMD, and parallelization.
-  Static duck typing: structural compatibility is resolved at compile time by specialization.
-  Universal types: canonical type descriptors support memory layout, introspection, and explicit   dynamic typing.
-  Acyclic memory: no mutable shared objects and no capturing closures; reference counting without a   tracing GC.
+## Scope and sources of truth
 
-Pipeline: Source to typed HIR to MIR to C11 to native executable. Typed MIR can also be run by an interpreter.
+- Active development is the self-hosted compiler rewrite in `rewrite/src/`.
+  `rewrite/LANGUAGE_DESIGN.md` is authoritative for intended language semantics,
+  design goals and open decisions. Its Appendix B describes the original compiler,
+  not rewrite implementation status.
+- Inspect the active source and tests to establish actual behavior. Use
+  `rewrite/README.md` for the supported subset, `rewrite/TODO.md` for active
+  priorities, and `rewrite/reusable.md` for selective reuse of the original compiler.
+- The original `src/`, `bootstrap/compiler.c`, root `LANGUAGE_DESIGN.md`,
+  `ROADMAP.md`, `docs/`, and `rewrite/FEATURES.md` describe the bootstrap compiler
+  or its historical design. They are references, not competing specifications.
+  Do not pursue old roadmap items unless they serve the rewrite.
 
-Implemented: records, arrays, dictionaries, tagged unions, matching, generics, first-class functions, modules, ownership analysis. Capturing closures are not planned.
+## Language direction
 
-Source of truth: Implementation and tests over documentation for current behavior; LANGUAGE_DESIGN.md for intended semantics.
+Sirius is statically typed, compiled-first and functional-first, with Python-like
+syntax (tab indentation, no block colons), structural typing and explicit local
+state changes. Values are independent; `var` and updates cannot mutate caller
+bindings. Parameters and loop bindings are immutable. Specialization is static.
+Noncapturing functions and pure functional array callbacks are the v1 target;
+I/O and other effects belong in sequential code (compile-time effects are also
+permitted by the design). No user-facing `Any`, runtime reflection, general
+pointers, capturing closures in v1, tracing GC or GPU target.
 
-Directives:
-Be concise, both when replying or in code.
-Verify before acting. Inspect current code, docs, tests.
-Identify a concrete problem or benefit before implementing.
-Keep changes focused.
-Respect language semantics.
-Measure optimizations.
-Revert unsuccessful experiments.
-Maintain self-hosting. Implement compiler in Sirius; use Python only for tooling. Regenerate bootstrap/compiler.c when sources change.
-Test proportionately. Cover valid/invalid programs, native/interpreted execution, ownership/ARC, CoW, and fixed points.
-Summarize changes, validation, limitations, and regressions without aggrandizing the work done.
-"Go on" from the user means : keep on current task if relevant or choose the next worthwhile task from ROADMAP.md priorities
+Target arrays have static rank, dynamic shape, CoW buffers and default SoA
+layout for records. Fusion, SIMD and parallelism preserve semantics; numerics
+are deterministic by default. Inline values, scope-based drop, inferred
+borrowed/consumed parameters and copy diagnostics are the memory target;
+current ARC and array-of-struct storage are transitional. The target pipeline
+is AST → typed HIR → specialization → typed MIR with explicit `dup`/`drop` → C11.
+MIR interpretation is a longer-term design target, not a rewrite prerequisite.
+
+## Working rules
+
+- Be concise. Verify source, design and tests before acting; identify a concrete
+  problem or benefit. Keep changes focused. Respect open decisions rather than
+  resolving them accidentally. Report divergences from the design explicitly.
+- Maintain self-hosting: implement compiler logic in Sirius, Python only for
+  tooling. Keep the rewrite buildable by the original compiler until it has its
+  own independently reproducible C seed. Regenerate the relevant committed
+  bootstrap when its generating sources change; rewrite-only changes do not
+  regenerate the original seed. Do not cut over the original bootstrap implicitly.
+- Correct first, fast second. Reuse algorithms and runtime code selectively;
+  measure optimizations on relevant workloads and revert unsuccessful experiments.
+  Do not require optimization analysis for correctness or prohibit legal copies.
+- Test proportionately: valid/invalid programs, native C, managed ARC and CoW
+  snapshots, and fixed-point builds when applicable. Use the original compiler
+  or its interpreter as a reference only for matching semantics. Do not require
+  a rewrite interpreter for the self-compilation milestone.
+- Summarize changes, validation, limitations and regressions without exaggeration.
+  Deliver incremental Git patches and project ZIPs without `.git/` or `.build/`
+  when modifying the project. Update status docs when capabilities change and
+  flag when these directives need revision.
+- “Go on” means continue the active task or select the next worthwhile task from
+  `rewrite/TODO.md`.
