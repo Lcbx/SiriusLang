@@ -27,6 +27,10 @@ def main() -> i64
 		return 8
 	if Modules.imported_visibility(graph, args[!2], "Q", "public_fn") != "unknown alias"
 		return 9
+	if Modules.imported_visibility(graph, args[!2], "U", "LIMIT") != "public"
+		return 11
+	if Modules.imported_visibility(graph, args[!2], "U", "PRIVATE") != "private"
+		return 12
 	if not Modules.valid_name("Some.Module_2") or Modules.valid_name("A..B") or Modules.valid_name("../no") or Modules.valid_name("9A")
 		return 5
 	return 0

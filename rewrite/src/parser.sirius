@@ -13,6 +13,8 @@ let PREC_UNARY = 8
 # Flat expression arena: logical starts precede their conditional right operand.
 export enum NodeKind
 	IntegerLiteral
+	ConstantInteger
+	QualifiedConstant
 	StringLiteral
 	StringPart
 	Length
@@ -98,8 +100,9 @@ export rec Field(token: i64, annotation: i64)
 export rec Record(token: i64, fields: Array[Field])
 export rec Enum(token: i64, labels: Array[i64])
 export rec UnionAlias(token: i64, labels: Array[i64])
+export rec ConstantDecl(token: i64, value_token: i64, qualifier: i64, negative: bool)
 export rec Import(path: string, alias: string, token: i64)
-export rec State(source: string, tokens: Array[Lex.Token], nodes: Array[Node], functions: Array[Function], records: Array[Record], enums: Array[Enum], unions: Array[UnionAlias], imports: Array[Import], exports: Dict[string, bool], match_qualifiers: Dict[i64, i64], qualified_calls: Dict[i64, i64], index: i64, error: string, error_line: i64)
+export rec State(source: string, tokens: Array[Lex.Token], nodes: Array[Node], functions: Array[Function], records: Array[Record], enums: Array[Enum], unions: Array[UnionAlias], constants: Array[ConstantDecl], constant_values: Dict[string, i64], imports: Array[Import], exports: Dict[string, bool], match_qualifiers: Dict[i64, i64], qualified_calls: Dict[i64, i64], index: i64, error: string, error_line: i64)
 export rec Parsed(state: State, node: i64)
 
 export def kind_is(kind: NodeKind, expected: NodeKind) -> bool
@@ -344,6 +347,9 @@ def expression(p: State, minimum: i64) -> Parsed
 					result = node(expect(payload.state, ")"), UnionConstruct(), payload.node, member_token, type_token)
 				if result.node >= 0
 					result.state.qualified_calls = result.state.qualified_calls.insert(result.node, token)
+			elif imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) != "("
+				qualifier.index += 1
+				result = node(qualifier, QualifiedConstant(), token, -1, label_token)
 			elif qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == "(" and text(qualifier) != "get" and text(qualifier) != "insert" and text(qualifier) != "append" and text(qualifier) != "slice" and text(qualifier) != "starts_with" and text(qualifier) != "ends_with" and text(qualifier) != "byte_at" and text(qualifier) != "find" and text(qualifier) != "join"
 				let member = text(qualifier)
 				qualifier.index += 1
@@ -961,7 +967,7 @@ def name_text(p: State, token_id: i64) -> string
 
 export def parse(source: string) -> State
 	let tokens = Lex.tokenize(source)
-	var p = State(source, tokens, Array[Node](), Array[Function](), Array[Record](), Array[Enum](), Array[UnionAlias](), Array[Import](), Dict[string, bool](), Dict[i64, i64](), Dict[i64, i64](), 0, "", 0)
+	var p = State(source, tokens, Array[Node](), Array[Function](), Array[Record](), Array[Enum](), Array[UnionAlias](), Array[ConstantDecl](), Dict[string, i64](), Array[Import](), Dict[string, bool](), Dict[i64, i64](), Dict[i64, i64](), 0, "", 0)
 	for token in tokens
 		if token.kind >= Lex.TokenKind.index(Lex.InvalidChar)
 			p.error = Lex.label(token.kind)
@@ -1018,22 +1024,48 @@ export def parse(source: string) -> State
 			continue
 		if text(p) == "let"
 			p.index += 1
-			let union_name = p.index
-			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "union type name")
+			let declaration = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "declaration name")
 			p = expect(p, "=")
-			var labels = Array[i64]()
-			while p.error == ""
-				let variant = p.index
-				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "union alternative")
-				labels = labels.append(variant)
-				if text(p) != "|"
-					break
-				p.index += 1
+			if p.error != ""
+				continue
+			if current(p).kind == Lex.TokenKind.index(Lex.Name) and next_text(p) == "|"
+				var labels = Array[i64]()
+				while p.error == ""
+					let variant = p.index
+					p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "union alternative")
+					labels = labels.append(variant)
+					if text(p) != "|"
+						break
+					p.index += 1
+				p.unions = p.unions.append(UnionAlias(declaration, labels))
+			else
+				# The bootstrap subset admits a signed decimal literal or a
+				# local/qualified name, not general initializer expressions.
+				var negative = false
+				var qualifier = -1
+				if text(p) == "-"
+					negative = true
+					p.index += 1
+				var value_token = p.index
+				if current(p).kind == Lex.TokenKind.index(Lex.Integer)
+					p.index += 1
+				elif not negative and current(p).kind == Lex.TokenKind.index(Lex.Name)
+					p.index += 1
+					if text(p) == "."
+						qualifier = value_token
+						p.index += 1
+						value_token = p.index
+						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "constant name")
+				else
+					p = fail(p, "unsupported module constant initializer (expected i64 literal or constant reference)")
+				if p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Newline)
+					p = fail(p, "unsupported module constant initializer (expected i64 literal or constant reference)")
+				if p.error == ""
+					p.constants = p.constants.append(ConstantDecl(declaration, value_token, qualifier, negative))
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
-			if p.error == ""
-				p.unions = p.unions.append(UnionAlias(union_name, labels))
-				if exported
-					p.exports = p.exports.insert(name_text(p, union_name), true)
+			if p.error == "" and exported
+				p.exports = p.exports.insert(name_text(p, declaration), true)
 			continue
 		if text(p) == "rec"
 			p.index += 1

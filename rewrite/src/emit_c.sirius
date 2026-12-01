@@ -888,7 +888,11 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.EnumIndex(dst, input)
 				lines = lines.append(slot(dst) + " = " + slot(input) + ";\n")
 			IR.Constant(dst, value)
-				lines = lines.append(slot(dst) + " = UINT64_C(" + str(value) + ");\n")
+				if value < 0
+					let digits = str(value)
+					lines = lines.append(slot(dst) + " = UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ");\n")
+				else
+					lines = lines.append(slot(dst) + " = UINT64_C(" + str(value) + ");\n")
 			IR.Negate(dst, input)
 				lines = lines.append(slot(dst) + " = UINT64_C(0) - " + slot(input) + ";\n")
 			IR.Not(dst, input)

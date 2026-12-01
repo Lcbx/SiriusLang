@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES
+from rewrite_paths import ENTRY, MODULES, SOURCE
 
 
 def run(args):
@@ -52,6 +52,18 @@ def main() -> None:
                 'Main': 'import Types alias T\ndef main() -> i64\n\tlet x: T.U = T.union()\n\tlet y: T.Color = T.color()\n\tprint(x == T.union())\n\tprint(y == T.color())\n\treturn 0\n',
             }, b'true\ntrue\n'),
         ]
+        cases += [
+            ({
+                'Numbers': 'let private = -5\nexport let ZERO = 0\nexport let VALUE = private\nexport let MIN = -9223372036854775808\nexport let MAX = 9223372036854775807\nexport def combine(x) -> i64\n\treturn x + private\n',
+                'Middle': 'import Numbers alias N\nexport let COPY = N.VALUE\nexport def inferred()\n\treturn N.ZERO\n',
+                'Main': 'import Numbers alias N\nimport Middle alias M\nlet VALUE = 100\nrec Box(VALUE: i64)\ndef main() -> i64\n\tprint(N.ZERO)\n\tprint(M.COPY)\n\tprint(N.MIN)\n\tprint(N.MAX)\n\tprint(M.inferred())\n\tprint(N.combine(9))\n\tprint(VALUE)\n\tif true\n\t\tlet VALUE = 13\n\t\tlet N = Box(27)\n\t\tprint(VALUE)\n\t\tprint(N.VALUE)\n\tprint(N.VALUE)\n\tprint(VALUE)\n\treturn 0\n',
+            }, b'0\n-5\n-9223372036854775808\n9223372036854775807\n0\n4\n100\n13\n27\n-5\n100\n'),
+        ]
+        # Bootstrap smoke: compile the real lexer with R1, using no CLI I/O.
+        cases.append(({
+            'lexer': (SOURCE / 'lexer.sirius').read_text(encoding='utf-8'),
+            'Main': 'import lexer alias Lex\ndef main() -> i64\n\tfor token in Lex.tokenize("let x = 1\\n")\n\t\tprint(Lex.label(token.kind))\n\treturn 0\n',
+        }, b'NAME\nNAME\nOP\nINT\nNEWLINE\nEOF\n'))
         for n, (sources, expected) in enumerate(cases):
             for name, source in sources.items():
                 (root / f'{name}.sirius').write_text(source)
@@ -84,6 +96,21 @@ def main() -> None:
             ({'Other': 'import Main alias Main\n',
               'Main': 'import Other alias O\ndef main() -> i64\n\treturn 0\n'}, 'cyclic source import'),
         ]
+        invalid += [
+            ({'Lib': 'let hidden = 3\n', 'Main': 'import Lib alias L\ndef main() -> i64\n\treturn L.hidden\n'}, 'unknown or private constant'),
+            ({'Lib': 'export let VALUE = 3\n', 'Main': 'import Lib alias L\ndef main() -> i64\n\treturn VALUE\n'}, 'unknown name'),
+            ({'Lib': 'let hidden = 3\n', 'Main': 'import Lib alias L\nlet X = L.hidden\ndef main() -> i64\n\treturn 0\n'}, 'unknown or nonconstant name'),
+            ({'Main': 'let X = 1\nlet X = 2\ndef main() -> i64\n\treturn 0\n'}, 'duplicate declaration'),
+            ({'Main': 'let X = 1\ndef main() -> i64\n\tX = 2\n\treturn 0\n'}, 'immutable binding'),
+            ({'Main': 'let X = 9223372036854775808\ndef main() -> i64\n\treturn 0\n'}, 'integer constant out of range'),
+            ({'Main': 'let X = -9223372036854775809\ndef main() -> i64\n\treturn 0\n'}, 'integer constant out of range'),
+            ({'Main': 'let X = 1 + 2\ndef main() -> i64\n\treturn 0\n'}, 'unsupported module constant initializer'),
+            ({'Main': 'let X = X\ndef main() -> i64\n\treturn 0\n'}, 'unknown or nonconstant name'),
+            ({'Main': 'let X =\ndef main() -> i64\n\treturn 0\n'}, 'unsupported module constant initializer'),
+            ({'Main': 'let X = -\ndef main() -> i64\n\treturn 0\n'}, 'unsupported module constant initializer'),
+            ({'Main': 'let X = Lib.\ndef main() -> i64\n\treturn 0\n'}, 'constant name'),
+            ({'Main': 'let X = 1\ndef main() -> i64\n\tlet b: bool = X\n\treturn 0\n'}, 'binding type mismatch'),
+        ]
         for n, (sources, expected) in enumerate(invalid):
             for name, source in sources.items():
                 (root / f'{name}.sirius').write_text(source)
@@ -91,7 +118,18 @@ def main() -> None:
                 out.unlink()
             failure = run([str(compiler), '--compile-modules', str(root), 'Main', str(out)])
             assert failure.returncode == 1 and expected.encode() in failure.stderr and not out.exists(), (n, failure)
+        # Single-file compilation evaluates the same subset.
+        source = root / 'Single.sirius'
+        source.write_text('let ZERO = 0\nlet COPY = ZERO\nlet LIMIT = 3\ndef main() -> i64\n\tvar sum = COPY\n\tfor i in 0..LIMIT\n\t\tsum += i\n\tprint(sum)\n\treturn 0\n')
+        single = run([str(compiler), str(source), str(out)])
+        assert single.returncode == 0, single
+        binary = executable_path(root / 'single')
+        execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'), str(out), str(runtime), *link_flags(cache.cc), '-o', str(binary)])
+        native = run([str(binary)])
+        assert native.returncode == 0 and normalize_newlines(native.stdout) == b'3\n' and not native.stderr, native
+        out.unlink()
         # Legacy single-file compiler rejects imports; its contract is unchanged.
+        (root / 'Main.sirius').write_text('import Lib alias L\ndef main() -> i64\n\treturn 0\n')
         single = run([str(compiler), str(root / 'Main.sirius'), str(out)])
         assert single.returncode == 1 and b'source imports require module linking' in single.stderr and not out.exists(), single
     print(f'PASS linked rewrite modules: {len(cases)} native ARC-audited cases; {len(invalid)} invalid; deterministic C')

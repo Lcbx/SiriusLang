@@ -24,6 +24,8 @@ def private_fn() -> i64
 export rec Box(value: i64)
 rec Box2(value: string)
 export let Choice = Box | Box2
+export let LIMIT = 7
+let PRIVATE = 5
 export enum Color
 \tRed
 \tBlue
@@ -60,6 +62,8 @@ export def main() -> i64
             ('duplicate alias', 'import Utils alias U\nimport Sub.Mid alias U\ndef main() -> i64\n\treturn 0\n', 'duplicate import alias'),
             ('declaration collision', 'import Utils alias U\nrec U(value: i64)\ndef main() -> i64\n\treturn 0\n', 'import alias conflicts with declaration'),
             ('missing import', 'import NoSuch alias U\ndef main() -> i64\n\treturn 0\n', 'cannot read module: NoSuch'),
+            ('constant declaration collision', 'import Utils alias U\nlet U = 1\ndef main() -> i64\n\treturn 0\n', 'import alias conflicts with declaration'),
+            ('malformed constant initializer', 'import Utils alias U\nlet X =\ndef main() -> i64\n\treturn 0\n', 'unsupported module constant initializer'),
             ('duplicate declaration', 'import Utils alias U\nrec R(x: i64)\nrec R(y: i64)\ndef main() -> i64\n\treturn 0\n', 'duplicate declaration'),
             ('malformed dotted path', 'import Utils..Bad alias U\ndef main() -> i64\n\treturn 0\n', "expected 'alias'"),
             ('missing alias', 'import Utils\ndef main() -> i64\n\treturn 0\n', "expected 'alias'"),
@@ -76,7 +80,7 @@ export def main() -> i64
                     capture_output=True, text=True, timeout=40)
                 assert audit_error.returncode == 1 and 'cyclic source import' in audit_error.stderr \
                     and 'ARC audit' not in audit_error.stderr, audit_error
-        print('PASS rewrite source-module graph: 3 valid DAG checks; 8 invalid cases; ARC audited; visibility/alias queries')
+        print(f'PASS rewrite source-module graph: 3 valid DAG checks; {len(invalid)} invalid cases; ARC audited; visibility/alias queries')
 
 
 if __name__ == '__main__':

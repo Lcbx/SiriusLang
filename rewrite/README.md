@@ -33,7 +33,7 @@ compiler's bootstrap and source tree are unchanged.
 | Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
 | Functions | Direct calls, bounded module specialization | Noncapturing first-class functions, pure functional callbacks with transitive effect checks, structural constraints (§5.5, §6.4) |
-| Modules | Linked acyclic source graph | Compile-time constants, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
+| Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 
 This table is a gap inventory, not a commitment to implement everything before
 self-compilation. `Any`, runtime reflection, general pointers and GPU execution
@@ -49,7 +49,7 @@ and [`src/lower.sirius`](src/lower.sirius). `import Path.Module alias Local`
 resolves modules under `source-root/Path/Module.sirius`. Acyclic dependencies
 are checked in source order and linked dependency-first. Private declarations
 are not visible through aliases; exported function signatures, record types,
-record constructors, enum types and union aliases can be referred to from the
+record constructors, enum types, union aliases and integer constants can be referred to from the
 importing module where supported. Types share one canonical descriptor table;
 function IDs are stable in traversal/source order, not dictionary order.
 The source-module CLI is:
@@ -74,6 +74,17 @@ transitive dependencies); exported functions may accept and return records,
 arrays, optionals and dictionaries. C emission, ownership and CoW are shared
 with the single-file compiler. The original two-argument single-file CLI is
 unchanged, and deliberately rejects sources that contain imports.
+
+Module-level `let` supports the bootstrap subset of compile-time integer
+constants: signed decimal `i64` literals, references to previously declared
+local constants, and qualified references to exported constants in dependencies.
+For example, `export let LIMIT = 32` exposes `U.LIMIT` to importers of `U`.
+Functions (including generic specializations) see constants in their defining
+module; local bindings shadow them. Integer values are lowered into ordinary
+IR constants, without runtime globals or initialization. Unused declarations
+are checked too. General initializer expressions, non-integer constants,
+annotations and forward constant references are not supported yet; `let A = B | C`
+continues to declare a union alias in this subset.
 
 The module-linking path supports a first stage of **generic specialization**:
 parameters may omit their type annotations and the result may be omitted when

@@ -9,6 +9,7 @@ let I64_MAX_DECIMAL_PREFIX = 922337203685477580
 let I64_MAX_DECIMAL_LAST_DIGIT = 7
 
 rec Decoded(value: string, error: string)
+rec ExportedConstant(name: string, value: i64)
 rec ExportedType(name: string, type: i64)
 rec ExportedConstructor(name: string, constructor: Semantic.Constructor)
 
@@ -342,6 +343,10 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				instructions = instructions.append(IR.Jump(node.left))
 			Parser.LoopStart | Parser.EndIf
 				instructions = instructions.append(IR.Nop())
+			Parser.ConstantInteger
+				instructions = instructions.append(IR.Constant(i, node.left))
+			Parser.QualifiedConstant
+				return IR.Program(instructions, 0, "unresolved constant", parsed.tokens[!node.token].line)
 			Parser.IntegerLiteral
 				let token = parsed.tokens[!node.token]
 				var value = 0
@@ -484,6 +489,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	if graph.error != ""
 		return IR.Module(functions, -1, table, graph.error, 0)
 	var exported = Dict[string, Array[Semantic.External]]()
+	var public_constants = Dict[string, Array[ExportedConstant]]()
 	var public_types = Dict[string, Array[ExportedType]]()
 	var public_constructors = Dict[string, Array[ExportedConstructor]]()
 	var environments = Array[Environment]()
@@ -505,8 +511,14 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 			let exposed_constructors = public_constructors.get(imported.path) or Array[ExportedConstructor]()
 			for member in exposed_constructors
 				constructors = constructors.insert(imported.alias + "." + member.name, member.constructor)
+		var imported_constants = Dict[string, i64]()
+		for imported in unit.parsed.imports
+			let exposed = public_constants.get(imported.path) or Array[ExportedConstant]()
+			for member in exposed
+				imported_constants = imported_constants.insert(imported.alias + "." + member.name, member.value)
+		let prepared = Semantic.prepare_constants(unit.parsed, imported_constants)
 		let is_entry = unit.name == graph.units[!len(graph.units) - 1].name
-		let checked = Semantic.check_module(unit.parsed, table, external, types, constructors, is_entry)
+		let checked = Semantic.check_module(prepared, table, external, types, constructors, is_entry)
 		if checked.error != ""
 			return IR.Module(functions, -1, checked.type_table, unit.name + ": " + checked.error, checked.line)
 		let base = len(functions)
@@ -514,7 +526,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 		if lowered.error != ""
 			return IR.Module(functions, -1, checked.type_table, unit.name + ": " + lowered.error, lowered.line)
 		table = lowered.type_table
-		environments = environments.append(Environment(unit, external, types, constructors, base))
+		environments = environments.append(Environment(Modules.Unit(unit.name, prepared), external, types, constructors, base))
 		var public_functions = Array[Semantic.External]()
 		for id in 0..len(lowered.functions)
 			let function = lowered.functions[!id]
@@ -551,6 +563,13 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 					let label = unit.parsed.source.slice(label_token.start, label_token.end)
 					let declaration = checked.declared_constructors.get(label) or Semantic.Constructor(IR.NO_TYPE, [])
 					unit_constructors = unit_constructors.append(ExportedConstructor(name + "." + label, declaration))
+		var constants = Array[ExportedConstant]()
+		for declaration in prepared.constants
+			let token = prepared.tokens[!declaration.token]
+			let name = prepared.source.slice(token.start, token.end)
+			if prepared.exports.get(name) or false
+				constants = constants.append(ExportedConstant(name, prepared.constant_values.get(name) or 0))
+		public_constants = public_constants.insert(unit.name, constants)
 		public_types = public_types.insert(unit.name, unit_types)
 		public_constructors = public_constructors.insert(unit.name, unit_constructors)
 		if is_entry

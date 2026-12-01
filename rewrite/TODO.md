@@ -52,8 +52,9 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: module-level constants and compiler I/O
-   (milestone 6); rerun R1 after each fix and record the next concrete blocker.
+1. Unblock the actual source graph: reconcile enum construction in the compiler
+   sources and implement compiler I/O (milestone 6). The required integer
+   constant subset is now implemented; rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -71,12 +72,21 @@ retain their history; execute remaining work in this order:
 Audit evidence: the original compiler successfully emitted R1 C (7,430,412 bytes),
 which built as native C11. R1 failed compiling the rewrite graph with
 `ERROR main:5: expected union alternative` at `let EXIT_COMPILE_ERROR = 1`.
-The parser treats module-level `let` as a union alias. R2 was not produced.
+The parser then treated every module-level `let` as a union alias. R2 was not produced.
 Separate probes rejected `arguments()`, floating literals, explicit rank-one
 annotations, ordinary literal indexing and user-defined methods; these are not
 all bootstrap blockers. Array snapshot preservation passed. See the focused
 ownership and semantic findings in milestones 6A–6B. The audit was not a full
 regression run or an end-to-end performance benchmark.
+
+Follow-up: R1 now parses all eight rewrite modules and compiles the actual
+lexer with a small native driver that avoids compiler I/O (strict C11 and ARC
+checks). The original lexer test driver still fails at `arguments()`.
+Full-graph compilation now reaches semantic checking of `src/ir.sirius:25`
+(`TypeKind.I64(I64())`) and reports `unknown union: TypeKind`. The parser sends
+this explicit enum wrapper to the payload-bearing union path. R2 is still
+blocked; reconcile this syntax with the design rather than adding legacy
+compatibility blindly.
 
 ## Ordered milestones
 
@@ -345,11 +355,20 @@ functions, lambdas and general callback inference are not needed by today's grap
   visibility. Intern concrete type descriptors and eliminate unused templates.
 - [x] Build R1 and attempt to compile the full rewrite source graph with it.
   The initial audit stops at `src/main.sirius:5` (module-level integer constant).
-- [ ] Distinguish constant declarations from union aliases in module parsing;
-  resolve constants in their defining module with visibility and type checking.
-  Module `let` evaluation is a compile-time operation (§11); start with the
-  needed constant subset rather than introducing runtime init. Test references,
-  shadowing, import visibility, invalid expressions and union alias regressions.
+- [x] Distinguish constant declarations from union aliases and evaluate the
+  bootstrap `i64` subset in the defining module: signed decimal literals,
+  references to earlier local constants, and qualified exported constants.
+  Resolve lexical shadowing and specialization in the defining module; lower
+  uses to typed IR constants without runtime initialization. Native and invalid
+  cases in `tests/test_rewrite_linked_modules.py` exercise visibility, overflow,
+  shadowing, generic calls and single-file compilation. Union regressions pass.
+  General compile-time expressions, annotations, forward constant references
+  and other payload types remain deferred (§11).
+- [x] Compile and run the actual lexer via R1 with a minimal no-I/O driver,
+  including strict C11 and ARC auditing.
+- [ ] Reconcile the compiler's explicit enum wrappers with the target semantics
+  (first failure: `ir.sirius:25`, `TypeKind.I64(I64())`). Rerun the graph after
+  resolving that blocker; preserve labeled union semantics.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.

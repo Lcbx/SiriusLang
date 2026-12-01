@@ -53,6 +53,9 @@ export def visibility(graph: Graph, module: string, member: string) -> string
 		for enumeration in unit.parsed.enums
 			if token_text(unit.parsed, enumeration.token) == member
 				return "private"
+		for constant in unit.parsed.constants
+			if token_text(unit.parsed, constant.token) == member
+				return "private"
 		for alias in unit.parsed.unions
 			if token_text(unit.parsed, alias.token) == member
 				return "private"
@@ -115,6 +118,12 @@ def visit(graph: Graph, root: string, name: string) -> Graph
 		declarations = declarations.insert(symbol, true)
 	for alias in parsed.unions
 		let symbol = token_text(parsed, alias.token)
+		if declarations.get(symbol) or false
+			state.error = name + ": duplicate declaration: " + symbol
+			return state
+		declarations = declarations.insert(symbol, true)
+	for constant in parsed.constants
+		let symbol = token_text(parsed, constant.token)
 		if declarations.get(symbol) or false
 			state.error = name + ": duplicate declaration: " + symbol
 			return state

@@ -1,5 +1,6 @@
 import parser alias Parser
 import ir alias IR
+import lexer alias Lex
 
 # A result_parameter >= 0 identifies the argument supplying an inferred
 # result. result_path is a series of record fields or indexed lookups; the
@@ -16,6 +17,63 @@ rec Binding(node: i64, mutable: bool, depth: i64)
 def name(parsed: Parser.State, token_id: i64) -> string
 	let token = parsed.tokens[!token_id]
 	return parsed.source.slice(token.start, token.end)
+
+def constant_error(parsed: Parser.State, error: string) -> Parser.State
+	var result = parsed
+	result.error = error
+	return result
+
+# Evaluate the bootstrap subset in declaration order, without runtime init.
+export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) -> Parser.State
+	var result = parsed
+	if result.error != ""
+		return result
+	result.constant_values = imported
+	var reserved = Dict[string, bool]()
+	for function in parsed.functions
+		reserved = reserved.insert(name(parsed, function.token), true)
+	for record in parsed.records
+		reserved = reserved.insert(name(parsed, record.token), true)
+	for enumeration in parsed.enums
+		reserved = reserved.insert(name(parsed, enumeration.token), true)
+	for alias in parsed.unions
+		reserved = reserved.insert(name(parsed, alias.token), true)
+	for item in parsed.imports
+		reserved = reserved.insert(item.alias, true)
+	for declaration in parsed.constants
+		let target = name(parsed, declaration.token)
+		result.error_line = parsed.tokens[!declaration.token].line
+		if (reserved.get(target) or false) or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "main"
+			return constant_error(result, "duplicate or reserved constant: " + target)
+		reserved = reserved.insert(target, true)
+		let token = parsed.tokens[!declaration.value_token]
+		var value = 0
+		if token.kind == Lex.TokenKind.index(Lex.Integer)
+			# Accumulate negatively so the minimum i64 is representable.
+			var limit = 7
+			if declaration.negative
+				limit = 8
+			for offset in token.start..token.end
+				let digit = (parsed.source.byte_at(offset) or 0) - Lex.ASCII_ZERO
+				if value < -922337203685477580 or (value == -922337203685477580 and digit > limit)
+					return constant_error(result, "integer constant out of range")
+				value = value * 10 - digit
+			if not declaration.negative
+				value = -value
+		else
+			var source = name(parsed, declaration.value_token)
+			if declaration.qualifier >= 0
+				source = name(parsed, declaration.qualifier) + "." + source
+			else
+				# Preserve the diagnostic for a one-alternative record union.
+				for record in parsed.records
+					if name(parsed, record.token) == source
+						return constant_error(result, "union requires two distinct alternatives")
+			let found = result.constant_values.get(source) else return constant_error(result, "unknown or nonconstant name: " + source)
+			value = found
+		result.constant_values = result.constant_values.insert(target, value)
+	result.error_line = 0
+	return result
 
 # Imported calls are resolved through the source-local alias. Never insert
 # the defining module's exported names in the caller's unqualified namespace.
@@ -173,6 +231,10 @@ def append_projection(table: IR.TypeTable, rule: ResultRule, path: Array[string]
 		return ResultRule(projected_result(table, rule.type, path), -1, [])
 	return ResultRule(IR.NO_TYPE, -1, [])
 
+def constant_rule(parsed: Parser.State, target: string) -> ResultRule
+	let value = parsed.constant_values.get(target) else return ResultRule(IR.NO_TYPE, -1, [])
+	return ResultRule(IR.TYPE_I64, -1, [])
+
 def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, locals: Dict[string, ResultRule]) -> ResultRule
 	if expression < 0
 		return ResultRule(IR.NO_TYPE, -1, [])
@@ -190,7 +252,13 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 	if Parser.kind_is(node.kind, Parser.Add())
 		return inferred_expression(parsed, node.left, signatures, functions, table, locals)
 	if Parser.kind_is(node.kind, Parser.Variable())
-		return locals.get(name(parsed, node.token)) or ResultRule(IR.NO_TYPE, -1, [])
+		let target = name(parsed, node.token)
+		let rule = locals.get(target) else return constant_rule(parsed, target)
+		return rule
+	if Parser.kind_is(node.kind, Parser.QualifiedConstant())
+		let receiver = name(parsed, node.left)
+		let rule = locals.get(receiver) else return constant_rule(parsed, receiver + "." + name(parsed, node.token))
+		return append_projection(table, rule, [name(parsed, node.token)])
 	if Parser.kind_is(node.kind, Parser.ArrayRead())
 		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals)
 		return append_projection(table, base, [""])
@@ -261,6 +329,7 @@ def inferred_result(parsed: Parser.State, function: Parser.Function, signatures:
 # checks one function under its concrete parameter types, retaining the same
 # source-local type/constructor visibility and external signature environment.
 def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], needs_main: bool, selected: i64, selected_types: Array[i64]) -> Checked
+	var resolved_parsed = parsed
 	var type_table = initial_table
 	var record_types = imported_types
 	var constructors = imported_constructors
@@ -923,7 +992,14 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let binding = bindings.get(target) or Binding(-1, false, -1)
 				reference = binding.node
 				if reference < 0
-					error = "unknown name: " + target
+					if constant_rule(parsed, target).type == integer
+						if Parser.kind_is(node.kind, Parser.Variable())
+							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token)
+							type = integer
+						else
+							error = "cannot assign to immutable binding: " + target
+					else
+						error = "unknown name: " + target
 				else
 					type = types[!reference]
 					if Parser.kind_is(node.kind, Parser.FieldTarget()) and not binding.mutable
@@ -953,7 +1029,26 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 						error = accepted.error
 					type = expected
 				bindings = bindings.insert(target, Binding(i, Parser.kind_is(node.kind, Parser.MutableBinding()), depth))
-			Parser.IntegerLiteral
+			Parser.QualifiedConstant
+				let receiver = name(parsed, node.left)
+				let member = name(parsed, node.token)
+				let binding = bindings.get(receiver) or Binding(-1, false, -1)
+				if binding.node >= 0
+					let source = types[!binding.node]
+					reference = IR.field_index(type_table, source, member)
+					if reference < 0
+						error = "unknown record field: " + member
+					else
+						type = type_table.entries[!source].fields[!reference].type
+						resolved_parsed.nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token)
+				else
+					let target = receiver + "." + member
+					if constant_rule(parsed, target).type != integer
+						error = "unknown or private constant: " + target
+					else
+						resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token)
+						type = integer
+			Parser.IntegerLiteral | Parser.ConstantInteger
 				type = integer
 			Parser.BooleanLiteral
 				type = boolean
@@ -1033,7 +1128,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!node.token].line)
 		references = references.append(reference)
 		types = types.append(type)
-	return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "", 0)
+	return Checked(resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "", 0)
 
 # Preserve the explicit single-file entry point and rejection of imports.
 # A generic template is identified by one or more omitted parameter types.
@@ -1053,4 +1148,4 @@ export def check(parsed: Parser.State) -> Checked
 	if len(parsed.imports) != 0
 		let table = IR.runtime_types()
 		return Checked(parsed, table, [], [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), [], Dict[string, i64](), Dict[string, Constructor](), "source imports require module linking (not yet implemented)", parsed.tokens[!parsed.imports[!0].token].line)
-	return check_module(parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Constructor](), true)
+	return check_module(prepare_constants(parsed, Dict[string, i64]()), IR.runtime_types(), [], Dict[string, i64](), Dict[string, Constructor](), true)
