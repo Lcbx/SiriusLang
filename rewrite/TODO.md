@@ -57,12 +57,13 @@ retain their history; execute remaining work in this order:
    initialization and cleanup. R2 reproduces its C at the default 8 MiB stack
    limit; verify on other platforms during independent bootstrap validation.
 2. **Ownership elaboration in progress:** [accumulation benchmarks](benchmarks/ownership/README.md)
-   and the first explicit buffer `Dup`/consuming append and insert operations are
-   implemented. All 27 counters match the baseline in all 21 configurations.
-   Next, elaborate explicit copies/moves, drops, borrowed operands and return
-   ownership for strings and inline aggregates; replace implicit overwrite and
-   exit cleanup incrementally. Verify ownership across calls, branches, loops,
-   overwrites, early exits and returns before optimizing transfers (milestone 6A).
+   and explicit buffer `Dup`/consuming append and insert operations are
+   implemented. General typed `Dup`, `Move` and `Drop` cover all managed and
+   inline aggregate types; copies elaborate to `Dup`. All 27 counters match
+   the baseline in all 21 configurations. Next, elaborate return ownership,
+   explicit exit/overwrite cleanup and borrowed operands incrementally. Verify
+   ownership across calls, branches, loops, overwrites, early exits and returns
+   before optimizing transfers (milestone 6A).
 3. Implement liveness/last-use transfers and deterministic scope drops;
    measure retain/release, clone and copied-element counts plus native time and
    memory. Preserve shared snapshots and runtime CoW fallback. Infer borrowed
@@ -489,11 +490,12 @@ to get a one-off build.
 
 ### 6A. Explicit MIR ownership and last-use transfers (pre-bootstrap)
 
-The emitter still inserts retains/releases around managed calls, copies,
-returns and other container operations. Borrowed append/insert receivers are
-now explicitly duplicated and consumed in MIR; other lifetime decisions remain
-implicit. Typed IR verification checks definite availability, including consumed
-slots, but does not yet establish complete ownership balance. Retaining a
+The emitter still inserts retains/releases around managed calls, returns,
+constructors and other container operations. Borrowed append/insert receivers
+and typed copies are explicit in MIR, and strict `Move` and `Drop` operations
+are available. Overwrite and exit cleanup remain implicit. Typed IR verification
+checks definite availability, including consumed slots, but does not yet
+establish complete ownership balance. Retaining a
 container just before a consuming runtime operation defeats uniqueness even
 when its old value is dead. A focused runtime probe with ten dictionary inserts
 measured ten clones and 45 existing entries copied with retain-before-insert,
@@ -525,12 +527,17 @@ has the same structural risk; measure it independently.
   still implicit. R1 and R2 emitted byte-identical full-graph C (2,839,053
   bytes) at the default Linux 8 MiB stack limit. See
   `rewrite/tests/test_rewrite_ownership_ir.py`.
-- [ ] Introduce the remaining explicit typed MIR ownership operations (`dup`, `drop`, and
-  transfers/moves or equivalent consuming operands) on the existing flat IR.
-  First elaborate the conservative current behavior without optimization;
-  distinguish initialization, overwrites, borrowed reads and owned results.
-  Cover managed strings, arrays, dictionaries, records, unions and optionals.
-  Move cleanup policy out of C emission incrementally; it should translate the
+- [x] Generalize `Dup`, add strict `Move` and `Drop` for managed strings, both
+  array layouts, dictionaries, records, unions and optionals. All six typed
+  copy instructions elaborate to descriptor-driven `Dup`; explicit moves and
+  drops invalidate source slots (self-move preserves the slot), and cleared
+  storage is safe to clean up. Direct IR tests exercise consumption, invalid
+  uses, destination overwrites, nonzero union tags, present/absent optionals
+  and exact ARC counts. No last-use moves or early drops are synthesized yet.
+- [ ] Elaborate explicit return ownership and function-exit cleanup, including
+  slots initialized on only some incoming paths. Then distinguish initialization,
+  overwrite, borrowed reads and owned results for other instructions. Move
+  cleanup policy out of C emission incrementally; it should translate the
   elaborated operations rather than independently infer lifetimes (§8, §13.1).
 - [ ] Add control-flow ownership verification: valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and returns,

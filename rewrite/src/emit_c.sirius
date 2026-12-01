@@ -481,7 +481,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.ArrayAppendTake | IR.DictInsertTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.ArrayAppendTake | IR.DictInsertTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -582,8 +582,16 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.Dup(dst, input)
 				let type = function.types[!dst]
 				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, names[!input])))
-			IR.CopyDict(dst, input)
-				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_retain(" + names[!input] + "));\n")
+			IR.Move(dst, input)
+				# Self move is the identity. Otherwise transfer the owned value
+				# without retaining it and clear the consumed physical cell.
+				if dst != input
+					let type = function.types[!dst]
+					lines = lines.append(store_value(table, type, names[!dst], names[!input]))
+					lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
+			IR.Drop(input)
+				let type = function.types[!input]
+				lines = lines.append(store_value(table, type, names[!input], "(" + c_type(type, table) + "){0}"))
 			IR.DictLength(dst, input)
 				lines = lines.append(names[!dst] + " = (uint64_t)s_dict_length(" + names[!input] + ");\n")
 			IR.DictInsertTake(dst, input, key, value)
@@ -631,11 +639,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), copy_item_" + str(element) + ", drop_item_" + str(element) + "));\n")
 				else
 					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_make(" + str(len(items)) + ", " + data + "));\n")
-			IR.CopyArray(dst, input)
-				if managed_array(table, function.types[!dst])
-					lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_retain(" + names[!input] + "));\n")
-				else
-					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_retain(" + names[!input] + "));\n")
 			IR.ArrayLength(dst, input)
 				if managed_array(table, function.types[!input])
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_length(" + names[!input] + ");\n")
@@ -682,8 +685,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				else
 					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_append_take(receiver, signed_value(" + names[!item] + ")));\n")
 				lines = lines.append("}\n")
-			IR.ArrayAppend | IR.DictInsert
-				# emit() elaborates all borrowed updates before reaching here.
+			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
+				# emit() elaborates all typed copies and borrowed updates here first.
 				return ""
 			IR.ArraySet(input, index, item)
 				let element = IR.array_element(table, function.types[!input])
@@ -699,10 +702,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				for input in inputs
 					fields = fields.append(names[!input])
 				lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", retain_R" + str(type) + "(" + record_literal(type, fields) + "));\n")
-			IR.CopyRecord(dst, input)
-				let type = function.types[!dst]
-				let source = names[!input]
-				lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", retain_R" + str(type) + "(" + source + "));\n")
 			IR.ReadField(dst, input, field)
 				let value = names[!input] + ".f" + str(field)
 				let type = function.types[!dst]
@@ -789,9 +788,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.StringFind(dst, left, right)
 				let type = function.types[!dst]
 				lines = lines.append(store_value(table, type, names[!dst], "s_string_find(" + names[!left] + ", " + names[!right] + ")"))
-			IR.OptionalCopy(dst, input)
-				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, names[!input])))
 			IR.OptionalDefault(dst, input, target)
 				let value = names[!input]
 				let type = function.types[!dst]
@@ -822,8 +818,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				lines = lines.append(names[!dst] + " = " + method + "(" + names[!left] + ", " + names[!right] + ");\n")
 			IR.StringConstant(dst, value)
 				lines = lines.append("store_string(&" + names[!dst] + ", s_string_from_bytes(" + c_bytes(value) + ", " + str(len(value)) + "));\n")
-			IR.StringCopy(dst, input)
-				lines = lines.append("store_string(&" + names[!dst] + ", s_string_retain(" + names[!input] + "));\n")
 			IR.StringConcat(dst, left, right)
 				lines = lines.append("store_string(&" + names[!dst] + ", s_string_concat(" + names[!left] + ", " + names[!right] + "));\n")
 			IR.StringLength(dst, input)
@@ -862,9 +856,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				let from_type = function.types[!input]
 				let type = function.types[!dst]
 				lines = lines.append(store_value(table, type, names[!dst], rewrap_expr(table, from_type, type, names[!input])))
-			IR.CopyUnion(dst, input)
-				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, names[!input])))
 			IR.UnionIndex(dst, input)
 				lines = lines.append(names[!dst] + " = " + names[!input] + ".tag;\n")
 			IR.TagTest(dst, input, tag)

@@ -636,9 +636,15 @@ then adds the destination; any later use must have a new definition on every
 incoming path. The pass remaps branches, jumps, short-circuit and optional-default
 targets, and verifies both the raw and expanded programs. All 21 native accumulation
 configurations preserve their pre-elaboration counters exactly. No last-use
-optimization or aggregate wrapper reference counting is introduced. Explicit
-general drops, moves, parameter ownership and overwrite/return policy remain
-future work. See `rewrite/tests/test_rewrite_ownership_ir.py` and
+optimization or aggregate wrapper reference counting is introduced. All six
+typed copy instructions elaborate to `Dup`, and strict `Move` and `Drop` apply
+to strings, buffers and inline aggregates. A move consumes its source without
+retaining it (self-move is the identity); a drop releases managed children and
+invalidates its slot. Both clear consumed storage when applicable. Explicit
+duplication and moves still replace the destination using the current store
+contract. Source lowering does not yet synthesize early moves or drops;
+parameter ownership and explicit overwrite/return cleanup remain future work.
+See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.
 The flat expression arena stores a logical start before the right operand and

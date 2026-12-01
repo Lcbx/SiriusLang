@@ -130,7 +130,9 @@ allocates per entry, magnifying the effect of cloning.
 The first conservative MIR receiver elaboration (`Dup`, `ArrayAppendTake`,
 `DictInsertTake`) was measured with the same compiler flags and fixtures at the
 three baseline sizes. All 27 counters across all 21 configurations match exactly;
-all seven separate ARC-audited runs pass. No timing improvement is claimed.
+all seven separate ARC-audited runs pass. Generalizing `Dup` to typed copies
+and adding strict `Move`/`Drop` also preserves all 567 counters. No timing
+improvement is claimed.
 `--expect-counters` checks the runtime/header and fixture hashes and exact
 counters for every measured row, rejecting missing or changed baselines. Omit
 it when measuring intentional ownership/runtime changes.

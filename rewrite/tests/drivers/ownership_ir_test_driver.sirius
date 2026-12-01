@@ -7,6 +7,32 @@ def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -
 def invalid(module: IR.Module) -> bool
 	return IR.verify_module(module) == "main: undefined input slot" and Emit.emit(module).error != ""
 
+# Verify strict consumption of string slots independently of buffer updates.
+def invalid_values(table: IR.TypeTable) -> bool
+	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_BOOL]
+	let double_drop = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Drop(1), IR.Drop(1), IR.Return(0)], types)
+	let after_move = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Move(2, 1), IR.Output(1, IR.Text(), false), IR.Return(0)], types)
+	let uninitialized = entry(table, [IR.Constant(0, 0), IR.Drop(1), IR.Return(0)], types)
+	let join = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.Drop(1), IR.Output(1, IR.Text(), false), IR.Return(0)], types)
+	let loop = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Drop(1), IR.Branch(3, 3), IR.Return(0)], types)
+	let wrong_type = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Move(0, 1), IR.Return(0)], types)
+	let scalar_drop = entry(table, [IR.Constant(0, 0), IR.Drop(0), IR.Return(0)], types)
+	let bad_slot = entry(table, [IR.Constant(0, 0), IR.Drop(-1), IR.Return(0)], types)
+	let reinit = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.Drop(1), IR.StringConstant(1, "y"), IR.Drop(1), IR.Return(0)], types)
+	return invalid(double_drop) and invalid(after_move) and invalid(uninitialized) and invalid(join) and invalid(loop) and IR.verify_module(wrong_type) == "main: slot type mismatch" and IR.verify_module(scalar_drop) == "main: ownership operation requires managed or aggregate type" and IR.verify_module(bad_slot) == "main: invalid ownership slot" and IR.verify_module(reinit) == ""
+
+# All copies lower to Dup. Explicit moves/drops transfer only owned children,
+# including the nonzero union alternative and a present/absent optional.
+def values(table: IR.TypeTable, array: i64, dictionary: i64) -> IR.Module
+	let integer = IR.intern_record(table, [IR.RecordField("n", IR.TYPE_I64)])
+	let record = IR.intern_record(integer.table, [IR.RecordField("text", IR.TYPE_STRING)])
+	let optional = IR.intern_optional(record.table, record.id)
+	let union = IR.intern_union(optional.table, [IR.RecordField("Int", integer.id), IR.RecordField("Text", record.id)])
+	let strings = IR.find_array(union.table, IR.TYPE_STRING)
+	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_STRING, record.id, record.id, record.id, optional.id, optional.id, union.id, union.id, union.id, IR.TYPE_STRING, array, array, dictionary, dictionary, strings, strings]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Move(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2]), IR.MakeRecord(5, record.id, [3]), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7), IR.Drop(7), IR.MakeOptional(8, -1), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0]), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, []), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
+	return entry(union.table, code, types)
+
 def main() -> i64
 	let array = IR.find_array(IR.runtime_types(), IR.TYPE_I64)
 	let dict = IR.intern_dict(IR.runtime_types(), IR.TYPE_I64, IR.TYPE_I64)
@@ -30,7 +56,7 @@ def main() -> i64
 	if not invalid(loop)
 		return 5
 	let bad_dup = entry(table, [IR.Constant(0, 0), IR.Dup(3, 0), IR.Return(0)], types)
-	if IR.verify_module(bad_dup) != "main: dup requires buffer type"
+	if IR.verify_module(bad_dup) != "main: ownership operation requires managed or aggregate type"
 		return 6
 	let wrong_dup = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Dup(5, 1), IR.Return(0)], types)
 	if IR.verify_module(wrong_dup) != "main: slot type mismatch"
@@ -70,8 +96,26 @@ def main() -> i64
 	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
 	if not invalid(high_cfg)
 		return 14
+	if not invalid_values(table)
+		return 16
+	let value_module = values(table, array, dict.id)
+	let value_expanded = IR.elaborate_ownership(value_module)
+	if IR.verify_module(value_module) != "" or IR.verify_module(value_expanded) != ""
+		return 17
+	var duplicates = 0
+	for instruction in value_expanded.functions[!0].body.instructions
+		let tag = IR.Instruction.index(instruction)
+		if tag == IR.Instruction.index(IR.Dup)
+			duplicates += 1
+		if tag == IR.Instruction.index(IR.CopyArray) or tag == IR.Instruction.index(IR.CopyDict) or tag == IR.Instruction.index(IR.CopyRecord) or tag == IR.Instruction.index(IR.CopyUnion) or tag == IR.Instruction.index(IR.StringCopy) or tag == IR.Instruction.index(IR.OptionalCopy)
+			return 18
+	if duplicates != 7
+		return 19
+	let value_c = Emit.emit(value_module)
+	if value_c.error != "" or Emit.emit(value_expanded).code != value_c.code
+		return 20
 	let args = arguments()
-	if not write_text(args[!1], emitted.code) or not write_text(args[!2], direct_c.code)
+	if not write_text(args[!1], emitted.code) or not write_text(args[!2], direct_c.code) or not write_text(args[!3], value_c.code)
 		return 15
 	print("PASS ownership IR")
 	return 0
