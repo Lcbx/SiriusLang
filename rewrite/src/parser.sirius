@@ -250,7 +250,8 @@ def expression(p: State, minimum: i64) -> Parsed
 		let operand = expression(next, PREC_UNARY)
 		var kind: NodeKind = Negate()
 		if logical
-			kind = NodeKind.Not(Not())
+			let selected_kind: NodeKind = Not()
+			kind = selected_kind
 		result = node(operand.state, kind, operand.node, -1, token)
 	elif text(next) == "("
 		next.index += 1
@@ -279,7 +280,8 @@ def expression(p: State, minimum: i64) -> Parsed
 		next = expect(next, "(")
 		var kind: NodeKind = ArrayLiteral()
 		if text(p) == "Dict"
-			kind = NodeKind.DictLiteral(DictLiteral())
+			let selected_kind: NodeKind = DictLiteral()
+			kind = selected_kind
 		result = node(expect(next, ")"), kind, -1, 0, token)
 	elif text(next) == "["
 		next.index += 1
@@ -300,7 +302,8 @@ def expression(p: State, minimum: i64) -> Parsed
 	elif (text(next) == "len" or text(next) == "str") and next_text(next) == "("
 		var kind: NodeKind = Length()
 		if text(next) == "str"
-			kind = NodeKind.StringConvert(StringConvert())
+			let selected_kind: NodeKind = StringConvert()
+			kind = selected_kind
 		next.index += 1
 		next = expect(next, "(")
 		let value = expression(next, PREC_OR)
@@ -420,7 +423,8 @@ def expression(p: State, minimum: i64) -> Parsed
 			after = expect(after, "[")
 			var kind: NodeKind = ArrayRead()
 			if text(after) == "?"
-				kind = NodeKind.ArrayGet(ArrayGet())
+				let selected_kind: NodeKind = ArrayGet()
+				kind = selected_kind
 				after = expect(after, "?")
 			else
 				after = expect(after, "!")
@@ -472,13 +476,17 @@ def expression(p: State, minimum: i64) -> Parsed
 			else
 				var kind: NodeKind = StringStarts()
 				if method == "ends_with"
-					kind = NodeKind.StringEnds(StringEnds())
+					let selected_kind: NodeKind = StringEnds()
+					kind = selected_kind
 				elif method == "byte_at"
-					kind = NodeKind.StringByteAt(StringByteAt())
+					let selected_kind: NodeKind = StringByteAt()
+					kind = selected_kind
 				elif method == "find"
-					kind = NodeKind.StringFind(StringFind())
+					let selected_kind: NodeKind = StringFind()
+					kind = selected_kind
 				elif method == "join"
-					kind = NodeKind.StringJoin(StringJoin())
+					let selected_kind: NodeKind = StringJoin()
+					kind = selected_kind
 				result = node(expect(first.state, ")"), kind, result.node, first.node, method_token)
 			continue
 		let priority = precedence(op)
@@ -490,7 +498,8 @@ def expression(p: State, minimum: i64) -> Parsed
 		if op == "and" or op == "or"
 			var kind: NodeKind = AndStart()
 			if op == "or"
-				kind = NodeKind.OrStart(OrStart())
+				let selected_kind: NodeKind = OrStart()
+				kind = selected_kind
 			let start = node(after, kind, result.node, -1, operator_token)
 			let rhs = expression(start.state, priority + 1)
 			let end = node(rhs.state, LogicalEnd(), start.node, rhs.node, operator_token)
@@ -503,23 +512,32 @@ def expression(p: State, minimum: i64) -> Parsed
 		let rhs = expression(after, priority + 1)
 		var kind: NodeKind = Add()
 		if op == "-"
-			kind = NodeKind.Subtract(Subtract())
+			let selected_kind: NodeKind = Subtract()
+			kind = selected_kind
 		elif op == "*"
-			kind = NodeKind.Multiply(Multiply())
+			let selected_kind: NodeKind = Multiply()
+			kind = selected_kind
 		elif op == "/"
-			kind = NodeKind.Divide(Divide())
+			let selected_kind: NodeKind = Divide()
+			kind = selected_kind
 		elif op == "%"
-			kind = NodeKind.Remainder(Remainder())
+			let selected_kind: NodeKind = Remainder()
+			kind = selected_kind
 		elif op == "&"
-			kind = NodeKind.BitAnd(BitAnd())
+			let selected_kind: NodeKind = BitAnd()
+			kind = selected_kind
 		elif op == "|"
-			kind = NodeKind.BitOr(BitOr())
+			let selected_kind: NodeKind = BitOr()
+			kind = selected_kind
 		elif op == "<<"
-			kind = NodeKind.ShiftLeft(ShiftLeft())
+			let selected_kind: NodeKind = ShiftLeft()
+			kind = selected_kind
 		elif op == ">>"
-			kind = NodeKind.ShiftRight(ShiftRight())
+			let selected_kind: NodeKind = ShiftRight()
+			kind = selected_kind
 		elif op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
-			kind = NodeKind.Compare(Compare())
+			let selected_kind: NodeKind = Compare()
+			kind = selected_kind
 		result = node(rhs.state, kind, result.node, rhs.node, operator_token)
 	return result
 
@@ -732,7 +750,8 @@ def block(initial: State, loop_start: i64) -> State
 			let condition = expression(p, PREC_OR)
 			var kind: NodeKind = If()
 			if loop
-				kind = NodeKind.While(While())
+				let selected_kind: NodeKind = While()
+				kind = selected_kind
 			let branch = node(condition.state, kind, condition.node, -1, token)
 			var body_loop = loop_start
 			if loop
@@ -804,12 +823,14 @@ def block(initial: State, loop_start: i64) -> State
 				value = Parsed(p, start.node)
 			var kind: NodeKind = Binding()
 			if mutable
-				kind = NodeKind.MutableBinding(MutableBinding())
+				let selected_kind: NodeKind = MutableBinding()
+				kind = selected_kind
 			p = node(value.state, kind, value.node, type_token, name).state
 		elif (text(p) == "print" or text(p) == "eprint") and next_text(p) == "("
 			var kind: NodeKind = Print()
 			if text(p) == "eprint"
-				kind = NodeKind.Eprint(Eprint())
+				let selected_kind: NodeKind = Eprint()
+				kind = selected_kind
 			p.index += 1
 			p = expect(p, "(")
 			let value = expression(p, PREC_OR)
@@ -825,7 +846,8 @@ def block(initial: State, loop_start: i64) -> State
 				return fail(p, "loop exit outside loop")
 			var kind: NodeKind = Break()
 			if text(p) == "continue"
-				kind = NodeKind.Continue(Continue())
+				let selected_kind: NodeKind = Continue()
+				kind = selected_kind
 			p.index += 1
 			p = node(p, kind, loop_start, -1, token).state
 			returned = true
@@ -884,11 +906,14 @@ def block(initial: State, loop_start: i64) -> State
 				if op != "="
 					var kind: NodeKind = Add()
 					if op == "-="
-						kind = NodeKind.Subtract(Subtract())
+						let selected_kind: NodeKind = Subtract()
+						kind = selected_kind
 					elif op == "*="
-						kind = NodeKind.Multiply(Multiply())
+						let selected_kind: NodeKind = Multiply()
+						kind = selected_kind
 					elif op == "/="
-						kind = NodeKind.Divide(Divide())
+						let selected_kind: NodeKind = Divide()
+						kind = selected_kind
 					value = node(value.state, kind, old, value.node, operator_token)
 				p = value.state
 				if final_is_field
@@ -921,11 +946,14 @@ def block(initial: State, loop_start: i64) -> State
 			if op != "="
 				var kind: NodeKind = Add()
 				if op == "-="
-					kind = NodeKind.Subtract(Subtract())
+					let selected_kind: NodeKind = Subtract()
+					kind = selected_kind
 				elif op == "*="
-					kind = NodeKind.Multiply(Multiply())
+					let selected_kind: NodeKind = Multiply()
+					kind = selected_kind
 				elif op == "/="
-					kind = NodeKind.Divide(Divide())
+					let selected_kind: NodeKind = Divide()
+					kind = selected_kind
 				value = node(value.state, kind, left, value.node, operator_token)
 			p = node(value.state, Assign(), value.node, -1, token).state
 		else
@@ -945,7 +973,8 @@ def block(initial: State, loop_start: i64) -> State
 					return fail(p, "loop exit outside loop")
 				var kind: NodeKind = Break()
 				if text(p) == "continue"
-					kind = NodeKind.Continue(Continue())
+					let selected_kind: NodeKind = Continue()
+					kind = selected_kind
 				let exit_token = p.index
 				p.index += 1
 				p = node(p, kind, loop_start, -1, exit_token).state

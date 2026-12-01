@@ -52,9 +52,9 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: reconcile enum construction in the compiler
-   sources and implement compiler I/O (milestone 6). The required integer
-   constant subset is now implemented; rerun R1 after each fix.
+1. Unblock the actual source graph: address untyped empty array literals and
+   implement compiler I/O (milestone 6). Integer constants and enum source
+   migration are complete; rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -82,11 +82,13 @@ regression run or an end-to-end performance benchmark.
 Follow-up: R1 now parses all eight rewrite modules and compiles the actual
 lexer with a small native driver that avoids compiler I/O (strict C11 and ARC
 checks). The original lexer test driver still fails at `arguments()`.
-Full-graph compilation now reaches semantic checking of `src/ir.sirius:25`
-(`TypeKind.I64(I64())`) and reports `unknown union: TypeKind`. The parser sends
-this explicit enum wrapper to the payload-bearing union path. R2 is still
-blocked; reconcile this syntax with the design rather than adding legacy
-compatibility blindly.
+The enum-wrapper blocker (`TypeKind.I64(I64())`) is resolved by using direct
+label constructors in `ir.sirius` and `parser.sirius`. The original bootstrap
+compiler requires explicit typed bindings before reassigning enum locals;
+those sites use a short-lived typed `let`. No new enum syntax or payload-bearing
+union behavior was added. R1 builds successfully from the migrated sources.
+Full-graph compilation now stops at `src/ir.sirius:25` with
+`empty array literal requires Array[T]()`. R2 is not yet produced.
 
 ## Ordered milestones
 
@@ -366,9 +368,14 @@ functions, lambdas and general callback inference are not needed by today's grap
   and other payload types remain deferred (§11).
 - [x] Compile and run the actual lexer via R1 with a minimal no-I/O driver,
   including strict C11 and ARC auditing.
-- [ ] Reconcile the compiler's explicit enum wrappers with the target semantics
-  (first failure: `ir.sirius:25`, `TypeKind.I64(I64())`). Rerun the graph after
-  resolving that blocker; preserve labeled union semantics.
+- [x] Reconcile the compiler's explicit enum wrappers with the target semantics.
+  Replace 44 wrappers with direct label calls and explicitly typed locals for
+  reassignment, preserving payload-bearing union wrappers. R1 rebuilds and
+  native enum, union, match and linked-module regression cases pass.
+- [ ] Resolve the next source-graph blocker: contextual empty array literals
+  (`ir.sirius:25`, `TypeDescriptor(..., [], ...)`). Decide whether to implement
+  contextual typing for `[]` or use explicit `Array[T]()` where appropriate;
+  preserve rejection of untyped empty literals and rerun the real graph.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.

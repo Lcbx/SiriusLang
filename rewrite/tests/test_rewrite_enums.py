@@ -19,6 +19,22 @@ def run(*args):
 
 
 VALID = [
+    ('bootstrap-portable enum construction', '''enum Kind
+	Start
+	Finish
+rec Descriptor(kind: Kind, value: i64)
+def choose(flag: bool) -> Descriptor
+	var kind: Kind = Start()
+	if flag
+		let selected_kind: Kind = Finish()
+		kind = selected_kind
+	return Descriptor(kind, 7)
+def main() -> i64
+	print(Kind.index(Descriptor(Start(), 0).kind))
+	print(Kind.index(choose(true).kind))
+	print(Kind.index(choose(false).kind))
+	return 0
+''', b'0\n1\n0\n'),
     ('ordered indices and labels', '''enum Color
 \tBlue
 \tRed

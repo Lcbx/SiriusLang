@@ -185,6 +185,10 @@ constructors must identify an unambiguous label. Equality (`==`, `!=`), function
 parameters/results, record fields, arrays, dictionaries, optionals and CoW
 snapshots are supported. Unlike integers, enums cannot be used in arithmetic
 or printed implicitly; use `.index` for an explicit integer representation.
+The rewrite compiler sources use direct label calls with typed contexts,
+including typed local bindings before enum reassignment for compatibility
+with the original bootstrap. This does not change payload-bearing union
+construction.
 Record-based labeled unions support ordered alternatives and explicit
 `Union.Label(record)` construction:
 

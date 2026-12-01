@@ -22,7 +22,7 @@ export rec TypeTable(entries: Array[TypeDescriptor], optionals: Dict[i64, i64], 
 export rec InternedType(table: TypeTable, id: i64)
 
 export def initial_types() -> TypeTable
-	return TypeTable([TypeDescriptor(TypeKind.I64(I64()), NO_TYPE, [], NO_TYPE), TypeDescriptor(TypeKind.Bool(Bool()), NO_TYPE, [], NO_TYPE), TypeDescriptor(TypeKind.String(String()), NO_TYPE, [], NO_TYPE)], Dict[i64, i64](), Dict[string, i64]())
+	return TypeTable([TypeDescriptor(I64(), NO_TYPE, [], NO_TYPE), TypeDescriptor(Bool(), NO_TYPE, [], NO_TYPE), TypeDescriptor(String(), NO_TYPE, [], NO_TYPE)], Dict[i64, i64](), Dict[string, i64]())
 
 export def valid_type(table: TypeTable, id: i64) -> bool
 	return id >= 0 and id < len(table.entries)
@@ -31,7 +31,7 @@ export def has_kind(table: TypeTable, id: i64, kind: TypeKind) -> bool
 	return valid_type(table, id) and table.entries[!id].kind == kind
 
 export def is_optional(table: TypeTable, id: i64) -> bool
-	return has_kind(table, id, TypeKind.Optional(Optional()))
+	return has_kind(table, id, Optional())
 
 export def optional_payload(table: TypeTable, id: i64) -> i64
 	if not is_optional(table, id)
@@ -49,12 +49,12 @@ export def intern_optional(table: TypeTable, payload: i64) -> InternedType
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(TypeKind.Optional(Optional()), payload, [], NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Optional(), payload, [], NO_TYPE))
 	result.optionals = result.optionals.insert(payload, id)
 	return InternedType(result, id)
 
 export def is_array(table: TypeTable, id: i64) -> bool
-	return has_kind(table, id, TypeKind.Array(Array()))
+	return has_kind(table, id, Array())
 
 export def array_element(table: TypeTable, id: i64) -> i64
 	if not is_array(table, id)
@@ -75,11 +75,11 @@ export def intern_array(table: TypeTable, element: i64) -> InternedType
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(TypeKind.Array(Array()), element, [], NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Array(), element, [], NO_TYPE))
 	return InternedType(result, id)
 
 export def is_dict(table: TypeTable, id: i64) -> bool
-	return has_kind(table, id, TypeKind.Dictionary(Dictionary()))
+	return has_kind(table, id, Dictionary())
 
 export def dict_key(table: TypeTable, id: i64) -> i64
 	if not is_dict(table, id)
@@ -105,11 +105,11 @@ export def intern_dict(table: TypeTable, key: i64, value: i64) -> InternedType
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(TypeKind.Dictionary(Dictionary()), value, [], key))
+	result.entries = result.entries.append(TypeDescriptor(Dictionary(), value, [], key))
 	return InternedType(result, id)
 
 export def is_enum(table: TypeTable, id: i64) -> bool
-	return has_kind(table, id, TypeKind.Enum(Enum()))
+	return has_kind(table, id, Enum())
 
 # Enum identity consists of its ordered labels (nominal names are aliases).
 export def enum_index(table: TypeTable, id: i64, label: string) -> i64
@@ -145,11 +145,11 @@ export def intern_enum(table: TypeTable, labels: Array[string]) -> InternedType
 			return InternedType(table, id)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(TypeKind.Enum(Enum()), NO_TYPE, fields, NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Enum(), NO_TYPE, fields, NO_TYPE))
 	return InternedType(result, id)
 
 export def is_union(table: TypeTable, id: i64) -> bool
-	return has_kind(table, id, TypeKind.Union(Union()))
+	return has_kind(table, id, Union())
 
 # Ordered, labeled record alternatives. Same-shaped records remain distinct
 # because the label and position are stored in the descriptor.
@@ -180,11 +180,11 @@ export def intern_union(table: TypeTable, variants: Array[RecordField]) -> Inter
 			return InternedType(table, id)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(TypeKind.Union(Union()), NO_TYPE, variants, NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Union(), NO_TYPE, variants, NO_TYPE))
 	return InternedType(result, id)
 
 export def is_record(table: TypeTable, id: i64) -> bool
-	return has_kind(table, id, TypeKind.Record(Record()))
+	return has_kind(table, id, Record())
 
 def record_key(fields: Array[RecordField]) -> string
 	var key = ""
@@ -213,7 +213,7 @@ export def intern_record(table: TypeTable, fields: Array[RecordField]) -> Intern
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(TypeKind.Record(Record()), NO_TYPE, ordered, NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Record(), NO_TYPE, ordered, NO_TYPE))
 	result.records = result.records.insert(key, id)
 	return InternedType(result, id)
 
