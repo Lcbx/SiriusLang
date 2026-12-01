@@ -93,6 +93,9 @@ export enum NodeKind
 	Zero
 	ArrayIndex
 	ArrayElement
+	Arguments
+	ReadText
+	WriteText
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64)
 export rec Function(token: i64, parameters: Array[i64], result: i64, start: i64, end: i64)
@@ -299,6 +302,20 @@ def expression(p: State, minimum: i64) -> Parsed
 			if text(next) == "]"
 				next = fail(next, "expected array element after comma")
 		result = node(expect(next, "]"), ArrayLiteral(), arguments, count, token)
+	elif text(next) == "arguments" and next_text(next) == "("
+		next.index += 1
+		next = expect(next, "(")
+		result = node(expect(next, ")"), Arguments(), -1, -1, token)
+	elif (text(next) == "read_text" or text(next) == "write_text") and next_text(next) == "("
+		let writing = text(next) == "write_text"
+		next.index += 1
+		next = expect(next, "(")
+		let path = expression(next, PREC_OR)
+		if writing
+			let value = expression(expect(path.state, ","), PREC_OR)
+			result = node(expect(value.state, ")"), WriteText(), path.node, value.node, token)
+		else
+			result = node(expect(path.state, ")"), ReadText(), path.node, -1, token)
 	elif (text(next) == "len" or text(next) == "str") and next_text(next) == "("
 		var kind: NodeKind = Length()
 		if text(next) == "str"

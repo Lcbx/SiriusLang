@@ -6,9 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
+from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def invoke(*command: object) -> subprocess.CompletedProcess[bytes]:
@@ -187,8 +187,8 @@ def main() -> i64
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         audit = base / 'audit-runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(audit)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(audit)])
         source = base / 'input.sirius'
         output = base / 'output.c'
         binary = base / 'output'
@@ -196,7 +196,7 @@ def main() -> i64
             source.write_text(text)
             emitted = invoke(compiler, source, output)
             assert emitted.returncode == 0, (index, 'emission', emitted)
-            compile_c(cache.cc, output, binary, audit)
+            compile_rewrite_c(cache.cc, output, binary, audit)
             native = invoke(binary)
             assert (native.returncode, normalize_newlines(native.stdout), native.stderr) == (0, expected, b''), (index, 'native', native)
         print(f'PASS Array[i64]: {len(cases)} audited native cases', flush=True)
@@ -211,7 +211,7 @@ def main() -> i64
             source.write_text('def main() -> i64\n\t' + body + '\n\treturn 0\n')
             emitted = invoke(compiler, source, output)
             assert emitted.returncode == 0, (index, 'emission', emitted)
-            compile_c(cache.cc, output, binary, audit)
+            compile_rewrite_c(cache.cc, output, binary, audit)
             native = invoke(binary)
             assert native.returncode == 1 and b'index out of bounds' in native.stderr, (index, 'native', native)
         print(f'PASS Array[i64]: {len(traps)} runtime bounds traps', flush=True)

@@ -1,0 +1,38 @@
+# Rewrite native runtime
+
+This C11 runtime is owned by the rewrite compiler. The files are initially a
+fork of the original runtime (`../../runtime/`), retaining its tested allocation,
+reference-counting, copy-on-write and platform support. There is no source or
+header inclusion from the original runtime. Future rewrite ABI changes do not
+need to be reflected in the legacy compiler or its bootstrap C.
+
+From the repository root, link C emitted by the rewrite with:
+
+```sh
+cc -std=c11 -I rewrite/runtime output.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o program
+```
+
+Seed-built Sirius tools, including R1 and existing IR test drivers, still link
+`runtime/sirius_runtime.c`, because their C is emitted by the original compiler.
+Do not link both runtimes into a single executable: most inherited symbols
+currently have the same names. The rewrite-specific `s_rewrite_init` entrypoint
+and header prevent accidental use of the original runtime for rewrite output.
+
+## Compiler I/O
+
+- `s_rewrite_init(argc, argv)` borrows the host argument vector for the lifetime
+  of native `main`. `s_arguments()` constructs a fresh owned string array,
+  including the executable name and empty arguments; no managed global root is
+  needed. The current platform CRT's narrow `argv` encoding is inherited.
+- `s_read_text` borrows a path and returns an owned `S_Optional_string` (absent
+  on I/O failure, present even for an empty file). `s_write_text` borrows both
+  inputs and returns a boolean success flag. These operate on bytes, including
+  embedded NUL data; filesystem paths containing NUL are rejected. Windows
+  filesystem operations use the inherited UTF-8 to wide-path conversion.
+- `SIRIUS_ARC_AUDIT` enables the inherited credit and leak checks. No change to
+  the managed layouts, CoW behavior or ARC instrumentation is implied by the
+  fork. Full root/edge auditing in rewrite-generated code remains separate work.
+
+The initial fork intentionally retains inherited functions not yet used by the
+rewrite. Remove or redesign these when the corresponding ABI changes are made;
+there is no compatibility requirement for the old compiler.

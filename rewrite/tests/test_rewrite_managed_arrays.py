@@ -9,9 +9,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
+from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def run(args):
@@ -174,14 +174,14 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         audit = root / 'audit_runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(audit)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(audit)])
         source, generated, binary = root / 'source.sirius', root / 'generated.c', root / 'program'
         for i, (content, expected) in enumerate(valid):
             source.write_text(content, encoding='utf-8')
             result = run([compiler, source, generated])
             assert result.returncode == 0, ('compile', i, result)
-            compile_c(cache.cc, generated, binary, audit)
+            compile_rewrite_c(cache.cc, generated, binary, audit)
             result = run([binary])
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, ('native', i, result)
         print(f'PASS {len(valid)} valid Array[string] cases (audited native C)', flush=True)
@@ -194,7 +194,7 @@ def main():
             source.write_text(content, encoding='utf-8')
             result = run([compiler, source, generated])
             assert result.returncode == 0, ('compile bounds', i, result)
-            compile_c(cache.cc, generated, binary, audit)
+            compile_rewrite_c(cache.cc, generated, binary, audit)
             result = run([binary])
             assert result.returncode != 0 and b'index out of bounds' in result.stderr, ('native bounds', i, result)
         print(f'PASS {len(bounds)} Array[string] bounds cases', flush=True)

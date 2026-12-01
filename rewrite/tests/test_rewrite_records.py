@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def run(command):
@@ -81,9 +81,11 @@ def main() -> None:
 	with tempfile.TemporaryDirectory() as directory:
 		root = Path(directory)
 		audit_runtime = root / 'audit-runtime.o'
-		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'), '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(audit_runtime)])
+		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audit_runtime)])
 		audited = executable_path(root / 'audited-ir')
-		compile_c(cache.cc, verifier.parent / 'generated.c', audited, audit_runtime)
+		legacy_audit = root / 'legacy-audit-runtime.o'
+		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'), '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(legacy_audit)])
+		compile_c(cache.cc, verifier.parent / 'generated.c', audited, legacy_audit)
 		result = run([str(audited)])
 		assert result.returncode == 0 and not result.stderr, result
 		for command in [[str(verifier)], [str(audited)]]:
@@ -99,13 +101,13 @@ def main() -> None:
 				result = run(command + [str(source), str(generated)])
 				assert result.returncode == 0, (index, mode, result)
 				binary = executable_path(root / f'program{mode}')
-				compile_c(cache.cc, generated, binary, audit_runtime)
+				compile_rewrite_c(cache.cc, generated, binary, audit_runtime)
 				result = run([str(binary)])
 				assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (index, mode, result)
 			generated = root / 'reference.c'
 			execute([str(reference), str(source), str(generated)])
 			binary = executable_path(root / 'reference')
-			compile_c(cache.cc, generated, binary, cache.runtime())
+			compile_rewrite_c(cache.cc, generated, binary, cache.runtime(rewrite=True))
 			result = run([str(binary)])
 			assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (index, result)
 		for index, text in enumerate(invalid):
@@ -123,7 +125,7 @@ def main() -> None:
 			generated = root / 'trap.c'
 			execute(command + [str(source), str(generated)])
 			binary = executable_path(root / 'trap')
-			compile_c(cache.cc, generated, binary, cache.runtime())
+			compile_rewrite_c(cache.cc, generated, binary, cache.runtime(rewrite=True))
 			result = run([str(binary)])
 			assert result.returncode != 0 and not result.stdout and b'division by zero' in result.stderr, result
 	print(f'PASS rewrite records: {len(cases)} valid (ARC audited), {len(invalid)} invalid; native', flush=True)

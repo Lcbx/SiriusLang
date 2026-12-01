@@ -6,9 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
+from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def run(command):
@@ -124,14 +124,14 @@ def main() -> i64
     with tempfile.TemporaryDirectory() as directory:
         directory = Path(directory)
         runtime = directory / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(runtime)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(runtime)])
         source, generated, binary = (directory / item for item in ('source.sirius', 'code.c', 'program'))
         for i, (content, expected) in enumerate(valid):
             source.write_text(content, encoding='utf-8')
             result = run([compiler, source, generated])
             assert result.returncode == 0, ('compile', i, result)
-            compile_c(cache.cc, generated, binary, runtime)
+            compile_rewrite_c(cache.cc, generated, binary, runtime)
             result = run([binary])
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, ('native', i, result)
         print(f'PASS nested arrays: {len(valid)} audited native C programs', flush=True)
@@ -144,7 +144,7 @@ def main() -> i64
             source.write_text(content, encoding='utf-8')
             result = run([compiler, source, generated])
             assert result.returncode == 0, ('compile bounds', i, result)
-            compile_c(cache.cc, generated, binary, runtime)
+            compile_rewrite_c(cache.cc, generated, binary, runtime)
             result = run([binary])
             assert result.returncode != 0 and b'index out of bounds' in result.stderr, ('native bounds', i, result)
         print(f'PASS nested arrays: {len(bounds)} bounds traps', flush=True)

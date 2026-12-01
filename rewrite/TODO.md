@@ -1,7 +1,7 @@
 # Rewrite development plan
 
 The goal is for the rewrite to compile its own Sirius sources to C11 and rebuild
-itself reproducibly. A system C compiler and the existing C runtime remain build
+itself reproducibly. A system C compiler and the rewrite-owned C runtime remain build
 dependencies. Python handles test/build orchestration only.
 
 [LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md) defines the intended language. This
@@ -52,13 +52,13 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: implement compiler I/O, starting with
-   `read_text` (milestone 6).
-   Integer constants, enum source migration, initial contextual empty array
-   literals, same-module qualified index labels, direct qualified enum
-   constructors, match alternatives, receiver-derived collection argument
-   contexts and plain reassignment-derived array contexts are complete;
-   rerun R1 after each fix.
+1. Reduce generated C stack frames before establishing the independent seed
+   (milestones 6A and 7). The full graph now compiles to C and R2 emits identical
+   R3 C with a raised stack limit. At the default 8 MiB Linux stack limit, R2
+   crashes even compiling a one-function linked module. The emitter reserves
+   `program.slots` entries for each used aggregate type; allocate storage only
+   for slots of that type, or otherwise bound frame size. Measure frame size
+   and test native and audited builds before accepting the independent seed.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -105,7 +105,21 @@ attempt stops at `src/semantic.sirius:962`, `parameters = []`, with
 `empty array literal requires an array context or Array[T]()`. Plain
 reassignment now supplies the binding type before checking its literal; the
 next full-graph attempt reaches `src/modules.sirius:95` (`read_text`) with
-`unknown or ambiguous function/enum label: read_text`. R2 is not yet produced.
+`unknown or ambiguous function/enum label: read_text`.
+
+Follow-up: the runtime now has an independent fork under `rewrite/runtime/`.
+Typed compiler I/O (`arguments`, `read_text`, `write_text`) resolves the last
+observed source-graph blocker. R1 emits the full eight-module graph, and its
+2,805,910-byte C output builds as R2 using strict C11 and the new runtime. R2
+with `ulimit -s unlimited` produces byte-identical R3 C (SHA-256
+`4c2f47bc61192549512fb35a61edc61a53aab00a529bfd933354b416ab486fce`).
+The ordinary lexer driver now builds and runs via the rewrite. At the default
+8 MiB Linux stack limit, R2 fails on linked compilation; raising the limit
+allows the I/O and linked suites to pass. ASan locates the failing stack
+write in a generated checker function with 6,484 slots replicated across
+multiple type-specific arrays. This is a C frame-layout problem, not an I/O
+error. A fixed point with a raised limit is not yet the independent seed exit
+check: stack layout, full suite and compiler-process ARC validation remain.
 
 ## Ordered milestones
 
@@ -213,7 +227,7 @@ justifies replacing it.
   function boundaries and audited CoW updates.
 - [x] Extend native IR verification and C ownership through supported nested
   array/record layouts, reusing `S_Array`, typed callbacks and the specialized
-  `S_Array_i64` storage. No second runtime is needed.
+  `S_Array_i64` storage. This implementation was subsequently forked into the rewrite runtime.
 
 Exit check: arrays of token-like records, nested arrays of initialization facts,
 and parser-state-style updates preserve aliases and pass ARC auditing, including
@@ -429,10 +443,13 @@ functions, lambdas and general callback inference are not needed by today's grap
   the first RHS node in the assignment AST and seed context from the live
   lexical binding before checking the literal. Respect mutability, shadowing
   and incompatible assignments. R1 advances to compiler I/O.
-- [ ] Compile the lexer and then the full graph with the rewrite itself;
+- [x] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.
-- [ ] Support `arguments()`, `read_text` and `write_text`, including failure
+- [x] Fork the C runtime into `rewrite/runtime/` and separate native linking
+  from legacy seed-built drivers. Use a distinct header and startup symbol;
+  changes to the rewrite ABI need not preserve legacy compatibility.
+- [x] Support `arguments()`, `read_text` and `write_text`, including failure
   results, argument arrays, and `Optional[string]` early exits used by the CLI.
 - [x] Add `--compile-modules root Entry output.c`, rooted at the entry
   module's `main` and keeping the original single-file CLI unchanged. The

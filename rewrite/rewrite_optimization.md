@@ -16,7 +16,7 @@ Naming: the useful cleanup is ownership consistency:
 - Document that _take consumes the container, while element/key/value pointers remain borrowed.
 - Document that s_array_at returns a borrowed pointer invalidated by relevant mutation or release.
 
-I would avoid broad cosmetic renaming. Any actual rename must update both emitters, runtime-internal callers, tests, and regenerated bootstrap C together.
+The rewrite has its own runtime in `rewrite/runtime/`; future ABI changes should update the rewrite emitter, runtime callers and tests together, without changing the original compiler. The original runtime paths in the findings above refer to the pre-fork implementation.
 
 Useful additions:
 

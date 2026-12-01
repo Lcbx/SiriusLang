@@ -130,6 +130,8 @@ def optional_definition(table: IR.TypeTable, type: i64) -> string
 	var lines = Array[string]()
 	if payload == IR.TYPE_I64
 		lines = lines.append("typedef S_Optional_i64 " + name + ";\n")
+	elif payload == IR.TYPE_STRING
+		lines = lines.append("typedef S_Optional_string " + name + ";\n")
 	else
 		lines = lines.append("typedef struct { bool has_value; " + c_type(payload, table) + "value; } " + name + ";\n")
 	lines = lines.append("static inline " + name + " retain_" + name + "(" + name + " value) { if (value.has_value) value.value = " + retain_value(table, payload, "value.value") + "; return value; }\n")
@@ -433,7 +435,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -764,6 +766,14 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.StringByteAt(dst, left, right)
 				let type = function.types[!dst]
 				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_string_byte_at(" + string_slot(left) + ", signed_value(" + slot(right) + "))"))
+			IR.Arguments(dst)
+				let type = function.types[!dst]
+				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_arguments()"))
+			IR.ReadText(dst, path)
+				let type = function.types[!dst]
+				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_read_text(" + string_slot(path) + ")"))
+			IR.WriteText(dst, path, value)
+				lines = lines.append(slot(dst) + " = s_write_text(" + string_slot(path) + ", " + string_slot(value) + ");\n")
 			IR.StringJoin(dst, separator, parts)
 				lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_join(" + string_slot(separator) + ", " + managed_array_slot(parts) + "));\n")
 			IR.StringFind(dst, left, right)
@@ -953,7 +963,7 @@ export def emit(module: IR.Module) -> Result
 	let error = IR.verify_module(module)
 	if error != ""
 		return Result("", error, module.line)
-	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_runtime.h\"\n"]
+	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	var has_strings = false
 	for function in module.functions
 		if IR.function_has_strings(function)
@@ -981,7 +991,7 @@ export def emit(module: IR.Module) -> Result
 		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
 	for id in 0..len(module.functions)
 		lines = lines.append(emit_function(module.functions[!id], id, module.type_table))
-	lines = lines.append("int main(void) { return (int)signed_value(f" + str(module.entry) + "()); }\n")
+	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f" + str(module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
 
 export def compile(source: string) -> Result

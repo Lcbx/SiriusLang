@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES
+from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C
 
 
 def run(*args):
@@ -492,7 +492,7 @@ def main():
     cache = BuildCache(require_cc())
     override = os.environ.get('SIRIUS_REWRITE_COMPILER')
     compiler = Path(override) if override else cache.native_driver('rewrite-imported-unions-v2', ENTRY, extra_modules=MODULES)
-    runtime = ROOT / 'runtime' / 'sirius_runtime.c'
+    runtime = RUNTIME_C
     with tempfile.TemporaryDirectory(prefix='rewrite-imported-unions-') as tmp:
         root = Path(tmp)
         generated = root / 'generated.c'
@@ -506,7 +506,7 @@ def main():
             assert repeat.returncode == 0 and generated.read_bytes() == original, (n, repeat)
             binary = executable_path(root / f'valid-{n}')
             execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT',
-                '-I', str(ROOT / 'runtime'), str(generated), str(runtime),
+                '-I', str(RUNTIME), str(generated), str(runtime),
                 *link_flags(cache.cc), '-o', str(binary)])
             result = run(binary)
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (n, result)

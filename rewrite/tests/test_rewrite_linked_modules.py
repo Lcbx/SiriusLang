@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, SOURCE
+from rewrite_paths import ENTRY, MODULES, SOURCE, RUNTIME, RUNTIME_C
 
 
 def run(args):
@@ -23,7 +23,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix='rewrite-linked-') as tmp:
         root = Path(tmp)
         out = root / 'generated.c'
-        runtime = ROOT / 'runtime' / 'sirius_runtime.c'
+        runtime = RUNTIME_C
         cases = [
             ({
                 'First': 'export def score(x: i64) -> i64\n\treturn x + 1\n',
@@ -84,7 +84,7 @@ def main() -> None:
             assert second.returncode == 0 and original == out.read_bytes(), (n, second)
             binary = executable_path(root / f'case{n}')
             execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT',
-                '-I', str(ROOT / 'runtime'), str(out), str(runtime),
+                '-I', str(RUNTIME), str(out), str(runtime),
                 *link_flags(cache.cc), '-o', str(binary)])
             native = run([str(binary)])
             assert native.returncode == 0 and normalize_newlines(native.stdout) == expected and not native.stderr, (n, native)
@@ -135,7 +135,7 @@ def main() -> None:
         single = run([str(compiler), str(source), str(out)])
         assert single.returncode == 0, single
         binary = executable_path(root / 'single')
-        execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'), str(out), str(runtime), *link_flags(cache.cc), '-o', str(binary)])
+        execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), str(out), str(runtime), *link_flags(cache.cc), '-o', str(binary)])
         native = run([str(binary)])
         assert native.returncode == 0 and normalize_newlines(native.stdout) == b'3\n' and not native.stderr, native
         out.unlink()

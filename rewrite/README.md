@@ -12,6 +12,7 @@ this directory, and there is no rewrite interpreter or independent C seed yet.
 ## Layout
 
 - [`src/`](src/) — rewrite compiler modules, with [`main.sirius`](src/main.sirius) as the entry point.
+- [`runtime/`](runtime/) — independent C11 runtime and ABI for rewrite-emitted programs.
 - [`tests/`](tests/) — Python native/ARC/invalid-program regression suites; [`tests/drivers/`](tests/drivers/) contains standalone Sirius IR and frontend drivers.
 - [`benchmarks/`](benchmarks/) — Sirius lexer comparison drivers, invoked by `tools/benchmark_rewrite_lexer.py`.
 - [`LANGUAGE_DESIGN.md`](LANGUAGE_DESIGN.md) — intended semantics and unresolved decisions.
@@ -20,6 +21,43 @@ this directory, and there is no rewrite interpreter or independent C seed yet.
 Run `python tools/test_all.py --group rewrite` from the repository root, or
 `python rewrite/tests/test_rewrite_match.py` for a single suite. The original
 compiler's bootstrap and source tree are unchanged.
+
+### Native runtime boundary
+
+The original compiler and seed-built rewrite drivers use `../runtime/`. The
+rewrite C emitter includes `sirius_rewrite_runtime.h` and calls `s_rewrite_init`
+in native `main`; link generated C with `runtime/sirius_rewrite_runtime.c`
+relative to this directory. The two runtimes evolve independently; do not link
+both into one executable. The rewrite runtime starts from the legacy CoW/ARC
+implementation, but its ABI is not required to remain compatible. See
+[runtime/README.md](runtime/README.md).
+
+### Compiler I/O and bootstrap status
+
+`arguments()` returns `Array[string]` including the executable name and empty
+arguments. `read_text(string)` returns `Optional[string]` (empty files are
+present, I/O errors absent), and `write_text(string, string)` returns `bool`.
+The filesystem primitives borrow their inputs; read results own their data.
+The inherited byte-oriented string and path behavior remains transitional.
+
+R1 (seed-built) now compiles the complete rewrite source graph. The resulting
+R2 executable, linked only with the rewrite runtime, produces byte-identical
+R3 C (2,805,910 bytes) with an increased stack limit. Reproduce from the root
+of the repository with `R1` set to the seed-built rewrite executable:
+
+```sh
+"$R1" --compile-modules rewrite/src main r2.c
+clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+  -I rewrite/runtime r2.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o r2
+(ulimit -s unlimited; ./r2 --compile-modules rewrite/src main r3.c)
+cmp r2.c r3.c
+```
+
+The raised Linux stack limit is a temporary validation condition: the generated
+checker allocates a full slot array for each used aggregate type and exceeds
+the default 8 MiB stack during linked compilation. The independent committed
+seed remains deferred pending stack layout, full regression and compiler ARC
+validation. R1-built drivers remain supported.
 
 ## Design targets versus current implementation
 

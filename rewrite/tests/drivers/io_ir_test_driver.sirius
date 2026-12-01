@@ -1,0 +1,39 @@
+import ir alias IR
+
+# Directly exercise the typed verifier, independent of source-level checks.
+def verify(body: IR.Program, types: Array[i64], table: IR.TypeTable) -> string
+	let main = IR.Function("main", body, [], IR.TYPE_I64, types)
+	return IR.verify_module(IR.Module([main], 0, table, "", 0))
+
+def main() -> i64
+	let optional = IR.intern_optional(IR.runtime_types(), IR.TYPE_STRING)
+	let args = IR.find_array(optional.table, IR.TYPE_STRING)
+	let code = IR.Program([IR.Arguments(0), IR.StringConstant(1, "path"), IR.ReadText(2, 1), IR.OptionalDefault(3, 2, 5), IR.StringConstant(3, ""), IR.WriteText(4, 1, 3), IR.Constant(5, 0), IR.Return(5)], 6, "", 0)
+	let types = [args, IR.TYPE_STRING, optional.id, IR.TYPE_STRING, IR.TYPE_BOOL, IR.TYPE_I64]
+	if verify(code, types, optional.table) != ""
+		return 1
+	var wrong = types
+	wrong[!0] = IR.TYPE_I64
+	if verify(code, wrong, optional.table) != "main: slot type mismatch"
+		return 2
+	wrong = types
+	wrong[!2] = IR.TYPE_STRING
+	if verify(code, wrong, optional.table) != "main: slot type mismatch"
+		return 3
+	wrong = types
+	wrong[!4] = IR.TYPE_I64
+	if verify(code, wrong, optional.table) != "main: slot type mismatch"
+		return 4
+	var bad = code
+	bad.instructions[!2] = IR.ReadText(2, 0)
+	if verify(bad, types, optional.table) != "main: slot type mismatch"
+		return 5
+	bad = code
+	bad.instructions[!5] = IR.WriteText(4, 1, 9)
+	if verify(bad, types, optional.table) != "main: invalid write_text operands"
+		return 6
+	bad = code
+	bad.instructions[!2] = IR.ReadText(2, -1)
+	if verify(bad, types, optional.table) != "main: invalid read_text operands"
+		return 7
+	return 0

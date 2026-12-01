@@ -43,7 +43,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 	for declaration in parsed.constants
 		let target = name(parsed, declaration.token)
 		result.error_line = parsed.tokens[!declaration.token].line
-		if (reserved.get(target) or false) or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "main"
+		if (reserved.get(target) or false) or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
 			return constant_error(result, "duplicate or reserved constant: " + target)
 		reserved = reserved.insert(target, true)
 		let token = parsed.tokens[!declaration.value_token]
@@ -263,6 +263,12 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 		return ResultRule(IR.TYPE_BOOL, -1, [])
 	if Parser.kind_is(node.kind, Parser.StringLiteral()) or Parser.kind_is(node.kind, Parser.StringPart()) or Parser.kind_is(node.kind, Parser.StringConvert()) or Parser.kind_is(node.kind, Parser.StringJoin())
 		return ResultRule(IR.TYPE_STRING, -1, [])
+	if Parser.kind_is(node.kind, Parser.Arguments())
+		return ResultRule(IR.find_array(table, IR.TYPE_STRING), -1, [])
+	if Parser.kind_is(node.kind, Parser.ReadText())
+		return ResultRule(IR.find_optional(table, IR.TYPE_STRING), -1, [])
+	if Parser.kind_is(node.kind, Parser.WriteText())
+		return ResultRule(IR.TYPE_BOOL, -1, [])
 	# Integer-only operators and addition have known result rules; the body
 	# checker still rejects invalid operand combinations at instantiation.
 	if Parser.kind_is(node.kind, Parser.Negate()) or Parser.kind_is(node.kind, Parser.Subtract()) or Parser.kind_is(node.kind, Parser.Multiply()) or Parser.kind_is(node.kind, Parser.Divide()) or Parser.kind_is(node.kind, Parser.Remainder()) or Parser.kind_is(node.kind, Parser.BitAnd()) or Parser.kind_is(node.kind, Parser.BitOr()) or Parser.kind_is(node.kind, Parser.ShiftLeft()) or Parser.kind_is(node.kind, Parser.ShiftRight())
@@ -348,7 +354,7 @@ def inferred_result(parsed: Parser.State, function: Parser.Function, signatures:
 # source-local type/constructor visibility and external signature environment.
 def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool, selected: i64, selected_types: Array[i64]) -> Checked
 	var resolved_parsed = parsed
-	var type_table = initial_table
+	var type_table = IR.intern_optional(initial_table, IR.TYPE_STRING).table
 	var record_types = imported_types
 	var constructors = imported_constructors
 	var enum_labels = imported_enum_labels
@@ -376,7 +382,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# canonical descriptors. A bare label call is valid only when unambiguous.
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
-		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint"
+		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
@@ -429,7 +435,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				error = "duplicate record or enum: " + target
 			elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 				error = "record name conflicts with enum label: " + target
-			elif target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Optional" or target == "Array" or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint"
+			elif target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Optional" or target == "Array" or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!record.token].line)
@@ -467,7 +473,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			error = "function name conflicts with type: " + target
 		elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 			error = "function name conflicts with enum label: " + target
-		elif target == "len" or target == "str" or target == "print" or target == "eprint"
+		elif target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			error = "reserved builtin function: " + target
 		var parameters = Array[i64]()
 		var parameter_id = 0
@@ -1012,6 +1018,16 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				type = IR.optional_payload(type_table, input)
 				if type == IR.NO_TYPE
 					error = "unwrapping requires Optional[T]"
+			Parser.Arguments
+				type = IR.find_array(type_table, text)
+			Parser.ReadText
+				type = IR.find_optional(type_table, text)
+				if types[!node.left] != text
+					error = "read_text requires string path"
+			Parser.WriteText
+				type = boolean
+				if types[!node.left] != text or types[!node.right] != text
+					error = "write_text requires string path and text"
 			Parser.StringJoin
 				type = text
 				let operand = types[!node.right]

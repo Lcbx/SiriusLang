@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES
+from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C
 
 
 def source(value: str) -> str:
@@ -335,8 +335,8 @@ def main():
         root = Path(tmp)
         generated = root / 'generated.c'
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(runtime)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(runtime)])
         for number, (files, expected, count) in enumerate(VALID):
             for name, text in files.items():
                 (root / f'{name}.sirius').write_text(source(text))
@@ -349,7 +349,7 @@ def main():
             assert definitions == count, (number, definitions, count)
             binary = executable_path(root / f'case_{number}')
             execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT',
-                     '-I', str(ROOT / 'runtime'), str(generated), str(runtime),
+                     '-I', str(RUNTIME), str(generated), str(runtime),
                      *link_flags(cache.cc), '-o', str(binary)])
             actual = run(binary)
             assert actual.returncode == 0 and normalize_newlines(actual.stdout) == expected and not actual.stderr, (number, actual)

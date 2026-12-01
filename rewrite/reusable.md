@@ -164,14 +164,14 @@ independent module tables are retained.
 | [hir_resolve.sirius:105–164](../src/hir_resolve.sirius#L105-L164) | Builtin argument/result contracts, including `arguments`, `read_text`, and `write_text`. |
 | [mir_emit_c.sirius:868–1458](../src/mir_emit_c.sirius#L868-L1458) | Search `MIR_ARGUMENTS`, `MIR_READ_TEXT`, `MIR_WRITE_TEXT` for lowering to runtime calls and owned results. Extract individual cases only. |
 
-The rewrite CLI already uses these operations when built by the original
-compiler; the missing work is making the rewrite compile those operations
-itself. Add typed IR cases and emit calls to the existing runtime. Its generated
-`main(void)` must also initialize runtime arguments when programs use them.
+The rewrite CLI uses these operations when built by the original compiler.
+The rewrite-owned runtime now lives in `rewrite/runtime/`; the original paths
+above are historical reference points, not build dependencies for emitted C.
+Typed IR cases and the new native entrypoint provide the rewrite path.
 
 ## Runtime and backend work worth preserving
 
-### 7. Existing CoW/ARC runtime: reuse directly
+### 7. Existing CoW/ARC runtime: historical sources for the rewrite fork
 
 | Existing source | Reuse and constraints |
 | --- | --- |

@@ -7,9 +7,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
+from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def run(*arguments):
@@ -222,14 +222,14 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(runtime)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(runtime)])
         source, output, binary = (root / name for name in ('example.sirius', 'compiled.c', 'example'))
         for name, program, expected in VALID:
             source.write_text(sirius(program), encoding='utf-8')
             result = run(compiler, source, output)
             assert result.returncode == 0, (name, 'compile', result.stderr)
-            compile_c(cache.cc, output, binary, runtime)
+            compile_rewrite_c(cache.cc, output, binary, runtime)
             result = run(binary)
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (name, 'run', result)
         print(f'PASS aggregate rewrap native/ARC: {len(VALID)} cases', flush=True)

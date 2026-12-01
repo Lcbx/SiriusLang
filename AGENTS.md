@@ -43,6 +43,8 @@ MIR interpretation is a longer-term design target, not a rewrite prerequisite.
   own independently reproducible C seed. Regenerate the relevant committed
   bootstrap when its generating sources change; rewrite-only changes do not
   regenerate the original seed. Do not cut over the original bootstrap implicitly.
+  Rewrite-emitted C links only `rewrite/runtime/`; keep that runtime and its ABI
+  independent of the legacy compiler and runtime.
 - Correct first, fast second. Reuse algorithms and runtime code selectively;
   measure optimizations on relevant workloads and revert unsuccessful experiments.
   Do not require optimization analysis for correctness or prohibit legal copies.

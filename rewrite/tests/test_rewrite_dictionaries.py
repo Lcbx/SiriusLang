@@ -6,9 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
+from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def run(command):
@@ -113,14 +113,14 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(runtime)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(runtime)])
         source, generated, binary = (root / name for name in ('source.sirius', 'generated.c', 'program'))
         for name, code, expected in valid:
             source.write_text(sirius(code), encoding='utf-8')
             result = run([compiler, source, generated])
             assert result.returncode == 0, (name, 'compile', result)
-            compile_c(cache.cc, generated, binary, runtime)
+            compile_rewrite_c(cache.cc, generated, binary, runtime)
             result = run([binary])
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected.encode() and not result.stderr, (name, 'run', result)
         print(f'PASS dictionaries: {len(valid)} ARC-audited native programs', flush=True)
@@ -133,7 +133,7 @@ def main():
             source.write_text(sirius(code), encoding='utf-8')
             result = run([compiler, source, generated])
             assert result.returncode == 0, (name, 'compile', result)
-            compile_c(cache.cc, generated, binary, runtime)
+            compile_rewrite_c(cache.cc, generated, binary, runtime)
             result = run([binary])
             assert result.returncode != 0 and b'missing dictionary key' in result.stderr, (name, 'trap', result)
         print(f'PASS dictionaries: {len(bounds)} missing-key traps', flush=True)

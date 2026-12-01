@@ -56,14 +56,16 @@ only when ownership permits it; this does not change the result of the program.
 ## Compiler status
 
 The active compiler in `rewrite/src/` is written in Sirius. It currently uses a
-flat typed IR and emits native C11 using the existing C runtime. The implemented
+flat typed IR and emits native C11 using its own runtime in `rewrite/runtime/`. The implemented
 subset includes `i64`, `bool`, strings, structural records, rank-1 arrays (including
 nested arrays), dictionaries, managed optionals, labeled unions, enums, exhaustive
 matching, local control flow, direct function calls, source imports and bounded
 generic specialization through the module linker.
 
-The immediate goal is independent self-compilation with a separate reproducible
-C bootstrap. Ranked arrays, SoA, numerical fusion, deterministic numerical
+The rewrite now emits a byte-identical C fixed point for its full source graph
+when the native compiler runs with a raised stack limit. The immediate goal
+remains an independent committed C bootstrap, including ordinary-stack and
+audited validation. Ranked arrays, SoA, numerical fusion, deterministic numerical
 reductions, inferred consumption, copy diagnostics and a MIR interpreter are
 longer-term work. The rewrite is not yet a replacement for the original compiler.
 See the [rewrite README](rewrite/README.md) for precise limitations and the
@@ -85,7 +87,8 @@ python rewrite/tests/test_rewrite_compiler.py
 ```
 
 The test harness builds the rewrite using the original compiler and runs native
-programs emitted by it. To build just the rewrite executable with the same
+programs emitted by it. Seed-built drivers link the original runtime; rewrite-emitted
+C links only the rewrite runtime. To build just the rewrite executable with the same
 content-addressed helper, run from the repository root:
 
 ```sh
@@ -98,7 +101,7 @@ Use the printed executable path in place of `rewrite` in these examples:
 rewrite input.sirius output.c
 rewrite --check-modules source-root Entry
 rewrite --compile-modules source-root Entry output.c
-cc -std=c11 -I runtime output.c runtime/sirius_runtime.c -lm -o program
+cc -std=c11 -I rewrite/runtime output.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o program
 ```
 
 On Windows use the appropriate executable names and linker flags; the Python

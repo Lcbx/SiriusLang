@@ -7,9 +7,9 @@ import textwrap
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
+from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def source(code):
@@ -61,14 +61,14 @@ def main() -> i64
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         audit = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(audit)])
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+                 '-c', str(RUNTIME_C), '-o', str(audit)])
         src, generated, binary = (root / x for x in ('source.sirius', 'generated.c', 'program'))
         for name, program, expected in valid:
             src.write_text(source(program), encoding='utf-8')
             result = run([compiler, src, generated])
             assert result.returncode == 0, (name, 'compile', result)
-            compile_c(cache.cc, generated, binary, audit)
+            compile_rewrite_c(cache.cc, generated, binary, audit)
             result = run([binary])
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (name, result)
         print(f'PASS joins: {len(valid)} ARC-audited programs', flush=True)

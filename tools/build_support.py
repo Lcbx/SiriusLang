@@ -105,16 +105,17 @@ class BuildCache:
 					raise
 		return artifact
 
-	def _headers(self) -> tuple[bytes, ...]:
+	def _headers(self, directory: Path = ROOT / 'runtime') -> tuple[bytes, ...]:
 		return tuple(path.name.encode() + b'\0' + path.read_bytes()
-			for path in sorted((ROOT / 'runtime').glob('*.h')))
+			for path in sorted(directory.glob('*.h')))
 
-	def runtime(self) -> Path:
-		source = ROOT / 'runtime/sirius_runtime.c'
-		inputs = (source.read_bytes(), *self._headers())
+	def runtime(self, *, rewrite: bool = False) -> Path:
+		directory = ROOT / ('rewrite/runtime' if rewrite else 'runtime')
+		source = directory / ('sirius_rewrite_runtime.c' if rewrite else 'sirius_runtime.c')
+		inputs = (source.read_bytes(), *self._headers(directory))
 		def build(output: Path, _: Path) -> None:
-			execute([self.cc, *C_FLAGS, '-I', str(ROOT / 'runtime'), '-c', str(source), '-o', str(output)])
-		return self._artifact('runtime', inputs, 'sirius_runtime.o', build)
+			execute([self.cc, *C_FLAGS, '-I', str(directory), '-c', str(source), '-o', str(output)])
+		return self._artifact('rewrite-runtime' if rewrite else 'runtime', inputs, source.with_suffix('.o').name, build)
 
 	def _binary(self, category: str, source: Path, inputs: tuple[bytes, ...]) -> Path:
 		runtime = self.runtime()
@@ -173,12 +174,12 @@ class BuildCache:
 			compile_c(self.cc, generated, output, runtime)
 		return self._artifact('native-driver-' + category, inputs, filename, build)
 
-def compile_c(cc: str, source: Path, output: Path, runtime: Path) -> None:
+def compile_c(cc: str, source: Path, output: Path, runtime: Path, *, runtime_dir: Path = ROOT / 'runtime') -> None:
 	"""Link a C source file against the Sirius runtime with strict C11 flags."""
 	# The MIR C emitter declares generic static-inline helpers, some unused by
 	# a particular specialization. Clang warns about these under -Wall.
 	extra = ('-Wno-unused-function',) if 'clang' in Path(cc).name else ()
-	execute([cc, *C_FLAGS, *extra, '-I', str(ROOT / 'runtime'),
+	execute([cc, *C_FLAGS, *extra, '-I', str(runtime_dir),
 		str(source), str(runtime), *link_flags(cc), '-o', str(output)])
 
 

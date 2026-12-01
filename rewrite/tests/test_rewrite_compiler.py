@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def run(args: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -283,8 +283,8 @@ def main() -> None:
 		cases = interpolation_cases + [(body, expected, b'') for body, expected in valid] + io_cases
 		# Audit the generated ownership operations as well as the runtime itself.
 		audit_runtime = root / 'audit-runtime.o'
-		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
-			'-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(audit_runtime)])
+		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
+			'-c', str(RUNTIME_C), '-o', str(audit_runtime)])
 		for index, (body, expected, expected_error) in enumerate(cases):
 			source = root / 'input.sirius'
 			source.write_text('def main() -> i64\n\t' + body + '\n', encoding='utf-8')
@@ -293,11 +293,11 @@ def main() -> None:
 				result = run(command + [str(source), str(generated)])
 				assert result.returncode == 0, (index, mode, result.stderr)
 				binary = executable_path(root / f'program{mode}')
-				compile_c(cache.cc, generated, binary, cache.runtime())
+				compile_rewrite_c(cache.cc, generated, binary, cache.runtime(rewrite=True))
 				executed = run([str(binary)])
 				assert executed.returncode == 0 and normalize_newlines(executed.stdout) == expected and normalize_newlines(executed.stderr) == expected_error, (index, mode, executed)
 				if (body, expected) in string_cases or (body, expected, expected_error) in io_cases + interpolation_cases:
-					compile_c(cache.cc, generated, binary, audit_runtime)
+					compile_rewrite_c(cache.cc, generated, binary, audit_runtime)
 					audited = run([str(binary)])
 					assert audited.returncode == 0 and normalize_newlines(audited.stdout) == expected and normalize_newlines(audited.stderr) == expected_error, (index, mode, audited)
 			if (body, expected, expected_error) in interpolation_cases:
@@ -357,7 +357,10 @@ def main() -> None:
 				outcome = run(command + [str(source), str(generated)])
 				assert outcome.returncode == 0, outcome
 				binary = executable_path(root / 'trap')
-				compile_c(cache.cc, generated, binary, cache.runtime())
+				if command == [str(reference)]:
+					compile_c(cache.cc, generated, binary, cache.runtime())
+				else:
+					compile_rewrite_c(cache.cc, generated, binary, cache.runtime(rewrite=True))
 				outcome = run([str(binary)])
 				assert outcome.returncode != 0 and reason in outcome.stderr and not outcome.stdout, (body, outcome)
 		print(f'PASS arithmetic traps: {len(trap_programs) + len(interpolation_traps)} cases, native')
