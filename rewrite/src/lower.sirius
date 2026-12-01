@@ -474,7 +474,7 @@ export def lower(source: string) -> IR.Module
 # Module environments remain isolated. A template holds the defining module
 # and function ID; argument types come from checked call operand slots, not
 # names in the consumer. A specialization is checked in that defining module.
-rec Environment(unit: Modules.Unit, external: Array[Semantic.External], types: Dict[string, i64], constructors: Dict[string, Semantic.Constructor], base: i64)
+rec Environment(unit: Modules.Unit, external: Array[Semantic.External], types: Dict[string, i64], constructors: Dict[string, Semantic.Constructor], enum_labels: Dict[string, i64], base: i64)
 rec Pending(template: i64, arguments: Array[i64])
 
 def specialization_key(template: i64, arguments: Array[i64]) -> string
@@ -504,10 +504,20 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 				external = external.append(Semantic.External(imported.alias + "." + item.name, item.signature, item.function_id))
 		var types = Dict[string, i64]()
 		var constructors = Dict[string, Semantic.Constructor]()
+		var enum_labels = Dict[string, i64]()
 		for imported in unit.parsed.imports
 			let exposed_types = public_types.get(imported.path) or Array[ExportedType]()
 			for member in exposed_types
 				types = types.insert(imported.alias + "." + member.name, member.type)
+				# Only exported enum declarations contribute direct labels. Repeated
+				# labels are ambiguous even when the enum descriptors are identical.
+				if IR.is_enum(table, member.type)
+					for field in table.entries[!member.type].fields
+						let label = imported.alias + "." + field.name
+						if (enum_labels.get(label) or IR.NO_TYPE) != IR.NO_TYPE
+							enum_labels = enum_labels.insert(label, -2)
+						else
+							enum_labels = enum_labels.insert(label, member.type)
 			let exposed_constructors = public_constructors.get(imported.path) or Array[ExportedConstructor]()
 			for member in exposed_constructors
 				constructors = constructors.insert(imported.alias + "." + member.name, member.constructor)
@@ -518,7 +528,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 				imported_constants = imported_constants.insert(imported.alias + "." + member.name, member.value)
 		let prepared = Semantic.prepare_constants(unit.parsed, imported_constants)
 		let is_entry = unit.name == graph.units[!len(graph.units) - 1].name
-		let checked = Semantic.check_module(prepared, table, external, types, constructors, is_entry)
+		let checked = Semantic.check_module(prepared, table, external, types, constructors, enum_labels, is_entry)
 		if checked.error != ""
 			return IR.Module(functions, -1, checked.type_table, unit.name + ": " + checked.error, checked.line)
 		let base = len(functions)
@@ -526,7 +536,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 		if lowered.error != ""
 			return IR.Module(functions, -1, checked.type_table, unit.name + ": " + lowered.error, lowered.line)
 		table = lowered.type_table
-		environments = environments.append(Environment(Modules.Unit(unit.name, prepared), external, types, constructors, base))
+		environments = environments.append(Environment(Modules.Unit(unit.name, prepared), external, types, constructors, enum_labels, base))
 		var public_functions = Array[Semantic.External]()
 		for id in 0..len(lowered.functions)
 			let function = lowered.functions[!id]
@@ -588,7 +598,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 			let environment_id = template_modules.get(job.template) or -1
 			let local_id = template_locals.get(job.template) or -1
 			let environment = environments[!environment_id]
-			let checked = Semantic.check_specialization(environment.unit.parsed, table, environment.external, environment.types, environment.constructors, local_id, job.arguments)
+			let checked = Semantic.check_specialization(environment.unit.parsed, table, environment.external, environment.types, environment.constructors, environment.enum_labels, local_id, job.arguments)
 			if checked.error != ""
 				return IR.Module(functions, -1, checked.type_table, environment.unit.name + ": " + checked.error, checked.line)
 			table = checked.type_table

@@ -73,6 +73,13 @@ union label must refer to an exported record constructor. Local value bindings
 still shadow the argument's import alias. General cross-module label resolution
 and three-part bare label arguments are not implemented. A public union's private record alternatives remain matchable via
 `U.Value.Alternative`, but private record *constructors* are not exported.
+Direct enum calls such as `U.Red()` are also supported when exactly one
+exported enum declaration in `U` has that label. Multiple public declarations
+with the same label are ambiguous, even if structurally identical; use
+`U.Color.Red()` to disambiguate. Private enums do not contribute direct labels.
+The defining module's alias environment is retained for generic specializations.
+The existing parser restrictions on intrinsic method spellings in two-part
+calls still apply; direct module-qualified match alternatives are not yet supported.
 Imported positional match bindings use the declaring module's constructor
 field order; canonical descriptor field order is never substituted.
 Imported function calls are statically checked (including nested and

@@ -29,6 +29,50 @@ VALID = [
     ({'Colors': '''export enum Color
     Red
     Blue
+export def make() -> Color
+    return Blue()
+''', 'Other': '''export enum OtherColor
+    Blue
+    Red
+''', 'Bridge': '''import Colors alias C
+export def choose(unused) -> C.Color
+    return C.Blue()
+''', 'Main': '''import Colors alias C
+import Colors alias D
+import Other alias O
+import Bridge alias B
+enum Local
+    Red
+    Blue
+def main() -> i64
+    let blue: Local = C.Blue()
+    print(Local.index(blue))
+    print(C.Color.index(D.Red()))
+    print(O.OtherColor.index(O.Blue()))
+    print(C.Color.index(C.make()))
+    print(C.Color.index(B.choose(5)))
+    print(Local.index(Red()))
+    return 0
+'''}, b'1\n0\n0\n1\n1\n0\n'),
+    ({'Lib': '''enum Hidden
+    A
+    Secret
+export enum Visible
+    A
+    B
+export enum Other
+    B
+    C
+''', 'Main': '''import Lib alias L
+def main() -> i64
+    print(L.Visible.index(L.A()))
+    print(L.Visible.index(L.Visible.B()))
+    print(L.Other.index(L.Other.B()))
+    return 0
+'''}, b'0\n1\n0\n'),
+    ({'Colors': '''export enum Color
+    Red
+    Blue
 export let LIMIT = 7
 ''',
       'Main': '''import Colors alias C
@@ -154,6 +198,17 @@ def main() -> i64
 ]
 
 INVALID = [
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Other': 'export enum First\n    B\n    A\n',
+      'Main': 'import Lib alias L\nimport Other alias O\ndef main() -> i64\n    let x: L.First = O.A()\n    return 0\n'}, b'binding type mismatch'),
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Bridge': 'import Lib alias L\nexport def make() -> L.First\n    return L.A()\n',
+      'Main': 'import Bridge alias B\ndef main() -> i64\n    let x = B.A()\n    return 0\n'}, b'unknown or ambiguous function/enum label: B.A'),
+    ({'Lib': 'enum Hidden\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = L.A()\n    return 0\n'}, b'unknown or ambiguous function/enum label: L.A'),
+    ({'Lib': 'export enum First\n    A\n    B\nexport enum Second\n    B\n    C\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = L.B()\n    return 0\n'}, b'unknown or ambiguous function/enum label: L.B'),
+    ({'Lib': 'export enum First\n    A\n    B\nexport enum Second\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = L.A()\n    return 0\n'}, b'unknown or ambiguous function/enum label: L.A'),
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = L.A(5)\n    return 0\n'}, b'argument count mismatch: L.A'),
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = A()\n    return 0\n'}, b'unknown or ambiguous function/enum label: A'),
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = L.Missing()\n    return 0\n'}, b'unknown or ambiguous function/enum label: L.Missing'),
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x: i64 = L.A()\n    return 0\n'}, b'binding type mismatch'),
     ({'Lib': '''export enum Color
     Red
     Blue
