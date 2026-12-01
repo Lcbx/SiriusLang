@@ -63,9 +63,9 @@ matching, local control flow, direct function calls, source imports and bounded
 generic specialization through the module linker.
 
 The rewrite now emits a byte-identical C fixed point for its full source graph
-when the native compiler runs with a raised stack limit. The immediate goal
-remains an independent committed C bootstrap, including ordinary-stack and
-audited validation. Ranked arrays, SoA, numerical fusion, deterministic numerical
+at the default Linux 8 MiB stack limit. The immediate goal remains an
+independent committed C bootstrap, including full regression, cross-platform
+stack and audited compiler validation. Ranked arrays, SoA, numerical fusion, deterministic numerical
 reductions, inferred consumption, copy diagnostics and a MIR interpreter are
 longer-term work. The rewrite is not yet a replacement for the original compiler.
 See the [rewrite README](rewrite/README.md) for precise limitations and the

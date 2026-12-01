@@ -1,0 +1,47 @@
+import ir alias IR
+import emit_c alias Emit
+
+# Deliberately sparse logical IDs, including holes across bitset word boundaries.
+# Each physical storage class has a known count independent of source lowering.
+def main() -> i64
+	let base = IR.runtime_types()
+	let first_dict = IR.intern_dict(base, IR.TYPE_I64, IR.TYPE_STRING)
+	let second_dict = IR.intern_dict(first_dict.table, IR.TYPE_STRING, IR.TYPE_I64)
+	let first_record = IR.intern_record(second_dict.table, [IR.RecordField("text", IR.TYPE_STRING)])
+	let second_record = IR.intern_record(first_record.table, [IR.RecordField("n", IR.TYPE_I64)])
+	let records = IR.intern_array(second_record.table, first_record.id)
+	let union = IR.intern_union(records.table, [IR.RecordField("A", first_record.id), IR.RecordField("B", second_record.id)])
+	let optional = IR.intern_optional(union.table, IR.TYPE_STRING)
+	let enumeration = IR.intern_enum(optional.table, ["One", "Two"])
+	let table = enumeration.table
+	var types = Array[i64]()
+	for i in 0..128
+		types = types.append(IR.NO_TYPE)
+	types[!3] = IR.TYPE_I64
+	types[!8] = IR.TYPE_BOOL
+	types[!15] = enumeration.id
+	types[!21] = IR.TYPE_STRING
+	types[!24] = IR.TYPE_STRING
+	types[!37] = IR.find_array(table, IR.TYPE_I64)
+	types[!42] = IR.find_array(table, IR.TYPE_STRING)
+	types[!49] = records.id
+	types[!56] = first_dict.id
+	types[!59] = second_dict.id
+	types[!65] = first_record.id
+	types[!67] = second_record.id
+	types[!71] = union.id
+	types[!83] = IR.find_optional(table, IR.TYPE_I64)
+	types[!89] = optional.id
+	types[!99] = IR.TYPE_STRING
+	let parameters = [IR.TYPE_STRING, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING]
+	let choose = IR.Function("choose", IR.Program([IR.Branch(2, 2), IR.Return(0), IR.Return(3)], 4, "", 0), parameters, IR.TYPE_STRING, parameters)
+	let body = IR.Program([IR.Constant(3, 0), IR.Constant(8, 1), IR.EnumConstant(15, 1), IR.StringConstant(21, "old"), IR.StringCopy(24, 21), IR.StringConstant(21, "new"), IR.MakeArray(37, [3]), IR.MakeArray(42, [24]), IR.MakeRecord(65, first_record.id, [24]), IR.MakeArray(49, [65]), IR.MakeDict(56), IR.MakeDict(59), IR.MakeRecord(67, second_record.id, [3]), IR.MakeUnion(71, 65, 0), IR.MakeOptional(83, 3), IR.MakeOptional(89, 24), IR.OptionalUnwrap(99, 89), IR.Output(99, IR.Text(), false), IR.Output(21, IR.Text(), false), IR.Output(8, IR.Boolean(), false), IR.Call(99, 0, [21, 3, 8, 24]), IR.Output(99, IR.Text(), false), IR.Return(3)], len(types), "", 0)
+	let entry = IR.Function("main", body, [], IR.TYPE_I64, types)
+	let emitted = Emit.emit(IR.Module([choose, entry], 1, table, "", 0))
+	if emitted.error != ""
+		eprint(emitted.error)
+		return 1
+	let args = arguments()
+	if not write_text(args[!1], emitted.code)
+		return 2
+	return 0

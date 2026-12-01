@@ -52,26 +52,37 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Reduce generated C stack frames before establishing the independent seed
-   (milestones 6A and 7). The full graph now compiles to C and R2 emits identical
-   R3 C with a raised stack limit. At the default 8 MiB Linux stack limit, R2
-   crashes even compiling a one-function linked module. The emitter reserves
-   `program.slots` entries for each used aggregate type; allocate storage only
-   for slots of that type, or otherwise bound frame size. Measure frame size
-   and test native and audited builds before accepting the independent seed.
-2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
-   (milestone 6A). Interleave with source-graph fixes where needed.
-3. Complete specialization and result inference needed by the graph (milestone 5).
-4. Correct dictionary iteration order before establishing the independent seed
-   (milestone 6B). Fix UTF-8 and equality discrepancies in focused changes;
+1. **Done (Linux):** dense generated C slot layout (milestones 6A and 7).
+   One cell per typed slot, no untyped arena holes, shared layout for references,
+   initialization and cleanup. R2 reproduces its C at the default 8 MiB stack
+   limit; verify on other platforms during independent bootstrap validation.
+2. Establish array/dictionary/aggregate accumulation baselines, then elaborate
+   conservative ownership explicitly in MIR (`dup`, `drop`, move/consume and
+   borrowed operands). Remove implicit lifetime decisions from the C emitter
+   incrementally. Verify ownership across calls, branches, loops, overwrites,
+   early exits and returns before optimizing transfers (milestone 6A).
+3. Implement liveness/last-use transfers and deterministic scope drops;
+   measure retain/release, clone and copied-element counts plus native time and
+   memory. Preserve shared snapshots and runtime CoW fallback. Infer borrowed
+   and consumed parameter conventions after ownership verification is stable.
+4. Extend ARC auditing to compiler workloads and physical ownership roots,
+   recursively including managed fields in inline aggregates. Simplify the
+   rewrite runtime only after its ownership contracts and tests establish which
+   helpers are needed. Keep non-atomic RC on shared buffers, inline aggregates
+   and typed copy/drop helpers; do not restore refcounted record/union wrappers.
+5. Complete any specialization/inference fixes needed by the graph (milestone
+   5), and correct dictionary iteration order (milestone 6B) before the
+   independent seed. Fix UTF-8 and equality discrepancies in focused changes;
    if deferred, retain explicit conformance failures rather than bless them.
-5. Establish independent self-compilation, audited generations and a fixed
+6. Establish independent self-compilation, audited generations and a fixed
    point (milestone 7).
-6. Generalize type descriptors, method/operation resolution and array layout
-   boundaries (milestone 8); do these earlier if a bootstrap task would otherwise
-   enlarge the existing special cases.
-7. Complete the remaining design workstreams below, including ranked arrays,
-   SoA, pure callbacks, fusion and SIMD.
+7. Generalize descriptors, method/operation resolution and array layout
+   boundaries (milestone 8). Replace the transitional intrinsic dictionary
+   with the Sirius library design over safe arrays/buffers when prerequisites
+   exist; avoid optimizing its temporary representation without evidence.
+8. Complete the remaining design workstreams below, including ranked arrays,
+   SoA, pure callbacks, fusion and SIMD. Do not introduce atomic RC for ordinary
+   buffers; `Shared[T]` is a distinct deferred workstream.
 
 Audit evidence: the original compiler successfully emitted R1 C (7,430,412 bytes),
 which built as native C11. R1 failed compiling the rewrite graph with
@@ -120,6 +131,19 @@ write in a generated checker function with 6,484 slots replicated across
 multiple type-specific arrays. This is a C frame-layout problem, not an I/O
 error. A fixed point with a raised limit is not yet the independent seed exit
 check: stack layout, full suite and compiler-process ARC validation remain.
+
+Follow-up: dense C storage now assigns one cell per typed slot, omitting
+untyped arena holes; it preserves IR IDs, control flow and conservative
+ownership. Compared on the same updated compiler source graph using Clang
+`-O0 -fstack-usage`, the largest generated function frame falls from 6,431,080
+bytes to 218,168 bytes (96.6% reduction); the former largest function falls to
+197,032 bytes. R1 builds the complete graph, Clang-built R2 emits identical
+R3 C, and GCC-built R3 emits identical R4 C (2,730,044 bytes, SHA-256
+`11fe8513d64b1605cc5e031335df88efc85a0812eaec4ca7c5efa8f540810402`)
+at the default Linux 8 MiB stack limit. The stack-layout blocker is resolved
+on Linux. An ARC-audited R2 passes a linked-module smoke test, but its full
+self-compilation exceeds a 140-second timeout; that check is still open. The
+independent seed still requires the remaining milestone 7 checks.
 
 ## Ordered milestones
 
@@ -473,6 +497,11 @@ versus zero clones with direct ownership transfer. This is a runtime call-patter
 measurement, not an end-to-end compiler speedup. Repeated array accumulation
 has the same structural risk; measure it independently.
 
+- [x] Compact C slot storage by physical storage class, keeping one cell per
+  typed logical slot and no cell for untyped holes. Measure compiler stack
+  frames and verify native and ARC-audited generated programs and fixed points
+  at the default Linux stack limit. `tests/test_rewrite_slots.py` checks exact
+  storage counts on sparse typed IR. This is not lifetime-based slot reuse.
 - [ ] Establish baseline native accumulation fixtures for arrays, dictionaries
   and managed aggregate updates. Record allocation/clone/copied-entry counts
   and scaling; retain shared-snapshot cases that must copy. Use existing runtime
@@ -492,14 +521,18 @@ has the same structural risk; measure it independently.
   transfers to consuming runtime operations. Handle `a = a.append(x)`,
   dictionary insertion, string construction and nested updates; preserve old
   values whenever aliases or later uses require them. Keep runtime CoW fallback
-  when uniqueness is unproven. Add early drops where justified by the analysis.
+  when uniqueness is unproven. Elaborate deterministic scope drops and add
+  earlier drops where justified by the analysis. Keep cleanup valid across
+  all exits.
 - [ ] Infer borrowed/consumed parameter conventions incrementally (§8.3), with
   owned results and consistent recursive-call contracts. Do not conflate source
   binding immutability with a calling convention. Record conventions for
   eventual module interfaces, without introducing a portable ABI yet.
-- [ ] Resolve existing compiler-process ARC audit failures and run audited
-  compiler workloads in addition to generated-program tests. Measure before/after
-  accumulation counts and actual self-compilation time/memory where feasible;
+- [ ] Extend ARC auditing to actual physical ownership roots, recursively
+  traversing managed fields of inline aggregates; resolve existing compiler-
+  process audit failures and run audited compiler workloads in addition to
+  generated-program tests. Measure before/after accumulation counts and actual
+  self-compilation time/memory where feasible;
   revert optimizations that do not improve their intended workload.
 
 Exit check: emitter ownership policy is represented and checked in MIR for the
@@ -508,7 +541,8 @@ shared snapshots, nested updates, branches, loops, recursion and early returns
 remain correct under ARC auditing. No SSA conversion is required. Consult the
 original compiler's ownership and verifier passes for reusable algorithms, not
 as authoritative semantics. Copy diagnostics and more advanced uniqueness
-optimization remain follow-up work.
+optimization remain follow-up work. Simplify unused inherited runtime helpers
+only after their replacement contracts and ownership tests are in place.
 
 ### 6B. Observable semantic corrections
 
@@ -538,10 +572,11 @@ optimization remain follow-up work.
   source graph, entry module, runtime, compiler options and deterministic output;
   bypass stale caches when checking generations.
 - [x] Build native rewrite compiler R1 using the original compiler (audit).
-- [ ] Rebuild R1 after source changes. R1 compiles
-  the same rewrite sources to R2 C; build R2. R2 emits R3 C; build R3. R3 emits
-  R4 C. Require R3 C and R4 C to match byte-for-byte, allowing only a documented
-  line-ending normalization, and investigate rather than hide differences.
+- [x] Rebuild R1 after source changes. R1 compiles the same rewrite sources
+  to R2 C; build R2. R2 emits R3 C; build R3. R3 emits R4 C. R2, R3 and R4
+  C match byte-for-byte at the default Linux stack limit (Clang-built R2,
+  GCC-built R3). Repeat after subsequent source changes; investigate rather
+  than hide differences.
 - [ ] Extend the existing `SIRIUS_REWRITE_COMPILER` override (currently present
   in only some suites) to the remaining applicable suites. Build compiler and
   IR drivers with the new generations where feasible; avoid silently falling

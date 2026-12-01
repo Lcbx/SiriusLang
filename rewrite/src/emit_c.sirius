@@ -7,21 +7,6 @@ let OPTIONAL_FORMAT_BUFFER_SIZE = 32
 
 export rec Result(code: string, error: string, line: i64)
 
-def slot(id: i64) -> string
-	return "v[" + str(id) + "]"
-
-def string_slot(id: i64) -> string
-	return "s[" + str(id) + "]"
-
-def dict_slot(id: i64) -> string
-	return "d[" + str(id) + "]"
-
-def array_slot(id: i64) -> string
-	return "a[" + str(id) + "]"
-
-def managed_array_slot(id: i64) -> string
-	return "b[" + str(id) + "]"
-
 # `Array[i64]` retains the specialized runtime layout. Every other
 # executable array uses generic storage parameterized by its element type.
 def managed_array(table: IR.TypeTable, type: i64) -> bool
@@ -63,20 +48,17 @@ def release_value(table: IR.TypeTable, type: i64, value: string) -> string
 		return "s_array_i64_release(" + value + ")"
 	return "(void)" + value
 
-def optional_slot(id: i64, type: i64) -> string
-	return "o" + str(type) + "[" + str(id) + "]"
-
-def output(input: i64, type: IR.OutputType, stderr: bool) -> string
+def output(value: string, type: IR.OutputType, stderr: bool) -> string
 	var function = "s_print_"
 	if stderr
 		function = "s_eprint_"
 	match type
 		IR.Integer
-			return function + "i64(signed_value(" + slot(input) + "));\n"
+			return function + "i64(signed_value(" + value + "));\n"
 		IR.Boolean
-			return function + "bool(" + slot(input) + " != 0);\n"
+			return function + "bool(" + value + " != 0);\n"
 		IR.Text
-			return function + "string(" + string_slot(input) + ");\n"
+			return function + "string(" + value + ");\n"
 
 # Fixed-width octal escapes preserve every UTF-8 byte, including embedded NUL.
 def c_bytes(value: string) -> string
@@ -105,22 +87,99 @@ def c_type(type: i64, table: IR.TypeTable) -> string
 		return "bool "
 	return "uint64_t "
 
-def value_slot(id: i64, type: i64, table: IR.TypeTable) -> string
+# Physical storage classes are not logical types. Scalars share uint64_t
+# slots, and each pointer family shares storage; inline aggregates require
+# their exact C type. Group IDs above the fixed families use canonical IDs.
+let SLOT_SCALAR = 0
+let SLOT_DICT = 1
+let SLOT_MANAGED_ARRAY = 2
+let SLOT_ARRAY = 3
+let SLOT_STRING = 4
+let SLOT_AGGREGATE_BASE = 5
+
+rec SlotLayout(names: Array[string], declarations: string, cleanup: string)
+
+def storage_group(table: IR.TypeTable, type: i64) -> i64
 	if IR.is_dict(table, type)
-		return dict_slot(id)
+		return SLOT_DICT
 	if managed_array(table, type)
-		return managed_array_slot(id)
+		return SLOT_MANAGED_ARRAY
 	if IR.is_array(table, type)
-		return array_slot(id)
-	if IR.is_record(table, type)
-		return "r" + str(type) + "[" + str(id) + "]"
-	if IR.is_union(table, type)
-		return "u" + str(type) + "[" + str(id) + "]"
+		return SLOT_ARRAY
 	if type == IR.TYPE_STRING
-		return string_slot(id)
-	if IR.is_optional(table, type)
-		return optional_slot(id, type)
-	return slot(id)
+		return SLOT_STRING
+	if IR.is_record(table, type) or IR.is_union(table, type) or IR.is_optional(table, type)
+		return SLOT_AGGREGATE_BASE + type
+	return SLOT_SCALAR
+
+def storage_prefix(table: IR.TypeTable, group: i64) -> string
+	if group == SLOT_SCALAR
+		return "v"
+	if group == SLOT_DICT
+		return "d"
+	if group == SLOT_MANAGED_ARRAY
+		return "b"
+	if group == SLOT_ARRAY
+		return "a"
+	if group == SLOT_STRING
+		return "s"
+	let type = group - SLOT_AGGREGATE_BASE
+	if IR.is_record(table, type)
+		return "r" + str(type)
+	if IR.is_union(table, type)
+		return "u" + str(type)
+	return "o" + str(type)
+
+# Assign exactly one physical cell per typed IR slot, in logical slot order.
+# Untyped arena holes cannot be operands in verified IR and need no storage.
+# This is a layout-only pass: no liveness-based reuse, instruction rewrites,
+# ownership transfers or changes to the IR verifier.
+def slot_layout(function: IR.Function, table: IR.TypeTable) -> SlotLayout
+	var counts = Array[i64]()
+	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
+		counts = counts.append(0)
+	var names = Array[string]()
+	for type in function.types
+		if type == IR.NO_TYPE
+			names = names.append("")
+			continue
+		let group = storage_group(table, type)
+		let index = counts[!group]
+		names = names.append(storage_prefix(table, group) + "[" + str(index) + "]")
+		counts[!group] = index + 1
+	var declarations = Array[string]()
+	var cleanup = Array[string]()
+	for group in 0..len(counts)
+		let count = counts[!group]
+		if count == 0
+			continue
+		let prefix = storage_prefix(table, group)
+		var c = "uint64_t "
+		var drop = ""
+		let item = prefix + "[i]"
+		if group == SLOT_DICT
+			c = "S_Dict *"
+			drop = "s_dict_release(" + item + ")"
+		elif group == SLOT_MANAGED_ARRAY
+			c = "S_Array *"
+			drop = "s_array_release(" + item + ")"
+		elif group == SLOT_ARRAY
+			c = "S_Array_i64 *"
+			drop = "s_array_i64_release(" + item + ")"
+		elif group == SLOT_STRING
+			c = "S_String *"
+			drop = "s_string_release(" + item + ")"
+		elif group >= SLOT_AGGREGATE_BASE
+			let type = group - SLOT_AGGREGATE_BASE
+			c = c_type(type, table)
+			drop = release_value(table, type, item)
+		var initial = ""
+		if group != SLOT_SCALAR
+			initial = " = {0}"
+		declarations = declarations.append(c + prefix + "[" + str(count) + "]" + initial + "; (void)" + prefix + ";\n")
+		if drop != ""
+			cleanup = cleanup.append("for (size_t i = 0; i < " + str(count) + "; ++i) " + drop + ";\n")
+	return SlotLayout(names, "".join(declarations), "".join(cleanup))
 
 # Optional payloads are owned values. A present optional retains its payload
 # across copies, calls and default/unwrap reads. Absent values own nothing.
@@ -155,19 +214,6 @@ def store_value(table: IR.TypeTable, type: i64, target: string, value: string) -
 	if type == IR.TYPE_STRING
 		return "store_string(&" + target + ", " + value + ");\n"
 	return target + " = " + value + ";\n"
-
-def record_types(function: IR.Function, table: IR.TypeTable) -> Array[i64]
-	var result = Array[i64]()
-	for type in 0..len(table.entries)
-		if not IR.is_record(table, type)
-			continue
-		var used = false
-		for slot_type in function.types
-			if slot_type == type
-				used = true
-		if used
-			result = result.append(type)
-	return result
 
 def record_definition(table: IR.TypeTable, type: i64) -> string
 	var parts = Array[string]()
@@ -461,74 +507,29 @@ def declaration(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 	let program = function.body
-	let has_strings = IR.function_has_strings(function)
-	var lines = [declaration(function, id, table) + " {\n"]
-	var has_scalars = false
-	for type in function.types
-		if type == IR.TYPE_I64 or type == IR.TYPE_BOOL or IR.is_enum(table, type)
-			has_scalars = true
-	if has_scalars
-		lines = lines.append("uint64_t v[" + str(program.slots) + "]; (void)v;\n")
-	var has_arrays = false
-	var has_managed_arrays = false
-	var has_dicts = false
-	for type in function.types
-		if IR.is_dict(table, type)
-			has_dicts = true
-		elif managed_array(table, type)
-			has_managed_arrays = true
-		elif IR.is_array(table, type)
-			has_arrays = true
-	if has_dicts
-		lines = lines.append("S_Dict *d[" + str(program.slots) + "] = {0}; (void)d;\n")
-	if has_managed_arrays
-		lines = lines.append("S_Array *b[" + str(program.slots) + "] = {0}; (void)b;\n")
-	if has_arrays
-		lines = lines.append("S_Array_i64 *a[" + str(program.slots) + "] = {0}; (void)a;\n")
-	if has_strings
-		lines = lines.append("S_String *s[" + str(program.slots) + "] = {0}; (void)s;\n")
-	var optionals = Array[i64]()
-	for type in 0..len(table.entries)
-		if not IR.is_optional(table, type)
-			continue
-		var used = false
-		for slot_type in function.types
-			if slot_type == type
-				used = true
-		if used
-			optionals = optionals.append(type)
-			lines = lines.append("O" + str(type) + " o" + str(type) + "[" + str(program.slots) + "] = {0}; (void)o" + str(type) + ";\n")
-	let records = record_types(function, table)
-	for type in records
-		lines = lines.append("R" + str(type) + " r" + str(type) + "[" + str(program.slots) + "] = {0}; (void)r" + str(type) + ";\n")
-	var unions = Array[i64]()
-	for type in 0..len(table.entries)
-		if IR.is_union(table, type)
-			for slot_type in function.types
-				if slot_type == type
-					unions = unions.append(type)
-					lines = lines.append("U" + str(type) + " u" + str(type) + "[" + str(program.slots) + "] = {0}; (void)u" + str(type) + ";\n")
-					break
+	let layout = slot_layout(function, table)
+	let names = layout.names
+	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
 	# Arguments are borrowed. Parameter slots retain their own references so all
 	# string slots follow the same overwrite/return cleanup rule.
 	for i in 0..len(function.parameters)
 		let type = function.parameters[!i]
 		if IR.is_dict(table, type)
-			lines = lines.append("store_dict(&" + dict_slot(i) + ", s_dict_retain(p" + str(i) + "));\n")
+			lines = lines.append("store_dict(&" + names[!i] + ", s_dict_retain(p" + str(i) + "));\n")
 		elif managed_array(table, type)
-			lines = lines.append("store_managed_array(&" + managed_array_slot(i) + ", s_array_retain(p" + str(i) + "));\n")
+			lines = lines.append("store_managed_array(&" + names[!i] + ", s_array_retain(p" + str(i) + "));\n")
 		elif IR.is_array(table, type)
-			lines = lines.append("store_array(&" + array_slot(i) + ", s_array_i64_retain(p" + str(i) + "));\n")
+			lines = lines.append("store_array(&" + names[!i] + ", s_array_i64_retain(p" + str(i) + "));\n")
 		elif type == IR.TYPE_STRING
-			lines = lines.append("store_string(&" + string_slot(i) + ", s_string_retain(p" + str(i) + "));\n")
+			lines = lines.append("store_string(&" + names[!i] + ", s_string_retain(p" + str(i) + "));\n")
 		elif IR.is_record(table, type)
-			lines = lines.append("store_R" + str(type) + "(&" + value_slot(i, type, table) + ", retain_R" + str(type) + "(p" + str(i) + "));\n")
+			lines = lines.append("store_R" + str(type) + "(&" + names[!i] + ", retain_R" + str(type) + "(p" + str(i) + "));\n")
 		elif IR.is_union(table, type)
-			lines = lines.append(store_value(table, type, value_slot(i, type, table), retain_value(table, type, "p" + str(i))))
+			lines = lines.append(store_value(table, type, names[!i], retain_value(table, type, "p" + str(i))))
 		elif IR.is_optional(table, type)
-			lines = lines.append(store_value(table, type, value_slot(i, type, table), retain_value(table, type, "p" + str(i))))
+			lines = lines.append(store_value(table, type, names[!i], retain_value(table, type, "p" + str(i))))
 		else
-			lines = lines.append(value_slot(i, type, table) + " = p" + str(i) + ";\n")
+			lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
 	lines = lines.append("goto L0;\n")
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
@@ -553,7 +554,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				if value != IR.TYPE_I64 and value != IR.TYPE_BOOL
 					value_copy = "dict_copy_value_" + str(type)
 					value_drop = "dict_drop_value_" + str(type)
-				lines = lines.append("store_dict(&" + dict_slot(dst) + ", s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(value, table) + "), " + key_copy + ", " + key_drop + ", " + value_copy + ", " + value_drop + ", " + hash + ", " + equal + "));\n")
+				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(value, table) + "), " + key_copy + ", " + key_drop + ", " + value_copy + ", " + value_drop + ", " + hash + ", " + equal + "));\n")
 				var audit_key = "false"
 				var audit_value = "false"
 				if key == IR.TYPE_STRING
@@ -561,40 +562,39 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				if value == IR.TYPE_STRING or IR.is_array(table, value) or IR.is_dict(table, value)
 					audit_value = "true"
 				if audit_key == "true" or audit_value == "true"
-					lines = lines.append("s_dict_arc_audit_fields(" + dict_slot(dst) + ", " + audit_key + ", " + audit_value + ");\n")
+					lines = lines.append("s_dict_arc_audit_fields(" + names[!dst] + ", " + audit_key + ", " + audit_value + ");\n")
 			IR.DictNext(dst, input, cursor)
-				lines = lines.append(slot(cursor) + " = (uint64_t)s_dict_next_slot(" + dict_slot(input) + ", signed_value(" + slot(cursor) + "));\n")
-				lines = lines.append(slot(dst) + " = signed_value(" + slot(cursor) + ") >= 0;\n")
+				lines = lines.append(names[!cursor] + " = (uint64_t)s_dict_next_slot(" + names[!input] + ", signed_value(" + names[!cursor] + "));\n")
+				lines = lines.append(names[!dst] + " = signed_value(" + names[!cursor] + ") >= 0;\n")
 			IR.DictKey(dst, input, cursor)
 				let key_type = function.types[!dst]
-				let item = "*(" + c_type(key_type, table) + " const *)s_dict_key_slot(" + dict_slot(input) + ", signed_value(" + slot(cursor) + "))"
-				lines = lines.append(store_value(table, key_type, value_slot(dst, key_type, table), retain_value(table, key_type, item)))
+				let item = "*(" + c_type(key_type, table) + " const *)s_dict_key_slot(" + names[!input] + ", signed_value(" + names[!cursor] + "))"
+				lines = lines.append(store_value(table, key_type, names[!dst], retain_value(table, key_type, item)))
 			IR.DictGet(dst, input, key)
 				let type = function.types[!dst]
 				let payload = IR.optional_payload(table, type)
 				let c = c_type(payload, table)
-				let result = value_slot(dst, type, table)
-				let lookup = "s_dict_get(" + dict_slot(input) + ", &" + value_slot(key, function.types[!key], table) + ")"
+				let result = names[!dst]
+				let lookup = "s_dict_get(" + names[!input] + ", &" + names[!key] + ")"
 				lines = lines.append("{ const void *item = " + lookup + "; O" + str(type) + " value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, payload, "*(" + c + "const *)item") + "; }\n")
 				lines = lines.append(store_value(table, type, result, "value"))
 				lines = lines.append("}\n")
 			IR.CopyDict(dst, input)
-				lines = lines.append("store_dict(&" + dict_slot(dst) + ", s_dict_retain(" + dict_slot(input) + "));\n")
+				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_retain(" + names[!input] + "));\n")
 			IR.DictLength(dst, input)
-				lines = lines.append(slot(dst) + " = (uint64_t)s_dict_length(" + dict_slot(input) + ");\n")
+				lines = lines.append(names[!dst] + " = (uint64_t)s_dict_length(" + names[!input] + ");\n")
 			IR.DictInsert(dst, input, key, value)
-				let key_type = function.types[!key]
 				let value_type = function.types[!value]
-				var value_expr = "&" + value_slot(value, value_type, table)
+				var value_expr = "&" + names[!value]
 				if value_type == IR.TYPE_BOOL
-					value_expr = "&(bool){" + slot(value) + " != 0}"
-				lines = lines.append("store_dict(&" + dict_slot(dst) + ", s_dict_insert(s_dict_retain(" + dict_slot(input) + "), &" + value_slot(key, key_type, table) + ", " + value_expr + "));\n")
+					value_expr = "&(bool){" + names[!value] + " != 0}"
+				lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_insert(s_dict_retain(" + names[!input] + "), &" + names[!key] + ", " + value_expr + "));\n")
 			IR.DictRead(dst, input, key)
 				let value_type = function.types[!dst]
 				let c = c_type(value_type, table)
 				let expr = "* (" + c + "const *)dict_value"
-				let target = value_slot(dst, value_type, table)
-				lines = lines.append("{ const void *dict_value = s_dict_get(" + dict_slot(input) + ", &" + value_slot(key, function.types[!key], table) + "); if (!dict_value) s_panic(\"missing dictionary key\");\n")
+				let target = names[!dst]
+				lines = lines.append("{ const void *dict_value = s_dict_get(" + names[!input] + ", &" + names[!key] + "); if (!dict_value) s_panic(\"missing dictionary key\");\n")
 				if value_type == IR.TYPE_STRING
 					lines = lines.append("store_string(&" + target + ", s_string_retain(" + expr + "));\n")
 				elif IR.is_dict(table, value_type)
@@ -613,9 +613,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				let element = IR.array_element(table, function.types[!dst])
 				var items = Array[string]()
 				for input in inputs
-					var value = value_slot(input, element, table)
+					var value = names[!input]
 					if not managed_array(table, function.types[!dst])
-						value = "signed_value(" + slot(input) + ")"
+						value = "signed_value(" + names[!input] + ")"
 					items = items.append(value)
 				var data = "NULL"
 				if len(items) > 0
@@ -624,96 +624,96 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					else
 						data = "(int64_t[]){" + ", ".join(items) + "}"
 				if managed_array(table, function.types[!dst])
-					lines = lines.append("store_managed_array(&" + managed_array_slot(dst) + ", s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), copy_item_" + str(element) + ", drop_item_" + str(element) + "));\n")
+					lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), copy_item_" + str(element) + ", drop_item_" + str(element) + "));\n")
 				else
-					lines = lines.append("store_array(&" + array_slot(dst) + ", s_array_i64_make(" + str(len(items)) + ", " + data + "));\n")
+					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_make(" + str(len(items)) + ", " + data + "));\n")
 			IR.CopyArray(dst, input)
 				if managed_array(table, function.types[!dst])
-					lines = lines.append("store_managed_array(&" + managed_array_slot(dst) + ", s_array_retain(" + managed_array_slot(input) + "));\n")
+					lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_retain(" + names[!input] + "));\n")
 				else
-					lines = lines.append("store_array(&" + array_slot(dst) + ", s_array_i64_retain(" + array_slot(input) + "));\n")
+					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_retain(" + names[!input] + "));\n")
 			IR.ArrayLength(dst, input)
 				if managed_array(table, function.types[!input])
-					lines = lines.append(slot(dst) + " = (uint64_t)s_array_length(" + managed_array_slot(input) + ");\n")
+					lines = lines.append(names[!dst] + " = (uint64_t)s_array_length(" + names[!input] + ");\n")
 				else
-					lines = lines.append(slot(dst) + " = (uint64_t)" + array_slot(input) + "->length;\n")
+					lines = lines.append(names[!dst] + " = (uint64_t)" + names[!input] + "->length;\n")
 			IR.ArrayGet(dst, input, index)
 				let type = function.types[!dst]
 				let element = IR.optional_payload(table, type)
-				let target = value_slot(dst, type, table)
+				let target = names[!dst]
 				if managed_array(table, function.types[!input])
-					let ptr = "s_array_at(" + managed_array_slot(input) + ", managed_array_index(" + managed_array_slot(input) + ", signed_value(" + slot(index) + ")))"
+					let ptr = "s_array_at(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))"
 					lines = lines.append("{ " + c_type(element, table) + "const *item = " + ptr + "; O" + str(type) + " value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, element, "*item") + "; }\n")
 					lines = lines.append(store_value(table, type, target, "value"))
 					lines = lines.append("}\n")
 				else
-					lines = lines.append(store_value(table, type, target, "s_array_i64_get(" + array_slot(input) + ", array_index(" + array_slot(input) + ", signed_value(" + slot(index) + ")))"))
+					lines = lines.append(store_value(table, type, target, "s_array_i64_get(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))"))
 			IR.ArrayRead(dst, input, index)
 				let element = IR.array_element(table, function.types[!input])
 				if managed_array(table, function.types[!input])
-					let read = "array_get_" + str(element) + "(" + managed_array_slot(input) + ", signed_value(" + slot(index) + "))"
+					let read = "array_get_" + str(element) + "(" + names[!input] + ", signed_value(" + names[!index] + "))"
 					if IR.is_record(table, element) or IR.is_optional(table, element) or IR.is_union(table, element)
-						lines = lines.append(store_value(table, element, value_slot(dst, element, table), read))
+						lines = lines.append(store_value(table, element, names[!dst], read))
 					elif element == IR.TYPE_STRING
-						lines = lines.append("store_string(&" + string_slot(dst) + ", " + read + ");\n")
+						lines = lines.append("store_string(&" + names[!dst] + ", " + read + ");\n")
 					elif IR.is_dict(table, element)
-						lines = lines.append("store_dict(&" + dict_slot(dst) + ", " + read + ");\n")
+						lines = lines.append("store_dict(&" + names[!dst] + ", " + read + ");\n")
 					elif managed_array(table, element)
-						lines = lines.append("store_managed_array(&" + managed_array_slot(dst) + ", " + read + ");\n")
+						lines = lines.append("store_managed_array(&" + names[!dst] + ", " + read + ");\n")
 					elif element == IR.TYPE_BOOL or IR.is_enum(table, element)
-						lines = lines.append(slot(dst) + " = " + read + ";\n")
+						lines = lines.append(names[!dst] + " = " + read + ";\n")
 					else
-						lines = lines.append("store_array(&" + array_slot(dst) + ", " + read + ");\n")
+						lines = lines.append("store_array(&" + names[!dst] + ", " + read + ");\n")
 				else
-					lines = lines.append(slot(dst) + " = (uint64_t)s_array_i64_get_checked(" + array_slot(input) + ", array_index(" + array_slot(input) + ", signed_value(" + slot(index) + ")));\n")
+					lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")));\n")
 			IR.ArrayAppend(dst, input, item)
 				let element = IR.array_element(table, function.types[!input])
 				if managed_array(table, function.types[!input])
 					if element == IR.TYPE_BOOL
-						lines = lines.append("{ bool array_item = " + slot(item) + " != 0; store_managed_array(&" + managed_array_slot(dst) + ", s_array_append(s_array_retain(" + managed_array_slot(input) + "), &array_item)); }\n")
+						lines = lines.append("{ bool array_item = " + names[!item] + " != 0; store_managed_array(&" + names[!dst] + ", s_array_append(s_array_retain(" + names[!input] + "), &array_item)); }\n")
 					else
-						lines = lines.append("store_managed_array(&" + managed_array_slot(dst) + ", s_array_append(s_array_retain(" + managed_array_slot(input) + "), &" + value_slot(item, element, table) + "));\n")
+						lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_append(s_array_retain(" + names[!input] + "), &" + names[!item] + "));\n")
 				else
-					lines = lines.append("store_array(&" + array_slot(dst) + ", s_array_i64_append_take(s_array_i64_retain(" + array_slot(input) + "), signed_value(" + slot(item) + ")));\n")
+					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_append_take(s_array_i64_retain(" + names[!input] + "), signed_value(" + names[!item] + ")));\n")
 			IR.ArraySet(input, index, item)
 				let element = IR.array_element(table, function.types[!input])
 				if managed_array(table, function.types[!input])
 					if element == IR.TYPE_BOOL
-						lines = lines.append("{ bool array_item = " + slot(item) + " != 0; s_array_set(&" + managed_array_slot(input) + ", managed_array_index(" + managed_array_slot(input) + ", signed_value(" + slot(index) + ")), &array_item); }\n")
+						lines = lines.append("{ bool array_item = " + names[!item] + " != 0; s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &array_item); }\n")
 					else
-						lines = lines.append("s_array_set(&" + managed_array_slot(input) + ", managed_array_index(" + managed_array_slot(input) + ", signed_value(" + slot(index) + ")), &" + value_slot(item, element, table) + ");\n")
+						lines = lines.append("s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
 				else
-					lines = lines.append("s_array_i64_set(&" + array_slot(input) + ", array_index(" + array_slot(input) + ", signed_value(" + slot(index) + ")), signed_value(" + slot(item) + "));\n")
+					lines = lines.append("s_array_i64_set(&" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), signed_value(" + names[!item] + "));\n")
 			IR.MakeRecord(dst, type, inputs)
 				var fields = Array[string]()
 				for input in inputs
-					fields = fields.append(value_slot(input, function.types[!input], table))
-				lines = lines.append("store_R" + str(type) + "(&" + value_slot(dst, type, table) + ", retain_R" + str(type) + "(" + record_literal(type, fields) + "));\n")
+					fields = fields.append(names[!input])
+				lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", retain_R" + str(type) + "(" + record_literal(type, fields) + "));\n")
 			IR.CopyRecord(dst, input)
 				let type = function.types[!dst]
-				let source = value_slot(input, function.types[!input], table)
-				lines = lines.append("store_R" + str(type) + "(&" + value_slot(dst, type, table) + ", retain_R" + str(type) + "(" + source + "));\n")
+				let source = names[!input]
+				lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", retain_R" + str(type) + "(" + source + "));\n")
 			IR.ReadField(dst, input, field)
-				let value = value_slot(input, function.types[!input], table) + ".f" + str(field)
+				let value = names[!input] + ".f" + str(field)
 				let type = function.types[!dst]
 				if type == IR.TYPE_STRING
-					lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_retain(" + value + "));\n")
+					lines = lines.append("store_string(&" + names[!dst] + ", s_string_retain(" + value + "));\n")
 				elif IR.is_array(table, type)
 					if managed_array(table, type)
-						lines = lines.append("store_managed_array(&" + managed_array_slot(dst) + ", s_array_retain(" + value + "));\n")
+						lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_retain(" + value + "));\n")
 					else
-						lines = lines.append("store_array(&" + array_slot(dst) + ", s_array_i64_retain(" + value + "));\n")
+						lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_retain(" + value + "));\n")
 				elif IR.is_dict(table, type)
-					lines = lines.append("store_dict(&" + dict_slot(dst) + ", s_dict_retain(" + value + "));\n")
+					lines = lines.append("store_dict(&" + names[!dst] + ", s_dict_retain(" + value + "));\n")
 				elif IR.is_record(table, type) or IR.is_optional(table, type) or IR.is_union(table, type)
-					lines = lines.append(store_value(table, type, value_slot(dst, type, table), retain_value(table, type, value)))
+					lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value)))
 				else
-					lines = lines.append(value_slot(dst, type, table) + " = " + value + ";\n")
+					lines = lines.append(names[!dst] + " = " + value + ";\n")
 			IR.SetField(record, field, input)
 				let record_type = function.types[!record]
 				let field_type = table.entries[!record_type].fields[!field].type
-				let target = value_slot(record, record_type, table) + ".f" + str(field)
-				let value = value_slot(input, field_type, table)
+				let target = names[!record] + ".f" + str(field)
+				let value = names[!input]
 				if field_type == IR.TYPE_STRING
 					lines = lines.append("store_string(&" + target + ", s_string_retain(" + value + "));\n")
 				elif IR.is_dict(table, field_type)
@@ -730,113 +730,113 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.Call(dst, target, arguments)
 				var inputs = Array[string]()
 				for input in arguments
-					inputs = inputs.append(value_slot(input, function.types[!input], table))
+					inputs = inputs.append(names[!input])
 				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
 				let type = function.types[!dst]
 				if IR.is_dict(table, type)
-					lines = lines.append("store_dict(&" + dict_slot(dst) + ", " + call + ");\n")
+					lines = lines.append("store_dict(&" + names[!dst] + ", " + call + ");\n")
 				elif managed_array(table, type)
-					lines = lines.append("store_managed_array(&" + managed_array_slot(dst) + ", " + call + ");\n")
+					lines = lines.append("store_managed_array(&" + names[!dst] + ", " + call + ");\n")
 				elif IR.is_array(table, type)
-					lines = lines.append("store_array(&" + array_slot(dst) + ", " + call + ");\n")
+					lines = lines.append("store_array(&" + names[!dst] + ", " + call + ");\n")
 				elif type == IR.TYPE_STRING
-					lines = lines.append("store_string(&" + string_slot(dst) + ", " + call + ");\n")
+					lines = lines.append("store_string(&" + names[!dst] + ", " + call + ");\n")
 				elif IR.is_record(table, type)
-					lines = lines.append("store_R" + str(type) + "(&" + value_slot(dst, type, table) + ", " + call + ");\n")
+					lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", " + call + ");\n")
 				elif IR.is_optional(table, type) or IR.is_union(table, type)
-					lines = lines.append(store_value(table, type, value_slot(dst, type, table), call))
+					lines = lines.append(store_value(table, type, names[!dst], call))
 				else
-					lines = lines.append(value_slot(dst, type, table) + " = " + call + ";\n")
+					lines = lines.append(names[!dst] + " = " + call + ";\n")
 			IR.MakeOptional(dst, input)
 				let type = function.types[!dst]
-				let target = value_slot(dst, type, table)
+				let target = names[!dst]
 				if input < 0
 					lines = lines.append(store_value(table, type, target, "(O" + str(type) + "){0}"))
 				else
 					let payload = IR.optional_payload(table, type)
-					let value = retain_value(table, payload, value_slot(input, payload, table))
+					let value = retain_value(table, payload, names[!input])
 					lines = lines.append("{ O" + str(type) + " constructed = {0}; constructed.has_value = true; constructed.value = " + value + ";\n")
 					lines = lines.append(store_value(table, type, target, "constructed"))
 					lines = lines.append("}\n")
 			IR.OptionalUnwrap(dst, input)
-				let value = value_slot(input, function.types[!input], table)
+				let value = names[!input]
 				let type = function.types[!dst]
 				lines = lines.append("if (!" + value + ".has_value) s_panic(\"missing optional value\");\n")
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), retain_value(table, type, value + ".value")))
+				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value + ".value")))
 			IR.StringByteAt(dst, left, right)
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_string_byte_at(" + string_slot(left) + ", signed_value(" + slot(right) + "))"))
+				lines = lines.append(store_value(table, type, names[!dst], "s_string_byte_at(" + names[!left] + ", signed_value(" + names[!right] + "))"))
 			IR.Arguments(dst)
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_arguments()"))
+				lines = lines.append(store_value(table, type, names[!dst], "s_arguments()"))
 			IR.ReadText(dst, path)
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_read_text(" + string_slot(path) + ")"))
+				lines = lines.append(store_value(table, type, names[!dst], "s_read_text(" + names[!path] + ")"))
 			IR.WriteText(dst, path, value)
-				lines = lines.append(slot(dst) + " = s_write_text(" + string_slot(path) + ", " + string_slot(value) + ");\n")
+				lines = lines.append(names[!dst] + " = s_write_text(" + names[!path] + ", " + names[!value] + ");\n")
 			IR.StringJoin(dst, separator, parts)
-				lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_join(" + string_slot(separator) + ", " + managed_array_slot(parts) + "));\n")
+				lines = lines.append("store_string(&" + names[!dst] + ", s_string_join(" + names[!separator] + ", " + names[!parts] + "));\n")
 			IR.StringFind(dst, left, right)
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "s_string_find(" + string_slot(left) + ", " + string_slot(right) + ")"))
+				lines = lines.append(store_value(table, type, names[!dst], "s_string_find(" + names[!left] + ", " + names[!right] + ")"))
 			IR.OptionalCopy(dst, input)
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), retain_value(table, type, value_slot(input, type, table))))
+				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, names[!input])))
 			IR.OptionalDefault(dst, input, target)
-				let value = value_slot(input, function.types[!input], table)
+				let value = names[!input]
 				let type = function.types[!dst]
 				lines = lines.append("if (" + value + ".has_value) {\n")
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), retain_value(table, type, value + ".value")))
+				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value + ".value")))
 				lines = lines.append("goto L" + str(target) + "; } else {\n")
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "(" + c_type(type, table) + "){0}"))
+				lines = lines.append(store_value(table, type, names[!dst], "(" + c_type(type, table) + "){0}"))
 				lines = lines.append("}\n")
 			IR.StringFormat(dst, input, type)
-				let target = "store_string(&" + string_slot(dst) + ", "
+				let target = "store_string(&" + names[!dst] + ", "
 				match type
 					IR.Integer
-						lines = lines.append(target + "s_string_from_i64(signed_value(" + slot(input) + ")));\n")
+						lines = lines.append(target + "s_string_from_i64(signed_value(" + names[!input] + ")));\n")
 					IR.Boolean
-						lines = lines.append(target + "s_string_from_utf8(" + slot(input) + " ? \"true\" : \"false\"));\n")
+						lines = lines.append(target + "s_string_from_utf8(" + names[!input] + " ? \"true\" : \"false\"));\n")
 					IR.OptionalInteger
-						let value = value_slot(input, function.types[!input], table)
+						let value = names[!input]
 						# Some( plus a signed i64 and closing parenthesis fits 27 bytes.
 						lines = lines.append("if (" + value + ".has_value) { char text[" + str(OPTIONAL_FORMAT_BUFFER_SIZE) + "]; snprintf(text, sizeof text, \"Some(%\" PRId64 \")\", " + value + ".value); " + target + "s_string_from_utf8(text)); } else { " + target + "s_string_from_utf8(\"None\")); }\n")
 			IR.Output(input, type, stderr)
-				lines = lines.append(output(input, type, stderr))
+				lines = lines.append(output(names[!input], type, stderr))
 			IR.StringSlice(dst, input, start, end)
-				lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_slice(" + string_slot(input) + ", signed_value(" + slot(start) + "), signed_value(" + slot(end) + ")));\n")
+				lines = lines.append("store_string(&" + names[!dst] + ", s_string_slice(" + names[!input] + ", signed_value(" + names[!start] + "), signed_value(" + names[!end] + ")));\n")
 			(IR.StringStarts | IR.StringEnds)(dst, left, right)
 				var method = "s_string_starts_with"
 				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringEnds)
 					method = "s_string_ends_with"
-				lines = lines.append(slot(dst) + " = " + method + "(" + string_slot(left) + ", " + string_slot(right) + ");\n")
+				lines = lines.append(names[!dst] + " = " + method + "(" + names[!left] + ", " + names[!right] + ");\n")
 			IR.StringConstant(dst, value)
-				lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_from_bytes(" + c_bytes(value) + ", " + str(len(value)) + "));\n")
+				lines = lines.append("store_string(&" + names[!dst] + ", s_string_from_bytes(" + c_bytes(value) + ", " + str(len(value)) + "));\n")
 			IR.StringCopy(dst, input)
-				lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_retain(" + string_slot(input) + "));\n")
+				lines = lines.append("store_string(&" + names[!dst] + ", s_string_retain(" + names[!input] + "));\n")
 			IR.StringConcat(dst, left, right)
-				lines = lines.append("store_string(&" + string_slot(dst) + ", s_string_concat(" + string_slot(left) + ", " + string_slot(right) + "));\n")
+				lines = lines.append("store_string(&" + names[!dst] + ", s_string_concat(" + names[!left] + ", " + names[!right] + "));\n")
 			IR.StringLength(dst, input)
-				lines = lines.append(slot(dst) + " = s_string_length(" + string_slot(input) + ");\n")
+				lines = lines.append(names[!dst] + " = s_string_length(" + names[!input] + ");\n")
 			IR.StringCompare(dst, left, right, op)
-				lines = lines.append(slot(dst) + " = s_string_compare(" + string_slot(left) + ", " + string_slot(right) + ") " + op + " 0;\n")
+				lines = lines.append(names[!dst] + " = s_string_compare(" + names[!left] + ", " + names[!right] + ") " + op + " 0;\n")
 			IR.ShortCircuit(dst, input, target, when_true)
-				lines = lines.append(slot(dst) + " = " + slot(input) + ";\n")
-				var condition = "!" + slot(input)
+				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
+				var condition = "!" + names[!input]
 				if when_true
-					condition = slot(input)
+					condition = names[!input]
 				lines = lines.append("if (" + condition + ") goto L" + str(target) + ";\n")
 			IR.Compare(dst, left, right, op)
-				lines = lines.append(slot(dst) + " = signed_value(" + slot(left) + ") " + op + " signed_value(" + slot(right) + ");\n")
+				lines = lines.append(names[!dst] + " = signed_value(" + names[!left] + ") " + op + " signed_value(" + names[!right] + ");\n")
 			IR.ValueCompare(dst, left, right, op)
 				let type = function.types[!left]
-				let same = equal_value(table, type, value_slot(left, type, table), value_slot(right, type, table))
+				let same = equal_value(table, type, names[!left], names[!right])
 				if op == "!="
-					lines = lines.append(slot(dst) + " = !" + same + ";\n")
+					lines = lines.append(names[!dst] + " = !" + same + ";\n")
 				else
-					lines = lines.append(slot(dst) + " = " + same + ";\n")
+					lines = lines.append(names[!dst] + " = " + same + ";\n")
 			IR.Branch(input, target)
-				lines = lines.append("if (!" + slot(input) + ") goto L" + str(target) + ";\n")
+				lines = lines.append("if (!" + names[!input] + ") goto L" + str(target) + ";\n")
 			IR.Jump(target)
 				lines = lines.append("goto L" + str(target) + ";\n")
 				fallthrough = false
@@ -845,41 +845,41 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.MakeUnion(dst, input, tag)
 				let type = function.types[!dst]
 				let payload = IR.union_payload(table, type, tag)
-				lines = lines.append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + retain_value(table, payload, value_slot(input, payload, table)) + ";\n")
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), "value"))
+				lines = lines.append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + retain_value(table, payload, names[!input]) + ";\n")
+				lines = lines.append(store_value(table, type, names[!dst], "value"))
 				lines = lines.append("}\n")
 			IR.RewrapValue(dst, input)
 				let from_type = function.types[!input]
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), rewrap_expr(table, from_type, type, value_slot(input, from_type, table))))
+				lines = lines.append(store_value(table, type, names[!dst], rewrap_expr(table, from_type, type, names[!input])))
 			IR.CopyUnion(dst, input)
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, value_slot(dst, type, table), retain_value(table, type, value_slot(input, type, table))))
+				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, names[!input])))
 			IR.UnionIndex(dst, input)
-				lines = lines.append(slot(dst) + " = " + value_slot(input, function.types[!input], table) + ".tag;\n")
+				lines = lines.append(names[!dst] + " = " + names[!input] + ".tag;\n")
 			IR.TagTest(dst, input, tag)
-				var value = slot(input)
+				var value = names[!input]
 				if IR.is_union(table, function.types[!input])
-					value = value_slot(input, function.types[!input], table) + ".tag"
-				lines = lines.append(slot(dst) + " = " + value + " == UINT64_C(" + str(tag) + ");\n")
+					value = names[!input] + ".tag"
+				lines = lines.append(names[!dst] + " = " + value + " == UINT64_C(" + str(tag) + ");\n")
 			IR.TagAny(dst, input, tags)
-				var value = slot(input)
+				var value = names[!input]
 				if IR.is_union(table, function.types[!input])
-					value = value_slot(input, function.types[!input], table) + ".tag"
+					value = names[!input] + ".tag"
 				var tests = Array[string]()
 				for tag in tags
 					tests = tests.append(value + " == UINT64_C(" + str(tag) + ")")
-				lines = lines.append(slot(dst) + " = " + " || ".join(tests) + ";\n")
+				lines = lines.append(names[!dst] + " = " + " || ".join(tests) + ";\n")
 			IR.UnionField(dst, input, tag, field)
 				let type = function.types[!input]
 				let payload = IR.union_payload(table, type, tag)
 				let field_type = table.entries[!payload].fields[!field].type
-				let source = value_slot(input, type, table)
+				let source = names[!input]
 				lines = lines.append("if (" + source + ".tag != UINT64_C(" + str(tag) + ")) s_panic(\"union match tag mismatch\");\n")
-				lines = lines.append(store_value(table, field_type, value_slot(dst, field_type, table), retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field))))
+				lines = lines.append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field))))
 			IR.UnionFields(dst, input, tags, fields)
 				let type = function.types[!input]
-				let source = value_slot(input, type, table)
+				let source = names[!input]
 				lines = lines.append("switch (" + source + ".tag) {\n")
 				for j in 0..len(tags)
 					let tag = tags[!j]
@@ -887,71 +887,58 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					let field = fields[!j]
 					let field_type = table.entries[!payload].fields[!field].type
 					lines = lines.append("case " + str(tag) + ":\n")
-					lines = lines.append(store_value(table, field_type, value_slot(dst, field_type, table), retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field))))
+					lines = lines.append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field))))
 					lines = lines.append("break;\n")
 				lines = lines.append("default: s_panic(\"union match tag mismatch\"); }\n")
 			IR.Trap
 				lines = lines.append("s_panic(\"invalid match tag\");\n")
 				fallthrough = false
 			IR.EnumConstant(dst, tag)
-				lines = lines.append(slot(dst) + " = UINT64_C(" + str(tag) + ");\n")
+				lines = lines.append(names[!dst] + " = UINT64_C(" + str(tag) + ");\n")
 			IR.EnumIndex(dst, input)
-				lines = lines.append(slot(dst) + " = " + slot(input) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
 			IR.Constant(dst, value)
 				if value < 0
 					let digits = str(value)
-					lines = lines.append(slot(dst) + " = UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ");\n")
+					lines = lines.append(names[!dst] + " = UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ");\n")
 				else
-					lines = lines.append(slot(dst) + " = UINT64_C(" + str(value) + ");\n")
+					lines = lines.append(names[!dst] + " = UINT64_C(" + str(value) + ");\n")
 			IR.Negate(dst, input)
-				lines = lines.append(slot(dst) + " = UINT64_C(0) - " + slot(input) + ";\n")
+				lines = lines.append(names[!dst] + " = UINT64_C(0) - " + names[!input] + ";\n")
 			IR.Not(dst, input)
-				lines = lines.append(slot(dst) + " = !" + slot(input) + ";\n")
+				lines = lines.append(names[!dst] + " = !" + names[!input] + ";\n")
 			IR.Add(dst, left, right)
-				lines = lines.append(slot(dst) + " = " + slot(left) + " + " + slot(right) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!left] + " + " + names[!right] + ";\n")
 			IR.Subtract(dst, left, right)
-				lines = lines.append(slot(dst) + " = " + slot(left) + " - " + slot(right) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!left] + " - " + names[!right] + ";\n")
 			IR.Multiply(dst, left, right)
-				lines = lines.append(slot(dst) + " = " + slot(left) + " * " + slot(right) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!left] + " * " + names[!right] + ";\n")
 			(IR.Divide | IR.Remainder)(dst, left, right)
-				let numerator = "signed_value(" + slot(left) + ")"
-				let denominator = "signed_value(" + slot(right) + ")"
+				let numerator = "signed_value(" + names[!left] + ")"
+				let denominator = "signed_value(" + names[!right] + ")"
 				lines = lines.append("if (" + denominator + " == 0) s_panic(\"division by zero\");\n")
 				lines = lines.append("if (" + numerator + " == INT64_MIN && " + denominator + " == -1) s_panic(\"integer overflow\");\n")
 				var op = " / "
 				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder)
 					op = " % "
-				lines = lines.append(slot(dst) + " = " + numerator + op + denominator + ";\n")
+				lines = lines.append(names[!dst] + " = " + numerator + op + denominator + ";\n")
 			IR.BitAnd(dst, left, right)
-				lines = lines.append(slot(dst) + " = " + slot(left) + " & " + slot(right) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!left] + " & " + names[!right] + ";\n")
 			IR.BitOr(dst, left, right)
-				lines = lines.append(slot(dst) + " = " + slot(left) + " | " + slot(right) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!left] + " | " + names[!right] + ";\n")
 			(IR.ShiftLeft | IR.ShiftRight)(dst, left, right)
-				let count = slot(right)
+				let count = names[!right]
 				lines = lines.append("if (" + count + " >= UINT64_C(" + str(IR.INTEGER_BITS) + ")) s_panic(\"shift count out of range\");\n")
-				var value = slot(left) + " << " + count
+				var value = names[!left] + " << " + count
 				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.ShiftRight)
-					value = slot(left) + " >> " + count
-				lines = lines.append(slot(dst) + " = " + value + ";\n")
+					value = names[!left] + " >> " + count
+				lines = lines.append(names[!dst] + " = " + value + ";\n")
 			IR.Copy(dst, input)
-				lines = lines.append(slot(dst) + " = " + slot(input) + ";\n")
+				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
 			IR.Return(input)
-				let value = retain_value(table, function.result, value_slot(input, function.result, table))
+				let value = retain_value(table, function.result, names[!input])
 				lines = lines.append("{ " + c_type(function.result, table) + "result = " + value + ";\n")
-				if has_dicts
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) s_dict_release(d[i]);\n")
-				if has_managed_arrays
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) s_array_release(b[i]);\n")
-				if has_arrays
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) s_array_i64_release(a[i]);\n")
-				if has_strings
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) s_string_release(s[i]);\n")
-				for type in records
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) release_R" + str(type) + "(r" + str(type) + "[i]);\n")
-				for type in optionals
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) release_O" + str(type) + "(o" + str(type) + "[i]);\n")
-				for type in unions
-					lines = lines.append("for (size_t i = 0; i < " + str(program.slots) + "; ++i) release_U" + str(type) + "(u" + str(type) + "[i]);\n")
+				lines = lines.append(layout.cleanup)
 				lines = lines.append("return result; }\n")
 				fallthrough = false
 		if fallthrough

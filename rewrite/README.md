@@ -42,22 +42,27 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The resulting
 R2 executable, linked only with the rewrite runtime, produces byte-identical
-R3 C (2,805,910 bytes) with an increased stack limit. Reproduce from the root
-of the repository with `R1` set to the seed-built rewrite executable:
+R3 C (2,730,044 bytes) at the default Linux 8 MiB stack limit; GCC-built R3
+also emits identical R4 C. Reproduce from the root of the repository with `R1` set to the seed-built rewrite executable:
 
 ```sh
 "$R1" --compile-modules rewrite/src main r2.c
 clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
   -I rewrite/runtime r2.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o r2
-(ulimit -s unlimited; ./r2 --compile-modules rewrite/src main r3.c)
+./r2 --compile-modules rewrite/src main r3.c
 cmp r2.c r3.c
+gcc -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+  -I rewrite/runtime r3.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o r3
+./r3 --compile-modules rewrite/src main r4.c
+cmp r3.c r4.c
 ```
 
-The raised Linux stack limit is a temporary validation condition: the generated
-checker allocates a full slot array for each used aggregate type and exceeds
-the default 8 MiB stack during linked compilation. The independent committed
-seed remains deferred pending stack layout, full regression and compiler ARC
-validation. R1-built drivers remain supported.
+The previous stack blocker is resolved on Linux by compacting generated C
+slots by physical storage class. On the same updated compiler source graph,
+Clang `-O0 -fstack-usage` reports a reduction in the largest generated function
+frame from 6,431,080 to 218,168 bytes. The independent committed seed remains
+deferred pending the remaining milestone 7 checks, including full regression,
+compiler ARC validation and other platforms. R1-built drivers remain supported.
 
 ## Design targets versus current implementation
 
@@ -603,6 +608,13 @@ used by C generation (`rewrite input.sirius output.c`).
 AST nodes store `NodeKind` enum values, with exhaustive matches in semantic
 analysis and lowering. IR instructions are labeled unions with exhaustive
 matches in C emission.
+C emission assigns dense physical indices within scalar and pointer storage
+families and within each exact inline aggregate type. Untyped arena holes
+allocate no C storage; logical IR IDs are unchanged. The same mapping supplies
+all parameter stores and operands, and its counts determine declarations and
+return cleanup. This is not liveness-based slot reuse and does not change ARC
+or CoW policy. `tests/test_rewrite_slots.py` exercises sparse typed IR, all
+storage classes, mixed parameters and multiple returns.
 The emitter verifies slot bounds, jump targets, initialization on every
 incoming path and return placement before execution or emission. Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
