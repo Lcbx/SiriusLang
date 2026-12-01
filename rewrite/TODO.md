@@ -52,10 +52,10 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: resolve imported qualified labels in
-   enum/union index expressions and implement compiler I/O (milestone 6).
-   Integer constants, enum source migration and contextual empty array literals
-   are complete; rerun R1 after each fix.
+1. Unblock the actual source graph: resolve module-qualified enum constructor
+   calls (`Parser.Call()`) and implement compiler I/O (milestone 6).
+   Integer constants, enum source migration, contextual empty array literals and
+   same-module qualified index labels are complete; rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -381,11 +381,19 @@ functions, lambdas and general callback inference are not needed by today's grap
   literals and explicit optional payloads. Keep unconstrained `[]` invalid;
   no default element type or new inference pass. Reuse typed `MakeArray` IR.
   Reassignment and receiver-derived contexts remain deferred.
-- [ ] Resolve qualified enum/union labels in `.index(...)` across imports:
-  the real graph now stops at `parser.sirius:205` (`Lex.TokenKind.index(Lex.InvalidChar)`),
-  with `unknown or private constant: Lex.InvalidChar`. Check label identity,
-  visibility, existing value/label forms, and local shadowing before modifying
-  parser or name resolution.
+- [x] Resolve same-module qualified enum/union labels in `.index(...)`:
+  `Lex.TokenKind.index(Lex.InvalidChar)` and
+  `IR.Instruction.index(IR.StringEnds)` use the receiver descriptor's label
+  order. The checker preserves local binding shadowing, accepts distinct aliases
+  of the same defining module, and checks exported type/constructor visibility.
+  Lower to the existing integer constant IR; no runtime construction. The
+  imported-union suite covers native ARC, invalid names/visibility, and
+  deterministic C. General cross-module label resolution and three-part bare
+  labels remain outside this subset.
+- [ ] Resolve direct module-qualified enum constructors (`Parser.Call()`):
+  after the index-label fix, R1 stops at `semantic.sirius:184` with
+  `unknown or ambiguous function/enum label: Parser.Call`. Preserve the
+  existing explicit type-qualified constructor and structural enum semantics.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.

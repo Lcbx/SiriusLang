@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Qualified imported enum/union constructors and matches, native ARC/visibility."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,21 @@ VALID = [
     ({'Colors': '''export enum Color
     Red
     Blue
+export let LIMIT = 7
+''',
+      'Main': '''import Colors alias C
+import Colors alias D
+rec Box(Red: C.Color)
+def main() -> i64
+    print(C.Color.index(D.Blue))
+    print(C.LIMIT)
+    let C = Box(D.Color.Blue())
+    print(D.Color.index(C.Red))
+    return 0
+'''}, b'1\n7\n1\n'),
+    ({'Colors': '''export enum Color
+    Red
+    Blue
 export def blue() -> Color
     return Color.Blue()
 ''',
@@ -37,13 +53,15 @@ def main() -> i64
     print(C.Color.index(red))
     print(C.Color.index(C.Color.Blue()))
     print(C.Color.index(Red))
+    print(C.Color.index(C.Blue))
+    print(C.Color.index(C.Red))
     match C.blue()
         C.Color.Red
             print(90)
         C.Color.Blue
             print(91)
     return 0
-'''}, b'0\n1\n0\n91\n'),
+'''}, b'0\n1\n0\n1\n0\n91\n'),
     ({'Values': '''export rec A(code: i64, message: string)
 export rec B(number: i64, text: string)
 export let Value = A | B
@@ -57,6 +75,8 @@ def main() -> i64
     print(V.Value.index(a))
     print(V.Value.index(b))
     print(V.Value.index(V.B(8, "direct")))
+    print(V.Value.index(V.B))
+    print(V.Value.index(V.A))
     match a
         (V.Value.A | V.Value.B)(count, message)
             print(count)
@@ -68,7 +88,7 @@ def main() -> i64
             print(count)
             print(message)
     return 0
-'''}, b'0\n1\n1\n3\nfrom main\n4\nfrom library\n'),
+'''}, b'0\n1\n1\n1\n0\n3\nfrom main\n4\nfrom library\n'),
     ({'Hidden': '''rec PrivateA(count: i64, words: Array[string])
 rec PrivateB(index: i64, names: Array[string])
 export let Payload = PrivateA | PrivateB
@@ -134,6 +154,59 @@ def main() -> i64
 ]
 
 INVALID = [
+    ({'Lib': '''export enum Color
+    Red
+    Blue
+''',
+      'Main': '''import Lib alias L
+def main() -> i64
+    return L.Color.index(L.Green)
+'''}, b'unknown or private index label'),
+    ({'Lib': '''enum Secret
+    Red
+    Blue
+''',
+      'Main': '''import Lib alias L
+def main() -> i64
+    return L.Secret.index(L.Red)
+'''}, b'unknown or private index label'),
+    ({'Lib': '''rec Hidden(x: i64)
+export rec Other(x: i64)
+export let Value = Hidden | Other
+''',
+      'Main': '''import Lib alias L
+def main() -> i64
+    return L.Value.index(L.Hidden)
+'''}, b'unknown or private index label'),
+    ({'Lib': '''export enum Color
+    Red
+    Blue
+''', 'Other': '''export enum Color
+    Red
+    Blue
+''',
+      'Main': '''import Lib alias L
+import Other alias O
+def main() -> i64
+    return L.Color.index(O.Red)
+'''}, b'unknown or private constant'),
+    ({'Lib': '''export enum Color
+    Red
+    Blue
+''',
+      'Main': '''import Lib alias L
+def main() -> i64
+    return L.Red
+'''}, b'unknown or private constant'),
+    ({'Lib': '''export enum Color
+    Red
+    Blue
+export let LIMIT = 7
+''',
+      'Main': '''import Lib alias L
+def main() -> i64
+    return L.Color.index(L.LIMIT + 1)
+'''}, b'enum index requires matching'),
     ({'Lib': '''enum Secret
     Yes
     No
@@ -283,7 +356,8 @@ def main() -> i64
 
 def main():
     cache = BuildCache(require_cc())
-    compiler = cache.native_driver('rewrite-imported-unions-v2', ENTRY, extra_modules=MODULES)
+    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+    compiler = Path(override) if override else cache.native_driver('rewrite-imported-unions-v2', ENTRY, extra_modules=MODULES)
     runtime = ROOT / 'runtime' / 'sirius_runtime.c'
     with tempfile.TemporaryDirectory(prefix='rewrite-imported-unions-') as tmp:
         root = Path(tmp)
