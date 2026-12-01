@@ -22,6 +22,17 @@ def source(value: str) -> str:
 
 
 VALID = [
+    ({'Main': '''def add_empty(rows) -> i64
+    return len(rows.append([]))
+def insert_empty(data) -> i64
+    return len(data.insert(2, []))
+def main() -> i64
+    print(add_empty(Array[Array[i64]]()))
+    print(add_empty(Array[Array[string]]()))
+    print(insert_empty(Dict[i64, Array[bool]]()))
+    print(insert_empty(Dict[i64, Array[string]]()))
+    return 0
+'''}, b'1\n1\n1\n1\n', 5),
     ({'Utility': '''export def echo(x) -> i64
     print(x)
     return 7
@@ -129,6 +140,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix='rewrite-generic-') as temporary:
         directory = Path(temporary)
         generated = directory / 'program.c'
+        runtime = directory / 'runtime.o'
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(ROOT / 'runtime'),
+                 '-c', str(ROOT / 'runtime/sirius_runtime.c'), '-o', str(runtime)])
         for number, (files, expected, count) in enumerate(VALID):
             for name, content in files.items():
                 (directory / f'{name}.sirius').write_text(source(content))
@@ -141,8 +155,8 @@ def main() -> None:
             assert definitions == count, (number, definitions, count)
             binary = executable_path(directory / f'valid_{number}')
             execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT',
-                     '-I', str(ROOT / 'runtime'), generated, cache.runtime(),
-                     *link_flags(cache.cc), '-o', binary])
+                     '-I', str(ROOT / 'runtime'), str(generated), str(runtime),
+                     *link_flags(cache.cc), '-o', str(binary)])
             executed = run(binary)
             assert executed.returncode == 0 and normalize_newlines(executed.stdout) == expected, (number, executed)
         for number, (files, fragment) in enumerate(INVALID):

@@ -19,6 +19,35 @@ def run(*items):
 
 
 VALID = [
+    ('receiver-derived contexts for empty nested arrays and snapshots', '''rec Holder(rows: Array[Array[string]])
+def build() -> Holder
+    return Holder([])
+def main() -> i64
+    var data = Dict[i64, Array[Array[string]]]().insert(1, [[], ["initial"]])
+    let snapshot = data
+    data = data.insert(1, []).insert(2, [["next"], []])
+    let rows = build().rows.append([]).append(["last"])
+    print(len(snapshot[!1][!0]))
+    print(snapshot[!1][!1][!0])
+    print(len(data[!1]))
+    print(data[!2][!0][!0])
+    print(len(data[!2][!1]))
+    print(len(rows[!0]))
+    print(rows[!1][!0])
+    return 0
+''', b'0\ninitial\n0\nnext\n0\n0\nlast\n'),
+    ('receiver contexts retain union labels in nested literals', '''rec A(value: string)
+rec B(value: string)
+let U = A | B
+def main() -> i64
+    let rows = Array[Array[U]]().append([A("a"), B("b")]).append([])
+    let data = Dict[string, Array[U]]().insert("x", [B("c"), A("d")])
+    print(U.index(rows[!0][!1]))
+    print(U.index(data[!"x"][!0]))
+    print(U.index(data[!"x"][!1]))
+    print(len(rows[!1]))
+    return 0
+''', b'1\n1\n0\n0\n'),
     ('union-dependent records and nested field snapshots', '''rec Name(value: string)
 rec Count(value: i64)
 let U = Name | Count
@@ -135,6 +164,24 @@ def main() -> i64
 ]
 
 INVALID = [
+    ('unconstrained empty receiver stays invalid', '''def main() -> i64
+    return len([].append([1]))
+''', b'empty array literal requires an array context'),
+    ('scalar append cannot type empty array', '''def main() -> i64
+    return len([1].append([]))
+''', b'empty array literal requires an array context'),
+    ('wrong dictionary key remains invalid', '''def main() -> i64
+    return len(Dict[i64, Array[string]]().insert("bad", []))
+''', b'dictionary insert type mismatch'),
+    ('nested array element mismatch', '''def main() -> i64
+    return len(Array[Array[string]]().append([1]))
+''', b'array element type mismatch'),
+    ('explicit array constructor retains own type', '''def main() -> i64
+    return len(Dict[i64, Array[string]]().insert(0, Array[i64]()))
+''', b'dictionary insert type mismatch'),
+    ('unrelated receiver cannot type empty array', '''def main() -> i64
+    return len(1.append([]))
+''', b'empty array literal requires an array context'),
     ('index rejects stored record without constructor label', '''rec A(x: i64)
 rec B(x: string)
 let U = A | B

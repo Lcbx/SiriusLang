@@ -52,11 +52,12 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: support receiver-derived empty-array
-   contexts (`match_coverage.insert(node.left, [])`) and implement compiler I/O
-   (milestone 6). Integer constants, enum source migration, initial contextual
-   empty array literals, same-module qualified index labels, direct qualified
-   enum constructors and match alternatives are complete; rerun R1 after each fix.
+1. Unblock the actual source graph: support reassignment-derived empty-array
+   contexts (`parameters = []`) and implement compiler I/O (milestone 6).
+   Integer constants, enum source migration, initial contextual empty array
+   literals, same-module qualified index labels, direct qualified enum
+   constructors, match alternatives and receiver-derived collection argument
+   contexts are complete; rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -96,9 +97,12 @@ resolving the `src/ir.sirius:25` blocker. Full-graph compilation advances to
 `Parser.Call()` constructor blocker are resolved. R1 rebuilds from the current
 sources. Direct module-qualified match alternatives are now resolved as well;
 R1 builds (8,768,091 bytes of C with the original compiler). The latest full-graph
-attempt stops at `src/semantic.sirius:701`, `match_coverage.insert(node.left, [])`,
-with `empty array literal requires an array context or Array[T]()`. R2 is not
-yet produced.
+attempt advanced past `match_coverage.insert(node.left, [])` after adding
+receiver-derived collection argument contexts. R1 builds from the new sources
+(8,907,720 bytes of C with the original compiler). The latest full-graph
+attempt stops at `src/semantic.sirius:962`, `parameters = []`, with
+`empty array literal requires an array context or Array[T]()`. R2 is not yet
+produced.
 
 ## Ordered milestones
 
@@ -387,7 +391,8 @@ functions, lambdas and general callback inference are not needed by today's grap
   for annotated bindings, typed returns/calls, record constructors, nested
   literals and explicit optional payloads. Keep unconstrained `[]` invalid;
   no default element type or new inference pass. Reuse typed `MakeArray` IR.
-  Reassignment and receiver-derived contexts remain deferred.
+  Reassignment remains deferred; receiver-derived contexts are implemented
+  below.
 - [x] Resolve same-module qualified enum/union labels in `.index(...)`:
   `Lex.TokenKind.index(Lex.InvalidChar)` and
   `IR.Instruction.index(IR.StringEnds)` use the receiver descriptor's label
@@ -410,11 +415,16 @@ functions, lambdas and general callback inference are not needed by today's grap
   visibility, declaration-order bindings, grouped alternatives and exhaustiveness.
   The imported-union suite passes 10 native ARC-audited and 37 invalid cases;
   R1 builds and reaches the next blocker.
-- [ ] Propagate receiver-derived expected types to empty array literals in
-  collection operations, starting with `match_coverage.insert(node.left, [])`
-  (`semantic.sirius:701`). Retain the rejection of unconstrained empty literals.
-  Check dictionary key/value and array element types without adding implicit
-  conversions or a default element type.
+- [x] Propagate receiver-derived expected types in `.append()` and `.insert()`,
+  including nested literals, contextual union labels and specialized generic
+  bodies. Index the collection method by receiver node, then seed contexts
+  when the receiver type is known in the existing evaluation-order pass.
+  Retain ordinary type checks, explicit constructor types and rejection of
+  unconstrained `[]`. R1 advances beyond the `match_coverage.insert` blocker.
+- [ ] Propagate the known mutable binding type to the right-hand expression of
+  reassignment, starting with `parameters = []` (`semantic.sirius:962`).
+  Respect lexical scope and mutability, including shadowed bindings; reject
+  incompatible assignments and avoid inferring a type for unbound names.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.
