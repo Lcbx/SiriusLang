@@ -52,11 +52,11 @@ Independent self-compilation remains the immediate goal, but do not postpone
 ownership architecture until after bootstrap. The numbered milestones below
 retain their history; execute remaining work in this order:
 
-1. Unblock the actual source graph: resolve direct module-qualified match
-   alternatives (`Parser.MatchCase`, then `IR.Call(...)`) and implement compiler
-   I/O (milestone 6). Integer constants, enum source migration, contextual empty
-   array literals, same-module qualified index labels and direct qualified enum
-   constructor calls are complete; rerun R1 after each fix.
+1. Unblock the actual source graph: support receiver-derived empty-array
+   contexts (`match_coverage.insert(node.left, [])`) and implement compiler I/O
+   (milestone 6). Integer constants, enum source migration, initial contextual
+   empty array literals, same-module qualified index labels, direct qualified
+   enum constructors and match alternatives are complete; rerun R1 after each fix.
 2. Elaborate ownership in MIR, implement last-use transfers and verify ownership
    (milestone 6A). Interleave with source-graph fixes where needed.
 3. Complete specialization and result inference needed by the graph (milestone 5).
@@ -94,9 +94,11 @@ resolving the `src/ir.sirius:25` blocker. Full-graph compilation advances to
 `src/parser.sirius:205`: `unknown or private constant: Lex.InvalidChar` in
 `Lex.TokenKind.index(Lex.InvalidChar)`. Both that blocker and the subsequent
 `Parser.Call()` constructor blocker are resolved. R1 rebuilds from the current
-sources (8,488,619 bytes of C with the original compiler). The latest full-graph
-attempt stops at `src/semantic.sirius:602`, `Parser.MatchCase`, with
-`unknown match qualifier: Parser`. R2 is not yet produced.
+sources. Direct module-qualified match alternatives are now resolved as well;
+R1 builds (8,768,091 bytes of C with the original compiler). The latest full-graph
+attempt stops at `src/semantic.sirius:701`, `match_coverage.insert(node.left, [])`,
+with `empty array literal requires an array context or Array[T]()`. R2 is not
+yet produced.
 
 ## Ordered milestones
 
@@ -401,12 +403,18 @@ functions, lambdas and general callback inference are not needed by today's grap
   maps into generic specialization. Reuse existing scalar enum-tag lowering.
   The imported-union suite passes 8 native ARC-audited and 27 invalid cases;
   R1 builds and advances to the next blocker.
-- [ ] Resolve direct module-qualified match alternatives: R1 now stops at
-  `semantic.sirius:602` on `Parser.MatchCase` with `unknown match qualifier:
-  Parser`. Distinguish an import alias from a local sum-type qualifier, and
-  preserve constructor visibility and declared payload binding order for
-  `IR.Call(dst, target, arguments)` and grouped alternatives. Retain the
-  existing three-part match syntax and exhaustive coverage checks.
+- [x] Resolve direct module-qualified match alternatives (`Parser.MatchCase`,
+  `IR.Call(dst, target, arguments)`). Distinguish import aliases from local
+  sum-type qualifiers; reuse the exported label and constructor maps. Check
+  enum ambiguity and scrutinee compatibility, record payload compatibility,
+  visibility, declaration-order bindings, grouped alternatives and exhaustiveness.
+  The imported-union suite passes 10 native ARC-audited and 37 invalid cases;
+  R1 builds and reaches the next blocker.
+- [ ] Propagate receiver-derived expected types to empty array literals in
+  collection operations, starting with `match_coverage.insert(node.left, [])`
+  (`semantic.sirius:701`). Retain the rejection of unconstrained empty literals.
+  Check dictionary key/value and array element types without adding implicit
+  conversions or a default element type.
 - [ ] Compile the lexer and then the full graph with the rewrite itself;
   rerun after each fix, inventory remaining unsupported constructs and address
   actual source requirements rather than guessing at the complete blocker list.

@@ -114,6 +114,11 @@ def match_constructor_name(parsed: Parser.State, case_id: i64) -> string
 	if alias >= 0
 		let qualifier = parsed.match_qualifiers.get(case_id) or -1
 		return name(parsed, alias) + "." + name(parsed, qualifier) + "." + name(parsed, pattern.token)
+	let qualifier = parsed.match_qualifiers.get(case_id) or -1
+	if qualifier >= 0
+		let prefix = name(parsed, qualifier)
+		if same_import(parsed, prefix, prefix)
+			return prefix + "." + name(parsed, pattern.token)
 	return name(parsed, pattern.token)
 
 # Resolve a source type expression while interning each array level. The
@@ -604,22 +609,39 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let label = name(parsed, node.token)
 				let qualifier_token = parsed.match_qualifiers.get(i) or -1
 				type = boolean
+				var module_qualified = false
 				if qualifier_token >= 0 and (IR.is_enum(type_table, subject) or IR.is_union(type_table, subject))
 					let qualifier = type_member_name(parsed, i, qualifier_token)
-					let qualified_type = record_types.get(qualifier) or IR.NO_TYPE
-					if qualified_type == IR.NO_TYPE
-						error = "unknown match qualifier: " + qualifier
-					elif not IR.compatible(type_table, qualified_type, subject)
-						error = "match qualifier type mismatch: " + qualifier
+					# Two-part patterns may name a module's exported constructor,
+					# rather than a sum type. Three-part patterns always name a type.
+					module_qualified = (parsed.qualified_calls.get(i) or -1) < 0 and same_import(parsed, qualifier, qualifier)
+					if not module_qualified
+						let qualified_type = record_types.get(qualifier) or IR.NO_TYPE
+						if qualified_type == IR.NO_TYPE
+							error = "unknown match qualifier: " + qualifier
+						elif not IR.compatible(type_table, qualified_type, subject)
+							error = "match qualifier type mismatch: " + qualifier
 				if IR.is_union(type_table, subject)
 					reference = IR.union_index(type_table, subject, label)
-					if error == "" and reference >= 0 and node.right >= 0
-						let record = constructors.get(match_constructor_name(parsed, i)) or Constructor(IR.NO_TYPE, [])
-						if len(record.parameters) != node.right
+					if error == "" and reference >= 0
+						let target = match_constructor_name(parsed, i)
+						let record = constructors.get(target) or Constructor(IR.NO_TYPE, [])
+						if module_qualified and record.type == IR.NO_TYPE
+							error = "unknown or private match constructor: " + target
+						elif module_qualified and not IR.compatible(type_table, record.type, IR.union_payload(type_table, subject, reference))
+							error = "match constructor payload type mismatch: " + target
+						elif node.right >= 0 and len(record.parameters) != node.right
 							error = "match payload binding count mismatch"
 				elif IR.is_enum(type_table, subject)
 					reference = IR.enum_index(type_table, subject, label)
-					if node.right > 0
+					if error == "" and module_qualified
+						let target = match_constructor_name(parsed, i)
+						let enum_type = enum_labels.get(target) or IR.NO_TYPE
+						if enum_type < 0
+							error = "unknown or ambiguous match enum label: " + target
+						elif not IR.compatible(type_table, enum_type, subject)
+							error = "match qualifier type mismatch: " + target
+					if error == "" and node.right > 0
 						error = "enum match cannot bind fields"
 				else
 					error = "match requires enum or labeled union"

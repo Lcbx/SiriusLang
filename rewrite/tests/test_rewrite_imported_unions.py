@@ -26,6 +26,65 @@ def indent_source(source):
 
 
 VALID = [
+    ({'Lib': '''export enum State
+    Start
+    Wait
+    Done
+export rec A(z: i64, a: string)
+export rec B(n: i64, words: string)
+export let Value = A | B
+export def make(flag: bool) -> Value
+    if flag
+        return A(7, "first")
+    return B(8, "second")
+''', 'Bridge': '''import Lib alias L
+export def display(value) -> i64
+    match value
+        (L.A | L.Value.B)(n, text)
+            print(text)
+            return n
+''', 'Main': '''import Lib alias L
+import Lib alias M
+import Bridge alias B
+def main() -> i64
+    match L.Start()
+        L.Start | M.Wait
+            print(1)
+        L.State.Done
+            print(2)
+    match M.Done()
+        L.Start
+            print(3)
+        L.Wait | M.Done
+            print(4)
+    print(B.display(L.make(true)))
+    print(B.display(L.make(false)))
+    match L.make(false)
+        L.A
+            print(5)
+        M.B(n, text)
+            print(n)
+            print(text)
+    return 0
+'''}, b'1\n4\nfirst\n7\nsecond\n8\n8\nsecond\n'),
+    ({'Lib': '''export rec A(z: Array[string], a: i64)
+export rec B(words: Array[string], n: i64)
+export let Value = A | B
+export def make(words: Array[string]) -> Value
+    return B(words, 9)
+''', 'Main': '''import Lib alias L
+rec A(a: i64, z: Array[string])
+def main() -> i64
+    var words = ["original"]
+    let value = L.make(words)
+    words[!0] = "changed"
+    match value
+        (L.A | L.B)(snapshot, number)
+            print(snapshot[!0])
+            print(number)
+    print(words[!0])
+    return 0
+'''}, b'original\n9\nchanged\n'),
     ({'Colors': '''export enum Color
     Red
     Blue
@@ -198,6 +257,26 @@ def main() -> i64
 ]
 
 INVALID = [
+    ({'Lib': 'enum Hidden\n    A\n    B\nexport def make() -> Hidden\n    return A()\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.make()\n        L.A | L.B\n            print(1)\n    return 0\n'}, b'unknown or ambiguous match enum label: L.A'),
+    ({'Lib': 'export enum First\n    A\n    B\nexport enum Second\n    A\n    C\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.First.A()\n        L.A | L.B\n            print(1)\n    return 0\n'}, b'unknown or ambiguous match enum label: L.A'),
+    ({'Lib': 'export enum First\n    A\n    B\n', 'Other': 'export enum First\n    B\n    A\n',
+      'Main': 'import Lib alias L\nimport Other alias O\ndef main() -> i64\n    match L.A()\n        O.A | L.B\n            print(1)\n    return 0\n'}, b'match qualifier type mismatch: O.A'),
+    ({'Lib': 'export enum First\n    A\n    B\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.A()\n        L.A(x)\n            print(x)\n        L.B\n            print(2)\n    return 0\n'}, b'enum match cannot bind fields'),
+    ({'Lib': 'export enum First\n    A\n    B\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.A()\n        L.A | L.First.A\n            print(1)\n        L.B\n            print(2)\n    return 0\n'}, b'duplicate match alternative'),
+    ({'Lib': 'export enum First\n    A\n    B\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.A()\n        L.A\n            print(1)\n    return 0\n'}, b'non-exhaustive match'),
+    ({'Lib': 'rec A(n: i64)\nexport rec B(n: i64)\nexport let Value = A | B\nexport def make() -> Value\n    return A(1)\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.make()\n        L.A | L.B\n            print(1)\n    return 0\n'}, b'unknown or private match constructor: L.A'),
+    ({'Lib': 'export rec A(n: i64)\nexport rec B(n: i64)\nexport let Value = A | B\nexport def make() -> Value\n    return A(1)\n', 'Other': 'export rec A(s: string)\n',
+      'Main': 'import Lib alias L\nimport Other alias O\ndef main() -> i64\n    match L.make()\n        O.A | L.B\n            print(1)\n    return 0\n'}, b'match constructor payload type mismatch: O.A'),
+    ({'Lib': 'export rec A(n: i64)\nexport rec B(s: string)\nexport let Value = A | B\nexport def make() -> Value\n    return A(1)\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.make()\n        (L.A | L.B)(x)\n            print(x)\n    return 0\n'}, b'grouped match binding types must agree'),
+    ({'Lib': 'export rec A(n: i64)\nexport rec B(s: string)\nexport let Value = A | B\nexport def make() -> Value\n    return A(1)\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    match L.make()\n        L.A(x, y)\n            print(x)\n        L.B(s)\n            print(s)\n    return 0\n'}, b'match payload binding count mismatch'),
     ({'Lib': 'export enum First\n    A\n    B\n', 'Other': 'export enum First\n    B\n    A\n',
       'Main': 'import Lib alias L\nimport Other alias O\ndef main() -> i64\n    let x: L.First = O.A()\n    return 0\n'}, b'binding type mismatch'),
     ({'Lib': 'export enum First\n    A\n    B\n', 'Bridge': 'import Lib alias L\nexport def make() -> L.First\n    return L.A()\n',

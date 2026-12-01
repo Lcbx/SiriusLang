@@ -79,7 +79,12 @@ with the same label are ambiguous, even if structurally identical; use
 `U.Color.Red()` to disambiguate. Private enums do not contribute direct labels.
 The defining module's alias environment is retained for generic specializations.
 The existing parser restrictions on intrinsic method spellings in two-part
-calls still apply; direct module-qualified match alternatives are not yet supported.
+calls still apply. Direct module-qualified patterns (`U.Red`, `U.Number(n)`)
+resolve exported enum labels and record constructors, including grouped and
+mixed two-/three-part patterns. Enum labels must be unambiguous and compatible
+with the scrutinee type; record alternatives must have the matching label and
+compatible payload shape, even when ignoring the payload. Private record
+alternatives still require the public union's three-part name when qualified.
 Imported positional match bindings use the declaring module's constructor
 field order; canonical descriptor field order is never substituted.
 Imported function calls are statically checked (including nested and
