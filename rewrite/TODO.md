@@ -60,8 +60,10 @@ retain their history; execute remaining work in this order:
    and explicit buffer `Dup`/consuming append and insert operations are
    implemented. General typed `Dup`, `Move` and `Drop` cover all managed and
    inline aggregate types; copies elaborate to `Dup`. All 27 counters match
-   the baseline in all 21 configurations. Next, elaborate return ownership,
-   explicit exit/overwrite cleanup and borrowed operands incrementally. Verify
+   the baseline in all 21 configurations. Return ownership and function-exit
+   cleanup are explicit via `ReturnTake` and a verified conservative frame
+   cleanup list. Next, elaborate initialization/overwrite cleanup and borrowed
+   operands incrementally. Verify
    ownership across calls, branches, loops, overwrites, early exits and returns
    before optimizing transfers (milestone 6A).
 3. Implement liveness/last-use transfers and deterministic scope drops;
@@ -493,9 +495,10 @@ to get a one-off build.
 The emitter still inserts retains/releases around managed calls, returns,
 constructors and other container operations. Borrowed append/insert receivers
 and typed copies are explicit in MIR, and strict `Move` and `Drop` operations
-are available. Overwrite and exit cleanup remain implicit. Typed IR verification
-checks definite availability, including consumed slots, but does not yet
-establish complete ownership balance. Retaining a
+are available. Return ownership and exit cleanup are explicit; overwrite
+cleanup remains implicit. Typed IR verification checks definite availability,
+including consumed slots, and complete conservative exit cleanup coverage,
+but does not yet establish complete ownership balance for general lifetimes. Retaining a
 container just before a consuming runtime operation defeats uniqueness even
 when its old value is dead. A focused runtime probe with ten dictionary inserts
 measured ten clones and 45 existing entries copied with retain-before-insert,
@@ -534,11 +537,20 @@ has the same structural risk; measure it independently.
   storage is safe to clean up. Direct IR tests exercise consumption, invalid
   uses, destination overwrites, nonzero union tags, present/absent optionals
   and exact ARC counts. No last-use moves or early drops are synthesized yet.
-- [ ] Elaborate explicit return ownership and function-exit cleanup, including
-  slots initialized on only some incoming paths. Then distinguish initialization,
-  overwrite, borrowed reads and owned results for other instructions. Move
-  cleanup policy out of C emission incrementally; it should translate the
-  elaborated operations rather than independently infer lifetimes (§8, §13.1).
+- [x] Elaborate explicit return ownership and function-exit cleanup. Managed
+  results conservatively `Dup` into a shared result slot; `ReturnTake` moves
+  the result out and conditionally drops a canonical list of all ownership
+  slots (including the now-empty result slot). Verify full coverage, slot
+  types and definite availability of the result. The zero representation
+  of uninitialized/consumed cells makes the conservative cleanup valid on
+  all paths, without runtime ownership flags or a separate may-live matrix.
+  Emit grouped C cleanup loops from the MIR list; no runtime record RC.
+  Preserve exact baseline counters in all 21 accumulation configurations.
+- [ ] Distinguish initialization, overwrite, borrowed reads and owned results
+  for other instructions. Move remaining cleanup policy out of C emission
+  incrementally (§8, §13.1). Generalize verification to track may-owned slots
+  for selective drops and earlier cleanup rather than requiring full-frame
+  exit lists. Then optimize return `Dup` into a transfer where justified.
 - [ ] Add control-flow ownership verification: valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and returns,
   no double drops or use after transfer. Add malformed-IR tests. Account for

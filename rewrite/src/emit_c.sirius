@@ -97,7 +97,7 @@ let SLOT_ARRAY = 3
 let SLOT_STRING = 4
 let SLOT_AGGREGATE_BASE = 5
 
-rec SlotLayout(names: Array[string], declarations: string, cleanup: string)
+rec SlotLayout(names: Array[string], declarations: string)
 
 def storage_group(table: IR.TypeTable, type: i64) -> i64
 	if IR.is_dict(table, type)
@@ -148,38 +148,58 @@ def slot_layout(function: IR.Function, table: IR.TypeTable) -> SlotLayout
 		names = names.append(storage_prefix(table, group) + "[" + str(index) + "]")
 		counts[!group] = index + 1
 	var declarations = Array[string]()
-	var cleanup = Array[string]()
 	for group in 0..len(counts)
 		let count = counts[!group]
 		if count == 0
 			continue
 		let prefix = storage_prefix(table, group)
 		var c = "uint64_t "
-		var drop = ""
-		let item = prefix + "[i]"
 		if group == SLOT_DICT
 			c = "S_Dict *"
-			drop = "s_dict_release(" + item + ")"
 		elif group == SLOT_MANAGED_ARRAY
 			c = "S_Array *"
-			drop = "s_array_release(" + item + ")"
 		elif group == SLOT_ARRAY
 			c = "S_Array_i64 *"
-			drop = "s_array_i64_release(" + item + ")"
 		elif group == SLOT_STRING
 			c = "S_String *"
-			drop = "s_string_release(" + item + ")"
 		elif group >= SLOT_AGGREGATE_BASE
 			let type = group - SLOT_AGGREGATE_BASE
 			c = c_type(type, table)
-			drop = release_value(table, type, item)
 		var initial = ""
 		if group != SLOT_SCALAR
 			initial = " = {0}"
 		declarations = declarations.append(c + prefix + "[" + str(count) + "]" + initial + "; (void)" + prefix + ";\n")
-		if drop != ""
-			cleanup = cleanup.append("for (size_t i = 0; i < " + str(count) + "; ++i) " + drop + ";\n")
-	return SlotLayout(names, "".join(declarations), "".join(cleanup))
+	return SlotLayout(names, "".join(declarations))
+
+# ReturnTake carries a verified, complete list of conditional drops. Group
+# that explicit list by physical storage class to keep generated C compact.
+# The transferred result cell is already zero, just like consumed slots.
+def exit_cleanup(function: IR.Function, table: IR.TypeTable, slots: Array[i64]) -> string
+	var counts = Array[i64]()
+	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
+		counts = counts.append(0)
+	for slot in slots
+		let group = storage_group(table, function.types[!slot])
+		counts[!group] += 1
+	var cleanup = Array[string]()
+	for group in 1..len(counts)
+		let count = counts[!group]
+		if count == 0
+			continue
+		let item = storage_prefix(table, group) + "[i]"
+		var drop = ""
+		if group == SLOT_DICT
+			drop = "s_dict_release(" + item + ")"
+		elif group == SLOT_MANAGED_ARRAY
+			drop = "s_array_release(" + item + ")"
+		elif group == SLOT_ARRAY
+			drop = "s_array_i64_release(" + item + ")"
+		elif group == SLOT_STRING
+			drop = "s_string_release(" + item + ")"
+		else
+			drop = release_value(table, group - SLOT_AGGREGATE_BASE, item)
+		cleanup = cleanup.append("for (size_t i = 0; i < " + str(count) + "; ++i) " + drop + ";\n")
+	return "".join(cleanup)
 
 # Optional payloads are owned values. A present optional retains its payload
 # across copies, calls and default/unwrap reads. Absent values own nothing.
@@ -481,7 +501,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.ArrayAppendTake | IR.DictInsertTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.ArrayAppendTake | IR.DictInsertTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -510,6 +530,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 	let layout = slot_layout(function, table)
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
+	var cleanup = ""
+	var cleanup_known = false
 	# Arguments are borrowed. Parameter slots retain their own references so all
 	# string slots follow the same overwrite/return cleanup rule.
 	for i in 0..len(function.parameters)
@@ -936,10 +958,17 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				lines = lines.append(names[!dst] + " = " + value + ";\n")
 			IR.Copy(dst, input)
 				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
-			IR.Return(input)
-				let value = retain_value(table, function.result, names[!input])
-				lines = lines.append("{ " + c_type(function.result, table) + "result = " + value + ";\n")
-				lines = lines.append(layout.cleanup)
+			IR.Return
+				return ""
+			IR.ReturnTake(input, slots)
+				let type = function.result
+				lines = lines.append("{ " + c_type(type, table) + "result = " + names[!input] + ";\n")
+				if IR.ownership_type(table, type)
+					lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
+				if not cleanup_known
+					cleanup = exit_cleanup(function, table, slots)
+					cleanup_known = true
+				lines = lines.append(cleanup)
 				lines = lines.append("return result; }\n")
 				fallthrough = false
 		if fallthrough

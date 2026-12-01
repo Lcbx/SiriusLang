@@ -423,6 +423,11 @@ export let FormatType = Integer | Boolean | OptionalInteger
 
 export rec Output(input: i64, type: OutputType, stderr: bool)
 export rec Return(input: i64)
+# Transfer the result, then conditionally drop the listed frame slots.
+# Empty/consumed cells have a zero representation; no runtime live flags.
+# The conservative cleanup list includes every ownership-typed slot, even
+# the result cell (which is empty after the transfer).
+export rec ReturnTake(input: i64, cleanup: Array[i64])
 export rec Call(dst: i64, function: i64, arguments: Array[i64])
 export rec MakeArray(dst: i64, inputs: Array[i64])
 export rec MakeDict(dst: i64)
@@ -482,7 +487,7 @@ export rec OptionalCopy(dst: i64, input: i64)
 export rec OptionalUnwrap(dst: i64, input: i64)
 # Initializes the payload destination on both edges; only a present value skips fallback.
 export rec OptionalDefault(dst: i64, input: i64, target: i64)
-export let Instruction = EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | ArrayAppendTake | DictInsertTake
+export let Instruction = EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | ReturnTake
 export rec Program(instructions: Array[Instruction], slots: i64, error: string, line: i64)
 export rec Function(name: string, body: Program, parameters: Array[i64], result: i64, types: Array[i64])
 export rec Module(functions: Array[Function], entry: i64, type_table: TypeTable, error: string, line: i64)
@@ -543,6 +548,13 @@ def storage(table: TypeTable, type: i64) -> StorageKind
 export def ownership_type(table: TypeTable, type: i64) -> bool
 	return type == TYPE_STRING or is_array(table, type) or is_dict(table, type) or is_record(table, type) or is_union(table, type) or is_optional(table, type)
 
+def ownership_slots(table: TypeTable, types: Array[i64]) -> Array[i64]
+	var slots = Array[i64]()
+	for slot in 0..len(types)
+		if ownership_type(table, types[!slot])
+			slots = slots.append(slot)
+	return slots
+
 def in_bounds(slot: i64, count: i64) -> bool
 	return slot >= 0 and slot < count
 
@@ -570,6 +582,8 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 	let text = TYPE_STRING
 	let optional = find_optional(table, TYPE_I64)
 	let typed = len(types) != 0
+	var cleanup_slots = Array[i64]()
+	var cleanup_known = false
 	for i in 0..count
 		var dst = -1
 		var first = -1
@@ -1054,6 +1068,23 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					strings = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
 					return "undefined input slot"
+			ReturnTake(input, cleanup)
+				if not typed or not in_bounds(input, program.slots)
+					return "invalid return transfer slot"
+				if not cleanup_known
+					cleanup_slots = ownership_slots(table, types)
+					cleanup_known = true
+				# Canonical full coverage is deliberately conservative. It also
+				# covers any may-owned slot without computing a second CFG matrix.
+				if len(cleanup) != len(cleanup_slots)
+					return "invalid return cleanup slots"
+				for slot in 0..len(cleanup)
+					if cleanup[!slot] != cleanup_slots[!slot]
+						return "invalid return cleanup slots"
+				first = input
+				consumed = input
+				next = -1
+				returned = true
 			Return(input)
 				first = input
 				next = -1
@@ -1155,7 +1186,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			ShortCircuit
 				output_type = boolean
 				input_types[!0] = boolean
-			Return
+			Return | ReturnTake
 				input_types[!0] = result
 			Output(input, type, stderr)
 				if type == OutputType.Boolean(Boolean())
@@ -1304,7 +1335,7 @@ export def prune(program: Program) -> Program
 			ShortCircuit(dst, input, target, when_true)
 				queue = queue.append(target)
 				queue = queue.append(pc + 1)
-			Return | Trap
+			Return | ReturnTake | Trap
 				continue
 			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap
 				queue = queue.append(pc + 1)
@@ -1335,7 +1366,7 @@ export def prune(program: Program) -> Program
 				if target < 0 or target >= count
 					return Program([], 0, "invalid jump target", 0)
 				result = result.append(ShortCircuit(dst, input, ids[!target], when_true))
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap
 				result = result.append(instruction)
 	return Program(result, program.slots, "", 0)
 
@@ -1378,31 +1409,57 @@ export def verify_module(module: Module) -> string
 # Expand typed copies and borrowed update receivers before native emission. Input must have
 # passed verify_module; the result is verified again before emission. Old
 # targets name the first instruction of each expansion, never the Take alone.
-def elaborate_function(function: Function) -> Function
+def elaborate_function(function: Function, table: TypeTable) -> Function
 	let body = function.body
 	var starts = Array[i64]()
 	var position = 0
+	var types = function.types
+	var needs_return_slot = false
+	let managed_result = ownership_type(table, function.result)
 	for instruction in body.instructions
 		starts = starts.append(position)
 		position += 1
-		if Instruction.index(instruction) == Instruction.index(ArrayAppend) or Instruction.index(instruction) == Instruction.index(DictInsert)
-			position += 1
-	var types = function.types
+		match instruction
+			ArrayAppend(dst, input, item)
+				types = types.append(types[!input])
+				position += 1
+			DictInsert(dst, input, key, value)
+				types = types.append(types[!input])
+				position += 1
+			Return
+				if managed_result
+					needs_return_slot = true
+					position += 1
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | Branch | Jump | ShortCircuit | OptionalDefault
+				continue
+	# One result slot is sufficient for all mutually exclusive return edges.
+	let return_slot = len(types)
+	if needs_return_slot
+		types = types.append(function.result)
+	let cleanup = ownership_slots(table, types)
+	var temporary = len(function.types)
 	var instructions = Array[Instruction]()
 	for instruction in body.instructions
 		match instruction
 			(CopyArray | CopyDict | CopyRecord | CopyUnion | OptionalCopy | StringCopy)(dst, input)
 				instructions = instructions.append(Dup(dst, input))
 			ArrayAppend(dst, input, item)
-				let temporary = len(types)
-				types = types.append(types[!input])
 				instructions = instructions.append(Dup(temporary, input))
 				instructions = instructions.append(ArrayAppendTake(dst, temporary, item))
+				temporary += 1
 			DictInsert(dst, input, key, value)
-				let temporary = len(types)
-				types = types.append(types[!input])
 				instructions = instructions.append(Dup(temporary, input))
 				instructions = instructions.append(DictInsertTake(dst, temporary, key, value))
+				temporary += 1
+			Return(input)
+				if managed_result
+					instructions = instructions.append(Dup(return_slot, input))
+					instructions = instructions.append(ReturnTake(return_slot, cleanup))
+				else
+					instructions = instructions.append(ReturnTake(input, cleanup))
+			ReturnTake(input, old_cleanup)
+				# Raw IR was verified; new temporary slots extend the frame.
+				instructions = instructions.append(ReturnTake(input, cleanup))
 			Branch(input, target)
 				instructions = instructions.append(Branch(input, starts[!target]))
 			Jump(target)
@@ -1411,14 +1468,14 @@ def elaborate_function(function: Function) -> Function
 				instructions = instructions.append(ShortCircuit(dst, input, starts[!target], when_true))
 			OptionalDefault(dst, input, target)
 				instructions = instructions.append(OptionalDefault(dst, input, starts[!target]))
-			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap
+			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap
 				instructions = instructions.append(instruction)
 	return Function(function.name, Program(instructions, len(types), body.error, body.line), function.parameters, function.result, types)
 
 export def elaborate_ownership(module: Module) -> Module
 	var functions = Array[Function]()
 	for function in module.functions
-		functions = functions.append(elaborate_function(function))
+		functions = functions.append(elaborate_function(function, module.type_table))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
 # Lowering initially uses arena IDs for both slots and instruction positions.
@@ -1579,6 +1636,11 @@ export def rebase(instruction: Instruction, base: i64) -> Instruction
 			return Output(input - base, type, stderr)
 		Return(input)
 			return Return(input - base)
+		ReturnTake(input, cleanup)
+			var slots = Array[i64]()
+			for slot in cleanup
+				slots = slots.append(slot - base)
+			return ReturnTake(input - base, slots)
 		Branch(input, target)
 			return Branch(input - base, target - base)
 		Jump(target)

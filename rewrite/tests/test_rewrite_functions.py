@@ -82,7 +82,7 @@ def main() -> None:
 			generated = root / 'reference.c'
 			execute([str(reference), str(source), str(generated)])
 			binary = executable_path(root / 'reference')
-			compile_rewrite_c(cache.cc, generated, binary, cache.runtime(rewrite=True))
+			compile_c(cache.cc, generated, binary, cache.runtime())
 			result = run([str(binary)])
 			assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (index, result)
 		for index, text in enumerate(invalid):

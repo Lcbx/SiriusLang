@@ -33,6 +33,41 @@ def values(table: IR.TypeTable, array: i64, dictionary: i64) -> IR.Module
 	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Move(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2]), IR.MakeRecord(5, record.id, [3]), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7), IR.Drop(7), IR.MakeOptional(8, -1), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0]), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, []), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
 	return entry(union.table, code, types)
 
+# Exit lists cover all owned slots, including uninitialized and consumed ones.
+# Reject missing, duplicate, reordered, scalar and out-of-range cleanup entries.
+def invalid_returns(table: IR.TypeTable) -> bool
+	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING]
+	for cleanup in [[1], [1, 1], [2, 1], [0, 1], [1, 99]]
+		let module = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.ReturnTake(0, cleanup)], types)
+		if IR.verify_module(module) != "main: invalid return cleanup slots" or Emit.emit(module).error == ""
+			return false
+	let missing_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(0, [1, 2])], types)
+	let invalid_slot = entry(table, [IR.Constant(0, 0), IR.ReturnTake(-1, [1, 2])], types)
+	let wrong_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(1, [1, 2])], types)
+	let consumed_result = IR.Function("helper", IR.Program([IR.StringConstant(0, "x"), IR.Drop(0), IR.ReturnTake(0, [0])], 1, "", 0), [], IR.TYPE_STRING, [IR.TYPE_STRING])
+	let main = IR.Function("main", IR.Program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let module = IR.Module([main, consumed_result], 0, table, "", 0)
+	return invalid(missing_result) and IR.verify_module(invalid_slot) == "main: invalid return transfer slot" and IR.verify_module(wrong_result) == "main: slot type mismatch" and IR.verify_module(module) == "helper: undefined input slot"
+
+def return_values(table: IR.TypeTable) -> IR.Module
+	let record = IR.intern_record(table, [IR.RecordField("text", IR.TYPE_STRING)])
+	let union = IR.intern_union(record.table, [IR.RecordField("A", record.id), IR.RecordField("B", record.id)])
+	let optional = IR.intern_optional(union.table, union.id)
+	let b = IR.TYPE_BOOL
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let r = record.id
+	# The true path leaves the string in slot 1 and constructs a union/optional.
+	# The false path explicitly drops slot 3; slot 4 is never initialized.
+	# Both jump/fall through to Return, which must expand to Dup before Take.
+	let choose_types = [b, t, r, t, r, union.id, optional.id]
+	let choose = IR.Function("choose", IR.Program([IR.Branch(0, 6), IR.StringConstant(1, "left"), IR.MakeRecord(2, r, [1]), IR.MakeUnion(5, 2, 1), IR.MakeOptional(6, 5), IR.Jump(9), IR.StringConstant(3, "right"), IR.MakeRecord(2, r, [3]), IR.Drop(3), IR.Return(2)], len(choose_types), "", 0), [b], r, choose_types)
+	# Direct transfer of an already owned parameter slot: no return retain.
+	let direct = IR.Function("direct", IR.Program([IR.ReturnTake(0, [0])], 1, "", 0), [r], r, [r])
+	let main_types = [b, r, t, r, t, i]
+	let main = IR.Function("main", IR.Program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Call(1, 1, [1]), IR.ReadField(2, 1, 0), IR.Output(2, IR.Text(), false), IR.Constant(0, 0), IR.Call(3, 0, [0]), IR.ReadField(4, 3, 0), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)], len(main_types), "", 0), [], i, main_types)
+	return IR.Module([choose, direct, main], 2, optional.table, "", 0)
+
 def main() -> i64
 	let array = IR.find_array(IR.runtime_types(), IR.TYPE_I64)
 	let dict = IR.intern_dict(IR.runtime_types(), IR.TYPE_I64, IR.TYPE_I64)
@@ -114,7 +149,21 @@ def main() -> i64
 	let value_c = Emit.emit(value_module)
 	if value_c.error != "" or Emit.emit(value_expanded).code != value_c.code
 		return 20
+	if not invalid_returns(table)
+		return 21
+	let returns = return_values(table)
+	let return_expanded = IR.elaborate_ownership(returns)
+	if IR.verify_module(returns) != "" or IR.verify_module(return_expanded) != ""
+		return 22
+	let choose = return_expanded.functions[!0]
+	if choose.body.slots != 8 or len(choose.body.instructions) != 11
+		return 23
+	let return_c = Emit.emit(returns)
+	if return_c.error != "" or Emit.emit(return_expanded).code != return_c.code
+		return 24
 	let args = arguments()
+	if not write_text(args[!4], return_c.code)
+		return 25
 	if not write_text(args[!1], emitted.code) or not write_text(args[!2], direct_c.code) or not write_text(args[!3], value_c.code)
 		return 15
 	print("PASS ownership IR")

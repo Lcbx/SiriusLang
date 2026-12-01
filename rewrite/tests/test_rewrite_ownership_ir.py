@@ -33,12 +33,13 @@ def main():
         generated = root / 'expanded.c'
         direct = root / 'direct.c'
         values = root / 'values.c'
+        returns = root / 'returns.c'
         program = executable_path(root / 'program')
         audited = root / 'runtime.o'
         profiled = root / 'profiled.o'
         run([compiler, '--compile-modules', root, 'Main', driver_c])
         compile_rewrite_c(cache.cc, driver_c, driver, RUNTIME_C)
-        run([driver, generated, direct, values], b'PASS ownership IR\n')
+        run([driver, generated, direct, values, returns], b'PASS ownership IR\n')
         execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
         execute([cache.cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profiled)])
         for path, expected, clones in [(generated, b'1\n1\n', 1), (direct, b'2\n1\n', 0)]:
@@ -68,7 +69,17 @@ def main():
             assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == 1, counts
             assert counts[f'{kind}_retain'] == 1 and counts[f'{kind}_release'] == 2, counts
             assert counts[f'{kind}_clone'] == 0, counts
-    print('PASS explicit typed ownership: expansion, branch/loop verification, use after take, slot 63, idempotence, ARC, exact direct-take counters')
+        compile_rewrite_c(cache.cc, returns, program, audited)
+        run([program], b'left\nright\n')
+        compile_rewrite_c(cache.cc, returns, program, profiled)
+        result = subprocess.run([program], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'left\nright\n'), result
+        counts = parse_profile(result.stderr)
+        # Two constructors, two conservative return Dups, union + optional
+        # copies, two field reads and one borrowed direct parameter retain.
+        assert counts['string_new'] == counts['string_free'] == 2, counts
+        assert counts['string_retain'] == 9 and counts['string_release'] == 11, counts
+    print('PASS explicit typed ownership: expansion, branch/loop verification, use after take, slot 63, idempotence, ARC, exact direct-take/return counters')
 
 
 if __name__ == '__main__':

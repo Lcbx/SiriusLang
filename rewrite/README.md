@@ -72,7 +72,7 @@ compiler ARC validation and other platforms. R1-built drivers remain supported.
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
-| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, implicit overwrite and return cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
+| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, explicit return transfer/cleanup, implicit overwrite cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, hash-slot iteration | Library implementation over buffers, structural hashable keys, fixed seed and insertion order (§6.5, §7.6, §10) |
 | Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
@@ -612,8 +612,8 @@ matches in C emission.
 C emission assigns dense physical indices within scalar and pointer storage
 families and within each exact inline aggregate type. Untyped arena holes
 allocate no C storage; logical IR IDs are unchanged. The same mapping supplies
-all parameter stores and operands, and its counts determine declarations and
-return cleanup. This is not liveness-based slot reuse and does not change ARC
+all parameter stores and operands, and its counts determine declarations.
+Explicit MIR return cleanup lists lower to grouped physical-slot loops. This is not liveness-based slot reuse and does not change ARC
 or CoW policy. `tests/test_rewrite_slots.py` exercises sparse typed IR, all
 storage classes, mixed parameters and multiple returns.
 The emitter verifies slot bounds, jump targets, initialization on every
@@ -643,7 +643,18 @@ retaining it (self-move is the identity); a drop releases managed children and
 invalidates its slot. Both clear consumed storage when applicable. Explicit
 duplication and moves still replace the destination using the current store
 contract. Source lowering does not yet synthesize early moves or drops;
-parameter ownership and explicit overwrite/return cleanup remain future work.
+parameter ownership and explicit overwrite cleanup remain future work.
+Managed source returns elaborate to `Dup` into one shared result slot per
+function and `ReturnTake(result, cleanup_slots)`; scalar returns need no `Dup`.
+The terminator transfers the owned result, clears its cell, and releases the
+listed slots. The verifier requires the canonical ascending list of all
+ownership-typed slots, including the emptied result cell, and definite
+availability of the return operand. This covers partially initialized and
+already consumed slots: empty cells contain zero/null values and release
+helpers are safe on them. Inline records/optionals/unions have no runtime
+ownership flags or reference counts. The emitter groups the explicit list by
+physical storage class; there is no independently inferred return cleanup.
+General may-owned analysis and selective early cleanup remain future work.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

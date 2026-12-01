@@ -61,7 +61,7 @@ def main():
         assert generated.read_bytes() == original
         functions = re.split(r'^static inline [^\n]+\bf\d+\([^\n]*\) \{\n', code, flags=re.M)
         assert len(functions) == 3, len(functions)
-        check_layout(functions[1], [('v', 2), ('s', 2)], 2)
+        check_layout(functions[1], [('v', 2), ('s', 3)], 2)
         check_layout(functions[2], [('v', 3), ('s', 3), ('a', 1), ('b', 2), ('d', 2), ('r', 1), ('r', 1), ('o', 1), ('o', 1), ('u', 1)], 1)
         compile_rewrite_c(cache.cc, generated, program, audited)
         result = run([program])
