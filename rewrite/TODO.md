@@ -56,8 +56,8 @@ retain their history; execute remaining work in this order:
    One cell per typed slot, no untyped arena holes, shared layout for references,
    initialization and cleanup. R2 reproduces its C at the default 8 MiB stack
    limit; verify on other platforms during independent bootstrap validation.
-2. Establish array/dictionary/aggregate accumulation baselines, then elaborate
-   conservative ownership explicitly in MIR (`dup`, `drop`, move/consume and
+2. **Accumulation baselines done:** see [ownership benchmarks](benchmarks/ownership/README.md).
+   Next, elaborate conservative ownership explicitly in MIR (`dup`, `drop`, move/consume and
    borrowed operands). Remove implicit lifetime decisions from the C emitter
    incrementally. Verify ownership across calls, branches, loops, overwrites,
    early exits and returns before optimizing transfers (milestone 6A).
@@ -502,10 +502,12 @@ has the same structural risk; measure it independently.
   frames and verify native and ARC-audited generated programs and fixed points
   at the default Linux stack limit. `tests/test_rewrite_slots.py` checks exact
   storage counts on sparse typed IR. This is not lifetime-based slot reuse.
-- [ ] Establish baseline native accumulation fixtures for arrays, dictionaries
-  and managed aggregate updates. Record allocation/clone/copied-entry counts
-  and scaling; retain shared-snapshot cases that must copy. Use existing runtime
-  profiling where available, including `S_DICT_PROFILE`.
+- [x] Establish baseline native accumulation fixtures for arrays, dictionaries
+  and managed aggregate updates. [Seven native workloads](benchmarks/ownership/README.md)
+  cover both array layouts, scalar/managed dictionary values, inline aggregate
+  updates and shared snapshots. At 2,048 updates, all cases clone 2,048 times
+  and copy 2,096,128 elements/entries. Preserve the recorded pre-MIR profile
+  when evaluating ownership elaboration and subsequent transfers.
 - [ ] Introduce explicit typed MIR ownership operations (`dup`, `drop`, and
   transfers/moves or equivalent consuming operands) on the existing flat IR.
   First elaborate the conservative current behavior without optimization;

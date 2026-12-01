@@ -1,0 +1,16 @@
+rec Item(id: i64, label: string)
+def benchmark(n: i64) -> i64
+	var values = Array[Item]()
+	let label = "item"
+	for i in 0..n
+		values = values.append(Item(i, label))
+	if len(values) != n
+		return -3
+	var total = 0
+	for i in 0..n
+		if values[!i].id != i
+			return -4
+		if values[!i].label != label
+			return -5
+		total += values[!i].id
+	return total

@@ -185,8 +185,35 @@ _Noreturn void s_panic(const char *reason) {
     exit(1);
 }
 
+/* Optional whole-process ownership measurements for the rewrite's active ABI.
+   No layout changes or counter operations in ordinary builds. */
+#ifdef SIRIUS_OWNERSHIP_PROFILE
+#define OWN_FIELDS(X) \
+    X(alloc_calls) X(realloc_calls) X(i64_new) X(i64_retain) \
+    X(i64_release) X(i64_free) X(i64_clone) X(i64_copied) \
+    X(i64_grow) X(array_new) X(array_retain) X(array_release) \
+    X(array_free) X(array_clone) X(array_copied) X(array_grow) \
+    X(dict_new) X(dict_retain) X(dict_release) X(dict_free) \
+    X(dict_clone) X(dict_copied) X(dict_grow) X(string_new) \
+    X(string_retain) X(string_release) X(string_free)
+#define OWN_DECLARE(field) uint64_t field;
+static struct { OWN_FIELDS(OWN_DECLARE) } s_ownership;
+#undef OWN_DECLARE
+static void s_ownership_report(void) {
+    fputs("S_OWNERSHIP_PROFILE", stderr);
+#define OWN_PRINT(field) fprintf(stderr, " " #field "=%" PRIu64, s_ownership.field);
+    OWN_FIELDS(OWN_PRINT)
+#undef OWN_PRINT
+    fputc('\n', stderr);
+}
+#define OWN(statement) do { statement; } while (0)
+#else
+#define OWN(statement) ((void)0)
+#endif
+
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     if (n > (SIZE_MAX - sizeof(S_Array_i64)) / sizeof(int64_t)) s_panic("array too large");
+    OWN(s_ownership.alloc_calls++; s_ownership.i64_new++);
     S_Array_i64 *a = malloc(sizeof(*a) + n * sizeof(int64_t));
     if (!a) s_panic("out of memory");
     a->refcount = 1;
@@ -196,11 +223,11 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     return a;
 }
 S_Array_i64 *s_array_i64_retain(S_Array_i64 *a) {
-    if (a) { a->refcount++; s_arc_audit_retain(a, a->refcount); }
+    if (a) { OWN(s_ownership.i64_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); }
     return a;
 }
 void s_array_i64_release(S_Array_i64 *a) {
-    if (a) { --a->refcount; s_arc_audit_release(a, a->refcount); if (!a->refcount) free(a); }
+    if (a) { OWN(s_ownership.i64_release++); --a->refcount; s_arc_audit_release(a, a->refcount); if (!a->refcount) { OWN(s_ownership.i64_free++); free(a); } }
 }
 S_Optional_i64 s_array_i64_get(const S_Array_i64 *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return (S_Optional_i64){false, 0};
@@ -214,6 +241,7 @@ int64_t s_array_i64_get_checked(const S_Array_i64 *a, int64_t i) {
 void s_array_i64_set(S_Array_i64 **a, int64_t i, int64_t value) {
     if (!*a || i < 0 || (uint64_t)i >= (*a)->length) s_panic("index out of bounds");
     if ((*a)->refcount != 1) {
+        OWN(s_ownership.i64_clone++; s_ownership.i64_copied += (*a)->length);
         S_Array_i64 *replacement = s_array_i64_make((*a)->length, (*a)->data);
         s_array_i64_release(*a);
         *a = replacement;
@@ -225,6 +253,7 @@ S_Array_i64 *s_array_i64_append_take(S_Array_i64 *a, int64_t value) {
     size_t n = a->length + 1;
     if (n > (SIZE_MAX - sizeof(*a)) / sizeof(int64_t)) s_panic("array too large");
     if (a->refcount != 1) {
+        OWN(s_ownership.i64_clone++; s_ownership.i64_copied += a->length);
         S_Array_i64 *copy = s_array_i64_make(n, NULL);
         memcpy(copy->data, a->data, a->length * sizeof(int64_t));
         copy->length = a->length;
@@ -236,6 +265,7 @@ S_Array_i64 *s_array_i64_append_take(S_Array_i64 *a, int64_t value) {
             capacity *= 2;
         if (capacity < n) capacity = n;
         uintptr_t previous = (uintptr_t)a;
+        OWN(s_ownership.realloc_calls++; s_ownership.i64_grow++);
         a = realloc(a, sizeof(*a) + capacity * sizeof(int64_t));
         if (!a) s_panic("out of memory");
         s_arc_audit_relocate(previous, a);
@@ -258,15 +288,16 @@ S_String *s_string_from_utf8(const char *str) {
     return s_string_from_bytes(str, strlen(str));
 }
 S_String *s_string_retain(S_String *s) {
-    if (s) { s->refcount++; s_arc_audit_retain(s, s->refcount); }
+    if (s) { OWN(s_ownership.string_retain++); s->refcount++; s_arc_audit_retain(s, s->refcount); }
     return s;
 }
 void s_string_release(S_String *s) {
-    if (s) { --s->refcount; s_arc_audit_release(s, s->refcount); if (!s->refcount) free(s); }
+    if (s) { OWN(s_ownership.string_release++); --s->refcount; s_arc_audit_release(s, s->refcount); if (!s->refcount) { OWN(s_ownership.string_free++); free(s); } }
 }
 S_String *s_string_concat(const S_String *a, const S_String *b) {
     if (a->length > SIZE_MAX - b->length - sizeof(S_String) - 1) s_panic("string too large");
     size_t n = a->length + b->length;
+    OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
     S_String *s = malloc(sizeof(*s) + n + 1);
     if (!s) s_panic("out of memory");
     s->refcount = 1;
@@ -488,6 +519,7 @@ S_Optional_string s_read_text(const S_String *path) {
     }
     size_t n = (size_t)length;
     if (n > SIZE_MAX - sizeof(S_String) - 1) s_panic("file too large");
+    OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
     S_String *s = malloc(sizeof(*s) + n + 1);
     if (!s) s_panic("out of memory");
     s->refcount = 1; s_arc_audit_new(s, s->refcount); s->length = n;
@@ -515,6 +547,7 @@ struct S_Array {
 };
 static void *s_alloc(size_t count, size_t size) {
     if (size && count > SIZE_MAX / size) s_panic("allocation overflow");
+    OWN(s_ownership.alloc_calls++);
     void *ptr = calloc(count ? count : 1, size ? size : 1);
     if (!ptr) s_panic("out of memory");
     return ptr;
@@ -534,6 +567,7 @@ static void s_elem_temp_free(S_ElementTemp *temp, void *ptr) {
 }
 S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
     if (!size) s_panic("zero-sized array element");
+    OWN(s_ownership.array_new++);
     S_Array *a = s_alloc(1, sizeof(*a));
     a->refcount = 1; s_arc_audit_new(a, a->refcount); a->size = size; a->copy = copy; a->drop = drop;
     return a;
@@ -546,11 +580,13 @@ S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy
         s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
     return a;
 }
-S_Array *s_array_retain(S_Array *a) { if (a) { a->refcount++; s_arc_audit_retain(a, a->refcount); } return a; }
+S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); } return a; }
 void s_array_release(S_Array *a) {
     if (!a) return;
+    OWN(s_ownership.array_release++);
     --a->refcount; s_arc_audit_release(a, a->refcount);
     if (a->refcount) return;
+    OWN(s_ownership.array_free++);
     if (a->drop) for (size_t i=0; i<a->length; i++) a->drop((char*)a->data+i*a->size);
     free(a->data); free(a);
 }
@@ -563,6 +599,7 @@ static void s_array_unique(S_Array **owned) {
     S_Array *a = *owned;
     if (!a) s_panic("null array");
     if (a->refcount == 1) return;
+    OWN(s_ownership.array_clone++; s_ownership.array_copied += a->length);
     S_Array *new_array = s_array_make(a->length, a->data, a->size, a->copy, a->drop);
     s_array_release(a); *owned = new_array;
 }
@@ -574,6 +611,7 @@ static void s_array_reserve(S_Array *a, size_t need) {
         capacity *= 2;
     }
     if (capacity > SIZE_MAX / a->size) s_panic("array too large");
+    OWN(s_ownership.realloc_calls++; s_ownership.array_grow++);
     void *data = realloc(a->data, capacity * a->size);
     if (!data) s_panic("out of memory");
     a->data = data; a->capacity = capacity;
@@ -664,6 +702,7 @@ static void s_dict_rehash(S_Dict *d, size_t cap) {
     S_GEntry *old = d->entries;
     size_t previous = d->capacity;
     DICT_PROFILE(if (previous) s_dict_profile.grows++);
+    OWN(if (previous) s_ownership.dict_grow++);
     d->entries = s_alloc(cap, sizeof(S_GEntry));
     d->capacity = cap;
     for (size_t i=0; i<previous; i++) if (old[i].used) {
@@ -684,6 +723,7 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     if (ksize > SIZE_MAX - (alignment - 1)) s_panic("dictionary element too large");
     size_t offset = ((ksize + alignment - 1) / alignment) * alignment;
     if (vsize > SIZE_MAX - offset) s_panic("dictionary element too large");
+    OWN(s_ownership.dict_new++);
     S_Dict *d = s_alloc(1, sizeof(*d));
     d->refcount=1; s_arc_audit_new(d, d->refcount); d->ksize=ksize; d->vsize=vsize; d->value_offset=offset;
     d->kcopy=kcopy; d->kdrop=kdrop; d->vcopy=vcopy; d->vdrop=vdrop;
@@ -691,11 +731,13 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     s_dict_rehash(d, 8);
     return d;
 }
-S_Dict *s_dict_retain(S_Dict *d) { if (d) { d->refcount++; s_arc_audit_retain(d, d->refcount); } return d; }
+S_Dict *s_dict_retain(S_Dict *d) { if (d) { OWN(s_ownership.dict_retain++); d->refcount++; s_arc_audit_retain(d, d->refcount); } return d; }
 void s_dict_release(S_Dict *d) {
     if (!d) return;
+    OWN(s_ownership.dict_release++);
     --d->refcount; s_arc_audit_release(d, d->refcount);
     if (d->refcount) return;
+    OWN(s_ownership.dict_free++);
     DICT_PROFILE(if (!d->length) s_dict_profile.empty_releases++);
     DICT_PROFILE(if (d->length <= 5) s_dict_profile.size_le5++;
         else if (d->length <= 11) s_dict_profile.size_le11++;
@@ -730,6 +772,7 @@ static void s_dict_entry_copy(S_Dict *d, S_GEntry *entry, const void *key, const
 }
 static S_Dict *s_dict_clone(S_Dict *d) {
     DICT_PROFILE(s_dict_profile.clones++; s_dict_profile.cloned_entries += d->length);
+    OWN(s_ownership.dict_new++; s_ownership.dict_clone++; s_ownership.dict_copied += d->length);
     /* Cloning with the same capacity preserves probe positions. */
     S_Dict *copy = s_alloc(1, sizeof(*copy));
     *copy = *d;
@@ -837,6 +880,7 @@ S_Optional_i64 s_string_byte_at(const S_String *s,int64_t i) {
 }
 S_String *s_string_from_bytes(const char *bytes,size_t n) {
     if (n > SIZE_MAX-sizeof(S_String)-1) s_panic("string too long");
+    OWN(s_ownership.string_new++);
     S_String *s=s_alloc(1,sizeof(*s)+n+1);
     s->refcount=1; s_arc_audit_new(s, s->refcount); s->length=n;
     if (n) memcpy(s->data,bytes,n);
@@ -875,6 +919,7 @@ S_String *s_string_join(const S_String *sep,const S_Array *parts) {
         if (i && sep->length>SIZE_MAX-total) s_panic("joined string too long");
         if (i) total+=sep->length;
     }
+    OWN(s_ownership.string_new++);
     S_String *out=s_alloc(1,sizeof(*out)+total+1);
     out->refcount=1;s_arc_audit_new(out, out->refcount);out->length=total;
     size_t offset=0;
@@ -1020,6 +1065,9 @@ S_Array *s_list_dir(const S_String *path) {
 #endif
 
 void s_rewrite_init(int argc, char **argv) {
+#ifdef SIRIUS_OWNERSHIP_PROFILE
+    if (atexit(s_ownership_report)) s_panic("cannot register ownership profile");
+#endif
     s_cli_argc = argc;
     s_cli_argv = argv;
 }

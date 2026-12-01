@@ -1,0 +1,18 @@
+def benchmark(n: i64) -> i64
+	var values = Array[i64]()
+	for i in 0..n
+		let snapshot = values
+		values = values.append(i)
+		if len(snapshot) != i
+			return -1
+		if i > 0
+			if snapshot[!i - 1] != i - 1
+				return -2
+	if len(values) != n
+		return -3
+	var total = 0
+	for i in 0..n
+		if values[!i] != i
+			return -4
+		total += values[!i]
+	return total

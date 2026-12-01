@@ -1,0 +1,12 @@
+def benchmark(n: i64) -> i64
+	var values = Dict[i64, i64]()
+	for i in 0..n
+		values = values.insert(i, i)
+	if len(values) != n
+		return -3
+	var total = 0
+	for i in 0..n
+		if values[!i] != i
+			return -4
+		total += values[!i]
+	return total

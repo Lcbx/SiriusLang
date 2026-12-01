@@ -36,3 +36,13 @@ and header prevent accidental use of the original runtime for rewrite output.
 The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;
 there is no compatibility requirement for the old compiler.
+
+## Ownership profiling
+
+`SIRIUS_OWNERSHIP_PROFILE` enables optional whole-process counters for active
+scalar/generic arrays, generic dictionaries and strings. One report is emitted
+on stderr at exit after `s_rewrite_init`; ordinary builds compile out the
+counters and report. This instrumentation counts reference-credit transitions,
+CoW clones, cloned elements/entries, growth and selected allocation requests.
+It does not add ownership tracking to inline records or unions. See the
+[benchmark protocol and counter definitions](../benchmarks/ownership/README.md).

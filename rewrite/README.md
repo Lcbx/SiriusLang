@@ -15,6 +15,7 @@ this directory, and there is no rewrite interpreter or independent C seed yet.
 - [`runtime/`](runtime/) — independent C11 runtime and ABI for rewrite-emitted programs.
 - [`tests/`](tests/) — Python native/ARC/invalid-program regression suites; [`tests/drivers/`](tests/drivers/) contains standalone Sirius IR and frontend drivers.
 - [`benchmarks/`](benchmarks/) — Sirius lexer comparison drivers, invoked by `tools/benchmark_rewrite_lexer.py`.
+  [Native ownership benchmarks](benchmarks/ownership/README.md) measure accumulation costs before MIR ownership changes (`tools/benchmark_rewrite_ownership.py`).
 - [`LANGUAGE_DESIGN.md`](LANGUAGE_DESIGN.md) — intended semantics and unresolved decisions.
 - [`README.md`](README.md), [`TODO.md`](TODO.md), [`reusable.md`](reusable.md), [`FEATURES.md`](FEATURES.md) — current behavior, active plan, reuse guide, and original-compiler inventory.
 
