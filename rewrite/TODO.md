@@ -582,12 +582,22 @@ Open:
   account for future borrowed and partially moved values. Direct terminal
   return transfer is already safe for the current all-owned slots; recheck
   it when borrowed parameters or borrowed result operands are introduced.
-- [ ] **Cost of the zero representation.** Measure cells zeroed on entry and
-  cells walked by the exit cleanup list, per function (static counts from
-  generated C, then timing on call-heavy compiler functions). If significant,
-  derive entry initialization and cleanup lists from may-owned facts instead of
-  covering every managed slot. Zero remains a valid fallback; this is about
-  cost, not correctness.
+- [x] **Measure the cost of the zero representation.** The
+  [frame benchmark](benchmarks/frames/README.md) records per-function static
+  layout, exact dynamic entry/return visits and sampled block timings on
+  full-graph native self-compilation. On Linux/Clang 17 `-O0`, 14,107,081
+  calls/returns each walk 175,353,141 ownership cells in total per phase;
+  f34 alone accounts for 48.2% of visits. Gross sampled estimates (including
+  clock overhead) are 0.49 s for entry and 2.36 s for cleanup. Three plain
+  runs have a 7.940 s median. Counts reproduce across two runs; all output
+  matches the fixed point. This does not measure avoidable visits or speedup.
+- [ ] **Selective return cleanup and entry zeroing.** Derive per-return
+  possibly-owned sets from MIR facts and verify the smaller cleanup lists
+  independently of emission. Start with return cleanup (including early
+  returns), then separately prove which cells need entry zero initialization
+  under implicit overwrites, conditional definitions and loop revisits. Retain
+  zero-safe fallback. Re-run the frame, ARC, CoW and fixed-point benchmarks;
+  require measured improvement before removing the conservative policy.
 - [ ] **Control-flow ownership verification.** Valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and
   returns, and no double drops or use after transfer. Account for borrowed
