@@ -211,3 +211,92 @@ reads still retain owned temporary values. This is operation-count evidence,
 not a controlled timing comparison. Indexed aggregate transfers, broader
 last-use drops, overwrite-heavy dictionary workloads and full compiler-process
 performance remain separate extensions.
+
+## Experimental backward liveness and early drops (December 3)
+
+The opt-in pass runs after ownership elaboration, using the verifier's checked
+instruction read/definition/consumption/edge descriptions. It computes
+basic-block liveness to a least fixed point and scans each block backwards.
+Only definitely available managed/aggregate values read or defined on an
+ordinary fallthrough are eligible for early `Drop`, and only when not live
+on a successor path. Explicit consuming instructions and explicit drops are
+respected; duplicate operands are deduplicated. The transformed IR is checked
+again. The default emitter retains full-frame exit cleanup in both modes;
+there are no runtime flags or per-record reference counts. Lexical scope
+tracking, edge splitting, persistent borrows and last-use moves are not part
+of this experiment.
+
+### Focused native results
+
+Run `python rewrite/tests/test_rewrite_early_drops.py` (optionally with
+`SIRIUS_REWRITE_COMPILER` pointing to an existing rewrite compiler). The test
+compiles both modes, executes with ARC audit and separately profiles them with
+`SIRIUS_OWNERSHIP_PROFILE` and `SIRIUS_OWNERSHIP_PEAK`.
+
+| Metric | Normal | Early drops |
+| --- | ---: | ---: |
+| Dead-alias loop + snapshot, i64 array clones | 129 | 1 |
+| Dictionary clones | 130 | 1 |
+| Existing array elements copied | 8,129 | 1 |
+| Existing dictionary entries copied | 8,129 | 1 |
+| Allocation requests | 8,674 | 160 |
+| Peak logical buffers | 10 | 6 |
+| Independent arrays, allocation count | 64 | 64 |
+| Independent arrays, peak logical buffers | 64 | 1 |
+
+The fixture combines 128 loop iterations and a separate real snapshot of each
+container. The dictionary baseline also clones once during snapshot setup.
+The retained one-entry clones preserve the live snapshots. Array and dictionary
+retain counts are unchanged (289 and 260); releases fall with allocations.
+The independent-array test has identical values and all 27 counters in both
+modes, including zero clones, so its peak-count reduction is lifetime-only.
+Peak buffers are the high-water mark of tracked `new - free` counts, not
+physical memory bytes. Separate direct-IR coverage checks bit 63 across a loop
+backedge, repeated operand deduplication, explicit consumption and jump target
+remapping. Source cases cover branch-local/loop-local aggregates, early return,
+`break`/`continue`, optional default and short-circuit paths, and invalid input.
+
+### Same-source full-graph compiler comparison
+
+Using Linux x86-64, Clang 17 strict C11, `-O0`, default 8 MiB stack, generate
+both modes from the same updated compiler source graph. The tested normal
+compiler was a native rewrite generation, not the old seed-built executable.
+
+```sh
+# R is a native rewrite compiler supporting the two modes.
+"$R" --compile-modules rewrite/src main normal.c
+"$R" --compile-modules-early-drops rewrite/src main early.c
+for mode in normal early; do
+  clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+    -I rewrite/runtime "$mode.c" rewrite/runtime/sirius_rewrite_runtime.c -lm -o "$mode"
+done
+# Interleave order to reduce drift; both executables emit normal C.
+for modes in 'normal early' 'early normal' 'normal early'; do
+  for mode in $modes; do
+    /usr/bin/time -f "$mode %e %M" "./$mode" --compile-modules rewrite/src main out.c
+    cmp normal.c out.c || exit 1
+  done
+done
+# Also check the experimental fixed point.
+./early --compile-modules-early-drops rewrite/src main next.c
+cmp early.c next.c
+```
+
+| Run | Normal seconds | Early-drop seconds | Normal peak RSS (KiB) | Early-drop peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 8.69 | 9.55 | 44,532 | 25,288 |
+| 2 | 8.72 | 9.44 | 44,856 | 25,276 |
+| 3 | 9.16 | 9.86 | 44,876 | 25,388 |
+| Median | 8.72 | 9.55 | 44,856 | 25,288 |
+
+These runs overlapped some regression testing, so timings are indicative, not
+isolated CPU measurements. Both generated executables reproduced identical
+normal C. Normal C is 3,272,954 bytes; early-drop C is 3,993,100 bytes (+22%).
+The normal executable also emitted the experimental graph in 10.87 s versus
+8.85 s for normal emission (single runs, including extra analysis and verifier).
+The early executable reproduced experimental C in 12.12 s. Both modes meet
+native fixed-point checks; full compiler ARC audit and Windows/GCC comparisons
+are still outstanding. RSS reduction is about 44%; median time increases about
+10%. These are different metrics; fewer clones or shorter lifetimes do not
+establish a throughput improvement. Keep this pass opt-in while reducing
+analysis/emission costs and adding lexical/edge-specific scope handling.

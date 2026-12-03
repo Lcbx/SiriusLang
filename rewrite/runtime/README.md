@@ -46,3 +46,10 @@ counters and report. This instrumentation counts reference-credit transitions,
 CoW clones, cloned elements/entries, growth and selected allocation requests.
 It does not add ownership tracking to inline records or unions. See the
 [benchmark protocol and counter definitions](../benchmarks/ownership/README.md).
+
+When `SIRIUS_OWNERSHIP_PEAK` is also defined, the runtime emits a second line
+`S_OWNERSHIP_PEAK live_buffers=N`. This is the high-water mark of the sum of
+array, dictionary and string new-minus-free counters at ownership hooks. It
+measures live logical buffers, not capacity bytes, physical allocator memory
+or inline record storage. The existing 27-counter format is unchanged without
+the extra flag; both are compiled out in ordinary builds.

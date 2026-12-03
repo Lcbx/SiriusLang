@@ -187,6 +187,9 @@ _Noreturn void s_panic(const char *reason) {
 
 /* Optional whole-process ownership measurements for the rewrite's active ABI.
    No layout changes or counter operations in ordinary builds. */
+#if defined(SIRIUS_OWNERSHIP_PEAK) && !defined(SIRIUS_OWNERSHIP_PROFILE)
+#error SIRIUS_OWNERSHIP_PEAK requires SIRIUS_OWNERSHIP_PROFILE
+#endif
 #ifdef SIRIUS_OWNERSHIP_PROFILE
 #define OWN_FIELDS(X) \
     X(alloc_calls) X(realloc_calls) X(i64_new) X(i64_retain) \
@@ -199,14 +202,33 @@ _Noreturn void s_panic(const char *reason) {
 #define OWN_DECLARE(field) uint64_t field;
 static struct { OWN_FIELDS(OWN_DECLARE) } s_ownership;
 #undef OWN_DECLARE
+#ifdef SIRIUS_OWNERSHIP_PEAK
+/* Count live ARC buffers, not capacity bytes or allocator RSS. The original
+   counter report remains unchanged when this extra measurement is disabled. */
+static uint64_t s_ownership_peak;
+static void s_ownership_sample(void) {
+    uint64_t live = (s_ownership.i64_new - s_ownership.i64_free)
+                  + (s_ownership.array_new - s_ownership.array_free)
+                  + (s_ownership.dict_new - s_ownership.dict_free)
+                  + (s_ownership.string_new - s_ownership.string_free);
+    if (live > s_ownership_peak) s_ownership_peak = live;
+}
+#endif
 static void s_ownership_report(void) {
     fputs("S_OWNERSHIP_PROFILE", stderr);
 #define OWN_PRINT(field) fprintf(stderr, " " #field "=%" PRIu64, s_ownership.field);
     OWN_FIELDS(OWN_PRINT)
 #undef OWN_PRINT
     fputc('\n', stderr);
+#ifdef SIRIUS_OWNERSHIP_PEAK
+    fprintf(stderr, "S_OWNERSHIP_PEAK live_buffers=%" PRIu64 "\n", s_ownership_peak);
+#endif
 }
+#ifdef SIRIUS_OWNERSHIP_PEAK
+#define OWN(statement) do { statement; s_ownership_sample(); } while (0)
+#else
 #define OWN(statement) do { statement; } while (0)
+#endif
 #else
 #define OWN(statement) ((void)0)
 #endif

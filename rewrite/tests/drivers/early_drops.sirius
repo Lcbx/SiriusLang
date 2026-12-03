@@ -1,0 +1,55 @@
+rec Box(text: string, values: Array[i64])
+
+def accumulation(n: i64) -> i64
+	var values = Array[i64]()
+	var mapping = Dict[i64, i64]()
+	var checksum = 0
+	for i in 0..n
+		let old_values = values
+		let old_mapping = mapping
+		checksum += len(old_values) + len(old_mapping)
+		values = values.append(i)
+		mapping = mapping.insert(i, i)
+	return checksum + values[!n - 1] + mapping[!n - 1]
+
+def snapshot() -> i64
+	var values = [1]
+	var mapping = Dict[i64, i64]().insert(0, 1)
+	let old_values = values
+	let old_mapping = mapping
+	values = values.append(2)
+	mapping = mapping.insert(0, 2)
+	return len(old_values) + old_mapping[!0] + len(values) + mapping[!0]
+
+def choose(flag: bool, box: Box) -> string
+	if flag
+		let local = Box("left", box.values)
+		return local.text
+	let local = Box("right", box.values)
+	return local.text
+
+def control(box: Box) -> i64
+	var total = 0
+	var i = 0
+	while i < 5
+		i += 1
+		let local = Box("loop", [i])
+		if i == 2
+			continue
+		if i == 4
+			break
+		total += local.values[!0] + box.values[!0]
+	return total + box.values[!0]
+
+def main() -> i64
+	print(accumulation(128))
+	print(snapshot())
+	let box = Box("box", [10])
+	print(choose(true, box))
+	print(choose(false, box))
+	print(control(box))
+	print(string?("some") or "none")
+	print(string?() or "none")
+	print(true or false)
+	print(box.text + box.text)
+	return 0

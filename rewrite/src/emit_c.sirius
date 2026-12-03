@@ -1004,14 +1004,19 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-export def emit(raw: IR.Module) -> Result
+def emit_mode(raw: IR.Module, early_drops: bool) -> Result
 	let error = IR.verify_module(raw)
 	if error != ""
 		return Result("", error, raw.line)
-	let module = IR.elaborate_ownership(raw)
+	var module = IR.elaborate_ownership(raw)
 	let ownership_error = IR.verify_module(module)
 	if ownership_error != ""
 		return Result("", "ownership elaboration: " + ownership_error, module.line)
+	if early_drops
+		module = IR.drop_dead_values(module)
+		let drop_error = IR.verify_module(module)
+		if drop_error != ""
+			return Result("", "early drops: " + drop_error, module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	var has_strings = false
 	for function in module.functions
@@ -1045,6 +1050,12 @@ export def emit(raw: IR.Module) -> Result
 		lines = lines.append(code)
 	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f" + str(module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
+
+export def emit(raw: IR.Module) -> Result
+	return emit_mode(raw, false)
+
+export def emit_early_drops(raw: IR.Module) -> Result
+	return emit_mode(raw, true)
 
 export def compile(source: string) -> Result
 	return emit(Lower.lower(source))

@@ -74,8 +74,11 @@ parenthesized numbers are the milestones below, which hold the details.
    the shared fixtures preserve their clone/copy counts. Next: liveness and
    earlier drops, then indexed aggregate transfers. Treat
    `dict_*` results as provisional until item 6.
-4. **Liveness and last-use drops (6A).** Establish liveness facts and
-   deterministic scope/last-use drops, then use them for last-use transfers.
+4. **Liveness and last-use drops (6A).** Experimental backward block liveness
+   and ordinary-fallthrough last-use drops now work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
+   show fewer dead-alias clones and lower peak live buffers, but a slower
+   compiler workload; keep the pass opt-in. Next: cheaper shared facts,
+   lexical/edge-specific scope drops and last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
@@ -127,6 +130,18 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **December 3 experimental early-drop check.** Normal and experimental
+  rewrite builds reach separate byte-identical native fixed points under
+  strict Clang C11 at the default 8 MiB Linux stack limit. Normal C:
+  3,272,954 bytes, SHA-256
+  `4e3eb5957f0562573fb33c7e7b2cff84fefb9ab87c35054892aa493d945dd5fe`.
+  Early-drop C: 3,993,100 bytes, SHA-256
+  `04dbcd3a80a692dd4b95f0274f8a285e2f4b69bbd4a5338a4d2c882ceb4dfceb`.
+  The early-drop executable also reproduces normal C. Three interleaved
+  same-source `-O0` runs reduce median peak RSS from 44,856 to 25,288 KiB,
+  but increase median time from 8.72 to 9.55 s. Focused native ARC and CoW
+  tests pass; compiler-wide ARC and cross-platform checks remain open.
 
 - **December 3 fused field transfers check.** Two successive rewrite-built
   compilers emit identical C (3,148,430 bytes, SHA-256
@@ -612,9 +627,23 @@ Open:
   returns, and no double drops or use after transfer. Account for borrowed
   values and their owners, including nested aggregate operations, and add
   malformed-IR tests.
-- [ ] **Liveness and scope drops.** Compute backward liveness and last-use facts
-  over the MIR control-flow graph, including loop backedges and borrowed
-  values' owner dependencies; keep each borrow's owner in the facts, since the
+- [ ] **Liveness and scope drops (experimental partial implementation).**
+  `ir.sirius` shares checked instruction flow decoding with the verifier and
+  computes backward packed live-in/live-out sets at block boundaries, iterating
+  through loop backedges. After elaboration, insert `Drop` for a just-read or
+  just-defined owned slot dead on every successor of an ordinary fallthrough;
+  skip consumed inputs, deduplicate repeated operands, remap targets and
+  reverify. Conditional branch instructions, unused parameters and paths with
+  no last read/definition retain conservative exit cleanup. No persistent
+  borrows exist in current MIR. `--early-drops` and
+  `--compile-modules-early-drops` opt in; default emission is unchanged in
+  policy. A 128-update dead-alias test avoids all loop clones, preserving one
+  real snapshot clone per container; 64 independent arrays reduce peak live
+  buffers from 64 to one with identical allocation and ARC totals. Compiler
+  timing is not improved, so do not enable by default. See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
+  Next: reuse flow facts without a third decode/verification, improve bitset
+  and generated-code costs, and extend liveness to future borrowed values'
+  owner dependencies; keep each borrow's owner in the facts, since the
   parallel-region rule (§8.1, proposed) reuses it. Preserve lexical scope
   boundaries or equivalent lifetime information through lowering. Insert
   deterministic drops at scope exits (§8.2), including `break`, `continue` and

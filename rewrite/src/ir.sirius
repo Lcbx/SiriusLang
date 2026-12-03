@@ -588,14 +588,16 @@ def initialized(facts: Array[i64], slot: i64) -> bool
 export def verify(program: Program) -> string
 	return verify_body(program, [], [], TYPE_I64, [], runtime_types())
 
-def verify_body(program: Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[Function], table: TypeTable) -> string
+rec DecodedFlow(flows: Array[Flow], has_control: bool, checks_empty: bool, error: string)
+
+def decode_body(program: Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[Function], table: TypeTable) -> DecodedFlow
 	if program.error != ""
-		return program.error
+		return DecodedFlow([], false, false, program.error)
 	if program.slots < 0
-		return "negative slot count"
+		return DecodedFlow([], false, false, "negative slot count")
 	let count = len(program.instructions)
 	if count == 0
-		return "missing return"
+		return DecodedFlow([], false, false, "missing return")
 	var flows = Array[Flow]()
 	var returned = false
 	var has_control = false
@@ -626,15 +628,15 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		match instruction
 			MakeDict(target)
 				if not typed or not in_bounds(target, program.slots) or not is_dict(table, types[!target]) or not runtime_type(table, types[!target])
-					return "invalid dictionary type"
+					return DecodedFlow([], false, false, "invalid dictionary type")
 				dst = target
 				writes = true
 				output_type = types[!target]
 			(Dup | Move | DupInit | MoveInit)(target, input)
 				if not typed or not in_bounds(input, program.slots) or not in_bounds(target, program.slots)
-					return "invalid ownership slot"
+					return DecodedFlow([], false, false, "invalid ownership slot")
 				if not ownership_type(table, types[!input])
-					return "ownership operation requires managed or aggregate type"
+					return DecodedFlow([], false, false, "ownership operation requires managed or aggregate type")
 				dst = target
 				writes = true
 				output_type = types[!input]
@@ -648,21 +650,21 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					checks_empty = true
 			Clear(input)
 				if not typed or not in_bounds(input, program.slots)
-					return "invalid ownership slot"
+					return DecodedFlow([], false, false, "invalid ownership slot")
 				if not ownership_type(table, types[!input])
-					return "ownership operation requires managed or aggregate type"
+					return DecodedFlow([], false, false, "ownership operation requires managed or aggregate type")
 				consumed = input
 			Drop(input)
 				if not typed or not in_bounds(input, program.slots)
-					return "invalid ownership slot"
+					return DecodedFlow([], false, false, "invalid ownership slot")
 				if not ownership_type(table, types[!input])
-					return "ownership operation requires managed or aggregate type"
+					return DecodedFlow([], false, false, "ownership operation requires managed or aggregate type")
 				inputs = [input]
 				input_types = [types[!input]]
 				consumed = input
 			CopyDict(target, input)
 				if not typed or not in_bounds(input, program.slots) or not in_bounds(target, program.slots) or not is_dict(table, types[!target])
-					return "dictionary copy requires dictionary"
+					return DecodedFlow([], false, false, "dictionary copy requires dictionary")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -670,14 +672,14 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [output_type]
 			DictLength(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input])
-					return "dictionary length requires dictionary"
+					return DecodedFlow([], false, false, "dictionary length requires dictionary")
 				dst = target
 				writes = true
 				inputs = [input]
 				input_types = [types[!input]]
 			(DictInsert | DictInsertTake)(target, input, key, value)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(key, program.slots) or not in_bounds(value, program.slots)
-					return "dictionary insert requires dictionary"
+					return DecodedFlow([], false, false, "dictionary insert requires dictionary")
 				dst = target
 				writes = true
 				output_type = types[!input]
@@ -685,21 +687,21 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input], dict_key(table, types[!input]), dict_value(table, types[!input])]
 				if Instruction.index(instruction) == Instruction.index(DictInsertTake)
 					if input == key or input == value
-						return "consumed receiver aliases borrowed operand"
+						return DecodedFlow([], false, false, "consumed receiver aliases borrowed operand")
 					consumed = input
 			DictGet(target, input, key)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(key, program.slots)
-					return "dictionary get requires dictionary"
+					return DecodedFlow([], false, false, "dictionary get requires dictionary")
 				dst = target
 				writes = true
 				output_type = find_optional(table, dict_value(table, types[!input]))
 				if output_type == NO_TYPE
-					return "missing optional dictionary value type"
+					return DecodedFlow([], false, false, "missing optional dictionary value type")
 				inputs = [input, key]
 				input_types = [types[!input], dict_key(table, types[!input])]
 			DictNext(target, input, cursor)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(cursor, program.slots) or cursor == target
-					return "invalid dictionary iteration"
+					return DecodedFlow([], false, false, "invalid dictionary iteration")
 				dst = target
 				writes = true
 				output_type = TYPE_BOOL
@@ -707,7 +709,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input], TYPE_I64]
 			DictKey(target, input, cursor)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(cursor, program.slots)
-					return "invalid dictionary key iteration"
+					return DecodedFlow([], false, false, "invalid dictionary key iteration")
 				dst = target
 				writes = true
 				output_type = dict_key(table, types[!input])
@@ -715,7 +717,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input], TYPE_I64]
 			DictRead(target, input, key)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(key, program.slots)
-					return "dictionary read requires dictionary"
+					return DecodedFlow([], false, false, "dictionary read requires dictionary")
 				dst = target
 				writes = true
 				output_type = dict_value(table, types[!input])
@@ -723,22 +725,22 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input], dict_key(table, types[!input])]
 			MakeArray(target, fields)
 				if not in_bounds(target, program.slots)
-					return "invalid destination slot"
+					return DecodedFlow([], false, false, "invalid destination slot")
 				if not typed or not is_array(table, types[!target]) or not runtime_type(table, types[!target])
-					return "invalid array type"
+					return DecodedFlow([], false, false, "invalid array type")
 				dst = target
 				writes = true
 				output_type = types[!target]
 				inputs = fields
 				for input in fields
 					if not in_bounds(input, program.slots)
-						return "undefined input slot"
+						return DecodedFlow([], false, false, "undefined input slot")
 					input_types = input_types.append(array_element(table, output_type))
 			CopyArray(target, input)
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not in_bounds(target, program.slots) or not is_array(table, types[!target])
-					return "array copy requires array"
+					return DecodedFlow([], false, false, "array copy requires array")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -746,26 +748,26 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!target]]
 			ArrayLength(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
-					return "array length requires array"
+					return DecodedFlow([], false, false, "array length requires array")
 				dst = target
 				writes = true
 				inputs = [input]
 				input_types = [types[!input]]
 			ArrayGet(target, input, index)
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or not in_bounds(index, program.slots)
-					return "optional array read requires array"
+					return DecodedFlow([], false, false, "optional array read requires array")
 				dst = target
 				writes = true
 				output_type = find_optional(table, array_element(table, types[!input]))
 				if output_type == NO_TYPE
-					return "missing optional array element type"
+					return DecodedFlow([], false, false, "missing optional array element type")
 				inputs = [input, index]
 				input_types = [types[!input], TYPE_I64]
 			ArrayRead(target, input, index)
 				if not in_bounds(index, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
-					return "array read requires array"
+					return DecodedFlow([], false, false, "array read requires array")
 				dst = target
 				writes = true
 				inputs = [input, index]
@@ -773,9 +775,9 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				output_type = array_element(table, types[!input])
 			(ArrayAppend | ArrayAppendTake)(target, input, item)
 				if not in_bounds(item, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
-					return "array append requires array"
+					return DecodedFlow([], false, false, "array append requires array")
 				dst = target
 				writes = true
 				output_type = types[!input]
@@ -783,21 +785,21 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input], array_element(table, types[!input])]
 				if Instruction.index(instruction) == Instruction.index(ArrayAppendTake)
 					if input == item
-						return "consumed receiver aliases borrowed operand"
+						return DecodedFlow([], false, false, "consumed receiver aliases borrowed operand")
 					consumed = input
 			ArraySet(input, index, item)
 				if not in_bounds(index, program.slots) or not in_bounds(item, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
-					return "array set requires array"
+					return DecodedFlow([], false, false, "array set requires array")
 				inputs = [input, index, item]
 				input_types = [types[!input], TYPE_I64, array_element(table, types[!input])]
 			MakeRecord(target, type, fields)
 				if not typed or not is_record(table, type) or not runtime_type(table, type)
-					return "invalid record type"
+					return DecodedFlow([], false, false, "invalid record type")
 				let descriptor = table.entries[!type]
 				if len(fields) != len(descriptor.fields)
-					return "record field count mismatch"
+					return DecodedFlow([], false, false, "record field count mismatch")
 				dst = target
 				writes = true
 				output_type = type
@@ -806,14 +808,14 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					input_types = input_types.append(field.type)
 				for input in inputs
 					if not in_bounds(input, program.slots)
-						return "undefined input slot"
+						return DecodedFlow([], false, false, "undefined input slot")
 			CopyRecord(target, input)
 				if not in_bounds(target, program.slots)
-					return "invalid destination slot"
+					return DecodedFlow([], false, false, "invalid destination slot")
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not is_record(table, types[!target]) or not is_record(table, types[!input])
-					return "record copy requires records"
+					return DecodedFlow([], false, false, "record copy requires records")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -821,12 +823,12 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!target]]
 			ReadField(target, input, index)
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not is_record(table, types[!input])
-					return "field read requires record"
+					return DecodedFlow([], false, false, "field read requires record")
 				let fields = table.entries[!types[!input]].fields
 				if not in_bounds(index, len(fields))
-					return "invalid record field index"
+					return DecodedFlow([], false, false, "invalid record field index")
 				dst = target
 				writes = true
 				output_type = fields[!index].type
@@ -834,7 +836,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			FieldUpdateTake(record, path, key, value)
 				if not typed or not in_bounds(record, program.slots) or not in_bounds(value, program.slots) or record == value or record == key
-					return "invalid field update operands"
+					return DecodedFlow([], false, false, "invalid field update operands")
 				let leaf = field_path_type(table, types[!record], path)
 				if key == -1 and is_array(table, leaf)
 					inputs = [record, value]
@@ -843,23 +845,23 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					inputs = [record, key, value]
 					input_types = [types[!record], dict_key(table, leaf), dict_value(table, leaf)]
 				else
-					return "invalid field update path or key"
+					return DecodedFlow([], false, false, "invalid field update path or key")
 			SetField(record, index, input)
 				if not in_bounds(record, program.slots) or not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not is_record(table, types[!record])
-					return "field update requires record"
+					return DecodedFlow([], false, false, "field update requires record")
 				let fields = table.entries[!types[!record]].fields
 				if not in_bounds(index, len(fields))
-					return "invalid record field index"
+					return DecodedFlow([], false, false, "invalid record field index")
 				inputs = [record, input]
 				input_types = [types[!record], fields[!index].type]
 			Call(target, function, arguments)
 				if not in_bounds(function, len(functions))
-					return "invalid call target"
+					return DecodedFlow([], false, false, "invalid call target")
 				let callee = functions[!function]
 				if len(arguments) != len(callee.parameters)
-					return "argument count mismatch"
+					return DecodedFlow([], false, false, "argument count mismatch")
 				dst = target
 				writes = true
 				output_type = callee.result
@@ -867,7 +869,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = callee.parameters
 				for input in inputs
 					if not in_bounds(input, program.slots)
-						return "undefined input slot"
+						return DecodedFlow([], false, false, "undefined input slot")
 			StringFormat(target, input, type)
 				dst = target
 				first = input
@@ -876,7 +878,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if type == FormatType.OptionalInteger(OptionalInteger())
 					optionals = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			(StringByteAt | StringFind)(target, left, right)
 				dst = target
 				first = left
@@ -887,12 +889,12 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if Instruction.index(instruction) == Instruction.index(StringFind)
 					strings = FIRST_TWO_INPUTS_MASK
 				if not in_bounds(left, program.slots) or not in_bounds(right, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			MakeOptional(target, input)
 				if not typed or not in_bounds(target, program.slots) or not is_optional(table, types[!target])
-					return "optional constructor requires optional destination"
+					return DecodedFlow([], false, false, "optional constructor requires optional destination")
 				if input < -1 or input >= program.slots
-					return "invalid optional payload slot"
+					return DecodedFlow([], false, false, "invalid optional payload slot")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -908,7 +910,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					output_type = integer
 				optionals = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			OptionalDefault(target_slot, input, target)
 				has_control = true
 				dst = target_slot
@@ -917,18 +919,18 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				other = target
 				optionals = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not in_bounds(target, count)
-					return "invalid jump target"
+					return DecodedFlow([], false, false, "invalid jump target")
 			Arguments(target)
 				if not typed
-					return "arguments requires typed IR"
+					return DecodedFlow([], false, false, "arguments requires typed IR")
 				dst = target
 				writes = true
 				output_type = find_array(table, text)
 			ReadText(target, path)
 				if not typed or not in_bounds(path, program.slots)
-					return "invalid read_text operands"
+					return DecodedFlow([], false, false, "invalid read_text operands")
 				dst = target
 				writes = true
 				output_type = find_optional(table, text)
@@ -936,7 +938,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [text]
 			WriteText(target, path, value)
 				if not typed or not in_bounds(path, program.slots) or not in_bounds(value, program.slots)
-					return "invalid write_text operands"
+					return DecodedFlow([], false, false, "invalid write_text operands")
 				dst = target
 				writes = true
 				output_type = boolean
@@ -944,7 +946,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [text, text]
 			StringJoin(target, separator, parts)
 				if not typed or not in_bounds(separator, program.slots) or not in_bounds(parts, program.slots) or not is_array(table, types[!parts]) or array_element(table, types[!parts]) != text
-					return "join requires Array[string]"
+					return DecodedFlow([], false, false, "join requires Array[string]")
 				dst = target
 				writes = true
 				output_type = text
@@ -959,20 +961,20 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				output_type = text
 				strings = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots) or not in_bounds(start, program.slots) or not in_bounds(end, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			StringConstant(target, value)
 				dst = target
 				writes = true
 				output_type = text
 			EnumConstant(target, tag)
 				if not typed or not in_bounds(target, program.slots) or not is_enum(table, types[!target]) or tag < 0 or tag >= len(table.entries[!types[!target]].fields)
-					return "invalid enum tag"
+					return DecodedFlow([], false, false, "invalid enum tag")
 				dst = target
 				writes = true
 				output_type = types[!target]
 			MakeUnion(target, input, tag)
 				if not typed or not in_bounds(target, program.slots) or not in_bounds(input, program.slots) or not is_union(table, types[!target]) or union_payload(table, types[!target], tag) == NO_TYPE
-					return "invalid union construction"
+					return DecodedFlow([], false, false, "invalid union construction")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -980,9 +982,9 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [union_payload(table, output_type, tag)]
 			RewrapValue(target, input)
 				if not typed or not in_bounds(target, program.slots) or not in_bounds(input, program.slots)
-					return "invalid rewrap slots"
+					return DecodedFlow([], false, false, "invalid rewrap slots")
 				if types[!target] == types[!input] or not can_rewrap(table, types[!input], types[!target])
-					return "invalid value rewrap"
+					return DecodedFlow([], false, false, "invalid value rewrap")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -990,7 +992,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			CopyUnion(target, input)
 				if not typed or not in_bounds(target, program.slots) or not in_bounds(input, program.slots) or not is_union(table, types[!target])
-					return "union copy requires union"
+					return DecodedFlow([], false, false, "union copy requires union")
 				dst = target
 				writes = true
 				output_type = types[!target]
@@ -998,7 +1000,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [output_type]
 			TagTest(target, input, tag)
 				if not typed or not in_bounds(input, program.slots) or (not is_union(table, types[!input]) and not is_enum(table, types[!input])) or tag < 0 or tag >= len(table.entries[!types[!input]].fields)
-					return "invalid match tag test"
+					return DecodedFlow([], false, false, "invalid match tag test")
 				dst = target
 				writes = true
 				output_type = TYPE_BOOL
@@ -1006,10 +1008,10 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			UnionField(target, input, tag, field)
 				if not typed or not in_bounds(input, program.slots) or not is_union(table, types[!input]) or union_payload(table, types[!input], tag) == NO_TYPE
-					return "invalid union payload read"
+					return DecodedFlow([], false, false, "invalid union payload read")
 				let payload = union_payload(table, types[!input], tag)
 				if field < 0 or field >= len(table.entries[!payload].fields)
-					return "invalid union payload field"
+					return DecodedFlow([], false, false, "invalid union payload field")
 				dst = target
 				writes = true
 				output_type = table.entries[!payload].fields[!field].type
@@ -1017,14 +1019,14 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			TagAny(target, input, tags)
 				if not typed or not in_bounds(input, program.slots) or (not is_union(table, types[!input]) and not is_enum(table, types[!input])) or len(tags) == 0
-					return "invalid grouped match tag test"
+					return DecodedFlow([], false, false, "invalid grouped match tag test")
 				for j in 0..len(tags)
 					let tag = tags[!j]
 					if tag < 0 or tag >= len(table.entries[!types[!input]].fields)
-						return "invalid grouped match tag"
+						return DecodedFlow([], false, false, "invalid grouped match tag")
 					for earlier in 0..j
 						if tags[!earlier] == tag
-							return "duplicate grouped match tag"
+							return DecodedFlow([], false, false, "duplicate grouped match tag")
 				dst = target
 				writes = true
 				output_type = TYPE_BOOL
@@ -1032,19 +1034,19 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			UnionFields(target, input, tags, fields)
 				if not typed or not in_bounds(input, program.slots) or not is_union(table, types[!input]) or len(tags) == 0 or len(tags) != len(fields)
-					return "invalid grouped match payload read"
+					return DecodedFlow([], false, false, "invalid grouped match payload read")
 				output_type = NO_TYPE
 				for j in 0..len(tags)
 					let tag = tags[!j]
 					let payload = union_payload(table, types[!input], tag)
 					if payload == NO_TYPE or fields[!j] < 0 or fields[!j] >= len(table.entries[!payload].fields)
-						return "invalid grouped match payload field"
+						return DecodedFlow([], false, false, "invalid grouped match payload field")
 					for earlier in 0..j
 						if tags[!earlier] == tag
-							return "duplicate grouped match tag"
+							return DecodedFlow([], false, false, "duplicate grouped match tag")
 					let field_type = table.entries[!payload].fields[!fields[!j]].type
 					if output_type != NO_TYPE and output_type != field_type
-						return "grouped match payload type mismatch"
+						return DecodedFlow([], false, false, "grouped match payload type mismatch")
 					output_type = field_type
 				dst = target
 				writes = true
@@ -1052,7 +1054,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			UnionIndex(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_union(table, types[!input])
-					return "union index requires union"
+					return DecodedFlow([], false, false, "union index requires union")
 				dst = target
 				writes = true
 				output_type = integer
@@ -1060,7 +1062,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [types[!input]]
 			EnumIndex(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_enum(table, types[!input])
-					return "enum index requires enum"
+					return DecodedFlow([], false, false, "enum index requires enum")
 				dst = target
 				writes = true
 				output_type = integer
@@ -1079,7 +1081,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				elif Instruction.index(instruction) == Instruction.index(StringLength)
 					strings = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			(Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | StringConcat | StringStarts | StringEnds)(target, left, right)
 				dst = target
 				first = left
@@ -1091,7 +1093,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				elif Instruction.index(instruction) == Instruction.index(StringStarts) or Instruction.index(instruction) == Instruction.index(StringEnds)
 					strings = FIRST_TWO_INPUTS_MASK
 				if not in_bounds(left, program.slots) or not in_bounds(right, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			(Compare | StringCompare | ValueCompare)(target, left, right, op)
 				dst = target
 				first = left
@@ -1100,33 +1102,33 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if Instruction.index(instruction) == Instruction.index(StringCompare)
 					strings = FIRST_TWO_INPUTS_MASK
 				if not in_bounds(left, program.slots) or not in_bounds(right, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if Instruction.index(instruction) == Instruction.index(ValueCompare)
 					if not typed or types[!left] != types[!right] or (not is_record(table, types[!left]) and not is_union(table, types[!left]) and not is_optional(table, types[!left]))
-						return "invalid structural comparison"
+						return DecodedFlow([], false, false, "invalid structural comparison")
 					if op != "==" and op != "!="
-						return "invalid structural comparison operator"
+						return DecodedFlow([], false, false, "invalid structural comparison operator")
 				if op != "==" and op != "!=" and op != "<" and op != "<=" and op != ">" and op != ">="
-					return "invalid comparison"
+					return DecodedFlow([], false, false, "invalid comparison")
 			Output(input, type, stderr)
 				first = input
 				if type == OutputType.Text(Text())
 					strings = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			ReturnTake(input, cleanup)
 				if not typed or not in_bounds(input, program.slots)
-					return "invalid return transfer slot"
+					return DecodedFlow([], false, false, "invalid return transfer slot")
 				if not cleanup_known
 					cleanup_slots = ownership_slots(table, types)
 					cleanup_known = true
 				# Canonical full coverage is deliberately conservative. It also
 				# covers any may-owned slot without computing a second CFG matrix.
 				if len(cleanup) != len(cleanup_slots)
-					return "invalid return cleanup slots"
+					return DecodedFlow([], false, false, "invalid return cleanup slots")
 				for slot in 0..len(cleanup)
 					if cleanup[!slot] != cleanup_slots[!slot]
-						return "invalid return cleanup slots"
+						return DecodedFlow([], false, false, "invalid return cleanup slots")
 				first = input
 				consumed = input
 				next = -1
@@ -1140,15 +1142,15 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				elif result == optional
 					optionals = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 			Branch(input, target)
 				has_control = true
 				first = input
 				other = target
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not in_bounds(target, count)
-					return "invalid jump target"
+					return DecodedFlow([], false, false, "invalid jump target")
 			ShortCircuit(target_slot, input, target, when_true)
 				has_control = true
 				dst = target_slot
@@ -1156,21 +1158,21 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				first = input
 				other = target
 				if not in_bounds(input, program.slots)
-					return "undefined input slot"
+					return DecodedFlow([], false, false, "undefined input slot")
 				if not in_bounds(target, count)
-					return "invalid jump target"
+					return DecodedFlow([], false, false, "invalid jump target")
 			Jump(target)
 				has_control = true
 				next = target
 				if not in_bounds(target, count)
-					return "invalid jump target"
+					return DecodedFlow([], false, false, "invalid jump target")
 			Trap
 				next = -1
 				returned = true
 			Nop
 				next = i + 1
 		if writes and not in_bounds(dst, program.slots)
-			return "invalid destination slot"
+			return DecodedFlow([], false, false, "invalid destination slot")
 		for operand in 0..FIXED_INPUT_COUNT
 			let input = [first, second, third][!operand]
 			if input < 0
@@ -1189,33 +1191,33 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if typed
 					output_type = types[!target]
 					if output_type != integer and output_type != boolean
-						return "slot type mismatch"
+						return DecodedFlow([], false, false, "slot type mismatch")
 					if output_type == boolean and value != 0 and value != 1
-						return "invalid boolean constant"
+						return DecodedFlow([], false, false, "invalid boolean constant")
 			Copy(target, input)
 				if typed
 					output_type = types[!target]
 					if output_type != integer and output_type != boolean and not is_enum(table, output_type)
-						return "slot type mismatch"
+						return DecodedFlow([], false, false, "slot type mismatch")
 					input_types[!0] = output_type
 			OptionalCopy(target, input)
 				if typed
 					output_type = types[!input]
 					if not is_optional(table, output_type)
-						return "optional copy requires optional"
+						return DecodedFlow([], false, false, "optional copy requires optional")
 					input_types[!0] = output_type
 			OptionalUnwrap(target, input)
 				if typed
 					let input_type = types[!input]
 					if not is_optional(table, input_type)
-						return "optional unwrap requires optional"
+						return DecodedFlow([], false, false, "optional unwrap requires optional")
 					input_types[!0] = input_type
 					output_type = optional_payload(table, input_type)
 			OptionalDefault(target, input, branch)
 				if typed
 					let input_type = types[!input]
 					if not is_optional(table, input_type)
-						return "optional default requires optional"
+						return DecodedFlow([], false, false, "optional default requires optional")
 					input_types[!0] = input_type
 					output_type = optional_payload(table, input_type)
 			Not
@@ -1242,16 +1244,26 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					input_types[!0] = boolean
 			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Negate | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringSlice | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText
 				if not runtime_type(table, output_type)
-					return "invalid instruction type"
+					return DecodedFlow([], false, false, "invalid instruction type")
 		if typed
 			if dst >= 0 and types[!dst] != output_type
-				return "slot type mismatch"
+				return DecodedFlow([], false, false, "slot type mismatch")
 			for operand in 0..len(inputs)
 				if types[!inputs[!operand]] != input_types[!operand]
-					return "slot type mismatch"
+					return DecodedFlow([], false, false, "slot type mismatch")
 		flows = flows.append(Flow(dst, inputs, input_types, next, other, output_type, consumed, requires_empty))
 	if not returned
-		return "missing return"
+		return DecodedFlow([], false, false, "missing return")
+	return DecodedFlow(flows, has_control, checks_empty, "")
+
+def verify_body(program: Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[Function], table: TypeTable) -> string
+	let decoded = decode_body(program, types, parameters, result, functions, table)
+	if decoded.error != ""
+		return decoded.error
+	let flows = decoded.flows
+	let count = len(flows)
+	let has_control = decoded.has_control
+	var checks_empty = decoded.checks_empty
 	# Each slot has one storage kind, independent of control-flow reachability.
 	let uninitialized: StorageKind = Uninitialized()
 	var kinds = Array[StorageKind]()
@@ -1578,6 +1590,180 @@ export def elaborate_ownership(module: Module) -> Module
 	var functions = Array[Function]()
 	for function in module.functions
 		functions = functions.append(elaborate_function(function, module.type_table))
+	return Module(functions, module.entry, module.type_table, module.error, module.line)
+
+# Value liveness, not ownership balance: exit cleanup and conditional Clear
+# do not read a value. Explicit Drop does, because it requires availability.
+# Current MIR has no persistent borrows; all materialized values own credits.
+rec LiveBlock(start: i64, end: i64, gen: Array[i64], kill: Array[i64])
+rec Liveness(blocks: Array[LiveBlock], block_ids: Array[i64], incoming: Array[Array[i64]], outgoing: Array[Array[i64]])
+
+def zero_words(slots: i64) -> Array[i64]
+	var result = Array[i64]()
+	for slot in 0..slots
+		if slot % INTEGER_BITS == 0
+			result = result.append(0)
+	return result
+
+def live_set(facts: Array[i64], slot: i64) -> Array[i64]
+	var result = facts
+	let word = slot / INTEGER_BITS
+	result[!word] = result[!word] | (1 << (slot % INTEGER_BITS))
+	return result
+
+def live_remove(facts: Array[i64], slot: i64) -> Array[i64]
+	var result = facts
+	let word = slot / INTEGER_BITS
+	let bit = 1 << (slot % INTEGER_BITS)
+	result[!word] = result[!word] - (result[!word] & bit)
+	return result
+
+def live_before(flow: Flow, after: Array[i64]) -> Array[i64]
+	var live = after
+	if flow.dst >= 0
+		live = live_remove(live, flow.dst)
+	if flow.consumed >= 0
+		live = live_remove(live, flow.consumed)
+	for input in flow.inputs
+		live = live_set(live, input)
+	return live
+
+# Solve the least fixed point at basic-block boundaries. A descending sweep
+# handles acyclic edges in one pass; loop backedges may require more sweeps.
+# The instruction transfer is recovered by scanning one block backwards.
+def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
+	let count = len(flows)
+	let blank = zero_words(slots)
+	var leaders = Array[bool]()
+	var ids = Array[i64]()
+	for i in 0..count
+		leaders = leaders.append(false)
+		ids = ids.append(-1)
+	leaders[!0] = true
+	for i in 0..count
+		let flow = flows[!i]
+		if flow.next != i + 1 or flow.other >= 0
+			if i + 1 < count
+				leaders[!i + 1] = true
+			if flow.next >= 0
+				leaders[!flow.next] = true
+			if flow.other >= 0
+				leaders[!flow.other] = true
+	var starts = Array[i64]()
+	for i in 0..count
+		if leaders[!i]
+			starts = starts.append(i)
+		ids[!i] = len(starts) - 1
+	starts = starts.append(count)
+	var blocks = Array[LiveBlock]()
+	var incoming = Array[Array[i64]]()
+	var outgoing = Array[Array[i64]]()
+	for b in 0..len(starts) - 1
+		let start = starts[!b]
+		let end = starts[!b + 1]
+		var gen = blank
+		var kill = blank
+		for offset in 0..end - start
+			let flow = flows[!end - 1 - offset]
+			gen = live_before(flow, gen)
+			if flow.dst >= 0
+				kill = live_set(kill, flow.dst)
+			if flow.consumed >= 0
+				kill = live_set(kill, flow.consumed)
+		blocks = blocks.append(LiveBlock(start, end, gen, kill))
+		incoming = incoming.append(blank)
+		outgoing = outgoing.append(blank)
+	var changed = true
+	while changed
+		changed = false
+		for offset in 0..len(blocks)
+			let b = len(blocks) - 1 - offset
+			let block = blocks[!b]
+			let terminal = flows[!block.end - 1]
+			var after = blank
+			for successor in [terminal.next, terminal.other]
+				if successor >= 0
+					let next_live = incoming[!ids[!successor]]
+					for word in 0..len(blank)
+						after[!word] = after[!word] | next_live[!word]
+			outgoing[!b] = after
+			var before = block.gen
+			for word in 0..len(blank)
+				before[!word] = before[!word] | (after[!word] - (after[!word] & block.kill[!word]))
+				if before[!word] != incoming[!b][!word]
+					changed = true
+			incoming[!b] = before
+	return Liveness(blocks, ids, incoming, outgoing)
+
+# Only drop a slot just read or defined on an ordinary fallthrough. The
+# verifier proves these inputs available; the instruction creates its result.
+# Consumed inputs already lost their credit. Deduplicate repeated operands.
+# No edge splitting or conditional cleanup is attempted in this first pass.
+def last_use_drops(flow: Flow, live: Array[i64], types: Array[i64], table: TypeTable) -> Array[i64]
+	var result = Array[i64]()
+	var candidates = flow.inputs
+	if flow.dst >= 0
+		candidates = candidates.append(flow.dst)
+	for slot in candidates
+		if slot == flow.consumed and slot != flow.dst
+			continue
+		if not ownership_type(table, types[!slot]) or initialized(live, slot)
+			continue
+		var duplicate = false
+		for previous in result
+			if previous == slot
+				duplicate = true
+		if not duplicate
+			result = result.append(slot)
+	return result
+
+def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable) -> Function
+	let body = function.body
+	let facts = backward_liveness(flows, body.slots)
+	var drops = Array[Array[i64]]()
+	for flow in flows
+		drops = drops.append([])
+	for b in 0..len(facts.blocks)
+		let block = facts.blocks[!b]
+		var live = facts.outgoing[!b]
+		for offset in 0..block.end - block.start
+			let i = block.end - 1 - offset
+			let flow = flows[!i]
+			if flow.next == i + 1 and flow.other < 0 and Instruction.index(body.instructions[!i]) != Instruction.index(Jump)
+				drops[!i] = last_use_drops(flow, live, function.types, table)
+			live = live_before(flow, live)
+	var starts = Array[i64]()
+	var size = 0
+	for slots in drops
+		starts = starts.append(size)
+		size += 1 + len(slots)
+	var code = Array[Instruction]()
+	for i in 0..len(flows)
+		let instruction = body.instructions[!i]
+		match instruction
+			Branch(input, target)
+				code = code.append(Branch(input, starts[!target]))
+			Jump(target)
+				code = code.append(Jump(starts[!target]))
+			ShortCircuit(dst, input, target, when_true)
+				code = code.append(ShortCircuit(dst, input, starts[!target], when_true))
+			OptionalDefault(dst, input, target)
+				code = code.append(OptionalDefault(dst, input, starts[!target]))
+			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake
+				code = code.append(instruction)
+		for slot in drops[!i]
+			code = code.append(Drop(slot))
+	return Function(function.name, Program(code, body.slots, body.error, body.line), function.parameters, function.result, function.types)
+
+# Experimental entry point: only call on a verified, ownership-elaborated
+# module. The emitter verifies the transformed result before generating C.
+export def drop_dead_values(module: Module) -> Module
+	var functions = Array[Function]()
+	for function in module.functions
+		let decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table)
+		if decoded.error != ""
+			return Module([], -1, module.type_table, decoded.error, module.line)
+		functions = functions.append(drop_dead_function(function, decoded.flows, module.type_table))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
 # Lowering initially uses arena IDs for both slots and instruction positions.

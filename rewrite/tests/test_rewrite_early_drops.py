@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Opt-in backward liveness: native results, ARC, CoW and peak live buffers."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+from benchmark_rewrite_ownership import parse_profile
+from build_support import BuildCache, C_FLAGS, execute, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+
+
+def run(command):
+    return subprocess.run([str(x) for x in command], capture_output=True, check=True, timeout=240)
+
+
+def compare(compiler, cc, root, source, expected, audited, profiled):
+    measurements = []
+    generated = root / 'program.c'
+    program = executable_path(root / 'program')
+    for flag in ([], ['--early-drops']):
+        run([compiler, *flag, source, generated])
+        compile_rewrite_c(cc, generated, program, audited)
+        result = run([program])
+        assert (normalize_newlines(result.stdout), result.stderr) == (expected, b''), result
+        compile_rewrite_c(cc, generated, program, profiled)
+        result = run([program])
+        assert normalize_newlines(result.stdout) == expected, result
+        counts, peak = result.stderr.splitlines()
+        prefix = b'S_OWNERSHIP_PEAK live_buffers='
+        assert peak.startswith(prefix), peak
+        measurements.append((parse_profile(counts + b'\n'), int(peak[len(prefix):])))
+    return measurements
+
+
+def main():
+    cc = require_cc()
+    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+    compiler = Path(override) if override else BuildCache(cc).native_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    with tempfile.TemporaryDirectory(prefix='rewrite-early-drops-') as tmp:
+        root = Path(tmp)
+        audited, profiled = root / 'audit.o', root / 'profile.o'
+        for path, flags in ((audited, ['-DSIRIUS_ARC_AUDIT']),
+                            (profiled, ['-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK'])):
+            execute([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(path)])
+        expected = b'16510\n6\nleft\nright\n34\nsome\nnone\ntrue\nboxbox\n'
+        (before, peak_before), (after, peak_after) = compare(
+            compiler, cc, root, DRIVERS / 'early_drops.sirius', expected, audited, profiled)
+        # 128 loop-local aliases, dead before self-update, must no longer
+        # force copies. Live snapshots still force the same one-entry clones.
+        assert (before['i64_clone'], before['dict_clone']) == (129, 130), before
+        for kind in ('i64', 'dict'):
+            assert before[f'{kind}_copied'] == 8129, before
+            assert after[f'{kind}_clone'] == after[f'{kind}_copied'] == 1, after
+        print(f'PASS dead aliases: clones i64 {before["i64_clone"]} -> {after["i64_clone"]}, '
+              f'dict {before["dict_clone"]} -> {after["dict_clone"]}; '
+              f'peak buffers {peak_before} -> {peak_after}; snapshots intact')
+        # Independent equal-allocation workload: no CoW at all. The only
+        # difference is the lifetime of the 64 independently allocated buffers.
+        # Many logical slots also exercise liveness beyond the first bitset word.
+        source = root / 'peak.sirius'
+        source.write_text('def main() -> i64\n\tvar total = 0\n' + ''.join(
+            f'\tlet a{i} = [1, 2, 3, 4]\n\ttotal += len(a{i})\n' for i in range(64))
+            + '\tprint(total)\n\treturn 0\n', encoding='utf-8')
+        (before, peak_before), (after, peak_after) = compare(
+            compiler, cc, root, source, b'256\n', audited, profiled)
+        assert before == after, (before, after)
+        assert before['i64_new'] == before['i64_free'] == 64 and before['i64_clone'] == 0, before
+        assert (peak_before, peak_after) == (64, 1), (peak_before, peak_after)
+        print(f'PASS independent allocation: peak buffers {peak_before} -> {peak_after}, all 27 counters unchanged')
+        # Hand-built typed MIR: check exact insertion sites, repeated operand
+        # deduplication, a loop-carried bit-63 slot, and a consumed input.
+        for path in MODULES:
+            shutil.copyfile(path, root / path.name)
+        shutil.copyfile(DRIVERS / 'early_drops_ir.sirius', root / 'Main.sirius')
+        driver_c = root / 'driver.c'
+        driver = executable_path(root / 'driver')
+        run([compiler, '--compile-modules', root, 'Main', driver_c])
+        compile_rewrite_c(cc, driver_c, driver, RUNTIME_C)
+        direct_c = root / 'direct.c'
+        run([driver, direct_c])
+        program = executable_path(root / 'direct')
+        compile_rewrite_c(cc, direct_c, program, audited)
+        result = run([program])
+        assert (normalize_newlines(result.stdout), result.stderr) == (b'yy\nxx\nxx\nend\n', b''), result
+        print('PASS direct MIR: loop backedge, packed bit 63, repeated operands and consumption')
+        # Invalid programs must still fail before the experimental pass.
+        source.write_text('def main() -> i64\n\tlet a = [1]\n\treturn missing\n', encoding='utf-8')
+        result = subprocess.run([str(compiler), '--early-drops', str(source), str(root / 'bad.c')],
+                                capture_output=True, timeout=240)
+        assert result.returncode == 1 and not (root / 'bad.c').exists(), result
+        print('PASS invalid source rejected before early drops')
+
+
+if __name__ == '__main__':
+    main()

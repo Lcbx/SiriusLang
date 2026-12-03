@@ -33,6 +33,18 @@ both into one executable. The rewrite runtime starts from the legacy CoW/ARC
 implementation, but its ABI is not required to remain compatible. See
 [runtime/README.md](runtime/README.md).
 
+### Experimental earlier drops
+
+Native compilation normally retains the conservative full-frame cleanup
+policy. To opt in to backward liveness and last-use drops, run the rewrite
+compiler with `--early-drops input.sirius output.c`, or with
+`--compile-modules-early-drops source-root Entry output.c`. This uses the
+existing descriptor-driven drop operations and verifies the transformed MIR.
+It does not yet implement lexical scope exits or edge-specific cleanup.
+See the [ownership measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
+peak-buffer reductions are substantial, but compiler time increased in the
+same-source comparison. The default stays conservative.
+
 ### Compiler I/O and bootstrap status
 
 `arguments()` returns `Array[string]` including the executable name and empty
@@ -43,10 +55,10 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
-Linux 8 MiB stack limit. After direct accumulation transfer, two successive
-optimized rewrite-built generations emit byte-identical C (3,075,770 bytes,
-Clang, strict C11, 8 MiB stack). See TODO.md for the current hash and remaining
-bootstrap checks. Reproduce from the root with `R1` set to the seed-built
+Linux 8 MiB stack limit. After the early-drop experiment, normal and experimental rewrite-built
+generations reach separate byte-identical fixed points (3,272,954 and
+3,993,100 bytes respectively, Clang, strict C11, 8 MiB stack). See TODO.md
+for hashes and remaining bootstrap checks. Reproduce from the root with `R1` set to the seed-built
 rewrite executable:
 
 ```sh
