@@ -112,8 +112,8 @@ def main():
             assert (before[f'{kind}_retain'], after[f'{kind}_retain']) == (2, 1), measurements
             assert (before[f'{kind}_clone'], after[f'{kind}_clone']) == (2, 1), measurements
             assert after[f'{kind}_copied'] == 1, measurements
-        assert (before['string_retain'], after['string_retain']) == (13, 9), measurements
-        assert (before['string_release'], after['string_release']) == (18, 14), measurements
+        assert (before['string_retain'], after['string_retain']) == (13, 7), measurements
+        assert (before['string_release'], after['string_release']) == (18, 12), measurements
         print('PASS last-use transfers: six moves, five live copies; snapshot and aggregate ARC counts')
         # Edge cleanup must run before either branch's update, including
         # OptionalDefault's present edge. One live fallback snapshot remains.

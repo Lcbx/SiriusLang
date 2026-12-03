@@ -35,22 +35,32 @@ implementation, but its ABI is not required to remain compatible. See
 
 ### Default ownership optimization
 
-Native compilation runs backward liveness, last-use drops and transfers by
-default, including direct-call argument consumption. The emitter verifies raw,
+Native compilation runs ownership elaboration, inferred borrowing, then backward
+liveness, last-use drops and transfers by default. The emitter verifies raw,
 elaborated and transformed MIR. The same pipeline runs for single-file and
 linked-module compilation, and in the `Emit.emit` and `Emit.compile` APIs.
 The old `--early-drops` and `--compile-modules-early-drops` flags remain aliases
 for the default. For differential testing and profiling, explicitly select
 `--conservative-ownership input.sirius output.c` or
 `--compile-modules-conservative-ownership source-root Entry output.c`.
-This bypasses last-use optimization but retains verified ownership elaboration,
+This bypasses borrow inference and last-use optimization but retains verified ownership elaboration,
 local receiver takes, overwrite cleanup and frame cleanup.
 A dead-source `DupInit` and its planned source `Drop` become one `MoveInit`;
 inline aggregates transfer their children, not reference-counted wrappers.
-A direct call can also transfer all dead managed arguments (each distinct
+A direct call can also transfer dead managed arguments to consuming parameters (each distinct
 from the result and occurring once) via `CallTake`, eliminating their caller
 credits and planned drops. Live/repeated arguments are retained. The verifier
 checks consumption and definite availability, including loop backedges.
+Managed parameter conventions are inferred across the linked call graph, starting
+recursive groups borrowed and propagating ownership demand to a fixed point.
+Results remain owned. `BorrowCopy` and `BorrowField` create explicit non-owning
+slots with immediate owner dependencies; nested uses keep transitive owners live.
+Local loans require a single definition, a stable owner and same-basic-block
+uses within its lexical lifetime. Cross-block or invalidated snapshots retain
+ownership. The verifier checks the loan interval and rejects consumption,
+mutation and cleanup of borrowed cells. C emission uses separate non-owning
+cells, without entry zeroing or exit cleanup. No runtime record reference
+count or borrow flag is introduced. Explicit MIR conventions are preserved.
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
@@ -64,8 +74,8 @@ splitting. `--scope-drops input.sirius output.c` (or
 `Clear` operations when an edge leaves a managed slot's interval, including
 loop backedges and break/continue. Return still transfers its result and
 cleans the frame. Inline aggregates release managed children, not wrappers.
-This mode is experimental and replaces (rather than combines with) the default
-last-use optimization; temporaries
+This mode is experimental and replaces (rather than combines with) default
+borrow inference and last-use optimization; temporaries
 conservatively inherit lexical ranges. Physical slots are not reused yet.
 See the [lexical-drop measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
 See the [edge-drop study](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
@@ -86,11 +96,12 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
-Linux 8 MiB stack limit. The current default last-use ownership pipeline
-also reaches a byte-identical fixed point (4,252,068 bytes, strict Clang C11,
-8 MiB stack); seed-built R1 produces the same C. The conservative diagnostic
-mode produces the same C as the preceding compiler's unflagged mode on the
-updated sources. See TODO.md for hashes and remaining bootstrap checks.
+Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
+fixed point (4,167,511 bytes, strict Clang C11, 8 MiB stack), SHA-256
+`120e37c0fd610c537d0d026a865b67374363eb4e0b7eec689c66d8e7b62a5ef1`.
+The final emitter was rebuilt from the prior rewrite executable; the complete
+seed-to-final fixed point and Windows validation remain to be checked. See
+TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:
 
 ```sh
@@ -728,22 +739,22 @@ also have zero receiver-buffer retains; aggregate field reads remain owned.
 Both shared cases retain their original clone/copied counts. General last-use
 moves, earlier drops and indexed path transfers are not yet synthesized.
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
-extra result slot or return-specific `Dup`. Every available managed slot
-currently owns its value, including owned parameter slots. A return ends
+extra result slot or return-specific `Dup`. Before borrow inference all managed
+slots own their values; afterward the explicit borrow map excludes non-owning
+parameters and projections from cleanup. A return ends
 that control-flow path, so the terminator transfers its existing credit,
 clears its cell, and releases the listed slots (including independent aliases).
-The verifier requires the canonical ascending list of all ownership-typed
+The verifier requires the canonical ascending list of all owned managed
 slots, including the emptied result cell for managed results, and definite
 availability of the return operand. This covers partially initialized and
 already consumed slots: empty cells contain zero/null values and release
-helpers are safe on them. Source-level variable reads may still create
-retained copies; broader last-use transfers and future borrowed parameter
-conventions need separate analysis. Inline records/optionals/unions have no runtime
+helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
+and stable-owner proofs cannot establish a loan. Inline records/optionals/unions have no runtime
 ownership flags or reference counts. The emitter groups the explicit list by
 physical storage class; there is no independently inferred return cleanup.
 Possible initialization facts are now checked for explicit initialization;
-expanding these facts to other slots, selective early cleanup and borrowed
-owner tracking remain future work.
+expanding these facts to other slots and selective cleanup beyond the existing
+last-use analysis remain future work.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

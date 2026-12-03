@@ -139,15 +139,21 @@ def slot_layout(function: IR.Function, table: IR.TypeTable) -> SlotLayout
 	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
 		counts = counts.append(0)
 	var names = Array[string]()
-	for type in function.types
+	var declarations = Array[string]()
+	for slot in 0..len(function.types)
+		let type = function.types[!slot]
 		if type == IR.NO_TYPE
 			names = names.append("")
+			continue
+		if IR.borrow_owner(function.borrows, slot) >= 0
+			let name = "borrowed" + str(slot)
+			names = names.append(name)
+			declarations = declarations.append(c_type(type, table) + name + "; (void)&" + name + ";\n")
 			continue
 		let group = storage_group(table, type)
 		let index = counts[!group]
 		names = names.append(storage_prefix(table, group) + "[" + str(index) + "]")
 		counts[!group] = index + 1
-	var declarations = Array[string]()
 	for group in 0..len(counts)
 		let count = counts[!group]
 		if count == 0
@@ -508,7 +514,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -532,14 +538,14 @@ def declaration(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 		arguments = "void"
 	return "static inline " + c_type(function.result, table) + "f" + str(id) + "(" + arguments + ")"
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function]) -> string
 	let program = function.body
 	let layout = slot_layout(function, table)
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
 	var cleanup = ""
 	var cleanup_known = false
-	# Direct calls supply owned parameters; callers retain or transfer.
+	# Parameters use the inferred convention; borrowed cells are not cleaned.
 	for i in 0..len(function.parameters)
 		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
 	lines = lines.append("goto L0;\n")
@@ -721,6 +727,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 				for input in inputs
 					fields = fields.append(names[!input])
 				lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", retain_R" + str(type) + "(" + record_literal(type, fields) + "));\n")
+			IR.BorrowCopy(dst, input)
+				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
+			IR.BorrowField(dst, input, field)
+				lines = lines.append(names[!dst] + " = " + names[!input] + ".f" + str(field) + ";\n")
 			IR.ReadField(dst, input, field)
 				let value = names[!input] + ".f" + str(field)
 				let type = function.types[!dst]
@@ -778,8 +788,12 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					lines = lines.append(target + " = " + value + ";\n")
 			IR.Call(dst, target, arguments)
 				var inputs = Array[string]()
-				for input in arguments
-					inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
+				for arg in 0..len(arguments)
+					let input = arguments[!arg]
+					if IR.borrow_owner(functions[!target].borrows, arg) >= 0
+						inputs = inputs.append(names[!input])
+					else
+						inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
 				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
 				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call))
 			IR.CallTake(dst, target, arguments, takes)
@@ -789,9 +803,12 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					let type = function.types[!take]
 					lines = lines.append(c_type(type, table) + "taken" + str(take) + " = " + names[!take] + "; " + names[!take] + " = (" + c_type(type, table) + "){0};\n")
 				var inputs = Array[string]()
-				for input in arguments
+				for arg in 0..len(arguments)
+					let input = arguments[!arg]
 					if IR.contains_slot(takes, input)
 						inputs = inputs.append("taken" + str(input))
+					elif IR.borrow_owner(functions[!target].borrows, arg) >= 0
+						inputs = inputs.append(names[!input])
 					else
 						inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
 				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
@@ -1001,6 +1018,7 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
 		return Result("", error, raw.line)
 	var module = IR.elaborate_ownership(raw)
 	if early_drops
+		module = IR.infer_borrows(module)
 		module = IR.drop_dead_values(module)
 		if module.error != ""
 			return Result("", "ownership elaboration: " + module.error, module.line)
@@ -1045,7 +1063,7 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
 	for id in 0..len(module.functions)
 		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
 	for id in 0..len(module.functions)
-		let code = emit_function(module.functions[!id], id, module.type_table)
+		let code = emit_function(module.functions[!id], id, module.type_table, module.functions)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)

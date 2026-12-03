@@ -732,3 +732,44 @@ allocations, but extra ownership metadata still exists; this matched test
 isolates the effect of multi-argument transfer, not metadata overhead relative
 to the previous compiler source. Normal and early-drop compilers reach
 separate byte-identical fixed points.
+
+
+## Inferred borrows (December 3)
+
+The default pipeline now infers managed direct-call parameter conventions and
+stable basic-block-local loans before last-use drops/transfers. A borrow's
+immediate owner is recorded in typed MIR, and its transitive owner chain is
+live at every use. The conservative and scope-drop modes remain unborrowed.
+
+`tests/drivers/borrows.sirius` exercises recursive readers, nested record
+projections, consuming forwarding, owned field returns and live snapshots.
+`tests/test_rewrite_borrows.py` compares native output and ARC-audited runs in
+default and conservative modes, then checks explicit MIR and malformed loans.
+Native counters compare the previous default compiler (built from the original
+source graph) with the updated default on that same fixture:
+
+| Metric | Previous default | Inferred borrows |
+| --- | ---: | ---: |
+| i64 array retains | 339 | 5 |
+| i64 array releases | 343 | 9 |
+| String retains | 333 | 4 |
+| String releases | 334 | 5 |
+| i64 array clones | 3 | 3 |
+| Existing i64 elements copied | 7 | 7 |
+| Allocation calls | 5 | 5 |
+| Peak live buffers | 3 | 3 |
+
+Conservative mode performs 1,009 array retains and 1,000 string retains.
+Run `python rewrite/tests/test_rewrite_borrows.py` to reproduce the differential
+checks, or set `SIRIUS_REWRITE_COMPILER` to an already built rewrite compiler.
+For the previous-default comparison, build the preceding compiler revision and
+emit the identical fixture using its default CLI; build generated C with the
+same rewrite runtime and `SIRIUS_OWNERSHIP_PROFILE`, `SIRIUS_OWNERSHIP_PEAK`.
+The counters measure ARC traffic, not a whole-compiler elapsed-time gain.
+
+The updated emitter reaches byte-identical native self-compilation C
+(4,167,511 bytes; SHA-256
+`120e37c0fd610c537d0d026a865b67374363eb4e0b7eec689c66d8e7b62a5ef1`).
+The final source was rebuilt via the previous rewrite executable; the
+legacy bootstrap C remains unchanged. Full seed-to-final, whole-compiler ARC
+and Windows validation are not established by this measurement.

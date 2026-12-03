@@ -3,7 +3,7 @@ import emit_c alias Emit
 
 def entry(table: IR.TypeTable, instructions: Array[IR.Instruction], slots: Array[i64]) -> IR.Module
 	let body = IR.plain_program(instructions, len(slots), "", 0)
-	return IR.Module([IR.Function("main", body, [], IR.TYPE_I64, slots)], 0, table, "", 0)
+	return IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, slots)], 0, table, "", 0)
 
 def main() -> i64
 	let initial = IR.runtime_types()

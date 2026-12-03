@@ -1,7 +1,7 @@
 import ir alias IR
 
 def function(name: string, instructions: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], result: i64) -> IR.Function
-	return IR.Function(name, IR.plain_program(instructions, len(types), "", 0), parameters, result, types)
+	return IR.owned_function(name, IR.plain_program(instructions, len(types), "", 0), parameters, result, types)
 
 def check(main: IR.Function, helper: IR.Function, expected: string) -> bool
 	return IR.verify_module(IR.Module([main, helper], 0, IR.runtime_types(), "", 0)) == expected

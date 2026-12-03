@@ -88,22 +88,22 @@ parenthesized numbers are the milestones below, which hold the details.
    redundant clears, and broaden last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
-   borrowed/consumed parameter conventions once ownership verification is
-   stable. Done: internal owned-parameter ABI and multiple last-use direct-call
+   broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
    argument transfers (`CallTake`, default last-use pass). Matched
    self-compilation: generic array clones 60,937 -> 21,416, copied elements
    251.9M -> 74.7M; a focused state-accumulation fixture retains only its
    intentional snapshot clone. Next: isolate remaining parser-state aliases,
-   measure parser scaling and infer read-only borrowing conventions. Multi-
+   measure parser scaling and broaden read-only loans beyond one basic block. Multi-
    argument transfer now eliminates all unnecessary clones in a two-buffer
    accumulation fixture and reduces compiler-workload dictionary clones from
    10,283 to 2,318 (matched updated sources); generic array copies remain
    essentially unchanged. The same liveness drives physical slot
    reuse (first item of 8A).
-   Frame size also sets per-call cost, since every managed cell is zeroed on
-   entry and walked by the exit cleanup list, so measure that cost before
-   deciding slot reuse can wait. Record each borrow's owner so the
-   parallel-region check (item 9) can reuse it.
+   Done: inferred direct-call conventions and explicit stable local loans
+   (`BorrowCopy`, `BorrowField`), including transitive owner liveness and
+   verification. Borrowed cells need neither zero initialization nor cleanup.
+   Measure remaining owned-frame costs before physical reuse; reuse the
+   explicit owner dependencies for the parallel-region check (item 9).
 5. **ARC auditing of compiler workloads and physical ownership roots**,
    recursing into managed fields of inline aggregates. Simplify the rewrite
    runtime only after its ownership contracts and tests show which helpers are
@@ -664,16 +664,16 @@ Open:
   conservative. If separate take/put operations are needed, verify partially
   moved aggregates (no parent read or exit until restoration or verified
   cleanup); the fused record operation has no such window. General field
-  borrows, earlier last-use drops and elimination of argument-read aliases
+  borrows spanning control-flow edges and additional argument-read aliases
   remain open.
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
   Extend the possible-initialization facts to remove redundant clears and
   derive selective and earlier drops instead of full-frame exit lists, and
-  account for future borrowed and partially moved values. Direct terminal
-  return transfer is already safe for the current all-owned slots; recheck
-  it when borrowed parameters or borrowed result operands are introduced.
+  account for partially moved values and broader loans. Direct terminal
+  return transfer now verifies that its result is owned, including with
+  borrowed parameters and projections.
 - [x] **Measure the cost of the zero representation.** The
   [frame benchmark](benchmarks/frames/README.md) records per-function static
   layout, exact dynamic entry/return visits and sampled block timings on
@@ -721,7 +721,8 @@ Open:
   array clones and the remaining unnecessary dictionary clone; the one live
   fallback snapshot still clones. See [measurements](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
   Paths without a proven last read/definition or edge death still retain
-  conservative exit cleanup. No persistent borrows exist in current MIR.
+  conservative exit cleanup. Local loans now have explicit owners and
+  remain within a basic block; borrowed parameters may span blocks.
   Last-use drops and transfers are the default; `--early-drops` and `--compile-modules-early-drops` are aliases.
   `--conservative-ownership` and its module equivalent preserve the original
   verified ownership-elaboration policy for differential tests. A 128-update
@@ -748,8 +749,8 @@ Open:
   normal mode. Next: reduce metadata costs, use may-ownership facts to omit
   redundant clears, improve bitsets/generated code, and combine lexical
   cleanup with earlier dead-temporary drops only after validating their
-  interaction. Extend liveness to future borrow-owner dependencies for
-  physical slot reuse and the parallel-region rule (§8.1, proposed).
+  interaction. Liveness now includes transitive borrow-owner dependencies;
+  reuse those facts for physical slot reuse and the parallel-region rule (§8.1).
 - [ ] **Last-use transfers (experimental partial implementation).**
   `DupInit` whose distinct source is an ordinary last-use drop candidate
   becomes `MoveInit`; skip only that source drop and remap branch targets.
@@ -776,13 +777,16 @@ Open:
   convention. Record conventions for eventual module interfaces without
   introducing a portable ABI. The internal ABI now supplies owned arguments
   from the caller; `CallTake` transfers distinct last-use managed arguments,
-  while ordinary calls retain. Borrowing remains open; no per-function
-  inference is implemented yet. Conventions are inferred from bodies, so
-  they must enter interface fingerprints (D31), and a convention change that
-  adds a caller-side copy should be diagnosable (D3). Proposed details (§8.3):
-  inference only, with no uniqueness polymorphism; recursive groups start
-  borrowed and iterate to a fixed point; `Fn` values are borrowed with an adapter
-  copy; fingerprints are two-level (interface hash versus implementation hash).
+  while ordinary calls retain only for consuming parameters. Implemented:
+  direct-call convention inference starts recursive groups borrowed and
+  iterates ownership demand to a fixed point; results stay owned. Stable
+  block-local `BorrowCopy` and `BorrowField` use explicit owner dependencies
+  and the verifier rejects invalid loans, transfers and cleanup. See
+  [measurements](benchmarks/ownership/README.md#inferred-borrows-december-3).
+  Remaining: cross-block loans, eventual `Fn` adapter copies and module
+  interface fingerprints (D31); convention changes introducing caller copies
+  should be diagnosable (D3). No uniqueness polymorphism is introduced.
+  Fingerprints remain two-level (interface versus implementation).
 - [ ] **Physical ownership roots in ARC auditing.** Extend auditing to actual
   physical roots, recursing into managed fields of inline aggregates. Resolve
   the compiler-process audit failures (see Audit status) and run audited

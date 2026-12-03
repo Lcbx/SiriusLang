@@ -30,7 +30,7 @@ def main() -> i64
 	let ranges = [IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(5, 6), IR.Lifetime(6, 8)]
 	let points = [0, 1, 2, 3, 4, 5, 6, 7]
 	let body = IR.Program(code, len(types), "", 17, IR.Lexical(ranges, points, 8))
-	let raw = IR.Module([IR.Function("main", body, [], i, types)], 0, IR.runtime_types(), "", 0)
+	let raw = IR.Module([IR.owned_function("main", body, [], i, types)], 0, IR.runtime_types(), "", 0)
 	let scoped = IR.drop_lexical_values(IR.elaborate_ownership(raw))
 	let error = IR.verify_module(scoped)
 	if error != ""

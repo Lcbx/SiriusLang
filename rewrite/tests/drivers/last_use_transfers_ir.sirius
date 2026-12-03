@@ -26,7 +26,7 @@ def main() -> i64
 	code = code.append(IR.StringConstant(7, "aggregate")).append(IR.MakeRecord(11, record.id, [7])).append(IR.CopyRecord(12, 11)).append(IR.MakeUnion(13, 12, 1)).append(IR.CopyUnion(14, 13)).append(IR.MakeOptional(15, 14)).append(IR.OptionalCopy(16, 15)).append(IR.OptionalUnwrap(13, 16)).append(IR.UnionField(7, 13, 1, 0)).append(IR.Output(7, IR.Text(), false))
 	# Both destination and source dead: transfer then drop only the destination.
 	code = code.append(IR.StringConstant(7, "unused")).append(IR.StringCopy(8, 7)).append(IR.Return(0))
-	let function = IR.Function("main", IR.plain_program(code, len(types), "", 0), [], i, types)
+	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], i, types)
 	let raw = IR.Module([function], 0, optional.table, "", 0)
 	if IR.verify_module(raw) != ""
 		print(IR.verify_module(raw))
@@ -49,7 +49,7 @@ def main() -> i64
 		print(copies)
 		return 3
 	# The shared verification path must reject invalid inputs before liveness.
-	let bad = IR.Function("main", IR.plain_program([IR.Constant(0, 0), IR.StringConstant(7, "busy"), IR.StringConstant(8, "occupied"), IR.DupInit(8, 7), IR.Return(0)], len(types), "", 0), [], i, types)
+	let bad = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.StringConstant(7, "busy"), IR.StringConstant(8, "occupied"), IR.DupInit(8, 7), IR.Return(0)], len(types), "", 0), [], i, types)
 	let bad_module = IR.Module([bad], 0, optional.table, "", 0)
 	if IR.drop_dead_values(bad_module).error != "main: initialization requires empty destination" or Emit.emit_early_drops(bad_module).error == ""
 		return 4

@@ -48,7 +48,8 @@ def main():
             assert len(rows) == 3, rows
             recursive, scalar, entry = rows
             assert recursive['return_sites'] == 2 and entry['return_sites'] == 1, rows
-            assert any(k.startswith('r') for k in recursive['groups']), recursive
+            assert recursive['borrowed_cells'] > 0, recursive
+            assert all(not k.startswith('borrowed') for k in recursive['groups']), recursive
             path = root / 'profile.c'
             path.write_text(profile, encoding='utf-8')
             binary = executable_path(root / 'program')

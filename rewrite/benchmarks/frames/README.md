@@ -34,7 +34,10 @@ entry and return is counted exactly, and each executed return adds its own
 static cleanup-cell count. Entry visits remain `calls × zero_cells`. Scalar
 slots are excluded; a large inline aggregate counts as one cell, not one byte
 or one reference credit. These are source-level visits, not hardware store or
-release counts.
+release counts. The report now counts explicit non-owning `borrowed_cells`
+separately. They are defined by the verified MIR before use, not zeroed or
+released, and are excluded from entry/return visits. Physical slot reuse is
+not implemented.
 
 The separate profile samples the first invocation and every 256th thereafter
 per function (configurable). C11 `timespec_get` measures entry declarations,

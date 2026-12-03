@@ -1,0 +1,42 @@
+rec Inner(nodes: Array[i64], label: string)
+rec Outer(inner: Inner)
+
+def read(x: Outer, n: i64) -> i64
+	if n == 0
+		return len(x.inner.nodes) + len(x.inner.label)
+	return read_again(x, n - 1)
+
+def read_again(x: Outer, n: i64) -> i64
+	return read(x, n)
+
+def grow(x: Outer) -> Outer
+	var y = x
+	y.inner.nodes = y.inner.nodes.append(9)
+	return y
+
+def forward_grow(x: Outer) -> Outer
+	return grow(x)
+
+def extract(x: Outer) -> Array[i64]
+	return x.inner.nodes
+
+def mixed(x: Outer, nodes: Array[i64]) -> i64
+	let y = grow(x)
+	return len(y.inner.nodes) + len(nodes)
+
+def main() -> i64
+	var x = Outer(Inner([1, 2], "abc"))
+	var sum = 0
+	for i in 0..64
+		sum += read(x, 2)
+	print(sum)
+	print(mixed(x, x.inner.nodes))
+	let snapshot = x.inner.nodes
+	x = forward_grow(x)
+	print(len(snapshot))
+	print(len(x.inner.nodes))
+	let out = extract(x)
+	x = forward_grow(x)
+	print(len(out))
+	print(len(x.inner.nodes))
+	return 0
