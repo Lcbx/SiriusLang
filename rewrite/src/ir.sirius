@@ -1257,7 +1257,9 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 	return DecodedFlow(flows, has_control, checks_empty, "")
 
 def verify_body(program: Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[Function], table: TypeTable) -> string
-	let decoded = decode_body(program, types, parameters, result, functions, table)
+	return verify_decoded_body(program, parameters, table, decode_body(program, types, parameters, result, functions, table))
+
+def verify_decoded_body(program: Program, parameters: Array[i64], table: TypeTable, decoded: DecodedFlow) -> string
 	if decoded.error != ""
 		return decoded.error
 	let flows = decoded.flows
@@ -1481,7 +1483,7 @@ export def prune(program: Program) -> Program
 				result = result.append(instruction)
 	return Program(result, program.slots, "", 0)
 
-export def verify_module(module: Module) -> string
+def verify_module_signatures(module: Module) -> string
 	if module.error != ""
 		return module.error
 	let type_error = verify_types(module.type_table)
@@ -1511,6 +1513,12 @@ export def verify_module(module: Module) -> string
 				return "invalid slot type"
 			if type != NO_TYPE and not runtime_type(module.type_table, type)
 				return unsupported_type(module.type_table, type)
+	return ""
+
+export def verify_module(module: Module) -> string
+	let signature_error = verify_module_signatures(module)
+	if signature_error != ""
+		return signature_error
 	for function in module.functions
 		let error = verify_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table)
 		if error != ""
@@ -1721,8 +1729,10 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 	let body = function.body
 	let facts = backward_liveness(flows, body.slots)
 	var drops = Array[Array[i64]]()
+	var transfers = Array[i64]()
 	for flow in flows
 		drops = drops.append([])
+		transfers = transfers.append(-1)
 	for b in 0..len(facts.blocks)
 		let block = facts.blocks[!b]
 		var live = facts.outgoing[!b]
@@ -1730,17 +1740,33 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 			let i = block.end - 1 - offset
 			let flow = flows[!i]
 			if flow.next == i + 1 and flow.other < 0 and Instruction.index(body.instructions[!i]) != Instruction.index(Jump)
-				drops[!i] = last_use_drops(flow, live, function.types, table)
+				let candidates = last_use_drops(flow, live, function.types, table)
+				# Only DupInit has an empty destination and no consumed input.
+				if flow.requires_empty and flow.consumed < 0 and flow.dst != flow.inputs[!0]
+					let input = flow.inputs[!0]
+					for slot in candidates
+						if slot == input
+							transfers[!i] = input
+				drops[!i] = candidates
 			live = live_before(flow, live)
 	var starts = Array[i64]()
 	var size = 0
-	for slots in drops
+	for i in 0..len(drops)
 		starts = starts.append(size)
-		size += 1 + len(slots)
+		size += 1 + len(drops[!i])
+		if transfers[!i] >= 0
+			size -= 1
 	var code = Array[Instruction]()
 	for i in 0..len(flows)
 		let instruction = body.instructions[!i]
+		let moved = transfers[!i]
 		match instruction
+			DupInit(dst, input)
+				# Replace the duplicate and its last-use drop by one transfer.
+				if moved >= 0
+					code = code.append(MoveInit(dst, input))
+				else
+					code = code.append(instruction)
 			Branch(input, target)
 				code = code.append(Branch(input, starts[!target]))
 			Jump(target)
@@ -1749,20 +1775,26 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 				code = code.append(ShortCircuit(dst, input, starts[!target], when_true))
 			OptionalDefault(dst, input, target)
 				code = code.append(OptionalDefault(dst, input, starts[!target]))
-			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake
+			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake
 				code = code.append(instruction)
 		for slot in drops[!i]
-			code = code.append(Drop(slot))
+			if slot != moved
+				code = code.append(Drop(slot))
 	return Function(function.name, Program(code, body.slots, body.error, body.line), function.parameters, function.result, function.types)
 
-# Experimental entry point: only call on a verified, ownership-elaborated
-# module. The emitter verifies the transformed result before generating C.
+# Experimental entry point for ownership-elaborated modules. Verify each
+# function using its decoded flow, then reuse it for liveness. The emitter
+# verifies the transformed module before generating C.
 export def drop_dead_values(module: Module) -> Module
+	let signature_error = verify_module_signatures(module)
+	if signature_error != ""
+		return Module([], -1, module.type_table, signature_error, module.line)
 	var functions = Array[Function]()
 	for function in module.functions
 		let decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table)
-		if decoded.error != ""
-			return Module([], -1, module.type_table, decoded.error, module.line)
+		let error = verify_decoded_body(function.body, function.parameters, module.type_table, decoded)
+		if error != ""
+			return Module([], -1, module.type_table, function.name + ": " + error, module.line)
 		functions = functions.append(drop_dead_function(function, decoded.flows, module.type_table))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 

@@ -300,3 +300,137 @@ are still outstanding. RSS reduction is about 44%; median time increases about
 10%. These are different metrics; fewer clones or shorter lifetimes do not
 establish a throughput improvement. Keep this pass opt-in while reducing
 analysis/emission costs and adding lexical/edge-specific scope handling.
+
+## Experimental last-use transfers (December 3)
+
+The opt-in pass now replaces `DupInit(dst, src)` followed by its planned
+last-use `Drop(src)` with `MoveInit(dst, src)`, when `dst != src`. The
+verified empty destination and dead source make this a direct transfer of the
+same credit (or inline aggregate children). The drop of a dead destination,
+when needed, remains. An explicit `Drop` in the input MIR is a read for
+liveness and is not folded by this rule. Copies whose source is live on any
+successor (including a loop backedge) are unchanged; so are full-frame entry
+zeroing and exit cleanup. No change to source semantics, ownership
+conventions, runtime representation or the default emitter policy.
+
+The elaborated module is verified function by function, reusing each decoded
+flow for backward liveness rather than decoding the module again. Raw and
+transformed MIR still undergo independent verification. `drop_dead_values`
+now rejects invalid input itself (including malformed signatures and occupied
+initialization destinations).
+
+### Focused retain/release measurements
+
+`tests/drivers/last_use_transfers_ir.sirius`, exercised by
+`tests/test_rewrite_early_drops.py`, checks six static `MoveInit` and five
+remaining `DupInit` instructions. It includes a dead borrowed receiver and a
+live snapshot for each container, a string copy live on one branch, a
+loop-carried source, explicit `Drop`, dead source and destination, and a
+last-use chain of inline record, nonzero union alternative and optional.
+The normal and updated experimental variants pass native ARC audit, and their
+stdout is identical. The previous early-drop version was measured with the
+same raw typed fixture, building its driver against the previous `ir.sirius`
+and `emit_c.sirius` with the new structural assertions removed; normal C was
+byte-identical to current normal C.
+
+| Metric | Normal | Previous early drops | Early drops + transfers |
+| --- | ---: | ---: | ---: |
+| i64 array retains | 2 | 2 | 1 |
+| i64 array releases | 6 | 5 | 4 |
+| i64 array clones | 2 | 1 | 1 |
+| i64 array copied elements | 2 | 1 | 1 |
+| Dictionary retains | 2 | 2 | 1 |
+| Dictionary releases | 6 | 5 | 4 |
+| Dictionary clones | 2 | 1 | 1 |
+| Dictionary copied entries | 1 | 1 | 1 |
+| String retains | 13 | 13 | 9 |
+| String releases | 18 | 18 | 14 |
+| Allocation requests | 21 | 18 | 18 |
+| Reallocation requests | 0 | 1 | 1 |
+
+Early drops already release the dead receiver before the consuming update;
+the transfer saves the extra retain/release pair rather than eliminating an
+additional clone. Snapshot values (array lengths and dictionary entry values)
+are preserved. The independent 64-array workload still has identical ARC
+counts and peak buffer count 64 -> 1; the 128-iteration dead-alias workload
+still has one real snapshot clone per container.
+
+### Same-source full-graph compiler comparison
+
+Linux x86-64, Clang 17 strict C11 at `-O0`, default 8 MiB stack. Generate
+`normal.c` and `old-early.c` for the *updated* compiler source graph with
+`PREVIOUS` (the native compiler from the preceding early-drop revision),
+then build normal C and use it to generate `new-early.c` from the same graph.
+This distinguishes the execution effect of the generated transfer code from
+changes to the compiler source graph itself.
+
+```sh
+"$PREVIOUS" --compile-modules rewrite/src main normal.c
+"$PREVIOUS" --compile-modules-early-drops rewrite/src main old-early.c
+clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+  -I rewrite/runtime normal.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o normal
+./normal --compile-modules-early-drops rewrite/src main new-early.c
+for mode in old-early new-early; do
+  clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+    -I rewrite/runtime "$mode.c" rewrite/runtime/sirius_rewrite_runtime.c -lm -o "$mode"
+done
+for modes in 'normal old-early new-early' 'new-early old-early normal' 'normal old-early new-early'; do
+  for mode in $modes; do
+    /usr/bin/time -f "$mode %e %M" "./$mode" --compile-modules rewrite/src main out.c
+    cmp normal.c out.c || exit 1
+  done
+done
+for mode in normal old-early new-early; do
+  /usr/bin/time -f "$mode early-emission %e %M" "./$mode" --compile-modules-early-drops rewrite/src main next.c
+  cmp new-early.c next.c || exit 1
+done
+```
+
+All timed runs reproduced the expected C; no regression tests were run
+concurrently with these runs. Each executable contains the updated compiler
+logic, so all three emit the new C when early emission is requested.
+
+| Run | Normal s | Previous early s | New early s | Normal RSS KiB | Previous early RSS KiB | New early RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.16 | 9.24 | 8.93 | 46,284 | 25,348 | 24,752 |
+| 2 | 9.31 | 9.43 | 9.19 | 46,332 | 25,244 | 24,756 |
+| 3 | 9.03 | 9.40 | 8.81 | 46,412 | 25,356 | 24,756 |
+| Median | 9.16 | 9.40 | 8.93 | 46,332 | 25,348 | 24,756 |
+
+Normal C: 3,285,878 bytes; previous early C: 4,008,948 bytes; new early C:
+3,877,293 bytes. Last-use transfers reduce generated C size by 3.3% relative
+to previous early drops, and median normal-emission time by 5.0%. The new
+mode is also about 2.5% faster than normal in this small sample, with about
+47% lower RSS, but generates 18% more C. A single experimental-output run
+using each executable took 11.13, 11.54 and 10.82 s respectively. The old
+revision's native normal compiler emitted the updated graph with its old
+early policy in 11.28 s; the updated native normal compiler's first new
+experimental emission took 10.44 s. Those two single measurements involve
+different compiler source graphs and do not isolate the cost of the shared
+flow refactor. Keep experimental mode opt-in pending broader evidence.
+
+### Full compiler ownership counters
+
+Link the same `old-early.c` and `new-early.c` separately with
+`-DSIRIUS_OWNERSHIP_PROFILE -DSIRIUS_OWNERSHIP_PEAK` and run the same normal
+emission command. Both emit byte-identical normal C. Raw timing samples,
+C hashes, all 27 counters and peak counts are in
+[last-use-linux-clang17.json](last-use-linux-clang17.json).
+
+| Retains by buffer kind | Previous early drops | New early drops | Reduction |
+| --- | ---: | ---: | ---: |
+| i64 arrays | 8,434,694 | 6,647,306 | 1,787,388 |
+| Generic arrays | 102,180,072 | 79,782,093 | 22,397,979 |
+| Dictionaries | 94,318,942 | 69,746,351 | 24,572,591 |
+| Strings | 22,581,835 | 16,005,976 | 6,575,859 |
+| Total | 227,515,543 | 172,181,726 | 55,333,817 |
+
+Releases fall by exactly the same per-kind counts; all other profile counters
+are unchanged, including 10,119,580 allocation requests and peak logical
+live buffers (37,211). This isolates a reduction of 24.3% in retain traffic
+with the same number of clones and copied elements/entries. The full compiler
+profile is balanced at normal exit, but does not replace compiler-wide ARC
+root/edge auditing. Both normal and early-drop fixed points and the focused
+native/ARC, accumulation and nested-field tests passed; the new regression
+also passes using the original seed-built rewrite compiler. The complete
+rewrite suite, optimized C and cross-platform runs remain outstanding.

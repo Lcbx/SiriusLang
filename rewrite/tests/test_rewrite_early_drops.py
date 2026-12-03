@@ -88,6 +88,33 @@ def main():
         result = run([program])
         assert (normalize_newlines(result.stdout), result.stderr) == (b'yy\nxx\nxx\nend\n', b''), result
         print('PASS direct MIR: loop backedge, packed bit 63, repeated operands and consumption')
+        # A second typed MIR driver checks precise DupInit/MoveInit counts,
+        # including a source live on one branch, a loop-carried source, and
+        # explicit Drop. Audit both C variants, then compare their ARC counts.
+        shutil.copyfile(DRIVERS / 'last_use_transfers_ir.sirius', root / 'Main.sirius')
+        run([compiler, '--compile-modules', root, 'Main', driver_c])
+        compile_rewrite_c(cc, driver_c, driver, RUNTIME_C)
+        normal_c, early_c = root / 'normal.c', root / 'early.c'
+        run([driver, normal_c, early_c])
+        expected = b'2\n1\n1\n2\n0\n2\nbranch\nbranch\nloop\nloop\nexplicit\naggregate\n'
+        measurements = []
+        for generated in (normal_c, early_c):
+            compile_rewrite_c(cc, generated, program, audited)
+            result = run([program])
+            assert (normalize_newlines(result.stdout), result.stderr) == (expected, b''), result
+            compile_rewrite_c(cc, generated, program, profiled)
+            result = run([program])
+            assert normalize_newlines(result.stdout) == expected, result
+            counts, peak = result.stderr.splitlines()
+            measurements.append(parse_profile(counts + b'\n'))
+        before, after = measurements
+        for kind in ('i64', 'dict'):
+            assert (before[f'{kind}_retain'], after[f'{kind}_retain']) == (2, 1), measurements
+            assert (before[f'{kind}_clone'], after[f'{kind}_clone']) == (2, 1), measurements
+            assert after[f'{kind}_copied'] == 1, measurements
+        assert (before['string_retain'], after['string_retain']) == (13, 9), measurements
+        assert (before['string_release'], after['string_release']) == (18, 14), measurements
+        print('PASS last-use transfers: six moves, five live copies; snapshot and aggregate ARC counts')
         # Invalid programs must still fail before the experimental pass.
         source.write_text('def main() -> i64\n\tlet a = [1]\n\treturn missing\n', encoding='utf-8')
         result = subprocess.run([str(compiler), '--early-drops', str(source), str(root / 'bad.c')],

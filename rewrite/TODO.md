@@ -75,10 +75,12 @@ parenthesized numbers are the milestones below, which hold the details.
    earlier drops, then indexed aggregate transfers. Treat
    `dict_*` results as provisional until item 6.
 4. **Liveness and last-use drops (6A).** Experimental backward block liveness
-   and ordinary-fallthrough last-use drops now work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
+   and ordinary-fallthrough last-use drops and transfers now work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
    show fewer dead-alias clones and lower peak live buffers, but a slower
-   compiler workload; keep the pass opt-in. Next: cheaper shared facts,
-   lexical/edge-specific scope drops and last-use transfers.
+   compiler workload in the initial experiment; keep the pass opt-in. Done:
+   reuse decoded verifier facts and replace dead-source `DupInit` + `Drop`
+   pairs with `MoveInit`. Next: lexical/edge-specific scope drops, broader
+   last-use transfers and cheaper bitset/code generation.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
@@ -130,6 +132,21 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **December 3 experimental last-use transfer check.** Normal and experimental
+  rewrite builds reach byte-identical native fixed points under strict Clang
+  C11 at the default 8 MiB Linux stack limit. Normal C: 3,285,878 bytes,
+  SHA-256 `d88dfe16f04a238cc36df137415783c9d12fcf26b04caec627d2c0344baab111`.
+  Early-drop/transfer C: 3,877,293 bytes,
+  SHA-256 `8686643fc5c715329d0c701af426353d4344d9afadf45a093d3cc35161118055`.
+  Three interleaved same-source runs of previous early-drop and new transfer
+  code reduce median normal-output compilation time from 9.40 to 8.93 s,
+  peak RSS from 25,348 to 24,756 KiB and C size by 3.3%. Normal-mode median
+  is 9.16 s and 46,332 KiB. Same-source full compiler profiling removes
+  55,333,817 retain/release pairs (24.3% of retains); all other counters
+  and peak logical live buffers remain unchanged. Small sample; keep the pass opt-in pending
+  broader workloads, ARC/roots validation and platform checks.
+  See [measurements](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3).
 
 - **December 3 experimental early-drop check.** Normal and experimental
   rewrite builds reach separate byte-identical native fixed points under
@@ -488,7 +505,8 @@ consume and replace the binding. Other variable reads still retain a copy in
 an expression slot; calls, arbitrary aliases and nested or chained updates
 remain conservative. Nested updates such as
 `values.items = values.items.append(...)` need the child buffer moved out of
-its parent (or a fused verified equivalent). No general liveness yet.
+its parent (or a fused verified equivalent). The opt-in liveness pass now
+handles ordinary last-use drops and transfers after ownership elaboration.
 
 Done:
 
@@ -521,7 +539,7 @@ Done:
   source slots (self-move preserves the slot), and cleared storage is safe to
   clean up. Direct IR tests cover consumption, invalid uses, destination
   overwrites, nonzero union tags, present/absent optionals and exact ARC
-  counts. No last-use moves or early drops are synthesized yet.
+  counts. At this stage no last-use moves or early drops were synthesized.
 - [x] **Return ownership and function-exit cleanup.** `ReturnTake` transfers
   the existing owned result directly, without a return-specific `Dup` or
   result slot, and conditionally drops a canonical list of all ownership
@@ -641,8 +659,9 @@ Open:
   real snapshot clone per container; 64 independent arrays reduce peak live
   buffers from 64 to one with identical allocation and ARC totals. Compiler
   timing is not improved, so do not enable by default. See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
-  Next: reuse flow facts without a third decode/verification, improve bitset
-  and generated-code costs, and extend liveness to future borrowed values'
+  The elaborated module is now checked and transformed function by function
+  using the same decoded flow; raw and transformed MIR are still verified.
+  Next: improve bitset and generated-code costs, and extend liveness to future borrowed values'
   owner dependencies; keep each borrow's owner in the facts, since the
   parallel-region rule (§8.1, proposed) reuses it. Preserve lexical scope
   boundaries or equivalent lifetime information through lowering. Insert
@@ -654,8 +673,18 @@ Open:
   temporaries, early exits and a dead alias that previously prevented
   uniqueness. Measure peak live storage and ARC counts independently of
   allocation-policy changes.
-- [ ] **Last-use transfers.** Use verified last-use facts to replace unnecessary
-  duplicates with transfers to consuming runtime operations: `a = a.append(x)`,
+- [ ] **Last-use transfers (experimental partial implementation).**
+  `DupInit` whose distinct source is an ordinary last-use drop candidate
+  becomes `MoveInit`; skip only that source drop and remap branch targets.
+  This covers typed copies (including inline aggregates), copies feeding
+  returns, and receiver copies introduced for borrowed append/insert.
+  Verify the transformed module and preserve copies used on any successor,
+  including explicit drops and loop backedges. The new fixture measures six
+  static moves and five retained copies; compared with earlier drops alone,
+  array and dictionary retains each fall from two to one and string retains
+  from 13 to nine, without changing clone counts or snapshots. See
+  [last-use transfer measurements](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3).
+  Next: extend verified last-use facts to further consuming operations: `a = a.append(x)`,
   dictionary insertion, string construction, copies feeding returns and nested
   updates.
   Preserve old values whenever aliases or later uses require them, reuse inline

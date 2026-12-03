@@ -1,0 +1,61 @@
+import ir alias IR
+import emit_c alias Emit
+
+# One dead receiver and one observable snapshot of each container; an inline
+# record, tagged union and optional copied along a last-use chain. Also test a
+# copy live on only one branch, a loop-carried source and an explicit Drop.
+def main() -> i64
+	let array = IR.find_array(IR.runtime_types(), IR.TYPE_I64)
+	let dict = IR.intern_dict(IR.runtime_types(), IR.TYPE_I64, IR.TYPE_I64)
+	let record = IR.intern_record(dict.table, [IR.RecordField("text", IR.TYPE_STRING)])
+	let union = IR.intern_union(record.table, [IR.RecordField("A", record.id), IR.RecordField("B", record.id)])
+	let optional = IR.intern_optional(union.table, union.id)
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let types = [i, i, IR.TYPE_BOOL, array, array, dict.id, dict.id, t, t, t, t, record.id, record.id, union.id, union.id, optional.id, optional.id, i, i, i]
+	var code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(2, 1), IR.MakeArray(3, [0]), IR.ArrayAppend(4, 3, 0), IR.ArrayLength(1, 4), IR.Output(1, IR.Integer(), false), IR.MakeDict(5), IR.DictInsert(6, 5, 0, 0), IR.DictLength(1, 6), IR.Output(1, IR.Integer(), false)]
+	code = code.append(IR.MakeArray(3, [0])).append(IR.ArrayAppend(4, 3, 0)).append(IR.ArrayLength(1, 3)).append(IR.Output(1, IR.Integer(), false)).append(IR.ArrayLength(1, 4)).append(IR.Output(1, IR.Integer(), false))
+	# Observe the old dictionary entry, not just its length.
+	code = code.append(IR.MakeDict(5)).append(IR.DictInsertTake(5, 5, 0, 0)).append(IR.DictInsert(6, 5, 0, 1)).append(IR.DictRead(1, 5, 0)).append(IR.Output(1, IR.Integer(), false)).append(IR.DictRead(1, 6, 0)).append(IR.Output(1, IR.Integer(), false))
+	code = code.append(IR.StringConstant(7, "branch")).append(IR.StringCopy(8, 7))
+	code = code.append(IR.Branch(2, len(code) + 2)).append(IR.Output(7, IR.Text(), false)).append(IR.Output(8, IR.Text(), false))
+	code = code.append(IR.StringConstant(9, "loop")).append(IR.Constant(17, 0)).append(IR.Constant(18, 1)).append(IR.Constant(19, 2))
+	let head = len(code)
+	code = code.append(IR.StringCopy(10, 9)).append(IR.Output(10, IR.Text(), false)).append(IR.Add(17, 17, 18)).append(IR.Compare(2, 17, 19, "<")).append(IR.Branch(2, len(code) + 6)).append(IR.Jump(head))
+	code = code.append(IR.StringConstant(7, "explicit")).append(IR.StringCopy(8, 7)).append(IR.Drop(7)).append(IR.Output(8, IR.Text(), false))
+	code = code.append(IR.StringConstant(7, "aggregate")).append(IR.MakeRecord(11, record.id, [7])).append(IR.CopyRecord(12, 11)).append(IR.MakeUnion(13, 12, 1)).append(IR.CopyUnion(14, 13)).append(IR.MakeOptional(15, 14)).append(IR.OptionalCopy(16, 15)).append(IR.OptionalUnwrap(13, 16)).append(IR.UnionField(7, 13, 1, 0)).append(IR.Output(7, IR.Text(), false))
+	# Both destination and source dead: transfer then drop only the destination.
+	code = code.append(IR.StringConstant(7, "unused")).append(IR.StringCopy(8, 7)).append(IR.Return(0))
+	let function = IR.Function("main", IR.Program(code, len(types), "", 0), [], i, types)
+	let raw = IR.Module([function], 0, optional.table, "", 0)
+	if IR.verify_module(raw) != ""
+		print(IR.verify_module(raw))
+		return 1
+	let expanded = IR.elaborate_ownership(raw)
+	let transformed = IR.drop_dead_values(expanded)
+	if IR.verify_module(transformed) != ""
+		print(IR.verify_module(transformed))
+		return 2
+	var moves = 0
+	var copies = 0
+	for instruction in transformed.functions[!0].body.instructions
+		let tag = IR.Instruction.index(instruction)
+		if tag == IR.Instruction.index(IR.MoveInit)
+			moves += 1
+		elif tag == IR.Instruction.index(IR.DupInit)
+			copies += 1
+	if moves != 6 or copies != 5
+		print(moves)
+		print(copies)
+		return 3
+	# The shared verification path must reject invalid inputs before liveness.
+	let bad = IR.Function("main", IR.Program([IR.Constant(0, 0), IR.StringConstant(7, "busy"), IR.StringConstant(8, "occupied"), IR.DupInit(8, 7), IR.Return(0)], len(types), "", 0), [], i, types)
+	let bad_module = IR.Module([bad], 0, optional.table, "", 0)
+	if IR.drop_dead_values(bad_module).error != "main: initialization requires empty destination" or Emit.emit_early_drops(bad_module).error == ""
+		return 4
+	let args = arguments()
+	let normal = Emit.emit(raw)
+	let early = Emit.emit_early_drops(raw)
+	if normal.error != "" or early.error != "" or not write_text(args[!1], normal.code) or not write_text(args[!2], early.code)
+		return 5
+	return 0

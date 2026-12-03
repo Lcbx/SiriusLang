@@ -1009,14 +1009,17 @@ def emit_mode(raw: IR.Module, early_drops: bool) -> Result
 	if error != ""
 		return Result("", error, raw.line)
 	var module = IR.elaborate_ownership(raw)
-	let ownership_error = IR.verify_module(module)
-	if ownership_error != ""
-		return Result("", "ownership elaboration: " + ownership_error, module.line)
 	if early_drops
 		module = IR.drop_dead_values(module)
+		if module.error != ""
+			return Result("", "ownership elaboration: " + module.error, module.line)
 		let drop_error = IR.verify_module(module)
 		if drop_error != ""
 			return Result("", "early drops: " + drop_error, module.line)
+	else
+		let ownership_error = IR.verify_module(module)
+		if ownership_error != ""
+			return Result("", "ownership elaboration: " + ownership_error, module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	var has_strings = false
 	for function in module.functions
