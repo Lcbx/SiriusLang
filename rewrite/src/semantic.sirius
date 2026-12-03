@@ -760,7 +760,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				elif node.left >= 0 and Parser.kind_is(parsed.nodes[!node.left].kind, Parser.QualifiedConstant()) and references[!node.left] < -1
 					# The qualified operand was resolved as a label, not a value.
 					reference = references[!node.left]
-					resolved_parsed.nodes[!i] = Parser.Node(Parser.EnumIndex(), -1, -1, node.token)
+					resolved_parsed.nodes[!i] = Parser.Node(Parser.EnumIndex(), -1, -1, node.token, node.scope)
 				elif node.left >= 0
 					if IR.is_union(type_table, enum_type) and IR.is_record(type_table, types[!node.left]) and not Parser.kind_is(parsed.nodes[!node.left].kind, Parser.Call())
 						error = "union index requires tagged value or direct constructor"
@@ -1075,7 +1075,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				if reference < 0
 					if constant_rule(parsed, target).type == integer
 						if Parser.kind_is(node.kind, Parser.Variable())
-							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token)
+							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
 						else
 							error = "cannot assign to immutable binding: " + target
@@ -1121,7 +1121,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 						error = "unknown record field: " + member
 					else
 						type = type_table.entries[!source].fields[!reference].type
-						resolved_parsed.nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token)
+						resolved_parsed.nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 				else
 					let target = receiver + "." + member
 					# A direct argument to .index can be a module-qualified label.
@@ -1149,12 +1149,12 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 									reference = -tag - 2
 									# The parent emits the index constant. Keep the operand
 									# as a non-executing argument marker in checked syntax.
-									resolved_parsed.nodes[!i] = Parser.Node(Parser.Argument(), -1, -1, node.token)
+									resolved_parsed.nodes[!i] = Parser.Node(Parser.Argument(), -1, -1, node.token, node.scope)
 					if not label_context
 						if constant_rule(parsed, target).type != integer
 							error = "unknown or private constant: " + target
 						else
-							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token)
+							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
 			Parser.IntegerLiteral | Parser.ConstantInteger
 				type = integer

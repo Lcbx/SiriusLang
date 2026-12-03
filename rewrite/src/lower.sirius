@@ -407,7 +407,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					end = node.right
 				let literal = decode(source, begin, end, part)
 				if literal.error != ""
-					return IR.Program(instructions, 0, literal.error, token.line)
+					return IR.plain_program(instructions, 0, literal.error, token.line)
 				instructions = instructions.append(IR.StringConstant(i, literal.value))
 			Parser.Length
 				if IR.is_dict(checked.type_table, checked.types[!node.left])
@@ -484,7 +484,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.ConstantInteger
 				instructions = instructions.append(IR.Constant(i, node.left))
 			Parser.QualifiedConstant
-				return IR.Program(instructions, 0, "unresolved constant", parsed.tokens[!node.token].line)
+				return IR.plain_program(instructions, 0, "unresolved constant", parsed.tokens[!node.token].line)
 			Parser.IntegerLiteral
 				let token = parsed.tokens[!node.token]
 				var value = 0
@@ -492,7 +492,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					let digit = (source.byte_at(offset) or -1) - Lex.ASCII_ZERO
 					# Check before multiplying the decimal prefix and adding its final digit.
 					if value > I64_MAX_DECIMAL_PREFIX or (value == I64_MAX_DECIMAL_PREFIX and digit > I64_MAX_DECIMAL_LAST_DIGIT)
-						return IR.Program(instructions, 0, "integer literal out of range", token.line)
+						return IR.plain_program(instructions, 0, "integer literal out of range", token.line)
 					value = value * DECIMAL_RADIX + digit
 				instructions = instructions.append(IR.Constant(i, value))
 			Parser.Negate
@@ -572,13 +572,32 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap
 				mapped = instruction
 		local = local.append(IR.rebase(mapped, function.start))
-	return IR.prune(IR.Program(local, function.end - function.start + len(extra_types), "", parsed.tokens[!function.token].line))
+	var ranges = Array[IR.Lifetime]()
+	var converted_ranges = Array[IR.Lifetime]()
+	var points = Array[i64]()
+	let size = function.end - function.start
+	for id in function.start..function.end
+		let node = parsed.nodes[!id]
+		var start = id - function.start
+		if Parser.kind_is(node.kind, Parser.Parameter())
+			start = 0
+		let lifetime = IR.Lifetime(start, parsed.scopes[!node.scope].end - function.start)
+		ranges = ranges.append(lifetime)
+		if (redirects.get(id) or -1) >= 0
+			converted_ranges = converted_ranges.append(lifetime)
+		for pc in starts[!id - function.start]..starts[!id - function.start + 1]
+			points = points.append(id - function.start)
+	# The sentinel has no source value lifetime, but retains a valid origin.
+	points = points.append(size)
+	for lifetime in converted_ranges
+		ranges = ranges.append(lifetime)
+	return IR.prune(IR.Program(local, size + len(extra_types), "", parsed.tokens[!function.token].line, IR.Lexical(ranges, points, size + 1)))
 
 # Keep original local function positions during graph linking. Uninstantiated
 # templates occupy temporary slots, which are removed before verification and
 # C emission. Concrete specializations get their own checked body and slots.
 def empty_template() -> IR.Function
-	return IR.Function("template", IR.Program([IR.Trap()], 0, "", 0), [], IR.TYPE_I64, [])
+	return IR.Function("template", IR.plain_program([IR.Trap()], 0, "", 0), [], IR.TYPE_I64, [])
 
 def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> IR.Function
 	let signature = checked.signatures[!id]
@@ -782,7 +801,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 					instructions = instructions.append(IR.Call(dst, instance, arguments))
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap
 					instructions = instructions.append(instruction)
-		functions[!cursor] = IR.Function(function.name, IR.Program(instructions, function.body.slots, function.body.error, function.body.line), function.parameters, function.result, function.types)
+		functions[!cursor] = IR.Function(function.name, IR.Program(instructions, function.body.slots, function.body.error, function.body.line, function.body.lexical), function.parameters, function.result, function.types)
 		cursor += 1
 
 	# No template placeholder survives into verified IR or generated C.
@@ -805,5 +824,5 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 					rewritten = rewritten.append(IR.Call(dst, remap[!target], arguments))
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap
 					rewritten = rewritten.append(instruction)
-		finished = finished.append(IR.Function(function.name, IR.Program(rewritten, function.body.slots, function.body.error, function.body.line), function.parameters, function.result, function.types))
+		finished = finished.append(IR.Function(function.name, IR.Program(rewritten, function.body.slots, function.body.error, function.body.line, function.body.lexical), function.parameters, function.result, function.types))
 	return IR.Module(finished, remap[!entry], table, "", 0)

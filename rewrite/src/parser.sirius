@@ -97,7 +97,9 @@ export enum NodeKind
 	ReadText
 	WriteText
 
-export rec Node(kind: NodeKind, left: i64, right: i64, token: i64)
+export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
+# Scope ends are exclusive arena positions. The parent is restored when parsing exits.
+export rec Scope(parent: i64, end: i64)
 export rec Function(token: i64, parameters: Array[i64], result: i64, start: i64, end: i64)
 export rec Field(token: i64, annotation: i64)
 export rec Record(token: i64, fields: Array[Field])
@@ -105,7 +107,7 @@ export rec Enum(token: i64, labels: Array[i64])
 export rec UnionAlias(token: i64, labels: Array[i64])
 export rec ConstantDecl(token: i64, value_token: i64, qualifier: i64, negative: bool)
 export rec Import(path: string, alias: string, token: i64)
-export rec State(source: string, tokens: Array[Lex.Token], nodes: Array[Node], functions: Array[Function], records: Array[Record], enums: Array[Enum], unions: Array[UnionAlias], constants: Array[ConstantDecl], constant_values: Dict[string, i64], imports: Array[Import], exports: Dict[string, bool], match_qualifiers: Dict[i64, i64], qualified_calls: Dict[i64, i64], index: i64, error: string, error_line: i64)
+export rec State(source: string, tokens: Array[Lex.Token], nodes: Array[Node], functions: Array[Function], records: Array[Record], enums: Array[Enum], unions: Array[UnionAlias], constants: Array[ConstantDecl], constant_values: Dict[string, i64], imports: Array[Import], exports: Dict[string, bool], match_qualifiers: Dict[i64, i64], qualified_calls: Dict[i64, i64], index: i64, error: string, error_line: i64, scopes: Array[Scope], scope: i64)
 export rec Parsed(state: State, node: i64)
 
 export def kind_is(kind: NodeKind, expected: NodeKind) -> bool
@@ -147,12 +149,29 @@ def expect_kind(p: State, kind: i64, expected: string) -> State
 	result.index += 1
 	return result
 
+def enter_scope(initial: State) -> State
+	var p = initial
+	let id = len(p.scopes)
+	p.scopes = p.scopes.append(Scope(p.scope, -1))
+	p.scope = id
+	return p
+
+def leave_scope(initial: State) -> State
+	if initial.error != ""
+		return initial
+	var p = initial
+	let id = p.scope
+	let parent = p.scopes[!id].parent
+	p.scopes[!id] = Scope(parent, len(p.nodes))
+	p.scope = parent
+	return p
+
 def node(p: State, kind: NodeKind, left: i64, right: i64, token: i64) -> Parsed
 	if p.error != ""
 		return Parsed(p, -1)
 	var result = p
 	let id = len(result.nodes)
-	result.nodes = result.nodes.append(Node(kind, left, right, token))
+	result.nodes = result.nodes.append(Node(kind, left, right, token, p.scope))
 	return Parsed(result, id)
 
 def precedence(op: string) -> i64
@@ -627,6 +646,7 @@ def block(initial: State, loop_start: i64) -> State
 		if returned
 			return fail(p, "statement after control-flow exit")
 		if text(p) == "match"
+			p = enter_scope(p)
 			p.index += 1
 			let subject = expression(p, PREC_OR)
 			p = expect_kind(subject.state, Lex.TokenKind.index(Lex.Newline), "newline")
@@ -695,10 +715,10 @@ def block(initial: State, loop_start: i64) -> State
 						p.qualified_calls = p.qualified_calls.insert(candidate.node, modules[!j])
 				let group = node(p, MatchGroup(), first, len(p.nodes) - 1, labels[!0])
 				let branch = node(group.state, If(), group.node, -1, labels[!0])
-				p = branch.state
+				p = enter_scope(branch.state)
 				for i in 0..len(binders)
 					p = node(p, MatchBind(), i, group.node, binders[!i]).state
-				p = block(p, loop_start)
+				p = leave_scope(block(p, loop_start))
 				if p.error != ""
 					return p
 				let exit = node(p, Else(), -1, -1, labels[!0])
@@ -718,8 +738,10 @@ def block(initial: State, loop_start: i64) -> State
 			for i in 0..arms
 				p = node(p, EndIf(), -1, -1, token).state
 			p = node(p, MatchEnd(), subject.node, -1, token).state
+			p = leave_scope(p)
 			continue
 		if text(p) == "for"
+			p = enter_scope(p)
 			p.index += 1
 			let name = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "loop binding")
@@ -740,10 +762,10 @@ def block(initial: State, loop_start: i64) -> State
 			let one = node(binding.state, One(), -1, -1, token)
 			let compare = node(one.state, RangeCompare(), binding.node, upper.node, token)
 			let branch = node(compare.state, RangeCondition(), compare.node, -1, token)
-			var body = branch.state
+			var body = enter_scope(branch.state)
 			if element_source >= 0
 				body = node(body, ArrayElement(), element_source, binding.node, name).state
-			p = block(body, compare.node)
+			p = leave_scope(block(body, compare.node))
 			if p.error != ""
 				return p
 			let step = len(p.nodes)
@@ -757,9 +779,11 @@ def block(initial: State, loop_start: i64) -> State
 						p.nodes[!i].right = end
 					elif kind_is(p.nodes[!i].kind, Continue())
 						p.nodes[!i].left = step
+			p = leave_scope(p)
 			continue
 		if text(p) == "if" or text(p) == "while"
 			let loop = text(p) == "while"
+			p = enter_scope(p)
 			let start = len(p.nodes)
 			if loop
 				p = node(p, LoopStart(), -1, -1, token).state
@@ -773,7 +797,7 @@ def block(initial: State, loop_start: i64) -> State
 			var body_loop = loop_start
 			if loop
 				body_loop = start
-			p = block(branch.state, body_loop)
+			p = leave_scope(block(enter_scope(branch.state), body_loop))
 			if p.error != ""
 				return p
 			# An elif is an if in the preceding else scope. Parse chains
@@ -796,7 +820,7 @@ def block(initial: State, loop_start: i64) -> State
 					p = next_branch.state
 					current_branch = next_branch.node
 					levels += 1
-				p = block(p, loop_start)
+				p = leave_scope(block(enter_scope(p), loop_start))
 				if p.error != ""
 					return p
 				if has_else
@@ -815,6 +839,7 @@ def block(initial: State, loop_start: i64) -> State
 					p.nodes[!current_branch].right = end
 				for exit in exits
 					p.nodes[!exit].right = end
+			p = leave_scope(p)
 			continue
 		elif text(p) == "let" or text(p) == "var"
 			let mutable = text(p) == "var"
@@ -981,6 +1006,7 @@ def block(initial: State, loop_start: i64) -> State
 			p = node(value.state, Assign(), value.node, context_start, token).state
 		else
 			# A guard is an if on the negated condition with one exit statement.
+			p = enter_scope(p)
 			let condition = expression(p, PREC_OR)
 			p = expect(condition.state, "else")
 			let negated = node(p, Not(), condition.node, -1, token)
@@ -1008,6 +1034,7 @@ def block(initial: State, loop_start: i64) -> State
 			let end = len(p.nodes)
 			p = node(p, EndIf(), -1, -1, token).state
 			p.nodes[!branch.node].right = end
+			p = leave_scope(p)
 		p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
 	if p.error != ""
 		return p
@@ -1019,7 +1046,7 @@ def name_text(p: State, token_id: i64) -> string
 
 export def parse(source: string) -> State
 	let tokens = Lex.tokenize(source)
-	var p = State(source, tokens, Array[Node](), Array[Function](), Array[Record](), Array[Enum](), Array[UnionAlias](), Array[ConstantDecl](), Dict[string, i64](), Array[Import](), Dict[string, bool](), Dict[i64, i64](), Dict[i64, i64](), 0, "", 0)
+	var p = State(source, tokens, Array[Node](), Array[Function](), Array[Record](), Array[Enum](), Array[UnionAlias](), Array[ConstantDecl](), Dict[string, i64](), Array[Import](), Dict[string, bool](), Dict[i64, i64](), Dict[i64, i64](), 0, "", 0, Array[Scope](), -1)
 	for token in tokens
 		if token.kind >= Lex.TokenKind.index(Lex.InvalidChar)
 			p.error = Lex.label(token.kind)
@@ -1148,6 +1175,7 @@ export def parse(source: string) -> State
 		let name = p.index
 		p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "function name")
 		p = expect(p, "(")
+		p = enter_scope(p)
 		let start = len(p.nodes)
 		var parameters = Array[i64]()
 		while p.error == "" and text(p) != ")"
@@ -1172,7 +1200,7 @@ export def parse(source: string) -> State
 			p.index += 1
 			result = p.index
 			p = annotation(p)
-		p = block(p, -1)
+		p = leave_scope(block(p, -1))
 		if p.error == ""
 			p.functions = p.functions.append(Function(name, parameters, result, start, len(p.nodes)))
 			if exported

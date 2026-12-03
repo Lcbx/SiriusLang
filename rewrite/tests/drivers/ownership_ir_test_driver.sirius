@@ -2,7 +2,7 @@ import ir alias IR
 import emit_c alias Emit
 
 def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
-	return IR.Module([IR.Function("main", IR.Program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+	return IR.Module([IR.Function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
 
 def invalid(module: IR.Module) -> bool
 	return IR.verify_module(module) == "main: undefined input slot" and Emit.emit(module).error != ""
@@ -49,7 +49,7 @@ def invalid_initialization(table: IR.TypeTable) -> bool
 	let bad_clear = entry(table, [IR.Constant(0, 0), IR.Clear(0), IR.Return(0)], types)
 	let good = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.StringConstant(2, "y"), IR.Clear(2), IR.DupInit(2, 1), IR.Branch(3, 5), IR.Drop(2), IR.MoveInit(2, 1), IR.Return(0)], types)
 	# A parameter owns its entry value, even before any body instruction writes it.
-	let helper = IR.Function("helper", IR.Program([IR.DupInit(0, 1), IR.Return(0)], 2, "", 0), [IR.TYPE_STRING, IR.TYPE_STRING], IR.TYPE_STRING, [IR.TYPE_STRING, IR.TYPE_STRING])
+	let helper = IR.Function("helper", IR.plain_program([IR.DupInit(0, 1), IR.Return(0)], 2, "", 0), [IR.TYPE_STRING, IR.TYPE_STRING], IR.TYPE_STRING, [IR.TYPE_STRING, IR.TYPE_STRING])
 	let with_parameter = IR.Module([good.functions[!0], helper], 0, table, "", 0)
 	return invalid(after_clear) and IR.verify_module(bad_clear) == "main: ownership operation requires managed or aggregate type" and IR.verify_module(good) == "" and IR.verify_module(with_parameter) == "helper: initialization requires empty destination"
 
@@ -59,8 +59,8 @@ def overwrite_values(table: IR.TypeTable) -> IR.Module
 	let b = IR.TYPE_BOOL
 	let i = IR.TYPE_I64
 	let types = [b, t, t, t]
-	let helper = IR.Function("helper", IR.Program([IR.StringConstant(1, "new"), IR.Branch(0, 3), IR.StringConstant(2, "old"), IR.Clear(2), IR.DupInit(2, 1), IR.Clear(3), IR.MoveInit(3, 2), IR.Clear(2), IR.Return(3)], 4, "", 0), [b], t, types)
-	let main = IR.Function("main", IR.Program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(0, 0), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)], 3, "", 0), [], i, [b, t, i])
+	let helper = IR.Function("helper", IR.plain_program([IR.StringConstant(1, "new"), IR.Branch(0, 3), IR.StringConstant(2, "old"), IR.Clear(2), IR.DupInit(2, 1), IR.Clear(3), IR.MoveInit(3, 2), IR.Clear(2), IR.Return(3)], 4, "", 0), [b], t, types)
+	let main = IR.Function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(0, 0), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)], 3, "", 0), [], i, [b, t, i])
 	return IR.Module([helper, main], 1, table, "", 0)
 
 # Exit lists cover all owned slots, including uninitialized and consumed ones.
@@ -74,8 +74,8 @@ def invalid_returns(table: IR.TypeTable) -> bool
 	let missing_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(0, [1, 2])], types)
 	let invalid_slot = entry(table, [IR.Constant(0, 0), IR.ReturnTake(-1, [1, 2])], types)
 	let wrong_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(1, [1, 2])], types)
-	let consumed_result = IR.Function("helper", IR.Program([IR.StringConstant(0, "x"), IR.Drop(0), IR.ReturnTake(0, [0])], 1, "", 0), [], IR.TYPE_STRING, [IR.TYPE_STRING])
-	let main = IR.Function("main", IR.Program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let consumed_result = IR.Function("helper", IR.plain_program([IR.StringConstant(0, "x"), IR.Drop(0), IR.ReturnTake(0, [0])], 1, "", 0), [], IR.TYPE_STRING, [IR.TYPE_STRING])
+	let main = IR.Function("main", IR.plain_program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
 	let module = IR.Module([main, consumed_result], 0, table, "", 0)
 	return invalid(missing_result) and IR.verify_module(invalid_slot) == "main: invalid return transfer slot" and IR.verify_module(wrong_result) == "main: slot type mismatch" and IR.verify_module(module) == "helper: undefined input slot"
 
@@ -91,11 +91,11 @@ def return_values(table: IR.TypeTable) -> IR.Module
 	# The false path explicitly drops slot 3; slot 4 is never initialized.
 	# Both jump/fall through to Return, which must transfer slot 2 directly.
 	let choose_types = [b, t, r, t, r, union.id, optional.id]
-	let choose = IR.Function("choose", IR.Program([IR.Branch(0, 6), IR.StringConstant(1, "left"), IR.MakeRecord(2, r, [1]), IR.MakeUnion(5, 2, 1), IR.MakeOptional(6, 5), IR.Jump(9), IR.StringConstant(3, "right"), IR.MakeRecord(2, r, [3]), IR.Drop(3), IR.Return(2)], len(choose_types), "", 0), [b], r, choose_types)
+	let choose = IR.Function("choose", IR.plain_program([IR.Branch(0, 6), IR.StringConstant(1, "left"), IR.MakeRecord(2, r, [1]), IR.MakeUnion(5, 2, 1), IR.MakeOptional(6, 5), IR.Jump(9), IR.StringConstant(3, "right"), IR.MakeRecord(2, r, [3]), IR.Drop(3), IR.Return(2)], len(choose_types), "", 0), [b], r, choose_types)
 	# Direct transfer of an already owned parameter slot: no return retain.
-	let direct = IR.Function("direct", IR.Program([IR.ReturnTake(0, [0])], 1, "", 0), [r], r, [r])
+	let direct = IR.Function("direct", IR.plain_program([IR.ReturnTake(0, [0])], 1, "", 0), [r], r, [r])
 	let main_types = [b, r, t, r, t, i]
-	let main = IR.Function("main", IR.Program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Call(1, 1, [1]), IR.ReadField(2, 1, 0), IR.Output(2, IR.Text(), false), IR.Constant(0, 0), IR.Call(3, 0, [0]), IR.ReadField(4, 3, 0), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)], len(main_types), "", 0), [], i, main_types)
+	let main = IR.Function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Call(1, 1, [1]), IR.ReadField(2, 1, 0), IR.Output(2, IR.Text(), false), IR.Constant(0, 0), IR.Call(3, 0, [0]), IR.ReadField(4, 3, 0), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)], len(main_types), "", 0), [], i, main_types)
 	return IR.Module([choose, direct, main], 2, optional.table, "", 0)
 
 # The fused operation has no observable partial-parent state. Check path,

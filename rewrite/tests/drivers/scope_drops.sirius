@@ -1,0 +1,80 @@
+rec Box(items: Array[i64], label: string)
+rec Left(value: Box)
+rec Right(value: string)
+let Choice = Left | Right
+
+def branch(flag: bool, second: bool) -> i64
+	var a = [1]
+	var d = Dict[i64, i64]()
+	d = d.insert(1, 10)
+	if flag
+		let alias = a
+		let old = d
+		print(len(alias) + old[!1])
+	elif second
+		let alias = a
+		let old = d
+		print(len(alias) + old[!1])
+	else
+		let alias = a
+		let old = d
+		print(len(alias) + old[!1])
+	a = a.append(2)
+	d = d.insert(1, 20)
+	return len(a) + d[!1]
+
+def loop() -> i64
+	var total = 0
+	for item in [Box([1], "one"), Box([2], "two"), Box([3], "three"), Box([4], "four")]
+		let choice = Choice.Left(Left(item))
+		match choice
+			Left(value)
+				let local = Box(value.items, value.label)
+				if local.label == "two"
+					continue
+				if local.label == "four"
+					break
+				total += local.items[!0]
+			Right(value)
+				print(value)
+	var k = 0
+	while k < 4
+		k += 1
+		let local = [k]
+		k != 2 else continue
+		if k == 4
+			break
+		total += local[!0]
+	return total
+
+def result(flag: bool) -> Box
+	if flag
+		let b = Box([7], "left")
+		return b
+	let b = Box([8], "right")
+	return b
+
+def optional(maybe: Optional[Array[i64]]) -> i64
+	let chosen = maybe or [9]
+	return chosen[!0]
+
+def main() -> i64
+	print(branch(true, false))
+	print(branch(false, true))
+	print(branch(false, false))
+	print(loop())
+	let a = result(true)
+	let b = result(false)
+	print(a.label)
+	print(b.items[!0])
+	print(optional(Array[i64]?([6])))
+	print(optional(Array[i64]?()))
+	var x = [1]
+	let snapshot = x
+	if true
+		let short = x
+		print(short[!0])
+	x = x.append(2)
+	print(len(snapshot))
+	print(len(x))
+	return 0

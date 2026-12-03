@@ -9,7 +9,7 @@ def main() -> i64
 		types = types.append(IR.NO_TYPE)
 	types = types.append(IR.TYPE_STRING).append(IR.TYPE_STRING).append(IR.TYPE_STRING)
 	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(1, 1), IR.Constant(2, 0), IR.Constant(3, 2), IR.StringConstant(63, "x"), IR.StringConstant(64, "y"), IR.StringConcat(65, 64, 64), IR.Output(65, IR.Text(), false), IR.StringConcat(65, 63, 63), IR.Output(65, IR.Text(), false), IR.Add(2, 2, 1), IR.Compare(4, 2, 3, "<"), IR.Branch(4, 14), IR.Jump(8), IR.StringConstant(64, "end"), IR.Clear(65), IR.MoveInit(65, 64), IR.Output(65, IR.Text(), false), IR.Return(0)]
-	let function = IR.Function("main", IR.Program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	let function = IR.Function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
 	let raw = IR.Module([function], 0, IR.runtime_types(), "", 0)
 	if IR.verify_module(raw) != ""
 		return 1

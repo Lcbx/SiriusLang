@@ -562,3 +562,52 @@ and early fixed points pass, along with focused native/ARC ownership,
 accumulation and optional regressions. Compiler-wide ARC root/edge auditing,
 optimized builds, the complete rewrite suite and other platforms remain
 outstanding.
+
+
+## Experimental lexical scope drops (December 3)
+
+Reproduce focused tests from the project root with
+`python rewrite/tests/test_rewrite_lexical.py`. This compares normal,
+scope-drop and last-use native emission with ARC audit and ownership profiles.
+The scope-drop pass is independent of last-use analysis; it clears managed
+logical slots on edges crossing their lexical lifetime boundary.
+
+| Focused measurement | Normal | Scope drops |
+| --- | ---: | ---: |
+| Array clones (branch/loop/match/return fixture) | 4 | 1 |
+| Dictionary clones (same fixture) | 3 | 0 |
+| Peak live buffers (same fixture) | 13 | 10 |
+| Peak live buffers (64 independent blocks) | 64 | 1 |
+
+The remaining array clone protects a live snapshot. All ownership counters
+are unchanged in the independent-block test; the peak change reflects
+shorter lifetimes, not fewer allocations. Native results and ARC balance
+match in all three modes. Exact edge plans, metadata validation and invalid
+escaped bindings are tested independently.
+
+Three interleaved Linux/Clang 17 runs of normal emission of the same updated
+rewrite source graph, using native compilers built from the original upload,
+the metadata implementation, and the metadata implementation with scope-drop
+emission for the compiler itself (all produce identical normal C):
+
+| Run | Baseline s | Metadata s | Scope-built s | Baseline RSS KiB | Metadata RSS KiB | Scope-built RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 10.17 | 12.34 | 13.34 | 48,456 | 59,628 | 34,624 |
+| 2 | 10.26 | 12.46 | 13.79 | 48,444 | 59,060 | 34,560 |
+| 3 | 11.73 | 12.72 | 14.32 | 48,032 | 59,616 | 34,616 |
+| Median | 10.26 | 12.46 | 13.79 | 48,444 | 59,616 | 34,616 |
+
+Other regression tests ran concurrently, so timing estimates are indicative,
+not isolated benchmarks. Metadata increases normal-emission time and RSS;
+using scope drops in the compiler reduces RSS but increases time further.
+Hoisting metadata field reads did not show a measurable timing benefit in a
+single comparison and was reverted. Keep cleanup opt-in and prioritize
+cheaper metadata and eliminating redundant conditional clears before slot
+reuse. Normal, early-drop and scope-drop C each reached a byte-identical
+native fixed point at the default Linux 8 MiB stack limit. This does not
+establish portability or complete compiler-wide ownership coverage.
+
+The broader rewrite group was stopped after twelve suites passed and the
+frontend suite failed on a stale numeric type-ID assertion (expected 6,
+actual 7). The original uploaded compiler reproduces that mismatch. The
+full suite was not completed; the unrelated assertion is left unchanged.

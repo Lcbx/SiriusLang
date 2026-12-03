@@ -81,8 +81,10 @@ parenthesized numbers are the milestones below, which hold the details.
    compiler workload in the initial experiment; keep the pass opt-in. Done:
    reuse decoded verifier facts and replace dead-source `DupInit` + `Drop`
    pairs with `MoveInit`; split branch edges and release unused parameters on
-   entry. Next: lexical scope metadata/drops, broader last-use transfers and
-   cheaper bitset/code generation.
+   entry. Lexical ranges and source points now survive lowering and MIR rewriting;
+   a separate opt-in scope-drop pass uses conditional clears on exiting edges.
+   Next: reduce metadata/analysis overhead, prove maybe-owned states to omit
+   redundant clears, and broaden last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
@@ -164,6 +166,16 @@ if the decision were closed, and promote or revise them in the design first.
   broader workloads, ARC/roots validation and platform checks.
   See [measurements](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3).
 
+- **December 3 lexical lifetime check.** Clang strict C11, Linux 8 MiB stack:
+  separate byte-identical R2/R3 fixed points for normal (3,409,822 bytes,
+  `b257afed10e7e4a33cbcbe284dbacdd2559f89aa1d03fb39f7c49e436a62557d`),
+  early drops (4,210,804 bytes,
+  `ca02d9feaf0acf6f58b7b9221e1bf583d9e004f53343b2717f1c684c71bafb7d`),
+  and scope drops (4,328,218 bytes,
+  `b989e0681618c6535879fbb5b6eb78fe48a77743a98fadec1f9e4087fa0848b2`).
+  Scope drops and last-use drops remain separate opt-in modes. See the
+  [lexical-drop study](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3)
+  for focused ARC/CoW checks and compiler overhead.
 - **December 3 experimental early-drop check.** Normal and experimental
   rewrite builds reach separate byte-identical native fixed points under
   strict Clang C11 at the default 8 MiB Linux stack limit. Normal C:
@@ -687,19 +699,23 @@ Open:
   default pending broader measurements. See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
   The elaborated module is now checked and transformed function by function
   using the same decoded flow; raw and transformed MIR are still verified.
-  Next: improve bitset and generated-code costs, and extend liveness to future borrowed values'
-  owner dependencies; keep each borrow's owner in the facts, since the
-  parallel-region rule (§8.1, proposed) reuses it. Preserve lexical scope
-  boundaries or equivalent lifetime information through lowering. Insert
-  deterministic drops at scope exits (§8.2), including `break`, `continue` and
-  `return`, plus earlier drops of dead temporaries where safe. Extend the existing
-  branch-edge splitting to lexical scope exits as needed, verify
-  definitely/maybe-owned states,
-  avoid double cleanup, and release managed children of inline aggregates, not
-  the aggregates themselves. Test branch-local allocations, loop-local
-  temporaries, early exits and a dead alias that previously prevented
-  uniqueness. Measure peak live storage and ARC counts independently of
-  allocation-policy changes.
+  Lexical metadata is now carried through parser scopes, semantic resolution,
+  lowering and MIR transformations. Per-slot half-open ranges and stable
+  instruction source points describe lifetime boundaries independently of MIR
+  addresses. `--scope-drops` and `--compile-modules-scope-drops` insert
+  conditional `Clear` on scope-exiting edges (including unconditional jumps,
+  break/continue and loop backedges). Return uses existing frame cleanup.
+  The pass releases managed children of inline aggregates; moved or never
+  initialized slots are harmless to clear. The verifier checks range shape,
+  bounds and operand/result containment. Tests cover shadowing, match binders,
+  loops, branch edges, return, optional values and CoW snapshots. See
+  [measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
+  Keep scope drops opt-in: metadata increases compiler memory/time even in
+  normal mode. Next: reduce metadata costs, use may-ownership facts to omit
+  redundant clears, improve bitsets/generated code, and combine lexical
+  cleanup with earlier dead-temporary drops only after validating their
+  interaction. Extend liveness to future borrow-owner dependencies for
+  physical slot reuse and the parallel-region rule (§8.1, proposed).
 - [ ] **Last-use transfers (experimental partial implementation).**
   `DupInit` whose distinct source is an ordinary last-use drop candidate
   becomes `MoveInit`; skip only that source drop and remap branch targets.
@@ -880,7 +896,9 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
 
 - [ ] **Slot reuse.** Reuse physical C slots for noninterfering logical values,
   starting within compatible storage classes and using CFG liveness and
-  ownership facts rather than lexical nesting alone. Interference includes live
+  ownership facts rather than lexical nesting alone. The new lexical ranges
+  provide conservative lifetime bounds; disjoint ranges alone do not prove
+  safe physical reuse under the current full-frame cleanup policy. Interference includes live
   borrows, cleanup uses, loop backedges and call operands. A cell's previous
   resources must be dropped or transferred before reuse; verify the
   logical-to-physical mapping and audit physical roots without counting a cell

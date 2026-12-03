@@ -45,8 +45,19 @@ inline aggregates transfer their children, not reference-counted wrappers.
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
-repeating the prologue on backedges. These are value-liveness proofs, not
-lexical scope metadata; full lexical scope exits remain unimplemented.
+repeating the prologue on backedges. These are value-liveness proofs, not lexical scope proofs.
+
+Lexical lifetime metadata is now preserved independently of last-use liveness.
+Each logical slot has a function-relative half-open source-node interval; each
+MIR instruction retains its source point through pruning, elaboration and edge
+splitting. `--scope-drops input.sirius output.c` (or
+`--compile-modules-scope-drops source-root Entry output.c`) inserts conditional
+`Clear` operations when an edge leaves a managed slot's interval, including
+loop backedges and break/continue. Return still transfers its result and
+cleans the frame. Inline aggregates release managed children, not wrappers.
+This mode is experimental and separate from `--early-drops`; temporaries
+conservatively inherit lexical ranges. Physical slots are not reused yet.
+See the [lexical-drop measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
 See the [edge-drop study](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
 See the [ownership measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
 peak-buffer reductions are substantial, but compiler time increased in the
@@ -64,10 +75,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
-Linux 8 MiB stack limit. After the edge-drop experiment, normal and
-experimental rewrite-built generations reach separate byte-identical fixed
-points (3,304,369 and 4,082,881 bytes respectively, Clang, strict C11, 8 MiB
-stack). See TODO.md
+Linux 8 MiB stack limit. After the lexical lifetime work, normal, early-drop and scope-drop builds
+reach separate byte-identical fixed points (3,409,822, 4,210,804 and 4,328,218
+bytes respectively, Clang, strict C11, 8 MiB stack). See TODO.md
 for hashes and remaining bootstrap checks. Reproduce from the root with `R1` set to the seed-built
 rewrite executable:
 

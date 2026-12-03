@@ -1,7 +1,7 @@
 import ir alias IR
 
 def check(instructions: Array[IR.Instruction], slots: i64, expected: string) -> bool
-	return IR.verify(IR.Program(instructions, slots, "", 0)) == expected
+	return IR.verify(IR.plain_program(instructions, slots, "", 0)) == expected
 
 def main() -> i64
 	if not check([], -1, "negative slot count")
@@ -24,7 +24,7 @@ def main() -> i64
 		return 9
 	if not check([IR.Constant(0, 3), IR.Negate(0, 0), IR.Copy(1, 0), IR.Return(1)], 2, "")
 		return 10
-	if IR.verify(IR.Program([], 0, "frontend error", 1)) != "frontend error"
+	if IR.verify(IR.plain_program([], 0, "frontend error", 1)) != "frontend error"
 		return 11
 	if not check([IR.Constant(0, 1), IR.Branch(0, 4), IR.Constant(1, 9), IR.Jump(5), IR.Nop(), IR.Return(1)], 2, "undefined input slot")
 		return 12
@@ -44,7 +44,7 @@ def main() -> i64
 		return 19
 	if not check([IR.Output(0, IR.Boolean(), false), IR.Constant(0, 0), IR.Return(0)], 1, "undefined input slot")
 		return 20
-	let pruned = IR.prune(IR.Program([IR.Constant(0, 1), IR.Jump(3), IR.Nop(), IR.Return(0), IR.Nop()], 1, "", 0))
+	let pruned = IR.prune(IR.plain_program([IR.Constant(0, 1), IR.Jump(3), IR.Nop(), IR.Return(0), IR.Nop()], 1, "", 0))
 	if len(pruned.instructions) != 3 or IR.verify(pruned) != ""
 		return 21
 	if not check([IR.ShortCircuit(0, 1, 1, false), IR.Return(0)], 2, "undefined input slot")
@@ -58,7 +58,7 @@ def main() -> i64
 		var value = 0
 		if deciding
 			value = 1
-		let program = IR.Program([IR.Constant(0, value), IR.ShortCircuit(1, 0, 3, deciding), IR.Jump(2), IR.Return(1)], 2, "", 0)
+		let program = IR.plain_program([IR.Constant(0, value), IR.ShortCircuit(1, 0, 3, deciding), IR.Jump(2), IR.Return(1)], 2, "", 0)
 		if IR.verify(program) != ""
 			return 25
 		let compact = IR.prune(program)
@@ -106,7 +106,7 @@ def main() -> i64
 		return 43
 	if not check([IR.Constant(0, 1), IR.Branch(0, 4), IR.StringConstant(1, "x"), IR.Jump(5), IR.Nop(), IR.StringLength(2, 1), IR.Return(2)], 3, "undefined input slot")
 		return 44
-	let strings = IR.Program([IR.StringConstant(0, "a\0b"), IR.StringCopy(0, 0), IR.StringConcat(0, 0, 0), IR.StringLength(1, 0), IR.Return(1)], 2, "", 0)
+	let strings = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.StringCopy(0, 0), IR.StringConcat(0, 0, 0), IR.StringLength(1, 0), IR.Return(1)], 2, "", 0)
 	if IR.verify(strings) != ""
 		return 45
 	if not check([IR.StringConstant(0, "abc"), IR.Constant(1, 0), IR.StringSlice(2, 0, 1, 3), IR.Constant(3, 2), IR.Constant(4, 0), IR.Return(4)], 5, "undefined input slot")
@@ -119,7 +119,7 @@ def main() -> i64
 		return 49
 	if not check([IR.StringConstant(0, "abc"), IR.Constant(1, 0), IR.Constant(2, 1), IR.Branch(2, 6), IR.Constant(3, 2), IR.Jump(7), IR.Nop(), IR.StringSlice(4, 0, 1, 3), IR.Constant(5, 0), IR.Return(5)], 6, "undefined input slot")
 		return 50
-	let sliced = IR.Program([IR.StringConstant(0, "a\0bc"), IR.Constant(1, 1), IR.Constant(2, 3), IR.StringSlice(0, 0, 1, 2), IR.StringLength(3, 0), IR.Return(3)], 4, "", 0)
+	let sliced = IR.plain_program([IR.StringConstant(0, "a\0bc"), IR.Constant(1, 1), IR.Constant(2, 3), IR.StringSlice(0, 0, 1, 2), IR.StringLength(3, 0), IR.Return(3)], 4, "", 0)
 	if IR.verify(sliced) != ""
 		return 51
 	if not check([IR.StringConstant(0, "x"), IR.StringFormat(1, 0, IR.Integer()), IR.Constant(2, 0), IR.Return(2)], 3, "slot type mismatch")
@@ -130,7 +130,7 @@ def main() -> i64
 		return 54
 	if not check([IR.Output(0, IR.Boolean(), true), IR.Constant(0, 1), IR.Return(0)], 1, "undefined input slot")
 		return 55
-	let formatted = IR.Program([IR.Constant(0, -9223372036854775807 - 1), IR.StringFormat(1, 0, IR.Integer()), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0)
+	let formatted = IR.plain_program([IR.Constant(0, -9223372036854775807 - 1), IR.StringFormat(1, 0, IR.Integer()), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0)
 	if not IR.has_strings(formatted) or IR.verify(formatted) != ""
 		return 56
 	if not check([IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 0), IR.Return(1)], 3, "slot type mismatch")
@@ -147,10 +147,10 @@ def main() -> i64
 		return 62
 	if not check([IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Return(2)], 3, "slot type mismatch")
 		return 63
-	let present = IR.Program([IR.StringConstant(0, "\0"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalCopy(2, 2), IR.OptionalDefault(3, 2, 6), IR.Constant(3, 9), IR.Return(3)], 4, "", 0)
+	let present = IR.plain_program([IR.StringConstant(0, "\0"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalCopy(2, 2), IR.OptionalDefault(3, 2, 6), IR.Constant(3, 9), IR.Return(3)], 4, "", 0)
 	if not IR.has_optionals(present) or IR.verify(present) != ""
 		return 64
-	let absent = IR.Program([IR.StringConstant(0, ""), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalDefault(3, 2, 5), IR.Constant(3, 9), IR.Return(3)], 4, "", 0)
+	let absent = IR.plain_program([IR.StringConstant(0, ""), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalDefault(3, 2, 5), IR.Constant(3, 9), IR.Return(3)], 4, "", 0)
 	if IR.verify(absent) != ""
 		return 65
 	if not check([IR.Constant(0, 1), IR.OptionalUnwrap(1, 0), IR.Return(1)], 2, "slot type mismatch")
@@ -159,7 +159,7 @@ def main() -> i64
 		return 67
 	if not check([IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalUnwrap(2, 2), IR.Return(1)], 3, "slot type mismatch")
 		return 68
-	let unwrapped = IR.Program([IR.StringConstant(0, "\0"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalUnwrap(3, 2), IR.Return(3)], 4, "", 0)
+	let unwrapped = IR.plain_program([IR.StringConstant(0, "\0"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.OptionalUnwrap(3, 2), IR.Return(3)], 4, "", 0)
 	if IR.verify(unwrapped) != ""
 		return 69
 	for type in [IR.OutputType.Integer(IR.Integer()), IR.OutputType.Boolean(IR.Boolean()), IR.OutputType.Text(IR.Text())]
@@ -175,7 +175,7 @@ def main() -> i64
 		return 72
 	if not check([IR.StringFormat(0, 1, IR.Boolean()), IR.Constant(1, 0), IR.Return(1)], 2, "undefined input slot")
 		return 73
-	let optional_text = IR.Program([IR.StringConstant(0, "x"), IR.StringFind(1, 0, 0), IR.StringFormat(2, 1, IR.OptionalInteger()), IR.StringLength(3, 2), IR.Return(3)], 4, "", 0)
+	let optional_text = IR.plain_program([IR.StringConstant(0, "x"), IR.StringFind(1, 0, 0), IR.StringFormat(2, 1, IR.OptionalInteger()), IR.StringLength(3, 2), IR.Return(3)], 4, "", 0)
 	if IR.verify(optional_text) != ""
 		return 74
 	return 0

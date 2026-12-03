@@ -9,10 +9,10 @@ def main() -> i64
 	let b = IR.TYPE_BOOL
 	let types = [t, t, i, i, i, b]
 	let loop_code: Array[IR.Instruction] = [IR.Output(1, IR.Text(), false), IR.Constant(3, 1), IR.Add(2, 2, 3), IR.Constant(4, 2), IR.Compare(5, 2, 4, "<"), IR.Branch(5, 7), IR.Jump(0), IR.Return(2)]
-	let loop = IR.Function("loop", IR.Program(loop_code, len(types), "", 0), [t, t, i], i, types)
+	let loop = IR.Function("loop", IR.plain_program(loop_code, len(types), "", 0), [t, t, i], i, types)
 	let main_types = [i, t, t, i]
 	let main_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "unused"), IR.StringConstant(2, "live"), IR.Call(3, 0, [1, 2, 0]), IR.Output(3, IR.Integer(), false), IR.Return(0)]
-	let entry = IR.Function("main", IR.Program(main_code, len(main_types), "", 0), [], i, main_types)
+	let entry = IR.Function("main", IR.plain_program(main_code, len(main_types), "", 0), [], i, main_types)
 	let raw = IR.Module([loop, entry], 1, IR.runtime_types(), "", 0)
 	if IR.verify_module(raw) != ""
 		print(IR.verify_module(raw))

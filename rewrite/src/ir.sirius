@@ -496,7 +496,25 @@ export rec OptionalUnwrap(dst: i64, input: i64)
 # Initializes the payload destination on both edges; only a present value skips fallback.
 export rec OptionalDefault(dst: i64, input: i64, target: i64)
 export let Instruction = EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake
-export rec Program(instructions: Array[Instruction], slots: i64, error: string, line: i64)
+# Stable source-relative arena coordinates, not physical PCs. Each slot has a
+# half-open lexical lifetime; each instruction records its originating point.
+# Empty metadata is allowed for hand-written MIR. Synthetic instructions retain
+# their source point (including edge trampolines, until their final jump).
+export rec Lifetime(start: i64, end: i64)
+export rec Lexical(ranges: Array[Lifetime], points: Array[i64], end: i64)
+export rec Program(instructions: Array[Instruction], slots: i64, error: string, line: i64, lexical: Lexical)
+
+export def plain_program(instructions: Array[Instruction], slots: i64, error: string, line: i64) -> Program
+	return Program(instructions, slots, error, line, Lexical([], [], 0))
+
+export def lexical_active(lifetime: Lifetime, point: i64) -> bool
+	return point >= lifetime.start and point < lifetime.end
+
+# True for an exit from the slot's scope, including a loop backedge to a
+# position before its declaration. Liveness/ownership still needs verification.
+export def lexical_exit(lifetime: Lifetime, source: i64, target: i64) -> bool
+	return lexical_active(lifetime, source) and not lexical_active(lifetime, target)
+
 export rec Function(name: string, body: Program, parameters: Array[i64], result: i64, types: Array[i64])
 export rec Module(functions: Array[Function], entry: i64, type_table: TypeTable, error: string, line: i64)
 
@@ -588,6 +606,20 @@ def initialized(facts: Array[i64], slot: i64) -> bool
 export def verify(program: Program) -> string
 	return verify_body(program, [], [], TYPE_I64, [], runtime_types())
 
+def lexical_error(program: Program) -> string
+	let lexical = program.lexical
+	if len(lexical.ranges) == 0 and len(lexical.points) == 0 and lexical.end == 0
+		return ""
+	if lexical.end <= 0 or len(lexical.ranges) != program.slots or len(lexical.points) != len(program.instructions)
+		return "invalid lexical metadata shape"
+	for lifetime in lexical.ranges
+		if lifetime.start < 0 or lifetime.start >= lifetime.end or lifetime.end > lexical.end
+			return "invalid lexical lifetime"
+	for point in lexical.points
+		if point < 0 or point >= lexical.end
+			return "invalid lexical point"
+	return ""
+
 rec DecodedFlow(flows: Array[Flow], has_control: bool, checks_empty: bool, error: string)
 
 def decode_body(program: Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[Function], table: TypeTable) -> DecodedFlow
@@ -595,6 +627,9 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		return DecodedFlow([], false, false, program.error)
 	if program.slots < 0
 		return DecodedFlow([], false, false, "negative slot count")
+	let scope_error = lexical_error(program)
+	if scope_error != ""
+		return DecodedFlow([], false, false, scope_error)
 	let count = len(program.instructions)
 	if count == 0
 		return DecodedFlow([], false, false, "missing return")
@@ -1251,6 +1286,13 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			for operand in 0..len(inputs)
 				if types[!inputs[!operand]] != input_types[!operand]
 					return DecodedFlow([], false, false, "slot type mismatch")
+		if len(program.lexical.points) != 0
+			let point = program.lexical.points[!i]
+			if dst >= 0 and not lexical_active(program.lexical.ranges[!dst], point)
+				return DecodedFlow([], false, false, "destination outside lexical lifetime")
+			for input in inputs
+				if not lexical_active(program.lexical.ranges[!input], point)
+					return DecodedFlow([], false, false, "input outside lexical lifetime")
 		flows = flows.append(Flow(dst, inputs, input_types, next, other, output_type, consumed, requires_empty))
 	if not returned
 		return DecodedFlow([], false, false, "missing return")
@@ -1432,7 +1474,7 @@ export def prune(program: Program) -> Program
 		if pc == count
 			continue
 		if pc < 0 or pc > count
-			return Program([], 0, "invalid jump target", 0)
+			return plain_program([], 0, "invalid jump target", 0)
 		if reached[!pc]
 			continue
 		reached[!pc] = true
@@ -1458,30 +1500,33 @@ export def prune(program: Program) -> Program
 			ids[!i] = size
 			size += 1
 	var result = Array[Instruction]()
+	var points = Array[i64]()
 	for i in 0..count
 		if not reached[!i]
 			continue
 		let instruction = program.instructions[!i]
+		if len(program.lexical.points) != 0
+			points = points.append(program.lexical.points[!i])
 		match instruction
 			OptionalDefault(dst, input, target)
 				if target < 0 or target >= count
-					return Program([], 0, "invalid jump target", 0)
+					return plain_program([], 0, "invalid jump target", 0)
 				result = result.append(OptionalDefault(dst, input, ids[!target]))
 			Jump(target)
 				if target < 0 or target >= count
-					return Program([], 0, "invalid jump target", 0)
+					return plain_program([], 0, "invalid jump target", 0)
 				result = result.append(Jump(ids[!target]))
 			Branch(input, target)
 				if target < 0 or target >= count
-					return Program([], 0, "invalid jump target", 0)
+					return plain_program([], 0, "invalid jump target", 0)
 				result = result.append(Branch(input, ids[!target]))
 			ShortCircuit(dst, input, target, when_true)
 				if target < 0 or target >= count
-					return Program([], 0, "invalid jump target", 0)
+					return plain_program([], 0, "invalid jump target", 0)
 				result = result.append(ShortCircuit(dst, input, ids[!target], when_true))
 			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap
 				result = result.append(instruction)
-	return Program(result, program.slots, "", 0)
+	return Program(result, program.slots, "", program.line, Lexical(program.lexical.ranges, points, program.lexical.end))
 
 def verify_module_signatures(module: Module) -> string
 	if module.error != ""
@@ -1533,7 +1578,11 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 	var starts = Array[i64]()
 	var position = 0
 	var types = function.types
-	for instruction in body.instructions
+	var ranges = body.lexical.ranges
+	var points = Array[i64]()
+	for pc in 0..len(body.instructions)
+		let instruction = body.instructions[!pc]
+		let begin = position
 		starts = starts.append(position)
 		position += 1
 		match instruction
@@ -1547,7 +1596,14 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 				types = types.append(types[!input])
 				position += 1
 			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | Branch | Jump | ShortCircuit | OptionalDefault
-				continue
+				position += 0
+		if len(body.lexical.points) != 0
+			let point = body.lexical.points[!pc]
+			for j in begin..position
+				points = points.append(point)
+			# The update receiver temporary exists only during this expansion.
+			if len(ranges) < len(types)
+				ranges = ranges.append(Lifetime(point, point + 1))
 	let cleanup = ownership_slots(table, types)
 	var temporary = len(function.types)
 	var instructions = Array[Instruction]()
@@ -1592,7 +1648,7 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 				instructions = instructions.append(OptionalDefault(dst, input, starts[!target]))
 			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap
 				instructions = instructions.append(instruction)
-	return Function(function.name, Program(instructions, len(types), body.error, body.line), function.parameters, function.result, types)
+	return Function(function.name, Program(instructions, len(types), body.error, body.line, Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types)
 
 export def elaborate_ownership(module: Module) -> Module
 	var functions = Array[Function]()
@@ -1785,6 +1841,18 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 				drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.next]], managed)
 				taken_drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.other]], managed)
 			live = live_before(flow, live)
+	return rewrite_drop_edges(function, flows, entry, drops, taken_drops, transfers, false)
+
+# Rebuild with edge-specific cleanup. A Jump has no fallthrough: its cleanup
+# must precede the jump. Conditional taken edges use private trampolines.
+# Conditional Clear is available for future lexical exits with maybe-owned slots.
+def cleanup_instruction(slot: i64, conditional: bool) -> Instruction
+	if conditional
+		return Clear(slot)
+	return Drop(slot)
+
+def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64], drops: Array[Array[i64]], taken_drops: Array[Array[i64]], transfers: Array[i64], conditional: bool) -> Function
+	let body = function.body
 	var starts = Array[i64]()
 	var size = len(entry)
 	for i in 0..len(drops)
@@ -1805,9 +1873,13 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 		else
 			taken = taken.append(-1)
 	var code = Array[Instruction]()
+	var points = Array[i64]()
 	for slot in entry
-		code = code.append(Drop(slot))
+		code = code.append(cleanup_instruction(slot, conditional))
+		if len(body.lexical.points) != 0
+			points = points.append(body.lexical.points[!0])
 	for i in 0..len(flows)
+		let begin = len(code)
 		let instruction = body.instructions[!i]
 		let moved = transfers[!i]
 		match instruction
@@ -1820,6 +1892,8 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 			Branch(input, target)
 				code = code.append(Branch(input, taken[!i]))
 			Jump(target)
+				for slot in drops[!i]
+					code = code.append(cleanup_instruction(slot, conditional))
 				code = code.append(Jump(starts[!target]))
 			ShortCircuit(dst, input, target, when_true)
 				code = code.append(ShortCircuit(dst, input, taken[!i], when_true))
@@ -1827,15 +1901,94 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 				code = code.append(OptionalDefault(dst, input, taken[!i]))
 			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake
 				code = code.append(instruction)
-		for slot in drops[!i]
-			if slot != moved
-				code = code.append(Drop(slot))
+		if Instruction.index(instruction) != Instruction.index(Jump)
+			for slot in drops[!i]
+				if slot != moved
+					code = code.append(cleanup_instruction(slot, conditional))
+		if len(body.lexical.points) != 0
+			for j in begin..len(code)
+				points = points.append(body.lexical.points[!i])
 	for i in 0..len(flows)
 		if len(taken_drops[!i]) != 0
 			for slot in taken_drops[!i]
-				code = code.append(Drop(slot))
+				code = code.append(cleanup_instruction(slot, conditional))
 			code = code.append(Jump(starts[!flows[!i].other]))
-	return Function(function.name, Program(code, body.slots, body.error, body.line), function.parameters, function.result, function.types)
+			if len(body.lexical.points) != 0
+				for j in 0..len(taken_drops[!i]) + 1
+					points = points.append(body.lexical.points[!i])
+	return Function(function.name, Program(code, body.slots, body.error, body.line, Lexical(body.lexical.ranges, points, body.lexical.end)), function.parameters, function.result, function.types)
+
+# Index only managed/inline aggregate slots by their lifetime boundaries.
+# A forward edge crosses ends; a backward edge crosses starts (including
+# continue to a loop header). The other endpoint filters skipped declarations.
+rec LexicalBoundaries(starts: Array[Array[i64]], ends: Array[Array[i64]])
+
+def lexical_boundaries(function: Function, table: TypeTable) -> LexicalBoundaries
+	let lexical = function.body.lexical
+	var starts = Array[Array[i64]]()
+	var ends = Array[Array[i64]]()
+	for point in 0..lexical.end + 1
+		starts = starts.append([])
+		ends = ends.append([])
+	for slot in ownership_slots(table, function.types)
+		let lifetime = lexical.ranges[!slot]
+		starts[!lifetime.start] = starts[!lifetime.start].append(slot)
+		ends[!lifetime.end] = ends[!lifetime.end].append(slot)
+	return LexicalBoundaries(starts, ends)
+
+def scope_edge_slots(lexical: Lexical, boundaries: LexicalBoundaries, source: i64, target: i64) -> Array[i64]
+	var slots = Array[i64]()
+	if source < target
+		for point in source + 1..target + 1
+			for slot in boundaries.ends[!point]
+				if lexical_active(lexical.ranges[!slot], source)
+					slots = slots.append(slot)
+	elif target < source
+		for point in target + 1..source + 1
+			for slot in boundaries.starts[!point]
+				if lexical_active(lexical.ranges[!slot], source)
+					slots = slots.append(slot)
+	return slots
+
+# Conditional Clear is necessary: a lexically active slot may have been
+# moved, or its declaration may have been skipped by an expression branch.
+# ReturnTake already transfers the result and conditionally clears the frame.
+# The pass is intentionally separate from last-use drops for measurement.
+def drop_scope_function(function: Function, flows: Array[Flow], table: TypeTable) -> Function
+	let lexical = function.body.lexical
+	if len(lexical.points) == 0
+		return function
+	let boundaries = lexical_boundaries(function, table)
+	var drops = Array[Array[i64]]()
+	var taken = Array[Array[i64]]()
+	var transfers = Array[i64]()
+	for i in 0..len(flows)
+		let flow = flows[!i]
+		let source = lexical.points[!i]
+		var next_drops = Array[i64]()
+		var other_drops = Array[i64]()
+		if flow.next >= 0
+			next_drops = scope_edge_slots(lexical, boundaries, source, lexical.points[!flow.next])
+		if flow.other >= 0
+			other_drops = scope_edge_slots(lexical, boundaries, source, lexical.points[!flow.other])
+		drops = drops.append(next_drops)
+		taken = taken.append(other_drops)
+		transfers = transfers.append(-1)
+	return rewrite_drop_edges(function, flows, [], drops, taken, transfers, true)
+
+# Input must be ownership-elaborated; output still requires verification.
+export def drop_lexical_values(module: Module) -> Module
+	let signature_error = verify_module_signatures(module)
+	if signature_error != ""
+		return Module([], -1, module.type_table, signature_error, module.line)
+	var functions = Array[Function]()
+	for function in module.functions
+		let decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table)
+		let error = verify_decoded_body(function.body, function.parameters, module.type_table, decoded)
+		if error != ""
+			return Module([], -1, module.type_table, function.name + ": " + error, module.line)
+		functions = functions.append(drop_scope_function(function, decoded.flows, module.type_table))
+	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
 # Experimental entry point for ownership-elaborated modules. Verify each
 # function using its decoded flow, then reuse it for liveness. The emitter

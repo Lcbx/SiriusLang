@@ -1004,7 +1004,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-def emit_mode(raw: IR.Module, early_drops: bool) -> Result
+def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
 	let error = IR.verify_module(raw)
 	if error != ""
 		return Result("", error, raw.line)
@@ -1016,6 +1016,13 @@ def emit_mode(raw: IR.Module, early_drops: bool) -> Result
 		let drop_error = IR.verify_module(module)
 		if drop_error != ""
 			return Result("", "early drops: " + drop_error, module.line)
+	elif scope_drops
+		module = IR.drop_lexical_values(module)
+		if module.error != ""
+			return Result("", "ownership elaboration: " + module.error, module.line)
+		let drop_error = IR.verify_module(module)
+		if drop_error != ""
+			return Result("", "scope drops: " + drop_error, module.line)
 	else
 		let ownership_error = IR.verify_module(module)
 		if ownership_error != ""
@@ -1055,10 +1062,13 @@ def emit_mode(raw: IR.Module, early_drops: bool) -> Result
 	return Result("".join(lines), "", 0)
 
 export def emit(raw: IR.Module) -> Result
-	return emit_mode(raw, false)
+	return emit_mode(raw, false, false)
 
 export def emit_early_drops(raw: IR.Module) -> Result
-	return emit_mode(raw, true)
+	return emit_mode(raw, true, false)
+
+export def emit_scope_drops(raw: IR.Module) -> Result
+	return emit_mode(raw, false, true)
 
 export def compile(source: string) -> Result
 	return emit(Lower.lower(source))
