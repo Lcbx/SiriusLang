@@ -1,9 +1,9 @@
-# Native compiler frame-cost baseline
+# Native compiler frame-cost measurements
 
-This measures the full-frame zero initialization and return cleanup policy
-in the rewrite's C backend, not allocation counts or record reference counts.
+This measures frame zero initialization and return cleanup in the rewrite's
+C backend, not allocation counts or record reference counts.
 Records, unions and optionals are inline; cleanup recursively visits their
-managed children. No compiler or runtime policy is changed by this benchmark.
+managed children. The benchmark itself does not change compiler or runtime policy.
 
 From the repository root:
 
@@ -20,22 +20,25 @@ flags (default `-O0`). It runs three uninstrumented full-graph translations
 and one instrumented translation, requiring byte-identical output to the
 input compiler C in all runs. Build time is excluded. Use `--repeats`,
 `--sample-every`, `--optimization` and `--timeout` to adjust the workload.
-The report contains emitted-C and runtime hashes, toolchain, per-function
-storage groups, return-site counts, call counts and raw timing totals.
+The schema-2 report contains emitted-C, expected-output and runtime hashes,
+toolchain, per-function storage groups, static cell counts for each return
+site, call counts, dynamic cleanup visits and raw timing totals. The original
+baseline below remains a schema-1 report.
 
-The profiler instruments a temporary C copy, checking the dense slot and
-complete return-cleanup patterns before inserting counters. It fails on a
-mismatch; adapt it explicitly when selective cleanup or a new emitter layout
-is implemented. For each function, entries and normal returns are counted
-exactly. Multiplying these counts by the statically verified ownership cell
-count gives the logical number of cells zero-initialized and visited by
-cleanup (including cells already empty). Scalar slots are excluded; a large
-inline aggregate counts as one cell, not one byte or one reference credit.
-These are source-level visits, not hardware store or release counts.
+The profiler instruments a temporary C copy, checking the dense slot declarations,
+result transfers/resets and cleanup block at each return. It accepts both complete
+and selective cleanup ranges, including nonzero starts and single-cell releases;
+it rejects out-of-range or overlapping ranges, mismatched helpers and unknown
+return formats. This is a layout check, not an ownership proof. Each function
+entry and return is counted exactly, and each executed return adds its own
+static cleanup-cell count. Entry visits remain `calls × zero_cells`. Scalar
+slots are excluded; a large inline aggregate counts as one cell, not one byte
+or one reference credit. These are source-level visits, not hardware store or
+release counts.
 
 The separate profile samples the first invocation and every 256th thereafter
 per function (configurable). C11 `timespec_get` measures entry declarations,
-return cleanup loops and a nearby empty clock interval. Entry parameter
+return cleanup blocks and a nearby empty clock interval. Entry parameter
 retains and result transfer are excluded. Raw samples include measurement
 overhead, compiler scheduling and recursive managed-child releases; an
 empty interval is only a clock-floor reference. Reversed clock samples are
@@ -89,3 +92,74 @@ workload's timing, ARC, CoW and fixed point before claiming an improvement.
 Entry zero elimination needs its own proof (including implicit overwrite
 stores and loop revisits) and should not be coupled to that first change.
 No conclusions about Windows or optimized C timings follow from this run.
+
+## Selective return cleanup experiment (December 3)
+
+Four implementations were tried and reverted. All kept zero initialization and
+zero-safe conditional release; no runtime record reference counts or flags were
+introduced. The existing typed verifier supplied write/consume and successor
+information, and the emitter rechecked the elaborated MIR before generation.
+
+| Experiment | Observation (strict C11, Clang 17 `-O0`) |
+| --- | --- |
+| Widen instruction-level may-state matrix to cover all owned slots | Fixed point; 34.604 s then 32.904 s for two native translations |
+| Compute may-state unions at basic-block boundaries | Fixed point; 13.982 s then 13.083 s |
+| Conservative backward-edge interval bounds, terminal-block kills, sparse ranges | Fixed point after handling immediately consumed elaboration temporaries; 10.496 s then 9.074 s |
+| Conservative logical-slot prefixes, grouped cleanup loops | Fixed point; 8.927 s then 8.440 s before controlled comparison |
+
+These single-generation timings were diagnostic, on different experimental
+compiler source graphs; they are not a controlled comparison of the variants.
+The first interval-bound implementation failed verification of valid elaborated
+MIR (`lexer.tokenize: invalid return cleanup slots`); the conservative proof
+needed to exclude the inserted receiver temporary when its only definition is
+immediately consumed. It was corrected before the reported fixed point.
+
+For the prefix variant, a same-source comparison was made. The pre-experiment
+compiler emitted full-frame C for the experimental compiler source graph. The
+resulting native compiler emitted selective C for the *same* graph. Both native
+binaries were then run on that graph, using the same toolchain/runtime/flags;
+all outputs, including both instrumented runs, matched the selective fixed point.
+This isolates generated cleanup differences from changes to the compiler's own
+source algorithm. It does not isolate a particular runtime cost (e.g. code layout).
+
+| Metric | Full-frame generated C | Selective-prefix C |
+| --- | ---: | ---: |
+| Calls / returns | 15,325,001 | 15,325,001 |
+| Entry cell visits | 183,647,282 | 183,647,282 |
+| Return cell visits | 183,647,282 | 126,000,660 |
+| f34 return cell visits | 86,054,238 | 35,061,042 |
+| Plain run 1 | 8.539 s | 8.501 s |
+| Plain run 2 | 8.383 s | 9.053 s |
+| Plain median | 8.461 s | 8.777 s |
+| Profiled run | 8.666 s | 8.621 s |
+
+Raw reports: [full](selective-prefix-full-linux-clang17.json) and
+[selective](selective-prefix-selective-linux-clang17.json). Visits decreased
+31.4% (57,646,622), including a 59.3% decrease in f34. No elapsed-time
+improvement was established: the two-run median is 3.7% higher, with only two
+samples per policy and sequential rather than randomized trials. The original
+compiler's historical median was 7.940 s on its smaller source graph, so it is
+not a same-source control. No speedup is inferred from sampled block timings.
+
+To compare two generated compilers on the same source graph (the `--expected`
+option allows the full-frame C to emit different but byte-identical expected
+selective C, and `--source` selects the exact experimental graph):
+
+```sh
+python tools/benchmark_rewrite_frames.py --generated full.c \
+  --expected selective.c --source experimental/rewrite/src \
+  --repeats 2 --json full.json
+python tools/benchmark_rewrite_frames.py --generated selective.c \
+  --source experimental/rewrite/src --repeats 2 --json selective.json
+```
+
+The experimental source changes were reverted rather than committed. The
+retained benchmark and focused ARC regression measure per-return costs, but no
+production ownership behavior has changed. After reverting, the schema-2
+profiler reproduced the original 14,107,081 calls and 175,353,141 visits per
+phase, with byte-identical compiler output. The retained ownership IR and
+ownership-profile regression suites passed (ARC, exact CoW/snapshot counts). The experimental compilers were
+checked for the native fixed point, not through the complete ARC/CoW or Windows
+suite. Revisit selective cleanup with lower-cost shared dataflow/earlier scope
+drops; do not adopt it based on logical visit counts alone. Entry zero
+elimination, block-scope lifetimes and storage reuse remain separate tasks.

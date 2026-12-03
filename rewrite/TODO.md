@@ -598,6 +598,15 @@ Open:
   under implicit overwrites, conditional definitions and loop revisits. Retain
   zero-safe fallback. Re-run the frame, ARC, CoW and fixed-point benchmarks;
   require measured improvement before removing the conservative policy.
+  December 3 experiment: instruction-level may facts, block-level may facts,
+  sparse backward-edge bounds and conservative slot prefixes were tried and
+  reverted. The same-source prefix comparison cut 31.4% of return-cell visits
+  (183,647,282 → 126,000,660), but the two-run plain median did not improve
+  (8.461 → 8.777 s). All final variants reached a native fixed point; full
+  experimental ARC/CoW/Windows validation was not done. The frame profiler
+  now counts each return site separately and supports same-source comparisons.
+  Keep the full-frame policy for now; revisit after cheaper shared dataflow or
+  scope-exit drops. See [measurements](benchmarks/frames/README.md).
 - [ ] **Control-flow ownership verification.** Valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and
   returns, and no double drops or use after transfer. Account for borrowed

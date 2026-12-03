@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from benchmark_rewrite_frames import CLEAN, instrument, parse_counts
+from benchmark_rewrite_frames import CLEAN, RESULT, RESET, RETURN, instrument, parse_counts
 from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, compile_rewrite_c
@@ -60,7 +60,10 @@ def main():
             assert entry['calls'] == entry['returns'] == 1, entry
             assert scalar['calls'] == scalar['returns'] == 3 and scalar['zero_cells'] == 0, scalar
             for row in rows:
-                assert row['zero_visits'] == row['cleanup_visits'] == row['calls'] * row['zero_cells']
+                assert row['zero_visits'] == row['calls'] * row['zero_cells']
+            assert recursive['cleanup_visits'] == 3 * sum(recursive['return_cells'])
+            assert entry['cleanup_visits'] == sum(entry['return_cells'])
+            assert scalar['cleanup_visits'] == 0
             assert recursive['zero_cells'] > 0 and entry['zero_cells'] > 0
             try:
                 parse_counts(result.stderr.splitlines()[0] + b'\n', rows, sample_every)
@@ -68,16 +71,48 @@ def main():
                 pass
             else:
                 raise AssertionError('truncated profile accepted')
-        # Do not silently miscount after an emitter cleanup layout change.
-        changed = CLEAN.sub(lambda m: m[0].replace('i < ' + m[1], 'i < ' + str(int(m[1]) + 1)), code, count=1)
-        assert changed != code
-        try:
-            instrument(changed, 2)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('mismatched cleanup count accepted')
-    print('PASS frame measurement: exact recursive calls/returns, both return edges, inline records, scalar-only frames, ARC, sampling and malformed layout rejection')
+        # Independently exercise a sparse cleanup layout even when the emitter
+        # uses full-frame loops. The transferred result is already zero, so it
+        # is safe to omit precisely that cell on the first recursive return.
+        first = RESULT.search(code)
+        reset = RESET.match(code, first.end())
+        assert reset and reset.groups() == first.groups()
+        end = code.index(RETURN, reset.end())
+        group, index = first[1], int(first[2])
+        def omit_result(loop):
+            lo, hi, release, storage = loop.groups()
+            lo, hi = int(lo), int(hi)
+            if storage != group or not lo <= index < hi:
+                return loop[0]
+            parts = []
+            for start, stop in ((lo, index), (index + 1, hi)):
+                if stop == start + 1:
+                    parts.append(f'{release}({group}[{start}]);\n')
+                elif stop > start:
+                    parts.append(f'for (size_t i = {start}; i < {stop}; ++i) {release}({group}[i]);\n')
+            return ''.join(parts)
+        sparse = code[:reset.end()] + CLEAN.sub(omit_result, code[reset.end():end]) + code[end:]
+        assert sparse != code
+        profiled, rows = instrument(sparse, 2)
+        path.write_text(profiled, encoding='utf-8')
+        compile_rewrite_c(cache.cc, path, binary, audited)
+        result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+        assert normalize_newlines(result.stdout) == b'saved\nsaved\nsaved\n', result
+        parse_counts(result.stderr, rows, 2)
+        assert rows[0]['cleanup_visits'] == recursive['cleanup_visits'] - 3, rows[0]
+        assert rows[0]['return_cells'][0] == recursive['return_cells'][0] - 1
+        # Malformed ranges and duplicate visits must not be accepted.
+        changed = CLEAN.sub(lambda m: m[0].replace('i < ' + m[2], 'i < 99999999'), code, count=1)
+        duplicate = CLEAN.sub(lambda m: m[0] * 2, code, count=1)
+        for malformed in (changed, duplicate):
+            assert malformed != code
+            try:
+                instrument(malformed, 2)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('malformed cleanup range accepted')
+    print('PASS frame measurement: exact recursive calls/returns, both return edges, inline records, scalar-only frames, ARC, sampling, sparse ranges and malformed layout rejection')
 
 
 if __name__ == '__main__':
