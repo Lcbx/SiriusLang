@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dense C storage, independent of source lowering, with sparse typed IR slots."""
+"""Dense and reused C storage, including sparse typed MIR and ownership bounds."""
 import os
 import re
 import shutil
@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from build_support import BuildCache, C_FLAGS, execute, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from benchmark_rewrite_frames import instrument
 
 
 def run(command):
@@ -49,25 +50,62 @@ def main():
         driver_c = root / 'driver.c'
         driver = executable_path(root / 'driver')
         generated = root / 'generated.c'
+        reused = root / 'reused.c'
         program = executable_path(root / 'program')
         audited = root / 'runtime.o'
         execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
         run([compiler, '--compile-modules', root, 'Main', driver_c])
         compile_rewrite_c(cache.cc, driver_c, driver, RUNTIME_C)
-        run([driver, generated])
+        run([driver, generated, reused])
         code = generated.read_text()
         original = generated.read_bytes()
-        run([driver, generated])
-        assert generated.read_bytes() == original
+        reused_original = reused.read_bytes()
+        run([driver, generated, reused])
+        assert generated.read_bytes() == original and reused.read_bytes() == reused_original
         functions = re.split(r'^static inline [^\n]+\bf\d+\([^\n]*\) \{\n', code, flags=re.M)
         assert len(functions) == 3, len(functions)
         # Both return edges transfer their parameter slot directly.
         check_layout(functions[1], [('v', 2), ('s', 2)], 2)
         check_layout(functions[2], [('v', 3), ('s', 3), ('a', 1), ('b', 2), ('d', 2), ('r', 1), ('r', 1), ('o', 1), ('o', 1), ('u', 1)], 1)
-        compile_rewrite_c(cache.cc, generated, program, audited)
-        result = run([program])
-        assert normalize_newlines(result.stdout) == b'old\nnew\ntrue\nnew\n', result
-    print('PASS dense C slots: sparse typed IR, all storage classes, parameters, two returns, deterministic C and ARC-audited native execution')
+        _, dense_rows = instrument(code, 1)
+        _, reused_rows = instrument(reused.read_text(), 1)
+        assert len(dense_rows) == len(reused_rows)
+        # Return cleanup must visit each physical owning cell once (not each
+        # logical root), and reuse must not inflate any storage class.
+        for before, after in zip(dense_rows, reused_rows):
+            assert before['borrowed_cells'] == after['borrowed_cells']
+            assert before['groups'].keys() == after['groups'].keys()
+            assert all(after['groups'][k] <= n for k, n in before['groups'].items())
+            assert after['return_cells'] == [after['zero_cells']] * after['return_sites']
+        assert reused_rows[1]['zero_cells'] < dense_rows[1]['zero_cells'], (dense_rows, reused_rows)
+        for path in (generated, reused):
+            compile_rewrite_c(cache.cc, path, program, audited)
+            result = run([program])
+            assert normalize_newlines(result.stdout) == b'old\nnew\ntrue\nnew\n', result
+        print('PASS sparse dense/reused layouts: all storage classes, two returns, deterministic C and ARC-audited native execution')
+        shutil.copyfile(DRIVERS / 'slot_intervals_ir.sirius', root / 'Main.sirius')
+        run([compiler, '--compile-modules', root, 'Main', driver_c])
+        compile_rewrite_c(cache.cc, driver_c, driver, audited)
+        run([driver])
+        print('PASS intervals: may-owned roots, conditional Clear, joins, backedges, transfers and nested borrow dependencies')
+        # Compare identical ownership pipelines on representative source
+        # fixtures, and measure ARC/CoW counts rather than just output.
+        profile = root / 'profile.o'
+        execute([cache.cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK',
+                 '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profile)])
+        for name in ('borrows_cfg', 'early_drops', 'edge_drops'):
+            source = DRIVERS / (name + '.sirius')
+            results = []
+            for flags in ([], ['--reuse-slots']):
+                run([compiler, *flags, source, generated])
+                compile_rewrite_c(cache.cc, generated, program, audited)
+                output = run([program]).stdout
+                compile_rewrite_c(cache.cc, generated, program, profile)
+                result = subprocess.run([str(program)], capture_output=True, check=True, timeout=240)
+                assert result.stdout == output
+                results.append((output, result.stderr))
+            assert results[0] == results[1], (name, results)
+        print('PASS dense/reused ARC and CoW counters, peak buffers and output on cross-block borrow and edge-drop workloads')
 
 
 if __name__ == '__main__':

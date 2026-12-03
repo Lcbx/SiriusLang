@@ -36,8 +36,8 @@ slots are excluded; a large inline aggregate counts as one cell, not one byte
 or one reference credit. These are source-level visits, not hardware store or
 release counts. The report now counts explicit non-owning `borrowed_cells`
 separately. They are defined by the verified MIR before use, not zeroed or
-released, and are excluded from entry/return visits. Physical slot reuse is
-not implemented.
+released, and are excluded from entry/return visits. Experimental physical
+slot reuse preserves this distinction and visits each owning cell once.
 
 The separate profile samples the first invocation and every 256th thereafter
 per function (configurable). C11 `timespec_get` measures entry declarations,
@@ -166,3 +166,81 @@ checked for the native fixed point, not through the complete ARC/CoW or Windows
 suite. Revisit selective cleanup with lower-cost shared dataflow/earlier scope
 drops; do not adopt it based on logical visit counts alone. Entry zero
 elimination, block-scope lifetimes and storage reuse remain separate tasks.
+
+## Experimental physical slot reuse (December 3)
+
+Unlike selective return cleanup, the new opt-in layout pass uses actual
+physical cell reuse. The unchanged ownership pipeline produces one verified
+logical MIR for both policies. The new pass combines backward block liveness
+with forward may-ownership at block boundaries, then takes conservative
+interval envelopes of those facts and every operand, definition, consume and
+conditional clear. Compatible nonoverlapping intervals share a C cell.
+Borrowed cells remain separate; the full logical cleanup list maps to each
+physical owning cell exactly once. No reference-count or CoW operations are
+removed by this layout pass.
+
+Same-source comparison: Linux x86-64, Clang 17 `-O0`, 8 MiB stack limit,
+197 generated functions. The dense and reused native compilers both translated
+the final graph in reuse mode, and all plain and profiled outputs matched the
+reuse fixed point. Both layout modes independently reproduced their own C.
+
+| Metric | Dense layout | Reused layout |
+| --- | ---: | ---: |
+| Non-borrowed static cells (sum) | 40,119 | 15,681 |
+| Owning static cells (sum) | 16,320 | 8,512 |
+| Largest owning frame (cells) | 2,367 | 1,134 |
+| Borrowed static cells (sum) | 6,197 | 6,197 |
+| Calls / returns | 43,719,011 | 43,719,011 |
+| Entry cell visits | 209,456,799 | 157,786,621 |
+| Return cell visits | 209,456,799 | 157,786,621 |
+| Maximum single generated function stack frame (Clang `-fstack-usage`, bytes) | 294,296 | 241,368 |
+| Generated C (bytes) | 4,247,549 | 4,165,534 |
+| Plain run 1 | 8.065 s | 7.800 s |
+| Plain run 2 | 8.119 s | 8.525 s |
+| Plain median | 8.092 s | 8.163 s |
+| Profiled run | 9.743 s | 7.757 s |
+
+Raw reports: [dense](reuse-dense-linux-clang17.json) and
+[reused](reuse-reused-linux-clang17.json). Visits drop 24.7%; static
+non-borrowed cells drop 60.9%. Cell counts are not byte counts. The maximum
+individual C frame is a compiler static estimate, not the total recursive
+stack watermark. The two-run timing sample does not establish a speedup;
+other regression runs were active during these final measurements. In a
+separate interleaved three-run trial of the provisional implementation (before
+the final default-policy and mapping-check changes), the dense-layout compiler
+needed medians of 6.82 s to emit dense C and 8.44 s to emit reused C; the
+reused-layout compiler needed 6.43 s and 7.91 s respectively. This identifies
+additional analysis cost rather than an ARC regression. An additional two-run
+interleaved sample on the final binaries (with regression jobs also active)
+confirmed the analysis cost: 6.962/8.277 s (dense-layout compiler emitting
+dense/reused C) and 6.768/8.154 s (reused-layout compiler emitting dense/reused
+C). Sampling Linux `/proc/<pid>/status` every 20 ms observed stack mapping
+sizes of 3,436–3,440 KiB for the dense-layout binary and 2,836–2,840 KiB for
+the reused-layout binary, independent of output mode. This is a sampled Linux
+virtual stack mapping watermark, not an exact measurement of stack pointer
+usage. Sampled RSS was variable (30,668–35,600 KiB across all eight runs);
+no reliable RSS reduction is established. The raw sample is
+[here](reuse-memory-linux-clang17.json). Both final binaries segfault at a
+1 MiB Linux stack limit; Windows remains untested. Keep the
+reuse policy opt-in rather than trading compiler time for frame-size gains
+by default. A future step should share decoded final-verifier flow facts,
+reduce analysis costs, and consider reusing non-owning cells.
+
+Reproduce the matched comparison with a compiler built from the current
+rewrite and the existing frame tool:
+
+```sh
+rewrite --compile-modules rewrite/src main dense.c
+rewrite --compile-modules-reuse-slots rewrite/src main reused.c
+python tools/benchmark_rewrite_frames.py --reuse-slots --generated dense.c \
+  --expected reused.c --repeats 2 --json dense.json
+python tools/benchmark_rewrite_frames.py --reuse-slots --generated reused.c \
+  --repeats 2 --json reused.json
+clang -std=c11 -O0 -fstack-usage -I rewrite/runtime -c dense.c -o dense.o
+clang -std=c11 -O0 -fstack-usage -I rewrite/runtime -c reused.c -o reused.o
+```
+
+The `--reuse-slots` benchmark flag controls the translation workload, not the
+input binary's physical layout. Compare identical output policy on both input
+binaries to isolate layout changes. To measure layout-analysis cost, run the
+same binary with `--compile-modules` and `--compile-modules-reuse-slots`.

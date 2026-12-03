@@ -37,11 +37,18 @@ def main() -> i64
 	let choose = IR.owned_function("choose", IR.plain_program([IR.Branch(2, 2), IR.Return(0), IR.Return(3)], 4, "", 0), parameters, IR.TYPE_STRING, parameters)
 	let body = IR.plain_program([IR.Constant(3, 0), IR.Constant(8, 1), IR.EnumConstant(15, 1), IR.StringConstant(21, "old"), IR.StringCopy(24, 21), IR.StringConstant(21, "new"), IR.MakeArray(37, [3]), IR.MakeArray(42, [24]), IR.MakeRecord(65, first_record.id, [24]), IR.MakeArray(49, [65]), IR.MakeDict(56), IR.MakeDict(59), IR.MakeRecord(67, second_record.id, [3]), IR.MakeUnion(71, 65, 0), IR.MakeOptional(83, 3), IR.MakeOptional(89, 24), IR.OptionalUnwrap(99, 89), IR.Output(99, IR.Text(), false), IR.Output(21, IR.Text(), false), IR.Output(8, IR.Boolean(), false), IR.Call(99, 0, [21, 3, 8, 24]), IR.Output(99, IR.Text(), false), IR.Return(3)], len(types), "", 0)
 	let entry = IR.owned_function("main", body, [], IR.TYPE_I64, types)
-	let emitted = Emit.emit(IR.Module([choose, entry], 1, table, "", 0))
+	let module = IR.Module([choose, entry], 1, table, "", 0)
+	let emitted = Emit.emit(module)
 	if emitted.error != ""
 		eprint(emitted.error)
 		return 1
 	let args = arguments()
 	if not write_text(args[!1], emitted.code)
 		return 2
+	let reused = Emit.emit_reuse(module)
+	if reused.error != ""
+		eprint(reused.error)
+		return 3
+	if not write_text(args[!2], reused.code)
+		return 4
 	return 0

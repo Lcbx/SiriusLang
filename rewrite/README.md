@@ -671,20 +671,30 @@ used by C generation (`rewrite input.sirius output.c`).
 AST nodes store `NodeKind` enum values, with exhaustive matches in semantic
 analysis and lowering. IR instructions are labeled unions with exhaustive
 matches in C emission.
-C emission assigns dense physical indices within scalar and pointer storage
-families and within each exact inline aggregate type. Untyped arena holes
-allocate no C storage; logical IR IDs are unchanged. The same mapping supplies
-all parameter stores and operands, and its counts determine declarations.
-Explicit MIR return cleanup lists lower to grouped physical-slot loops. This is not liveness-based slot reuse and does not change ARC
-or CoW policy. `tests/test_rewrite_slots.py` exercises sparse typed IR, all
-storage classes, mixed parameters and multiple returns.
+C emission normally assigns one dense physical cell per typed, non-borrowed
+logical slot, grouped by scalar/pointer storage family or exact inline aggregate
+type. Untyped arena holes allocate no C storage. `--reuse-slots` and
+`--compile-modules-reuse-slots` enable experimental lifetime-based reuse after
+borrow inference and last-use drops/transfers. Backward CFG liveness (including
+owner dependencies) and forward may-ownership at block boundaries extend
+instruction-use/definition/consume intervals. The allocator assigns disjoint
+intervals to compatible cells, checks the resulting mapping, and retains
+logical MIR IDs. It includes conditional `Clear` writes even when their logical
+slot may be empty, and keeps possibly occupied roots until they are cleared or
+transferred. Borrowed slots retain separate non-owning storage. Return cleanup
+walks each physical owning cell once; logical cleanup remains verified and
+unchanged. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
+sizes and cleanup visits but adds compilation time; see the
+[frame measurements](benchmarks/frames/README.md).
+`tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,
+multiple returns, joins, backedges, conditional clears and borrow dependencies.
 The emitter verifies slot bounds, jump targets, initialization on every
 incoming path and return placement before execution or emission. Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist and initialization facts at
 each instruction. Facts are bitsets with one `i64` word per 64 slots; joins
 intersect words. CFG storage still grows with instructions times slot words.
-Timing measurements are deferred until the rewrite is complete.
+Native frame and ownership benchmarks track changes during the rewrite.
 C output is assembled as fragments and joined once. Lowering removes unreachable
 block markers after exits and remaps jumps before verification. The existing
 checked representation and flat IR are not yet the full target HIR/MIR. A
@@ -753,11 +763,11 @@ availability of the return operand. This covers partially initialized and
 already consumed slots: empty cells contain zero/null values and release
 helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
 and stable-owner proofs cannot establish a loan. Inline records/optionals/unions have no runtime
-ownership flags or reference counts. The emitter groups the explicit list by
-physical storage class; there is no independently inferred return cleanup.
-Possible initialization facts are now checked for explicit initialization;
-expanding these facts to other slots and selective cleanup beyond the existing
-last-use analysis remain future work.
+ownership flags or reference counts. The emitter maps the verified full cleanup
+list onto physical owning cells; with reuse each cell is released once even
+when it represents several logical slots. The optional layout pass tracks all
+possibly occupied roots, independently of value liveness. Per-return selective
+cleanup beyond the existing last-use analysis remains future work.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

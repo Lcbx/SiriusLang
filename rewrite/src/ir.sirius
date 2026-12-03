@@ -1908,6 +1908,116 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 			incoming[!b] = before
 	return Liveness(blocks, ids, incoming, outgoing)
 
+# Conservative interval envelopes for physical storage. Point zero is the
+# parameter prologue; instruction i occupies point i+1. A slot may be touched
+# even when empty (Clear/Init), so every operand, definition and consume is
+# included. CFG boundaries extend the envelopes across loops and joins.
+export rec SlotInterval(first: i64, last: i64)
+
+rec MayOwnership(incoming: Array[Array[i64]], outgoing: Array[Array[i64]])
+
+def may_ownership(function: Function, flows: Array[Flow], facts: Liveness, table: TypeTable) -> MayOwnership
+	let blank = zero_words(function.body.slots)
+	var owned = blank
+	for slot in ownership_slots(table, function.types, function.borrows)
+		owned = live_set(owned, slot)
+	var gen = Array[Array[i64]]()
+	var incoming = Array[Array[i64]]()
+	var outgoing = Array[Array[i64]]()
+	for block in facts.blocks
+		var state = blank
+		for i in block.start..block.end
+			let flow = flows[!i]
+			for slot in flow.consumed
+				state = live_remove(state, slot)
+			if flow.dst >= 0 and initialized(owned, flow.dst)
+				state = live_set(state, flow.dst)
+		gen = gen.append(state)
+		incoming = incoming.append(blank)
+		outgoing = outgoing.append(blank)
+	var entry = blank
+	for slot in 0..len(function.parameters)
+		if initialized(owned, slot)
+			entry = live_set(entry, slot)
+	incoming[!0] = entry
+	var changed = true
+	while changed
+		changed = false
+		for b in 0..len(facts.blocks)
+			let block = facts.blocks[!b]
+			let before = incoming[!b]
+			var after = gen[!b]
+			for word in 0..len(blank)
+				after[!word] = after[!word] | (before[!word] - (before[!word] & block.kill[!word]))
+			outgoing[!b] = after
+			let terminal = flows[!block.end - 1]
+			for successor in [terminal.next, terminal.other]
+				if successor < 0
+					continue
+				let target = facts.block_ids[!successor]
+				var merged = incoming[!target]
+				for word in 0..len(blank)
+					let next = merged[!word] | after[!word]
+					if next != merged[!word]
+						merged[!word] = next
+						changed = true
+				incoming[!target] = merged
+	return MayOwnership(incoming, outgoing)
+
+def include_point(interval: SlotInterval, point: i64) -> SlotInterval
+	var first = interval.first
+	var last = interval.last
+	if point < first
+		first = point
+	if point > last
+		last = point
+	return SlotInterval(first, last)
+
+# The union includes implicit owner reads and possibly occupied cleanup roots.
+# Only boundary facts are needed: inside a block, definitions/consumes delimit
+# occupancy, and operand/definition points delimit value liveness.
+def extend_intervals(intervals: Array[SlotInterval], live: Array[i64], owned: Array[i64], point: i64) -> Array[SlotInterval]
+	var result = intervals
+	for word in 0..len(live)
+		let bits = live[!word] | owned[!word]
+		if bits == 0
+			continue
+		for bit in 0..INTEGER_BITS
+			if (bits & (1 << bit)) != 0
+				let slot = word * INTEGER_BITS + bit
+				result[!slot] = include_point(result[!slot], point)
+	return result
+
+export def slot_intervals(function: Function, functions: Array[Function], table: TypeTable) -> Array[SlotInterval]
+	let decoded = decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return []
+	let flows = decoded.flows
+	let facts = backward_liveness(flows, function.body.slots)
+	let owned = may_ownership(function, flows, facts, table)
+	var intervals = Array[SlotInterval]()
+	for slot in 0..function.body.slots
+		if slot < len(function.parameters)
+			intervals = intervals.append(SlotInterval(0, 0))
+		else
+			intervals = intervals.append(SlotInterval(len(flows) + 1, -1))
+	for i in 0..len(flows)
+		let flow = flows[!i]
+		for input in flow.inputs
+			intervals[!input] = include_point(intervals[!input], i + 1)
+		for slot in flow.consumed
+			intervals[!slot] = include_point(intervals[!slot], i + 1)
+		if flow.dst >= 0
+			intervals[!flow.dst] = include_point(intervals[!flow.dst], i + 1)
+	for b in 0..len(facts.blocks)
+		let block = facts.blocks[!b]
+		intervals = extend_intervals(intervals, facts.incoming[!b], owned.incoming[!b], block.start + 1)
+		intervals = extend_intervals(intervals, facts.outgoing[!b], owned.outgoing[!b], block.end)
+	for slot in 0..len(intervals)
+		if intervals[!slot].last < 0
+			intervals[!slot] = SlotInterval(0, 0)
+	return intervals
+
 # Single-definition loans may cross CFG edges. Keep the common block-local
 # proof cheap, and walk predecessors only for cross-block reads.
 rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Array[i64]])

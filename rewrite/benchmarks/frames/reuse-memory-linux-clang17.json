@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "method": "Linux /proc/<pid>/status sampled every 20 ms; max VmHWM and VmStk observed before process exit; each output compared byte-for-byte to the corresponding final fixed point; other regression jobs active",
+  "dense_c_sha256": "222dfdd11fef13ee66f942256886ab6e90948599a83de240034aff8119da9e12",
+  "reused_c_sha256": "0e6f76042afa6d9f91861801c3b1f7de4f6b6a5e783bfeaf068ab7e603a6c022",
+  "results": [
+    {
+      "layout": "dense",
+      "output": "dense",
+      "seconds": 6.932,
+      "peak_rss_kib_sampled": 31348,
+      "peak_stack_mapping_kib_sampled": 3440
+    },
+    {
+      "layout": "dense",
+      "output": "reuse",
+      "seconds": 8.436,
+      "peak_rss_kib_sampled": 31532,
+      "peak_stack_mapping_kib_sampled": 3436
+    },
+    {
+      "layout": "reuse",
+      "output": "dense",
+      "seconds": 6.968,
+      "peak_rss_kib_sampled": 30668,
+      "peak_stack_mapping_kib_sampled": 2836
+    },
+    {
+      "layout": "reuse",
+      "output": "reuse",
+      "seconds": 8.429,
+      "peak_rss_kib_sampled": 34928,
+      "peak_stack_mapping_kib_sampled": 2836
+    },
+    {
+      "layout": "reuse",
+      "output": "dense",
+      "seconds": 6.569,
+      "peak_rss_kib_sampled": 34496,
+      "peak_stack_mapping_kib_sampled": 2840
+    },
+    {
+      "layout": "reuse",
+      "output": "reuse",
+      "seconds": 7.879,
+      "peak_rss_kib_sampled": 33380,
+      "peak_stack_mapping_kib_sampled": 2836
+    },
+    {
+      "layout": "dense",
+      "output": "dense",
+      "seconds": 6.991,
+      "peak_rss_kib_sampled": 33384,
+      "peak_stack_mapping_kib_sampled": 3436
+    },
+    {
+      "layout": "dense",
+      "output": "reuse",
+      "seconds": 8.118,
+      "peak_rss_kib_sampled": 35600,
+      "peak_stack_mapping_kib_sampled": 3436
+    }
+  ]
+}

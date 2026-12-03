@@ -1,0 +1,59 @@
+import ir alias IR
+
+# Test interval construction independently of the emitter's greedy assignment.
+def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> Array[IR.SlotInterval]
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	let m = IR.Module([f], 0, table, "", 0)
+	if IR.verify_module(m) != ""
+		print(IR.verify_module(m))
+		return []
+	return IR.slot_intervals(f, [f], table)
+
+def main() -> i64
+	let table = IR.runtime_types()
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	# Logical values dead to ordinary liveness still occupy cleanup roots.
+	let pending: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.StringConstant(1, "new"), IR.Constant(2, 0), IR.Return(2)]
+	let p = bounds(pending, [t, t, i], table)
+	if len(p) != 3 or p[!0].last != 4 or p[!1].last != 4
+		return 1
+	# A clear is a physical write even after a prior drop.
+	let clear: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Drop(0), IR.StringConstant(1, "new"), IR.Clear(0), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)]
+	let c = bounds(clear, [t, t, i], table)
+	if len(c) != 3 or c[!0].last != 4 or c[!1].first != 3
+		return 2
+	# Only one branch still owns slot zero; the join must preserve it.
+	let join: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(1, 1), IR.Branch(1, 5), IR.Drop(0), IR.Jump(6), IR.Nop(), IR.StringConstant(2, "new"), IR.Constant(3, 0), IR.Return(3)]
+	let j = bounds(join, [t, b, t, i], table)
+	if len(j) != 4 or j[!0].last != 9 or j[!2].first != 7
+		return 3
+	# A backwards edge must extend an interval before its textual definition.
+	let back: Array[IR.Instruction] = [IR.Jump(4), IR.Clear(0), IR.Constant(2, 0), IR.Return(2), IR.StringConstant(0, "old"), IR.StringConstant(1, "new"), IR.Jump(1)]
+	let k = bounds(back, [t, t, i], table)
+	if len(k) != 3 or k[!0].first != 2 or k[!1].first != 2 or k[!0].last != 7 or k[!1].last != 7
+		return 4
+	# Distinct consuming source and destination must never share storage at
+	# the transfer itself; disjoint lifetimes, in contrast, can reuse a cell.
+	let move: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MoveInit(1, 0), IR.Drop(1), IR.StringConstant(2, "new"), IR.Drop(2), IR.Constant(3, 0), IR.Return(3)]
+	let m = bounds(move, [t, t, t, i], table)
+	if len(m) != 4 or m[!0].last != 2 or m[!1].first != 2 or m[!1].last != 3 or m[!2].first != 4
+		return 5
+	# A scalar live through a loop must interfere with temporaries in it.
+	let scalar: Array[IR.Instruction] = [IR.Constant(0, 3), IR.Constant(1, 1), IR.Constant(2, 0), IR.Subtract(0, 0, 1), IR.Compare(3, 0, 2, "=="), IR.Branch(3, 3), IR.Return(0)]
+	let s = bounds(scalar, [i, i, i, b], table)
+	if len(s) != 4 or s[!1].last != 6 or s[!2].last != 6
+		return 6
+	# Borrow-owner dependencies are decoded reads, including ancestors.
+	let record = IR.intern_record(table, [IR.RecordField("text", t)])
+	let r = record.id
+	let types = [t, r, t, t, r, i]
+	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.MakeRecord(4, r, [0]), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
+	let f = IR.Function("main", IR.plain_program(loan, len(types), "", 0), [], i, types, [-1, -1, 1, 2, -1, -1])
+	if IR.verify_module(IR.Module([f], 0, record.table, "", 0)) != ""
+		return 7
+	let l = IR.slot_intervals(f, [f], record.table)
+	if len(l) != 6 or l[!2].last != 6 or l[!1].last != 7 or l[!4].first != 5
+		return 8
+	return 0

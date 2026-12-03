@@ -213,6 +213,7 @@ def run(command, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--reuse-slots', action='store_true', help='translate with the opt-in physical slot reuse policy')
     parser.add_argument('--generated', type=Path, help='existing full-graph rewrite-emitted C (otherwise build via R1)')
     parser.add_argument('--sample-every', type=int, default=256)
     parser.add_argument('--repeats', type=int, default=3)
@@ -231,9 +232,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='rewrite-frames-') as tmp:
         root = Path(tmp)
         generated = args.generated.resolve() if args.generated else root / 'compiler.c'
+        mode = '--compile-modules-reuse-slots' if args.reuse_slots else '--compile-modules'
         if not args.generated:
             r1 = BuildCache(cc).native_driver('restart-compiler', ENTRY, extra_modules=MODULES)
-            run([r1, '--compile-modules', args.source.resolve(), 'main', generated], args.timeout)
+            run([r1, mode, args.source.resolve(), 'main', generated], args.timeout)
         code = generated.read_text(encoding='utf-8')
         profiled, rows = instrument(code, args.sample_every)
         profile_c = root / 'profile.c'
@@ -245,7 +247,7 @@ def main():
         output = root / 'out.c'
         expected = args.expected.resolve() if args.expected else generated
         def translate(binary):
-            result, elapsed = run([binary, '--compile-modules', args.source.resolve(), 'main', output], args.timeout)
+            result, elapsed = run([binary, mode, args.source.resolve(), 'main', output], args.timeout)
             if result.stdout or output.read_bytes() != expected.read_bytes():
                 raise ValueError('compiler output differs from expected C')
             return result, elapsed
@@ -261,7 +263,7 @@ def main():
         report = {'schema': 2, 'platform': platform.platform(), 'cc': execute([cc, '--version']).stdout.splitlines()[0],
                   'flags': flags, 'compiler_c_sha256': sha(generated), 'runtime_sha256': sha(RUNTIME_C),
                   'expected_c_sha256': sha(expected), 'runtime_header_sha256': sha(RUNTIME / 'sirius_rewrite_runtime.h'),
-                  'sample_every': args.sample_every, 'plain_seconds': times, 'profile_seconds': profile_time,
+                  'sample_every': args.sample_every, 'reuse_slots': args.reuse_slots, 'plain_seconds': times, 'profile_seconds': profile_time,
                   'functions': rows}
         args.json.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         print(f'{len(rows)} functions, {sum(r["calls"] for r in rows):,} calls; '

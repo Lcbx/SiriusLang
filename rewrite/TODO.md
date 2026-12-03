@@ -104,8 +104,9 @@ parenthesized numbers are the milestones below, which hold the details.
    verification. Single-definition loans now extend across CFG edges and loop
    backedges when owner stability and lexical lifetimes hold on every path
    to a use. Borrowed cells need neither zero initialization nor cleanup.
-   Measure remaining owned-frame costs before physical reuse; reuse the
-   explicit owner dependencies for the parallel-region check (item 9).
+   Experimental physical slot reuse now combines those dependencies with
+   forward may-ownership (8A). Keep it opt-in pending lower analysis overhead;
+   reuse the explicit owner dependencies for the parallel-region check (item 9).
 5. **ARC auditing of compiler workloads and physical ownership roots**,
    recursing into managed fields of inline aggregates. Simplify the rewrite
    runtime only after its ownership contracts and tests show which helpers are
@@ -753,7 +754,8 @@ Open:
   redundant clears, improve bitsets/generated code, and combine lexical
   cleanup with earlier dead-temporary drops only after validating their
   interaction. Liveness now includes transitive borrow-owner dependencies;
-  reuse those facts for physical slot reuse and the parallel-region rule (§8.1).
+  those facts now drive experimental physical slot reuse (8A); reuse them for
+  the parallel-region rule (§8.1).
 - [ ] **Last-use transfers (experimental partial implementation).**
   `DupInit` whose distinct source is an ordinary last-use drop candidate
   becomes `MoveInit`; skip only that source drop and remap branch targets.
@@ -938,19 +940,24 @@ them cheaper, so decide on regions from residual allocation and peak-memory
 measurements taken afterwards. Older text used "arena" for bump regions; pools
 (`Pool[T]` with handles, §6.7) are a separate library type.
 
-- [ ] **Slot reuse.** Reuse physical C slots for noninterfering logical values,
-  starting within compatible storage classes and using CFG liveness and
-  ownership facts rather than lexical nesting alone. The new lexical ranges
-  provide conservative lifetime bounds; disjoint ranges alone do not prove
-  safe physical reuse under the current full-frame cleanup policy. Interference includes live
-  borrows, cleanup uses, loop backedges and call operands. A cell's previous
-  resources must be dropped or transferred before reuse; verify the
-  logical-to-physical mapping and audit physical roots without counting a cell
-  twice. Measure generated frame size, stack high-water usage and native
-  self-compilation time/memory against the dense-slot baseline, report per-call
-  frame initialization and exit-cleanup work, and verify stack use at each
-  supported platform's default limits, including Windows. Keep logical MIR IDs
-  unchanged and avoid a new IR framework.
+- [ ] **Slot reuse (experimental partial implementation).**
+  `--reuse-slots` / `--compile-modules-reuse-slots` reuse compatible physical
+  C cells using conservative intervals over verified MIR. Bounds include
+  operands and definitions, consumed and conditionally cleared slots, CFG
+  live-in/out (including borrow owners) and forward may-owned roots at block
+  boundaries. All parameter stores interfere at the prologue. A deterministic
+  interval coloring and replay check preserve logical MIR IDs, and full return
+  cleanup visits each physical owning cell exactly once. Borrowed cells are
+  still separate. Native fixed points, direct interval fixtures and matching
+  ARC/CoW counts pass. The first experiment reduces static owning cells and
+  dynamic cleanup visits but adds compiler analysis time, so retain the dense
+  layout as default. See [measurements](benchmarks/frames/README.md).
+  Next: reuse final verifier's decoded flows, reduce the forward/backward fact
+  costs, consider interval holes or per-block interference and reuse of
+  non-owning cells, then remeasure. Linux sampled stack mappings shrink, but
+  verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both
+  layouts, and Windows is not yet validated. Audit physical roots on the full
+  self-compilation workload before enabling by default.
 - [ ] **Escape analysis** for backing allocations. Start with function-local
   temporaries of known size and lifetime, and propagate escape through returns,
   aggregate fields, collection elements and calls (including recursive calls and

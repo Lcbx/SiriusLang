@@ -97,7 +97,7 @@ let SLOT_ARRAY = 3
 let SLOT_STRING = 4
 let SLOT_AGGREGATE_BASE = 5
 
-rec SlotLayout(names: Array[string], declarations: string)
+rec SlotLayout(names: Array[string], declarations: string, counts: Array[i64])
 
 def storage_group(table: IR.TypeTable, type: i64) -> i64
 	if IR.is_dict(table, type)
@@ -130,30 +130,103 @@ def storage_prefix(table: IR.TypeTable, group: i64) -> string
 		return "u" + str(type)
 	return "o" + str(type)
 
-# Assign exactly one physical cell per typed IR slot, in logical slot order.
-# Untyped arena holes cannot be operands in verified IR and need no storage.
-# This is a layout-only pass: no liveness-based reuse, instruction rewrites,
-# ownership transfers or changes to the IR verifier.
-def slot_layout(function: IR.Function, table: IR.TypeTable) -> SlotLayout
+# First-fit interval coloring within each compatible C storage class.
+# Buckets order logical IDs by their first point (ties retain logical order).
+# Borrowed cells are deliberately separate from owning and scalar storage.
+rec SlotColor(group: i64, index: i64, last: i64)
+
+def slot_layout(function: IR.Function, table: IR.TypeTable, functions: Array[IR.Function], reuse: bool) -> SlotLayout
 	var counts = Array[i64]()
 	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
 		counts = counts.append(0)
 	var names = Array[string]()
 	var declarations = Array[string]()
 	for slot in 0..len(function.types)
+		names = names.append("")
+	var order = Array[i64]()
+	var intervals = Array[IR.SlotInterval]()
+	if reuse
+		intervals = IR.slot_intervals(function, functions, table)
+		if len(intervals) != len(function.types)
+			return SlotLayout([], "", [])
+		var heads = Array[i64]()
+		var links = Array[i64]()
+		for i in 0..len(function.body.instructions) + 1
+			heads = heads.append(-1)
+		for slot in 0..len(function.types)
+			links = links.append(-1)
+		for offset in 0..len(function.types)
+			let slot = len(function.types) - 1 - offset
+			let point = intervals[!slot].first
+			links[!slot] = heads[!point]
+			heads[!point] = slot
+		for head in heads
+			var slot = head
+			while slot >= 0
+				order = order.append(slot)
+				slot = links[!slot]
+	var colors = Array[SlotColor]()
+	var assignments = Array[i64]()
+	if reuse
+		for slot in 0..len(function.types)
+			assignments = assignments.append(-1)
+	for position in 0..len(function.types)
+		var slot = position
+		if reuse
+			slot = order[!position]
 		let type = function.types[!slot]
 		if type == IR.NO_TYPE
-			names = names.append("")
 			continue
 		if IR.borrow_owner(function.borrows, slot) >= 0
 			let name = "borrowed" + str(slot)
-			names = names.append(name)
+			names[!slot] = name
 			declarations = declarations.append(c_type(type, table) + name + "; (void)&" + name + ";\n")
 			continue
 		let group = storage_group(table, type)
-		let index = counts[!group]
-		names = names.append(storage_prefix(table, group) + "[" + str(index) + "]")
-		counts[!group] = index + 1
+		var index = counts[!group]
+		if reuse
+			let interval = intervals[!slot]
+			var found = -1
+			for color in 0..len(colors)
+				if colors[!color].group == group and colors[!color].last < interval.first
+					found = color
+					break
+			if found >= 0
+				index = colors[!found].index
+				colors[!found] = SlotColor(group, index, interval.last)
+			else
+				found = len(colors)
+				colors = colors.append(SlotColor(group, index, interval.last))
+			assignments[!slot] = found
+		names[!slot] = storage_prefix(table, group) + "[" + str(index) + "]"
+		if index == counts[!group]
+			counts[!group] += 1
+	# Check the mapping independently of the color search. Replaying ordered
+	# intervals proves each cell's previous occupant ended strictly earlier.
+	if reuse
+		var ends = Array[i64]()
+		var checked_counts = Array[i64]()
+		for group in counts
+			checked_counts = checked_counts.append(0)
+		for cell in colors
+			if cell.index != checked_counts[!cell.group]
+				return SlotLayout([], "", [])
+			checked_counts[!cell.group] += 1
+			ends = ends.append(-1)
+		for group in 0..len(counts)
+			if checked_counts[!group] != counts[!group]
+				return SlotLayout([], "", [])
+		for slot in order
+			let color = assignments[!slot]
+			if color < 0
+				if function.types[!slot] != IR.NO_TYPE and IR.borrow_owner(function.borrows, slot) < 0
+					return SlotLayout([], "", [])
+				continue
+			let interval = intervals[!slot]
+			let cell = colors[!color]
+			if cell.group != storage_group(table, function.types[!slot]) or ends[!color] >= interval.first
+				return SlotLayout([], "", [])
+			ends[!color] = interval.last
 	for group in 0..len(counts)
 		let count = counts[!group]
 		if count == 0
@@ -175,18 +248,11 @@ def slot_layout(function: IR.Function, table: IR.TypeTable) -> SlotLayout
 		if group != SLOT_SCALAR
 			initial = " = {0}"
 		declarations = declarations.append(c + prefix + "[" + str(count) + "]" + initial + "; (void)" + prefix + ";\n")
-	return SlotLayout(names, "".join(declarations))
+	return SlotLayout(names, "".join(declarations), counts)
 
-# ReturnTake carries a verified, complete list of conditional drops. Group
-# that explicit list by physical storage class to keep generated C compact.
-# The transferred result cell is already zero, just like consumed slots.
-def exit_cleanup(function: IR.Function, table: IR.TypeTable, slots: Array[i64]) -> string
-	var counts = Array[i64]()
-	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
-		counts = counts.append(0)
-	for slot in slots
-		let group = storage_group(table, function.types[!slot])
-		counts[!group] += 1
+# ReturnTake's verified full logical cleanup maps to all physical owning
+# cells exactly once, including zero cells and the reset result cell.
+def exit_cleanup(table: IR.TypeTable, counts: Array[i64]) -> string
 	var cleanup = Array[string]()
 	for group in 1..len(counts)
 		let count = counts[!group]
@@ -538,9 +604,8 @@ def declaration(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 		arguments = "void"
 	return "static inline " + c_type(function.result, table) + "f" + str(id) + "(" + arguments + ")"
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function]) -> string
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout) -> string
 	let program = function.body
-	let layout = slot_layout(function, table)
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
 	var cleanup = ""
@@ -1002,7 +1067,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				if IR.ownership_type(table, type)
 					lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
 				if not cleanup_known
-					cleanup = exit_cleanup(function, table, slots)
+					cleanup = exit_cleanup(table, layout.counts)
 					cleanup_known = true
 				lines = lines.append(cleanup)
 				lines = lines.append("return result; }\n")
@@ -1012,7 +1077,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
+def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool) -> Result
 	let error = IR.verify_module(raw)
 	if error != ""
 		return Result("", error, raw.line)
@@ -1063,7 +1128,11 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
 	for id in 0..len(module.functions)
 		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
 	for id in 0..len(module.functions)
-		let code = emit_function(module.functions[!id], id, module.type_table, module.functions)
+		let function = module.functions[!id]
+		let layout = slot_layout(function, module.type_table, module.functions, reuse)
+		if len(layout.names) != len(function.types)
+			return Result("", function.name + ": invalid physical slot layout", module.line)
+		let code = emit_function(function, id, module.type_table, module.functions, layout)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)
@@ -1071,16 +1140,19 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
 	return Result("".join(lines), "", 0)
 
 export def emit(raw: IR.Module) -> Result
-	return emit_mode(raw, true, false)
+	return emit_mode(raw, true, false, false)
+
+export def emit_reuse(raw: IR.Module) -> Result
+	return emit_mode(raw, true, false, true)
 
 export def emit_conservative(raw: IR.Module) -> Result
-	return emit_mode(raw, false, false)
+	return emit_mode(raw, false, false, false)
 
 export def emit_early_drops(raw: IR.Module) -> Result
 	return emit(raw)
 
 export def emit_scope_drops(raw: IR.Module) -> Result
-	return emit_mode(raw, false, true)
+	return emit_mode(raw, false, true, false)
 
 export def compile(source: string) -> Result
 	return emit(Lower.lower(source))
