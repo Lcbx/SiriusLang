@@ -75,7 +75,7 @@ compiler ARC validation and other platforms. R1-built drivers remain supported.
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
-| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, explicit return transfer/cleanup, implicit overwrite cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
+| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, explicit return transfer/cleanup, explicit copy/move overwrite cleanup | Scope-based drop, buffer RC, inferred borrowed/consumed conventions, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, hash-slot iteration | Library implementation over buffers, structural hashable keys, fixed seed and insertion order (§6.5, §7.6, §10) |
 | Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
@@ -630,7 +630,7 @@ C output is assembled as fragments and joined once. Lowering removes unreachable
 block markers after exits and remaps jumps before verification. The existing
 checked representation and flat IR are not yet the full target HIR/MIR. A
 conservative ownership elaboration pass expands borrowed `ArrayAppend` and
-`DictInsert` into `Dup` of the buffer reference and `ArrayAppendTake` or
+`DictInsert` into `DupInit` of the buffer reference and `ArrayAppendTake` or
 `DictInsertTake`. Take consumes only its receiver; the remaining operands are
 borrowed and the result is owned. The C emitter clears the consumed cell before
 storing the result, including when input and destination are the same slot.
@@ -640,13 +640,27 @@ incoming path. The pass remaps branches, jumps, short-circuit and optional-defau
 targets, and verifies both the raw and expanded programs. All 21 native accumulation
 configurations preserve their pre-elaboration counters exactly. No last-use
 optimization or aggregate wrapper reference counting is introduced. All six
-typed copy instructions elaborate to `Dup`, and strict `Move` and `Drop` apply
+typed copy instructions elaborate to `Clear` and `DupInit`, and `Move`
+expands to `Clear` and `MoveInit`. Strict `Drop` applies
 to strings, buffers and inline aggregates. A move consumes its source without
 retaining it (self-move is the identity); a drop releases managed children and
 invalidates its slot. Both clear consumed storage when applicable. Explicit
-duplication and moves still replace the destination using the current store
-contract. Source lowering does not yet synthesize early moves or drops;
-parameter ownership and explicit overwrite cleanup remain future work.
+`Clear` releases any old value and zeroes the cell, even when it is already
+empty; unlike strict `Drop`, it does not require definite availability.
+`DupInit` borrows its source and writes into an empty destination, while
+`MoveInit` consumes its source and writes into an empty destination. These
+initialization operations emit direct C assignments rather than store helpers
+with implicit release. Self-copy and self-move are verified identities. Distinct
+owned slots may alias a buffer; clearing one does not invalidate the other's
+credit. The verifier tracks possible initialization by union at CFG joins and
+loops, in addition to definite availability by intersection, and rejects an
+initialization if its destination might be occupied. An init immediately
+preceded by an unbypassable clearing operation has a local emptiness proof;
+the may-fact matrix only tracks destinations that need a CFG proof. Fresh update-receiver
+slots use `DupInit` without a preceding `Clear`, since every path consumes
+that temporary before revisiting its definition. Constructors, calls, other
+result operations and parameter initialization still use the old store contract.
+Source lowering does not yet synthesize early moves or drops.
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Every available managed slot
 currently owns its value, including retained parameter slots. A return ends
@@ -661,7 +675,9 @@ retained copies; general last-use transfers and future borrowed parameter
 conventions need separate analysis. Inline records/optionals/unions have no runtime
 ownership flags or reference counts. The emitter groups the explicit list by
 physical storage class; there is no independently inferred return cleanup.
-General may-owned analysis and selective early cleanup remain future work.
+Possible initialization facts are now checked for explicit initialization;
+expanding these facts to other slots, selective early cleanup and borrowed
+owner tracking remain future work.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

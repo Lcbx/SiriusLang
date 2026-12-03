@@ -65,8 +65,9 @@ parenthesized numbers are the milestones below, which hold the details.
 2. **Ownership elaboration (in progress, 6A).** Done: [accumulation
    benchmarks](benchmarks/ownership/README.md), consuming append/insert, typed
    `Dup`/`Move`/`Drop` for all managed and inline aggregate types, and explicit
-   return ownership and function-exit cleanup. Next: initialization/overwrite
-   cleanup and borrowed operands, verified across calls, branches, loops,
+   return ownership and function-exit cleanup, explicit copy/move initialization
+   and overwrite cleanup. Next: borrowed operands and remaining result
+   operations, verified across calls, branches, loops,
    overwrites, early exits and returns before any transfer is optimized.
 3. **Interim ownership transfers (6A, ahead of general liveness).** Variable
    reads that only feed borrowing operations use the variable slot directly;
@@ -128,6 +129,14 @@ if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
 
+- **December 3 explicit copy/move initialization check.** Two successive
+  rewrite-built compilers emit identical C for the full graph (3,242,224
+  bytes, SHA-256
+  `8b7150dae5b264464ef7414211fef4ca675ea79e68b8fa6ffd4dcc497f6c1172`),
+  at the default Linux stack limit. Both translations took about 66–68 seconds
+  in this run; the earlier unmasked may analysis was stopped at 155 seconds.
+  This is a fixed-point check, not a controlled compiler performance benchmark.
+  The original bootstrap seed is unchanged.
 - **December 3 return-transfer check.** Two successive rewrite-built
   compilers emit identical C for the full graph (2,881,753 bytes, SHA-256
   `2642ab1e0c5bf4550144f849fc342b961ee854870b18aa0064b655932acc620b`), with
@@ -425,11 +434,12 @@ or stripping types to get a one-off build.
 
 The emitter still inserts retains/releases around managed calls, constructors
 and other container operations. So far, borrowed append/insert receivers and
-typed copies are explicit in MIR, strict `Move` and `Drop` exist, and return
-ownership and exit cleanup are explicit (overwrite cleanup is still implicit).
-The verifier checks definite availability, including consumed slots, and
-conservative exit-cleanup coverage, but does not yet establish ownership
-balance for general lifetimes.
+typed copies and moves have explicit initialization/overwrite operations, and
+return ownership and exit cleanup are explicit. Other result operations still
+have implicit overwrite cleanup. The verifier checks definite availability,
+possible initialization for init destinations, consumed slots and conservative
+exit-cleanup coverage, but does not yet establish ownership balance for general
+lifetimes.
 
 *Why it matters.* Retaining a container just before a consuming runtime
 operation defeats uniqueness even when the old value is dead. A focused runtime
@@ -442,8 +452,8 @@ independently.
 *Lowering today* (from reading `lower.sirius`; confirm with an IR dump of the
 fixtures): one slot per AST node, and a variable read is a retained copy in
 that node's slot. `values = values.append(i)` therefore holds the buffer in the
-variable slot, a dead node-slot copy and the `Dup` temporary, so turning that
-`Dup` into a `Move` still leaves a count of two. Nested updates such as
+variable slot, a dead node-slot copy and the `DupInit` temporary, so turning that
+`DupInit` into a `MoveInit` still leaves a count of two. Nested updates such as
 `values.items = values.items.append(...)` additionally need the child buffer
 moved out of its parent. The first two open items below address both ahead of
 general liveness.
@@ -493,6 +503,24 @@ Done:
   84 retains instead of 96, with 12 fewer releases and identical allocation,
   CoW clone and copied-element counts.
 
+- [x] **Explicit copy/move initialization and overwrite cleanup.** `Clear`
+  conditionally drops and zeros an ownership slot; `DupInit` and `MoveInit`
+  require empty destinations and emit assignments with no implicit release.
+  A distinct-slot copy/move expands to `Clear` followed by its init variant;
+  self-copy/self-move preserve the verified source without ARC operations.
+  Append/insert receiver temporaries use `DupInit` directly. The verifier
+  tracks packed possible initialization facts by union at joins, alongside
+  definite availability by intersection, and checks both after loop convergence.
+  An init following an unbypassable clearing operation is proved locally;
+  the may-fact matrix tracks only destinations that need a CFG proof. The
+  initial unmasked may analysis was abandoned after a self-compilation
+  attempt exceeded 155 seconds.
+  Tests cover occupied destinations, branch joins, loop backedges, parameters,
+  self-move, invalid reads after clearing and ARC-audited native execution.
+  All 27 accumulation counters are unchanged in all 21 configurations.
+  The pass deliberately retains conservative clears for ordinary copy/move
+  destinations until empty-slot facts are reused by elaboration.
+
 Open:
 
 - [ ] **Borrowed reads and `v = take(v, ...)`.** Stop materializing retained
@@ -512,10 +540,11 @@ Open:
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
-  Generalize verification to track may-owned slots, so selective and earlier
-  drops replace full-frame exit lists. Direct terminal return transfer is
-  already safe for the current all-owned slots; recheck it when borrowed
-  parameters or borrowed result operands are introduced.
+  Extend the possible-initialization facts to remove redundant clears and
+  derive selective and earlier drops instead of full-frame exit lists, and
+  account for future borrowed and partially moved values. Direct terminal
+  return transfer is already safe for the current all-owned slots; recheck
+  it when borrowed parameters or borrowed result operands are introduced.
 - [ ] **Cost of the zero representation.** Measure cells zeroed on entry and
   cells walked by the exit cleanup list, per function (static counts from
   generated C, then timing on call-heavy compiler functions). If significant,

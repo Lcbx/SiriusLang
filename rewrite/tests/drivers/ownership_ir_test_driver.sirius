@@ -21,7 +21,7 @@ def invalid_values(table: IR.TypeTable) -> bool
 	let reinit = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.Drop(1), IR.StringConstant(1, "y"), IR.Drop(1), IR.Return(0)], types)
 	return invalid(double_drop) and invalid(after_move) and invalid(uninitialized) and invalid(join) and invalid(loop) and IR.verify_module(wrong_type) == "main: slot type mismatch" and IR.verify_module(scalar_drop) == "main: ownership operation requires managed or aggregate type" and IR.verify_module(bad_slot) == "main: invalid ownership slot" and IR.verify_module(reinit) == ""
 
-# All copies lower to Dup. Explicit moves/drops transfer only owned children,
+# All copies lower to Clear + DupInit. Explicit moves/drops transfer only owned children,
 # including the nonzero union alternative and a present/absent optional.
 def values(table: IR.TypeTable, array: i64, dictionary: i64) -> IR.Module
 	let integer = IR.intern_record(table, [IR.RecordField("n", IR.TYPE_I64)])
@@ -30,8 +30,38 @@ def values(table: IR.TypeTable, array: i64, dictionary: i64) -> IR.Module
 	let union = IR.intern_union(optional.table, [IR.RecordField("Int", integer.id), IR.RecordField("Text", record.id)])
 	let strings = IR.find_array(union.table, IR.TYPE_STRING)
 	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_STRING, record.id, record.id, record.id, optional.id, optional.id, union.id, union.id, union.id, IR.TYPE_STRING, array, array, dictionary, dictionary, strings, strings]
-	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Move(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2]), IR.MakeRecord(5, record.id, [3]), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7), IR.Drop(7), IR.MakeOptional(8, -1), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0]), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, []), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Clear(1), IR.Clear(1), IR.Move(2, 2), IR.Dup(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2]), IR.MakeRecord(5, record.id, [3]), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7), IR.Drop(7), IR.MakeOptional(8, -1), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0]), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, []), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
 	return entry(union.table, code, types)
+
+# Empty-destination verification is a may fact, not the negation of the
+# definite-availability fact: one initialized predecessor is enough to reject.
+def invalid_initialization(table: IR.TypeTable) -> bool
+	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_BOOL]
+	let busy = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.StringConstant(2, "y"), IR.DupInit(2, 1), IR.Return(0)], types)
+	let join = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.StringConstant(2, "y"), IR.MoveInit(2, 1), IR.Return(0)], types)
+	let loop = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.DupInit(2, 1), IR.Branch(3, 3), IR.Return(0)], types)
+	let self = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.MoveInit(1, 1), IR.Return(0)], types)
+	let bypass = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.StringConstant(2, "y"), IR.Constant(3, 0), IR.Branch(3, 6), IR.Clear(2), IR.DupInit(2, 1), IR.Return(0)], types)
+	for module in [busy, join, loop, self, bypass]
+		if IR.verify_module(module) != "main: initialization requires empty destination" or Emit.emit(module).error == ""
+			return false
+	let after_clear = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Clear(1), IR.DupInit(2, 1), IR.Return(0)], types)
+	let bad_clear = entry(table, [IR.Constant(0, 0), IR.Clear(0), IR.Return(0)], types)
+	let good = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.StringConstant(2, "y"), IR.Clear(2), IR.DupInit(2, 1), IR.Branch(3, 5), IR.Drop(2), IR.MoveInit(2, 1), IR.Return(0)], types)
+	# A parameter owns its entry value, even before any body instruction writes it.
+	let helper = IR.Function("helper", IR.Program([IR.DupInit(0, 1), IR.Return(0)], 2, "", 0), [IR.TYPE_STRING, IR.TYPE_STRING], IR.TYPE_STRING, [IR.TYPE_STRING, IR.TYPE_STRING])
+	let with_parameter = IR.Module([good.functions[!0], helper], 0, table, "", 0)
+	return invalid(after_clear) and IR.verify_module(bad_clear) == "main: ownership operation requires managed or aggregate type" and IR.verify_module(good) == "" and IR.verify_module(with_parameter) == "helper: initialization requires empty destination"
+
+# Both arms exercise a different initialization state at the same Clear.
+def overwrite_values(table: IR.TypeTable) -> IR.Module
+	let t = IR.TYPE_STRING
+	let b = IR.TYPE_BOOL
+	let i = IR.TYPE_I64
+	let types = [b, t, t, t]
+	let helper = IR.Function("helper", IR.Program([IR.StringConstant(1, "new"), IR.Branch(0, 3), IR.StringConstant(2, "old"), IR.Clear(2), IR.DupInit(2, 1), IR.Clear(3), IR.MoveInit(3, 2), IR.Clear(2), IR.Return(3)], 4, "", 0), [b], t, types)
+	let main = IR.Function("main", IR.Program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(0, 0), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)], 3, "", 0), [], i, [b, t, i])
+	return IR.Module([helper, main], 1, table, "", 0)
 
 # Exit lists cover all owned slots, including uninitialized and consumed ones.
 # Reject missing, duplicate, reordered, scalar and out-of-range cleanup entries.
@@ -105,7 +135,7 @@ def main() -> i64
 	if IR.verify_module(expanded) != "" or expanded.functions[!0].body.slots != len(types) + 2
 		return 9
 	let code = expanded.functions[!0].body.instructions
-	if len(code) != 15 or IR.Instruction.index(code[!6]) != IR.Instruction.index(IR.Dup) or IR.Instruction.index(code[!7]) != IR.Instruction.index(IR.ArrayAppendTake) or IR.Instruction.index(code[!8]) != IR.Instruction.index(IR.Dup) or IR.Instruction.index(code[!9]) != IR.Instruction.index(IR.DictInsertTake)
+	if len(code) != 15 or IR.Instruction.index(code[!6]) != IR.Instruction.index(IR.DupInit) or IR.Instruction.index(code[!7]) != IR.Instruction.index(IR.ArrayAppendTake) or IR.Instruction.index(code[!8]) != IR.Instruction.index(IR.DupInit) or IR.Instruction.index(code[!9]) != IR.Instruction.index(IR.DictInsertTake)
 		return 10
 	let emitted = Emit.emit(raw)
 	if emitted.error != "" or Emit.emit(expanded).code != emitted.code
@@ -128,9 +158,17 @@ def main() -> i64
 	let high = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
 	if not invalid(high)
 		return 13
+	let high_init = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeArray(63, []), IR.DupInit(63, 1), IR.Return(0)], wide)
+	if IR.verify_module(high_init) != "main: initialization requires empty destination"
+		return 30
+	let high_clear = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeArray(63, []), IR.Clear(63), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
+	if IR.verify_module(high_clear) != ""
+		return 31
 	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
 	if not invalid(high_cfg)
 		return 14
+	if not invalid_initialization(table)
+		return 27
 	if not invalid_values(table)
 		return 16
 	let value_module = values(table, array, dict.id)
@@ -140,7 +178,7 @@ def main() -> i64
 	var duplicates = 0
 	for instruction in value_expanded.functions[!0].body.instructions
 		let tag = IR.Instruction.index(instruction)
-		if tag == IR.Instruction.index(IR.Dup)
+		if tag == IR.Instruction.index(IR.DupInit)
 			duplicates += 1
 		if tag == IR.Instruction.index(IR.CopyArray) or tag == IR.Instruction.index(IR.CopyDict) or tag == IR.Instruction.index(IR.CopyRecord) or tag == IR.Instruction.index(IR.CopyUnion) or tag == IR.Instruction.index(IR.StringCopy) or tag == IR.Instruction.index(IR.OptionalCopy)
 			return 18
@@ -165,12 +203,18 @@ def main() -> i64
 			for i in 0..6
 				if cleanup[!i] != i + 1
 					return 26
-		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.ArrayAppendTake | IR.DictInsertTake
+		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake
 			return 26
 	let return_c = Emit.emit(returns)
 	if return_c.error != "" or Emit.emit(return_expanded).code != return_c.code
 		return 24
+	let overwrite = overwrite_values(table)
+	let overwrite_c = Emit.emit(overwrite)
+	if overwrite_c.error != "" or Emit.emit(IR.elaborate_ownership(overwrite)).code != overwrite_c.code
+		return 28
 	let args = arguments()
+	if not write_text(args[!5], overwrite_c.code)
+		return 29
 	if not write_text(args[!4], return_c.code)
 		return 25
 	if not write_text(args[!1], emitted.code) or not write_text(args[!2], direct_c.code) or not write_text(args[!3], value_c.code)
