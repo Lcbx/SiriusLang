@@ -508,7 +508,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -539,26 +539,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
 	var cleanup = ""
 	var cleanup_known = false
-	# Arguments are borrowed. Parameter slots retain their own references so all
-	# string slots follow the same overwrite/return cleanup rule.
+	# Direct calls supply owned parameters; callers retain or transfer.
 	for i in 0..len(function.parameters)
-		let type = function.parameters[!i]
-		if IR.is_dict(table, type)
-			lines = lines.append("store_dict(&" + names[!i] + ", s_dict_retain(p" + str(i) + "));\n")
-		elif managed_array(table, type)
-			lines = lines.append("store_managed_array(&" + names[!i] + ", s_array_retain(p" + str(i) + "));\n")
-		elif IR.is_array(table, type)
-			lines = lines.append("store_array(&" + names[!i] + ", s_array_i64_retain(p" + str(i) + "));\n")
-		elif type == IR.TYPE_STRING
-			lines = lines.append("store_string(&" + names[!i] + ", s_string_retain(p" + str(i) + "));\n")
-		elif IR.is_record(table, type)
-			lines = lines.append("store_R" + str(type) + "(&" + names[!i] + ", retain_R" + str(type) + "(p" + str(i) + "));\n")
-		elif IR.is_union(table, type)
-			lines = lines.append(store_value(table, type, names[!i], retain_value(table, type, "p" + str(i))))
-		elif IR.is_optional(table, type)
-			lines = lines.append(store_value(table, type, names[!i], retain_value(table, type, "p" + str(i))))
-		else
-			lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
+		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
 	lines = lines.append("goto L0;\n")
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
@@ -796,23 +779,22 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 			IR.Call(dst, target, arguments)
 				var inputs = Array[string]()
 				for input in arguments
-					inputs = inputs.append(names[!input])
+					inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
 				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
-				let type = function.types[!dst]
-				if IR.is_dict(table, type)
-					lines = lines.append("store_dict(&" + names[!dst] + ", " + call + ");\n")
-				elif managed_array(table, type)
-					lines = lines.append("store_managed_array(&" + names[!dst] + ", " + call + ");\n")
-				elif IR.is_array(table, type)
-					lines = lines.append("store_array(&" + names[!dst] + ", " + call + ");\n")
-				elif type == IR.TYPE_STRING
-					lines = lines.append("store_string(&" + names[!dst] + ", " + call + ");\n")
-				elif IR.is_record(table, type)
-					lines = lines.append("store_R" + str(type) + "(&" + names[!dst] + ", " + call + ");\n")
-				elif IR.is_optional(table, type) or IR.is_union(table, type)
-					lines = lines.append(store_value(table, type, names[!dst], call))
-				else
-					lines = lines.append(names[!dst] + " = " + call + ";\n")
+				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call))
+			IR.CallTake(dst, target, arguments, take)
+				let type = function.types[!take]
+				# Move before evaluating call operands; the consumed slot occurs once.
+				lines = lines.append("{ " + c_type(type, table) + "taken = " + names[!take] + "; " + names[!take] + " = (" + c_type(type, table) + "){0};\n")
+				var inputs = Array[string]()
+				for input in arguments
+					if input == take
+						inputs = inputs.append("taken")
+					else
+						inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
+				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
+				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call))
+				lines = lines.append("}\n")
 			IR.MakeOptional(dst, input)
 				let type = function.types[!dst]
 				let target = names[!dst]

@@ -639,3 +639,41 @@ Reproduce focused correctness checks with
 `python rewrite/tests/test_rewrite_trivial_arrays.py`; the six fixtures cover
 all three ownership modes under native ARC auditing. The normal compiler
 also reaches a byte-identical C fixed point.
+
+
+## Single last-use direct-call transfer (December 3)
+
+The internal C ABI now supplies owned parameters, retaining ordinary call
+arguments at the caller. The experimental early-drop pass can transfer one
+managed argument that is dead after the call, occurs exactly once, and is
+distinct from the result slot. No record wrapper or runtime ownership flag
+is introduced.
+
+Matched Clang `-O0` compiler builds from the same updated Sirius sources,
+using the same `SIRIUS_OWNERSHIP_PROFILE` runtime. The control was emitted
+by the previous compiler with `--compile-modules-early-drops`; the new
+compiler uses the same mode with `CallTake` enabled. Both compile the same
+source graph in normal mode and produce byte-identical C.
+
+| Metric | Control | CallTake |
+| --- | ---: | ---: |
+| Generic array clones | 60,937 | 21,416 |
+| Generic array elements copied | 251,865,808 | 74,661,845 |
+| Generic array retains | 94,776,717 | 69,750,313 |
+| Dictionary retains | 76,580,550 | 45,354,716 |
+| String retains | 17,837,818 | 14,480,431 |
+| Median elapsed (two interleaved runs) | 7.63 s | 6.45 s |
+| Median peak RSS | 27,306 KiB | 25,758 KiB |
+
+Individual times (control, new, new, control): 7.67, 6.51, 6.39, 7.59 s.
+These are instrumented whole-compiler timings; the internal C ABI and
+associated emitter changes are also part of the comparison. The remaining
+generic-array clones have not been attributed to individual types in this
+run.
+
+`rewrite/tests/test_rewrite_call_take.py` exercises record-state accumulation,
+recursive calls, repeated arguments, snapshot preservation and invalid MIR.
+The fixture clones 133 times (8,911 copied elements) with the previous
+early-drop compiler, and once (129 copied elements) after the change. The
+remaining clone preserves the explicit live snapshot. Normal and early-drop
+self-compilation reached separate byte-identical C fixed points.

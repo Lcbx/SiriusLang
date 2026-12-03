@@ -1,0 +1,28 @@
+rec State(nodes: Array[i64])
+
+def step(p: State, item: i64) -> State
+	var result = p
+	result.nodes = result.nodes.append(item)
+	return result
+
+def recurse(p: State, n: i64) -> State
+	if n == 0
+		return p
+	return recurse(step(p, n), n - 1)
+
+def pair(a: State, b: State) -> i64
+	return len(a.nodes) + len(b.nodes)
+
+def main() -> i64
+	var s = State([0])
+	for i in 0..128
+		s = step(s, i)
+	print(len(s.nodes))
+	let old = s
+	s = step(s, 999)
+	print(len(old.nodes))
+	print(len(s.nodes))
+	print(pair(s, s))
+	let final = recurse(s, 4)
+	print(len(final.nodes))
+	return 0

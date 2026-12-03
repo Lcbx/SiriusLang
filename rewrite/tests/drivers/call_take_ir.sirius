@@ -1,0 +1,35 @@
+import ir alias IR
+
+# A repeated logical operand, a live snapshot, and a dead single argument.
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let table = IR.runtime_types()
+	let helper = IR.Function("helper", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(2, 2, 3), IR.Return(2)], 4, "", 0), [t, t], i, [t, t, i, i])
+	let types = [t, t, i]
+	let code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 0]), IR.Call(2, 0, [0, 1]), IR.Output(1, IR.Text(), false), IR.Return(2)]
+	let entry = IR.Function("main", IR.plain_program(code, 3, "", 0), [], i, types)
+	let raw = IR.Module([helper, entry], 1, table, "", 0)
+	let transformed = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(transformed) != ""
+		return 1
+	var count = 0
+	for instruction in transformed.functions[!1].body.instructions
+		if instruction == IR.Instruction.CallTake(IR.CallTake(2, 0, [0, 1], 0))
+			count += 1
+	if count != 1
+		return 2
+	# The consumed credit cannot be used after the call.
+	let bad_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 1], 0), IR.Output(0, IR.Text(), false), IR.Return(2)]
+	let bad = IR.Function("main", IR.plain_program(bad_code, 3, "", 0), [], i, types)
+	if IR.verify_module(IR.Module([helper, bad], 1, table, "", 0)) != "main: undefined input slot"
+		return 3
+	let repeated: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.CallTake(2, 0, [0, 0], 0), IR.Return(2)]
+	let bad_repeat = IR.Function("main", IR.plain_program(repeated, 3, "", 0), [], i, types)
+	if IR.verify_module(IR.Module([helper, bad_repeat], 1, table, "", 0)) != "main: consumed call argument must occur once"
+		return 4
+	let absent: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 0], 1), IR.Return(2)]
+	let bad_absent = IR.Function("main", IR.plain_program(absent, 3, "", 0), [], i, types)
+	if IR.verify_module(IR.Module([helper, bad_absent], 1, table, "", 0)) != "main: consumed call argument must occur once"
+		return 5
+	return 0
