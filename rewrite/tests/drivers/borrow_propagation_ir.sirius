@@ -1,0 +1,91 @@
+import ir alias IR
+
+# Direct explicit-MIR fixture: identity loans surround a projection, the
+# definitions are not in textual dominance order, and a call has repeated
+# canonical operands. Its first parameter is consuming, second borrowed.
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let r = record.id
+	let callee = IR.Function("pair", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(4, 2, 3), IR.ReturnTake(4, [0])], 5, "", 0), [t, t], i, [t, t, i, i, i], [-1, 1, -1, -1, -1])
+	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowCopy(3, 2), IR.Call(4, 1, [2, 3]), IR.ReturnTake(4, []), IR.BorrowCopy(1, 0), IR.BorrowField(2, 1, 0), IR.Jump(1)]
+	let reader = IR.Function("reader", IR.plain_program(code, 5, "", 0), [r], i, [r, r, t, t, i], [0, 0, 1, 2, -1])
+	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.MakeRecord(1, r, [0]), IR.BorrowCopy(2, 1), IR.Call(3, 2, [2]), IR.ReturnTake(3, [0, 1])]
+	let entry = IR.Function("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, r, r, i], [-1, -1, 1, -1])
+	let raw = IR.Module([entry, callee, reader], 0, record.table, "", 0)
+	let error = IR.verify_module(raw)
+	if error != ""
+		print(error)
+		return 1
+	let optimized = IR.drop_dead_values(raw)
+	let optimized_error = IR.verify_module(optimized)
+	if optimized_error != ""
+		print(optimized_error)
+		return 2
+	let f = optimized.functions[!2]
+	let expected_types = [r, IR.NO_TYPE, t, IR.NO_TYPE, i]
+	let expected_borrows = [0, -1, 0, -1, -1]
+	for slot in 0..5
+		if f.types[!slot] != expected_types[!slot] or f.borrows[!slot] != expected_borrows[!slot]
+			return 3
+	if optimized.functions[!0].types[!2] != IR.NO_TYPE
+		return 4
+	var projection = false
+	var call = false
+	for instruction in f.body.instructions
+		match instruction
+			IR.BorrowField(dst, input, field)
+				projection = dst == 2 and input == 0 and field == 0
+			IR.Call(dst, target, args)
+				call = dst == 4 and target == 1 and len(args) == 2 and args[!0] == 2 and args[!1] == 2
+			IR.BorrowCopy | IR.CallTake
+				return 5
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake
+				let unused = 0
+	if not projection or not call
+		return 6
+	# Owned root, distinct arguments become repeated only after propagation.
+	# The original root must not be transferred to the consuming parameter.
+	let repeated_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.Jump(4), IR.BorrowCopy(3, 1), IR.Jump(6), IR.BorrowCopy(1, 0), IR.Jump(2), IR.Call(2, 1, [0, 3]), IR.ReturnTake(2, [0])]
+	let repeated = IR.Function("main", IR.plain_program(repeated_code, 4, "", 0), [], i, [t, t, i, t], [-1, 0, -1, 1])
+	let repeated_result = IR.drop_dead_values(IR.Module([repeated, callee], 0, record.table, "", 0))
+	if IR.verify_module(repeated_result) != ""
+		return 7
+	if repeated_result.functions[!0].types[!1] != IR.NO_TYPE or repeated_result.functions[!0].types[!3] != IR.NO_TYPE
+		return 11
+	var found = false
+	for instruction in repeated_result.functions[!0].body.instructions
+		match instruction
+			IR.Call(dst, target, args)
+				found = dst == 2 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 0
+			IR.CallTake
+				return 8
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake
+				let unused = 0
+	if not found
+		return 9
+	# A single canonical occurrence remains eligible for transfer. Rebuilding
+	# the implicit owner suffix must not count the eliminated alias twice.
+	let single_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.StringConstant(1, "world"), IR.BorrowCopy(2, 0), IR.Call(3, 1, [2, 1]), IR.ReturnTake(3, [0, 1])]
+	let single = IR.Function("main", IR.plain_program(single_code, 4, "", 0), [], i, [t, t, t, i], [-1, -1, 0, -1])
+	let single_result = IR.drop_dead_values(IR.Module([single, callee], 0, record.table, "", 0))
+	if IR.verify_module(single_result) != ""
+		return 12
+	var taken = false
+	for instruction in single_result.functions[!0].body.instructions
+		match instruction
+			IR.CallTake(dst, target, args, takes)
+				taken = dst == 3 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 1 and len(takes) == 1 and takes[!0] == 0
+			IR.Call
+				return 13
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake
+				let unused = 0
+	if not taken
+		return 14
+	# Reject invalid loans before propagation can erase their definitions.
+	let invalid_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.BorrowCopy(1, 0), IR.StringConstant(0, "new"), IR.StringLength(2, 1), IR.ReturnTake(2, [0])]
+	let invalid = IR.Function("main", IR.plain_program(invalid_code, 3, "", 0), [], i, [t, t, i], [-1, 0, -1])
+	if IR.drop_dead_values(IR.Module([invalid], 0, record.table, "", 0)).error == ""
+		return 10
+	return 0

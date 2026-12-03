@@ -575,7 +575,7 @@ export def contains_slot(slots: Array[i64], slot: i64) -> bool
 			return true
 	return false
 
-rec Flow(dst: i64, inputs: Array[i64], types: Array[i64], next: i64, other: i64, type: i64, consumed: Array[i64], requires_empty: bool)
+rec Flow(dst: i64, inputs: Array[i64], types: Array[i64], next: i64, other: i64, type: i64, consumed: Array[i64], requires_empty: bool, direct_inputs: i64)
 
 def storage(table: TypeTable, type: i64) -> StorageKind
 	if type == TYPE_STRING
@@ -1385,6 +1385,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			for input in inputs
 				if not lexical_active(program.lexical.ranges[!input], point)
 					return DecodedFlow([], false, false, "input outside lexical lifetime")
+		let direct_inputs = len(inputs)
 		if len(borrows) != 0
 			let tag = Instruction.index(instruction)
 			if dst >= 0 and borrow_owner(borrows, dst) >= 0 and (dst < len(parameters) or (tag != Instruction.index(BorrowCopy) and tag != Instruction.index(BorrowField)))
@@ -1406,7 +1407,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					input_types = input_types.append(types[!owner])
 					child = owner
 					owner = borrow_owner(borrows, child)
-		flows = flows.append(Flow(dst, inputs, input_types, next, other, output_type, consumed, requires_empty))
+		flows = flows.append(Flow(dst, inputs, input_types, next, other, output_type, consumed, requires_empty, direct_inputs))
 	if not returned
 		return DecodedFlow([], false, false, "missing return")
 	return DecodedFlow(flows, has_control, checks_empty, "")
@@ -2582,6 +2583,256 @@ export def drop_lexical_values(module: Module) -> Module
 		functions = functions.append(drop_scope_function(function, decoded.flows, module.type_table))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
+# Rewrite reads only. Verified borrowed slots cannot be destinations of
+# ordinary writes, mutation receivers, consumed operands or cleanup entries.
+# Call argument multiplicity and all non-slot operands are preserved.
+def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Instruction
+	match instruction
+		EnumIndex(dst, input)
+			return EnumIndex(dst, aliases[!input])
+		MakeUnion(dst, input, tag)
+			return MakeUnion(dst, aliases[!input], tag)
+		CopyUnion(dst, input)
+			return CopyUnion(dst, aliases[!input])
+		RewrapValue(dst, input)
+			return RewrapValue(dst, aliases[!input])
+		UnionIndex(dst, input)
+			return UnionIndex(dst, aliases[!input])
+		TagTest(dst, input, tag)
+			return TagTest(dst, aliases[!input], tag)
+		TagAny(dst, input, tags)
+			return TagAny(dst, aliases[!input], tags)
+		UnionField(dst, input, tag, field)
+			return UnionField(dst, aliases[!input], tag, field)
+		UnionFields(dst, input, tags, fields)
+			return UnionFields(dst, aliases[!input], tags, fields)
+		MakeOptional(dst, input)
+			var source = -1
+			if input >= 0
+				source = aliases[!input]
+			return MakeOptional(dst, source)
+		Dup(dst, input)
+			return Dup(dst, aliases[!input])
+		DupInit(dst, input)
+			return DupInit(dst, aliases[!input])
+		ArrayAppendTake(dst, input, item)
+			return ArrayAppendTake(dst, input, aliases[!item])
+		DictInsertTake(dst, input, key, value)
+			return DictInsertTake(dst, input, aliases[!key], aliases[!value])
+		CopyDict(dst, input)
+			return CopyDict(dst, aliases[!input])
+		DictLength(dst, input)
+			return DictLength(dst, aliases[!input])
+		DictInsert(dst, input, key, value)
+			return DictInsert(dst, aliases[!input], aliases[!key], aliases[!value])
+		DictRead(dst, input, key)
+			return DictRead(dst, aliases[!input], aliases[!key])
+		DictGet(dst, input, key)
+			return DictGet(dst, aliases[!input], aliases[!key])
+		DictNext(dst, input, cursor)
+			return DictNext(dst, aliases[!input], cursor)
+		DictKey(dst, input, cursor)
+			return DictKey(dst, aliases[!input], aliases[!cursor])
+		MakeArray(dst, inputs)
+			var fields = Array[i64]()
+			for input in inputs
+				fields = fields.append(aliases[!input])
+			return MakeArray(dst, fields)
+		CopyArray(dst, input)
+			return CopyArray(dst, aliases[!input])
+		ArrayLength(dst, input)
+			return ArrayLength(dst, aliases[!input])
+		ArrayRead(dst, input, index)
+			return ArrayRead(dst, aliases[!input], aliases[!index])
+		ArrayGet(dst, input, index)
+			return ArrayGet(dst, aliases[!input], aliases[!index])
+		ArrayAppend(dst, input, item)
+			return ArrayAppend(dst, aliases[!input], aliases[!item])
+		ArraySet(input, index, item)
+			return ArraySet(input, aliases[!index], aliases[!item])
+		MakeRecord(dst, type, inputs)
+			var fields = Array[i64]()
+			for input in inputs
+				fields = fields.append(aliases[!input])
+			return MakeRecord(dst, type, fields)
+		CopyRecord(dst, input)
+			return CopyRecord(dst, aliases[!input])
+		ReadField(dst, input, index)
+			return ReadField(dst, aliases[!input], index)
+		BorrowField(dst, input, index)
+			return BorrowField(dst, aliases[!input], index)
+		FieldUpdateTake(record, path, key, value)
+			var local_key = -1
+			if key >= 0
+				local_key = aliases[!key]
+			return FieldUpdateTake(record, path, local_key, aliases[!value])
+		SetField(record, index, input)
+			return SetField(record, index, aliases[!input])
+		Call(dst, function, arguments)
+			var inputs = Array[i64]()
+			for input in arguments
+				inputs = inputs.append(aliases[!input])
+			return Call(dst, function, inputs)
+		CallTake(dst, function, arguments, takes)
+			var inputs = Array[i64]()
+			for input in arguments
+				inputs = inputs.append(aliases[!input])
+			return CallTake(dst, function, inputs, takes)
+		Negate(dst, input)
+			return Negate(dst, aliases[!input])
+		Not(dst, input)
+			return Not(dst, aliases[!input])
+		Copy(dst, input)
+			return Copy(dst, aliases[!input])
+		StringCopy(dst, input)
+			return StringCopy(dst, aliases[!input])
+		OptionalCopy(dst, input)
+			return OptionalCopy(dst, aliases[!input])
+		OptionalUnwrap(dst, input)
+			return OptionalUnwrap(dst, aliases[!input])
+		StringLength(dst, input)
+			return StringLength(dst, aliases[!input])
+		Add(dst, left, right)
+			return Add(dst, aliases[!left], aliases[!right])
+		Subtract(dst, left, right)
+			return Subtract(dst, aliases[!left], aliases[!right])
+		Multiply(dst, left, right)
+			return Multiply(dst, aliases[!left], aliases[!right])
+		Divide(dst, left, right)
+			return Divide(dst, aliases[!left], aliases[!right])
+		Remainder(dst, left, right)
+			return Remainder(dst, aliases[!left], aliases[!right])
+		BitAnd(dst, left, right)
+			return BitAnd(dst, aliases[!left], aliases[!right])
+		BitOr(dst, left, right)
+			return BitOr(dst, aliases[!left], aliases[!right])
+		ShiftLeft(dst, left, right)
+			return ShiftLeft(dst, aliases[!left], aliases[!right])
+		ShiftRight(dst, left, right)
+			return ShiftRight(dst, aliases[!left], aliases[!right])
+		StringConcat(dst, left, right)
+			return StringConcat(dst, aliases[!left], aliases[!right])
+		StringStarts(dst, left, right)
+			return StringStarts(dst, aliases[!left], aliases[!right])
+		StringEnds(dst, left, right)
+			return StringEnds(dst, aliases[!left], aliases[!right])
+		StringByteAt(dst, left, right)
+			return StringByteAt(dst, aliases[!left], aliases[!right])
+		StringFind(dst, left, right)
+			return StringFind(dst, aliases[!left], aliases[!right])
+		ReadText(dst, path)
+			return ReadText(dst, aliases[!path])
+		WriteText(dst, path, value)
+			return WriteText(dst, aliases[!path], aliases[!value])
+		StringJoin(dst, separator, parts)
+			return StringJoin(dst, aliases[!separator], aliases[!parts])
+		Compare(dst, left, right, op)
+			return Compare(dst, aliases[!left], aliases[!right], op)
+		ValueCompare(dst, left, right, op)
+			return ValueCompare(dst, aliases[!left], aliases[!right], op)
+		StringCompare(dst, left, right, op)
+			return StringCompare(dst, aliases[!left], aliases[!right], op)
+		StringSlice(dst, input, start, end)
+			return StringSlice(dst, aliases[!input], aliases[!start], aliases[!end])
+		StringFormat(dst, input, type)
+			return StringFormat(dst, aliases[!input], type)
+		Output(input, type, stderr)
+			return Output(aliases[!input], type, stderr)
+		Return(input)
+			return Return(aliases[!input])
+		Branch(input, target)
+			return Branch(aliases[!input], target)
+		ShortCircuit(dst, input, target, when_true)
+			return ShortCircuit(dst, aliases[!input], target, when_true)
+		OptionalDefault(dst, input, target)
+			return OptionalDefault(dst, aliases[!input], target)
+		EnumConstant | Trap | MakeDict | Move | Drop | Clear | MoveInit | Constant | StringConstant | Arguments | ReturnTake | Jump | Nop | BorrowCopy
+			return instruction
+
+# Input has passed body and loan verification. Alias chains are acyclic,
+# and each local loan has exactly one static definition. Stop at field
+# projections, owned snapshots and caller-owned parameters. The original
+# loan proof includes descendant reads, so replacing an identity loan by
+# its source cannot extend that source's required stable region.
+rec CanonicalBorrows(function: Function, flows: Array[Flow])
+
+# A decoded flow stores explicit operand occurrences before the implicit
+# owner reads. Rebuild that suffix from canonical owners; merely mapping
+# every old input would double-count roots and inhibit call transfers.
+def canonical_borrow_flow(flow: Flow, aliases: Array[i64], borrows: Array[i64], types: Array[i64]) -> Flow
+	var inputs = Array[i64]()
+	var input_types = Array[i64]()
+	for operand in 0..flow.direct_inputs
+		let slot = aliases[!flow.inputs[!operand]]
+		inputs = inputs.append(slot)
+		input_types = input_types.append(types[!slot])
+	let operands = inputs
+	for input in operands
+		var child = input
+		var owner = borrows[!child]
+		while owner >= 0 and owner != child
+			inputs = inputs.append(owner)
+			input_types = input_types.append(types[!owner])
+			child = owner
+			owner = borrows[!child]
+	return Flow(flow.dst, inputs, input_types, flow.next, flow.other, flow.type, flow.consumed, flow.requires_empty, flow.direct_inputs)
+
+def canonicalize_borrow_function(function: Function, flows: Array[Flow]) -> CanonicalBorrows
+	if len(function.borrows) == 0
+		return CanonicalBorrows(function, flows)
+	var aliases = Array[i64]()
+	for pc in 0..len(flows)
+		let dst = flows[!pc].dst
+		if dst < 0 or function.borrows[!dst] < 0 or Instruction.index(function.body.instructions[!pc]) != Instruction.index(BorrowCopy)
+			continue
+		if len(aliases) == 0
+			for slot in 0..function.body.slots
+				aliases = aliases.append(slot)
+		aliases[!dst] = function.borrows[!dst]
+	if len(aliases) == 0
+		return CanonicalBorrows(function, flows)
+	var types = function.types
+	var borrows = function.borrows
+	# Resolve independently of textual/dominance order. Compress paths as
+	# they are visited; representative slots map to themselves.
+	for slot in 0..len(aliases)
+		var root = aliases[!slot]
+		while aliases[!root] != root
+			root = aliases[!root]
+		if root != slot
+			aliases[!slot] = root
+			types[!slot] = NO_TYPE
+			borrows[!slot] = -1
+	for slot in 0..len(borrows)
+		if borrows[!slot] >= 0
+			borrows[!slot] = aliases[!borrows[!slot]]
+	let body = function.body
+	var code = body.instructions
+	var updated = flows
+	# Keep instruction coordinates, CFG edges and lexical ranges intact.
+	# Reuse verified flow facts for unaffected instructions. The final MIR
+	# verifier independently decodes the rewritten instructions after drops.
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst >= 0 and aliases[!flow.dst] != flow.dst
+			code[!pc] = Nop()
+			updated[!pc] = Flow(-1, [], [], flow.next, -1, TYPE_I64, [], false, 0)
+			continue
+		var rewrite = false
+		for input in flow.inputs
+			if aliases[!input] != input
+				rewrite = true
+				break
+		if rewrite
+			# A changed implicit owner does not require reconstructing the instruction.
+			for operand in 0..flow.direct_inputs
+				let input = flow.inputs[!operand]
+				if aliases[!input] != input
+					code[!pc] = propagate_borrow_reads(code[!pc], aliases)
+					break
+			updated[!pc] = canonical_borrow_flow(flow, aliases, borrows, types)
+	return CanonicalBorrows(Function(function.name, Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, types, borrows), updated)
+
 # Experimental entry point for ownership-elaborated modules. Verify each
 # function using its decoded flow, then reuse it for liveness. The emitter
 # verifies the transformed module before generating C.
@@ -2598,7 +2849,8 @@ export def drop_dead_values(module: Module) -> Module
 		let loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
 		if loan_error != ""
 			return Module([], -1, module.type_table, function.name + ": " + loan_error, module.line)
-		functions = functions.append(drop_dead_function(function, decoded.flows, module.type_table, module.functions))
+		let canonical = canonicalize_borrow_function(function, decoded.flows)
+		functions = functions.append(drop_dead_function(canonical.function, canonical.flows, module.type_table, module.functions))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
 # Lowering initially uses arena IDs for both slots and instruction positions.

@@ -789,6 +789,9 @@ Open:
   across blocks and backedges; the verifier rejects invalid loans, transfers
   and cleanup. See
   [measurements](benchmarks/ownership/README.md#inferred-borrows-december-3).
+  Identity-loan propagation now eliminates verified `BorrowCopy` slots before
+  last-use analysis, stopping at owned snapshots and field projections.
+  [Matched measurements](benchmarks/frames/README.md#identity-loan-propagation-december-3).
   Remaining: multiple-definition loans and more precise projection aliases,
   eventual `Fn` adapter copies and module
   interface fingerprints (D31); convention changes introducing caller copies
@@ -960,8 +963,10 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   Borrowed-cell reuse reduces the matched compiler graph from 6,206 to 1,413
   borrowed cells and the largest C frame from 241,368 to 209,128 bytes,
   with unchanged owning/scalar layouts and no established speedup.
-  Next: profile remaining forward/backward fact costs and redundant borrow
-  copies (nested chains prolong ancestor intervals); then consider interval
+  Identity-loan propagation eliminates redundant `BorrowCopy` chains before
+  liveness and slot allocation, reducing dense borrowed cells from 6,218 to
+  1,543 on the matched 199-function graph. Next: investigate canonical field
+  paths and remaining forward/backward fact costs; then consider interval
   holes or per-block interference if worthwhile.
   Linux sampled stack mappings shrink, but
   verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both

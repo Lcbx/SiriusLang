@@ -320,3 +320,48 @@ counters, peak buffers and output under audit/profile builds. The dedicated
 borrowed-slot workload checks sequential, overlapping and mixed-type loans
 and parameter prologue interference. Full compiler ARC auditing, dynamic
 stack high-water and Windows validation remain open.
+
+
+## Identity-loan propagation (December 3)
+
+Canonicalize verified `BorrowCopy` chains before last-use analysis, keeping
+field projections, owned snapshots, parameters and lexical/CFG coordinates.
+The decoder records the explicit operand prefix; canonicalization rebuilds
+only affected flow facts and the implicit owner suffix. This avoids counting
+an eliminated alias twice at a call. Final MIR is independently verified.
+
+Matched translation of the preceding 199-function compiler source graph
+(uploaded revision `f9c3feed1fd1e3c3b42f850c20282e3e61ed1f7d`) with native
+compiler binaries, dense layout, Linux x86-64, Clang 17 `-O0`:
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Borrowed C cells | 6,218 | 1,543 |
+| Owning cleanup cells | 16,368 | 16,368 |
+| Generated C bytes | 4,262,398 | 3,936,947 |
+| Largest single C frame (`-fstack-usage`, bytes) | 294,296 | 261,912 |
+| Matched translation median (3 runs) | 6.546 s | 6.256 s |
+
+Raw elapsed times (seconds): before 6.415, 6.617, 6.546; after 6.256,
+6.327, 5.973. Alternate old/new and new/old on the exact same preceding
+source graph, using `--compile-modules <source-root> main <output.c>`.
+All outputs match within their respective versions. Borrowed-cell and cleanup
+counts come from `tools/benchmark_rewrite_frames.py`'s `instrument` function;
+compile each emitted file with `clang -std=c11 -O0 -fstack-usage -I
+rewrite/runtime -c <output.c>` for the static frame estimate. Before and after
+C SHA-256: `370cf34445a6b38ea6c3d35c27feab5b05937a09e9f817b27a9e8173f2e953e0`
+and `d31c70815985ad2092a26f478162ff1e203673ccd28e4360dc0af0c45785fb92`.
+
+The first implementation redundantly decoded and verified the intermediate
+body (8.23 s in one matched run); flow reuse and local instruction-array
+updates remove that overhead. The final modest elapsed-time improvement is
+not an isolated pass cost or an optimized native runtime benchmark. The
+static frame result is not dynamic stack high-water usage.
+
+The borrows, call-take, slots, early-drops, lexical, frames and ownership-IR
+suites pass, including repeated/single-occurrence call transfer checks,
+non-topological definitions, snapshots and ARC-audited fixtures. R3/R4 emit
+byte-identical 4,181,586-byte C under strict Clang C11. The updated rewrite
+was built through the preceding native compiler, not directly from the legacy
+seed; the complete direct seed build and full compiler ARC audit remain open.
+Nested field paths and physical removal of `NO_TYPE` logical IDs are deferred.

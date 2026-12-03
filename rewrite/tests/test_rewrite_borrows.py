@@ -40,7 +40,7 @@ def main():
               f'string retains {before["string_retain"]} -> {after["string_retain"]}')
         for path in MODULES:
             shutil.copyfile(path, root / path.name)
-        for name in ('borrows_ir', 'borrows_cfg_ir'):
+        for name in ('borrows_ir', 'borrows_cfg_ir', 'borrow_propagation_ir'):
             shutil.copyfile(DRIVERS / (name + '.sirius'), root / 'Main.sirius')
             generated = root / 'driver.c'
             program = executable_path(root / 'driver')

@@ -118,8 +118,9 @@ def main():
                 # through a loop cannot. Mixed string/array/record cells remain
                 # separate, as do the two incoming parameter stores.
                 assert results[0][0].replace(b'\r\n', b'\n') == b'24\n72\n126\n23\n'
-                assert [r['borrowed_cells'] for r in before] == [16, 18, 11, 7], before
-                assert [r['borrowed_cells'] for r in after] == [9, 15, 10, 2], after
+                # Identity-loan propagation leaves only parameters and projections.
+                assert [r['borrowed_cells'] for r in before] == [6, 6, 4, 0], before
+                assert [r['borrowed_cells'] for r in after] == [4, 6, 4, 0], after
                 print('PASS borrowed cell reuse: sequential and overlapping nested loans, mixed types, parameters and loops')
         print('PASS dense/reused ARC and CoW counters, peak buffers and output on cross-block borrow and edge-drop workloads')
 
