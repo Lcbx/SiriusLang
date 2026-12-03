@@ -62,12 +62,12 @@ def main():
             case, n, counts = row['case'], row['n'], row['counts']
             kind = ('i64' if case in ('array_i64', 'array_shared') else
                     'dict' if case.startswith('dict') else 'array')
-            shared = case in ('array_shared', 'dict_shared', 'aggregate')
+            shared = case in ('array_shared', 'dict_shared')
             assert counts[kind + '_clone'] == (n if shared else 0), row
             assert counts[kind + '_copied'] == (n * (n - 1) // 2 if shared else 0), row
-            if not shared:
+            if not shared and case != 'aggregate':
                 assert counts[kind + '_retain'] == 0, row
-        print('PASS accumulation: zero clones and receiver retains for four unshared cases; exact shared/nested clone counts', flush=True)
+        print('PASS accumulation: zero clones for five unshared cases; exact shared clone counts', flush=True)
         generated = root / 'updates.c'
         execute([str(compiler), str(DRIVERS / 'consuming_updates.sirius'), str(generated)])
         audited = root / 'audit.o'
@@ -76,6 +76,27 @@ def main():
         result = subprocess.run([binary], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'PASS consuming updates\n', b''), result
         print('PASS consuming updates: argument reads, optional lookups, iteration snapshots, nonself/chained updates, managed elements', flush=True)
+        execute([str(compiler), str(DRIVERS / 'field_updates.sirius'), str(generated)])
+        compile_rewrite_c(cc, generated, binary, audited)
+        result = subprocess.run([binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'0\nPASS field updates\n', b''), result
+        print('PASS field updates: nested inline paths, generic/scalar containers, snapshots, sibling aliases, different roots, early returns, indexed fallback', flush=True)
+        execute([str(compiler), str(DRIVERS / 'field_accumulation.sirius'), str(generated)])
+        compile_rewrite_c(cc, generated, binary, audited)
+        result = subprocess.run([binary], capture_output=True, timeout=30)
+        expected = b'PASS field accumulation\n'
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
+        profiled = root / 'profiled.o'
+        execute([cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profiled)])
+        compile_rewrite_c(cc, generated, binary, profiled)
+        result = subprocess.run([binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), result
+        counts = parse_profile(result.stderr)
+        for kind in ('i64', 'array', 'dict'):
+            # The first 32 updates are unique. Exactly one real snapshot
+            # forces a clone, including a dictionary overwrite after sharing.
+            assert counts[kind + '_clone'] == 1 and counts[kind + '_copied'] == 32, counts
+        print('PASS nested field accumulation: exact one clone and 32 copied elements/entries per real snapshot', flush=True)
 
 
 if __name__ == '__main__':

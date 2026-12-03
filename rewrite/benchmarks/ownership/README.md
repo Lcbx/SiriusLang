@@ -185,6 +185,29 @@ seven workloads. The profile regression test now enforces these clone/copy
 criteria at two small sizes. Buffer growth is not counted as CoW copying.
 These are operation-count results, not a controlled native timing comparison.
 
-Field-level nested transfers, dictionary overwrite-heavy
-and managed-key workloads, physical-root auditing and full compiler-process
+## Fused record field transfers (December 3)
+
+The next increment recognizes identical inline record paths and uses a fused
+`FieldUpdateTake`, without retaining the parent or receiver. Fresh record
+construction also releases dead child constructor credits and moves the
+result into its binding. The aggregate workload now meets the zero-copy
+criterion; the previous table records the preceding increment for comparison.
+
+| Aggregate, n=2,048 | Before | After |
+| --- | ---: | ---: |
+| Array clones | 2,048 | 0 |
+| Copied existing elements | 2,096,128 | 0 |
+| Allocation calls | 4,099 | 3 |
+| Reallocation calls | 2,048 | 10 |
+| Array retains | 20,484 | 12,291 |
+| String retains | 2,112,513 | 16,385 |
+
+All three sizes have zero aggregate clones/copies; all 27 counters are
+unchanged for the other 18 configurations. All seven audited small runs
+pass. The regression test also exercises nested inline record paths with
+scalar arrays, generic arrays and managed-key dictionaries; one real snapshot
+forces exactly one clone of each buffer after 32 unique updates. Other field
+reads still retain owned temporary values. This is operation-count evidence,
+not a controlled timing comparison. Indexed aggregate transfers, broader
+last-use drops, overwrite-heavy dictionary workloads and full compiler-process
 performance remain separate extensions.

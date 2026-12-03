@@ -1,0 +1,67 @@
+rec Item(text: string)
+rec Leaf(values: Array[Item], flags: Array[bool], counts: Dict[string, bool])
+rec State(leaf: Leaf, other: Array[i64], label: string)
+rec Pair(left: Array[i64], right: Array[i64])
+rec Row(values: Array[i64])
+
+def item(value: string) -> Item
+	print(value)
+	return Item(value)
+
+def exercise(stop: bool) -> i64
+	var state = State(Leaf(Array[Item](), Array[bool](), Dict[string, bool]()), [9], "label")
+	for i in 0..4
+		state.leaf.values = state.leaf.values.append(Item(str(i)))
+		state.leaf.flags = state.leaf.flags.append(i == 0)
+		state.leaf.counts = state.leaf.counts.insert(str(i), i == 0)
+	if len(state.leaf.values) != 4 or len(state.leaf.flags) != 4 or len(state.leaf.counts) != 4
+		return 1
+	if state.leaf.values[!3].text != "3" or not state.leaf.flags[!0] or not state.leaf.counts[!"0"]
+		return 2
+	if stop
+		return 0
+	let saved = state
+	state.leaf.values = state.leaf.values.append(item(state.leaf.values[!0].text))
+	state.leaf.flags = state.leaf.flags.append(false)
+	state.leaf.counts = state.leaf.counts.insert("0", false)
+	if len(saved.leaf.values) != 4 or len(saved.leaf.flags) != 4 or not saved.leaf.counts[!"0"]
+		return 3
+	if len(state.leaf.values) != 5 or state.leaf.values[!4].text != "0" or state.leaf.flags[!4] or state.leaf.counts[!"0"]
+		return 4
+	if state.label != "label" or state.other[!0] != 9
+		return 5
+	# Different roots and different field paths must not consume the target.
+	var p = Pair([1], [2])
+	let q = Pair([3], [4])
+	p.left = p.right.append(5)
+	if p.left[!0] != 2 or p.left[!1] != 5 or len(p.right) != 1
+		return 6
+	p.left = q.left.append(6)
+	if p.left[!0] != 3 or len(q.left) != 1
+		return 7
+	# Chaining and array-index paths retain their existing copy/writeback lowering.
+	p.left = p.left.append(7).append(8)
+	if len(p.left) != 4 or p.left[!3] != 8
+		return 8
+	var rows = [Row([1])]
+	let old = rows
+	rows[!0].values = rows[!0].values.append(2)
+	if len(old[!0].values) != 1 or rows[!0].values[!1] != 2
+		return 9
+	# Distinct sibling fields can own the same child buffer.
+	let shared = [11]
+	var siblings = Pair(shared, shared)
+	siblings.left = siblings.left.append(12)
+	if len(siblings.right) != 1 or len(shared) != 1 or siblings.left[!1] != 12
+		return 10
+	return 0
+
+def main() -> i64
+	let early = exercise(true)
+	if early != 0
+		return early
+	let full = exercise(false)
+	if full != 0
+		return full
+	print("PASS field updates")
+	return 0

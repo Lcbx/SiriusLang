@@ -69,10 +69,10 @@ parenthesized numbers are the milestones below, which hold the details.
    and overwrite cleanup. Next: remaining result operations and general
    borrowed operands, verified across calls, branches, loops and exits.
 3. **Interim ownership transfers (6A, ahead of general liveness).** Done:
-   direct container reads, fresh literal moves and whole-binding append/insert
-   takes. The four unshared array/dictionary fixtures have zero clones and
-   receiver retains. Next: field-level take/put with verifier support for
-   partially moved aggregates. Target zero clones for `aggregate`. Treat
+   direct container reads, fresh literal/record moves, whole-binding and inline
+   record-path append/insert takes. All five unshared fixtures have zero clones;
+   the shared fixtures preserve their clone/copy counts. Next: liveness and
+   earlier drops, then indexed aggregate transfers. Treat
    `dict_*` results as provisional until item 6.
 4. **Liveness and last-use drops (6A).** Establish liveness facts and
    deterministic scope/last-use drops, then use them for last-use transfers.
@@ -127,6 +127,14 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **December 3 fused field transfers check.** Two successive rewrite-built
+  compilers emit identical C (3,148,430 bytes, SHA-256
+  `83dfe04afb53d1ebf91b08f3bb2afe3e2d108866dafaa4f7b279f63c0139b73e`) at
+  the default 8 MiB Linux stack limit; strict Clang C11 compilation passes.
+  The aggregate benchmark reaches zero clones and copied elements at all three
+  sizes; all 27 counters for the other 18 configurations are unchanged.
+  No controlled compiler timing or audited full self-compilation was run.
 
 - **December 3 direct accumulation transfer check.** Two successive optimized
   rewrite-built compilers emit identical C (3,075,770 bytes, SHA-256
@@ -544,17 +552,28 @@ Done:
   counts are exact and all 27 nested aggregate counters are unchanged. Tests
   cover receiver reads in arguments, optional lookups, iterable mutation,
   nonself/chained assignments and managed elements under ARC auditing. General
-  borrowed variable reads, earlier drops and field-level transfers remain open.
+  borrowed variable reads and earlier drops remain open.
+- [x] **Fused field-level transfers for inline record paths.** Recognize
+  identical record-root/path append or insert self-updates. Skip synthetic
+  parent reads and writebacks, evaluate arguments before `FieldUpdateTake`,
+  and transfer/restore the child buffer inside that one instruction. Verify
+  path, operand types and definite parent availability; no partially moved
+  state spans a CFG edge. Drop fresh container/record constructor argument
+  credits immediately after construction and move fresh record results into
+  bindings. Zero clones and existing elements copied for `aggregate` at
+  512, 1,024 and 2,048; separate ARC audit passes. Other 18 benchmark rows
+  match all counters. Shared snapshots still force the existing runtime CoW.
 
 Open:
 
-- [ ] **Field-level ownership for nested updates.** A take that moves a child
-  buffer out of an inline aggregate (leaving it zero) and a put that restores
-  it, or a fused nested-update operation. Extend the verifier beyond one
-  consumed slot per instruction to partially moved aggregates: no read of the
-  parent between take and put, and the put restores availability. Cover records
-  inside records, arrays of records and early exits inside the window. Require
-  zero clones for `aggregate`, under ARC auditing.
+- [ ] **Indexed aggregate paths and broader field transfers.** Extend to
+  arrays of records only after preserving checked index evaluation, parent
+  CoW and child ownership. Chained updates and nonidentical paths remain
+  conservative. If separate take/put operations are needed, verify partially
+  moved aggregates (no parent read or exit until restoration or verified
+  cleanup); the fused record operation has no such window. General field
+  borrows, earlier last-use drops and elimination of argument-read aliases
+  remain open.
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).

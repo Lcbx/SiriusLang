@@ -639,7 +639,7 @@ then adds the destination; any later use must have a new definition on every
 incoming path. The pass remaps branches, jumps, short-circuit and optional-default
 targets, and verifies both the raw and expanded programs. The earlier conservative
 elaboration preserved all 27 baseline counters in all 21 configurations. Direct
-source-level transfers now eliminate clones in four unshared accumulation
+source-level transfers now eliminate clones in all five unshared accumulation
 fixtures (see below). No aggregate wrapper reference counting is introduced. All six
 typed copy instructions elaborate to `Clear` and `DupInit`, and `Move`
 expands to `Clear` and `MoveInit`. Strict `Drop` applies
@@ -662,17 +662,26 @@ slots use `DupInit` without a preceding `Clear`, since every path consumes
 that temporary before revisiting its definition. Constructors, calls, other
 result operations and parameter initialization still use the old store contract.
 Source lowering recognizes a narrow set of direct transfers before elaboration:
-a fresh array/dictionary literal moves into its binding; ordinary length,
-index and get operations borrow their variable receiver directly; a plain
-whole-binding assignment `v = v.append(x)` or `v = v.insert(k, x)` evaluates
-its arguments and then emits a same-slot `ArrayAppendTake`/`DictInsertTake`.
-No receiver copy or result copy is needed. A conversion, chained or nested
-update, nonself assignment, or persistent iteration snapshot retains the
-conservative behavior. The runtime uniqueness check remains in place for
-actual aliases. At all three benchmark sizes, the four unshared array and
-dictionary fixtures have zero clones and receiver retains, while shared
-clone/copied counts and all nested aggregate counters are unchanged. General
-last-use moves and earlier drops are not yet synthesized.
+fresh array/dictionary literals and fresh record constructor results move into
+bindings; fresh managed constructor arguments are dropped after the parent
+record retains them. Ordinary length, index and get operations borrow their
+variable receiver directly. A plain whole-binding assignment `v = v.append(x)`
+or `v = v.insert(k, x)` evaluates its arguments and then emits a same-slot
+`ArrayAppendTake`/`DictInsertTake`. Identical inline record paths, e.g.
+`state.child.items = state.child.items.append(x)`, use
+`FieldUpdateTake(record, path, key, value)` (`key == -1` for append). It
+consumes and restores the child buffer in one instruction, so the parent is
+always available at MIR boundaries. The verifier checks the record path,
+leaf container and operand types, and definite parent initialization. No
+record reference count or partial-ownership runtime flag is needed. Indexed
+paths, conversions, chained updates, nonself assignments and persistent
+iteration snapshots retain conservative lowering. Argument expressions run
+before the update, and other genuine or temporary aliases still trigger the
+runtime uniqueness check. All five unshared benchmark fixtures have zero
+clones and copied elements at all three sizes. The four plain-container cases
+also have zero receiver-buffer retains; aggregate field reads remain owned.
+Both shared cases retain their original clone/copied counts. General last-use
+moves, earlier drops and indexed path transfers are not yet synthesized.
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Every available managed slot
 currently owns its value, including retained parameter slots. A return ends

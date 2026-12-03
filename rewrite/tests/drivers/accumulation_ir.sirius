@@ -33,6 +33,8 @@ def dump(module: IR.Module) -> i64
 					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.DictInsertTake)
 						op = "insert_take"
 					print(prefix + op + " " + str(dst) + " <- " + str(input) + " key=" + str(key) + " value=" + str(value))
+				IR.FieldUpdateTake(record, path, key, value)
+					print(prefix + "field_update_take " + str(record) + " depth=" + str(len(path)) + " key=" + str(key) + " value=" + str(value))
 				(IR.ArrayLength | IR.DictLength)(dst, input)
 					print(prefix + "length " + str(dst) + " <- " + str(input))
 				(IR.ArrayRead | IR.ArrayGet)(dst, input, index)

@@ -105,14 +105,15 @@ def main():
         # each owned buffer in the result, including inline aggregate fields.
         # Direct receiver reads, literal moves and self-insert remove another
         # 11 container retains without changing allocations or clones.
+        # Fresh record moves remove one more i64-buffer and string retain.
         for kind, retained, allocated, clones in (
-                ('i64', 18, 3, 2), ('array', 4, 2, 1), ('dict', 6, 3, 2)):
+                ('i64', 17, 3, 2), ('array', 4, 2, 1), ('dict', 6, 3, 2)):
             assert counts[f'{kind}_retain'] == retained, counts
             assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == allocated, counts
             assert counts[f'{kind}_release'] == retained + allocated, counts
             assert counts[f'{kind}_clone'] == clones, counts
         assert counts['string_new'] == counts['string_free'] == 10, counts
-        assert counts['string_retain'] == 45 and counts['string_release'] == 55, counts
+        assert counts['string_retain'] == 44 and counts['string_release'] == 54, counts
     print('PASS explicit typed ownership: expansion, branch/loop verification, use after take, slot 63, idempotence, ARC, empty-destination verification, exact direct-take/return/overwrite counters')
 
 
