@@ -103,8 +103,10 @@ def main():
         # Before direct return transfer: i64=23, array=8, dict=12, string=53
         # retains. Each removed return Dup removes one retain/release for
         # each owned buffer in the result, including inline aggregate fields.
+        # Direct receiver reads, literal moves and self-insert remove another
+        # 11 container retains without changing allocations or clones.
         for kind, retained, allocated, clones in (
-                ('i64', 21, 3, 2), ('array', 7, 2, 1), ('dict', 11, 3, 2)):
+                ('i64', 18, 3, 2), ('array', 4, 2, 1), ('dict', 6, 3, 2)):
             assert counts[f'{kind}_retain'] == retained, counts
             assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == allocated, counts
             assert counts[f'{kind}_release'] == retained + allocated, counts

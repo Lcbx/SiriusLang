@@ -43,8 +43,8 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
-Linux 8 MiB stack limit. After direct return transfer, two successive
-rewrite-built generations again emit byte-identical C (2,881,753 bytes,
+Linux 8 MiB stack limit. After direct accumulation transfer, two successive
+optimized rewrite-built generations emit byte-identical C (3,075,770 bytes,
 Clang, strict C11, 8 MiB stack). See TODO.md for the current hash and remaining
 bootstrap checks. Reproduce from the root with `R1` set to the seed-built
 rewrite executable:
@@ -637,9 +637,10 @@ storing the result, including when input and destination are the same slot.
 Control-flow verification removes consumed slots from definite availability,
 then adds the destination; any later use must have a new definition on every
 incoming path. The pass remaps branches, jumps, short-circuit and optional-default
-targets, and verifies both the raw and expanded programs. All 21 native accumulation
-configurations preserve their pre-elaboration counters exactly. No last-use
-optimization or aggregate wrapper reference counting is introduced. All six
+targets, and verifies both the raw and expanded programs. The earlier conservative
+elaboration preserved all 27 baseline counters in all 21 configurations. Direct
+source-level transfers now eliminate clones in four unshared accumulation
+fixtures (see below). No aggregate wrapper reference counting is introduced. All six
 typed copy instructions elaborate to `Clear` and `DupInit`, and `Move`
 expands to `Clear` and `MoveInit`. Strict `Drop` applies
 to strings, buffers and inline aggregates. A move consumes its source without
@@ -660,7 +661,18 @@ the may-fact matrix only tracks destinations that need a CFG proof. Fresh update
 slots use `DupInit` without a preceding `Clear`, since every path consumes
 that temporary before revisiting its definition. Constructors, calls, other
 result operations and parameter initialization still use the old store contract.
-Source lowering does not yet synthesize early moves or drops.
+Source lowering recognizes a narrow set of direct transfers before elaboration:
+a fresh array/dictionary literal moves into its binding; ordinary length,
+index and get operations borrow their variable receiver directly; a plain
+whole-binding assignment `v = v.append(x)` or `v = v.insert(k, x)` evaluates
+its arguments and then emits a same-slot `ArrayAppendTake`/`DictInsertTake`.
+No receiver copy or result copy is needed. A conversion, chained or nested
+update, nonself assignment, or persistent iteration snapshot retains the
+conservative behavior. The runtime uniqueness check remains in place for
+actual aliases. At all three benchmark sizes, the four unshared array and
+dictionary fixtures have zero clones and receiver retains, while shared
+clone/copied counts and all nested aggregate counters are unchanged. General
+last-use moves and earlier drops are not yet synthesized.
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Every available managed slot
 currently owns its value, including retained parameter slots. A return ends

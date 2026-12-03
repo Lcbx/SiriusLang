@@ -9,7 +9,7 @@ From the repository root:
 
 ```sh
 python tools/benchmark_rewrite_ownership.py --json .build/ownership-current.json
-# Require the conservative pass to preserve every counter (same fixtures/runtime):
+# Historical conservative-pass check (expected to fail after direct transfers):
 python tools/benchmark_rewrite_ownership.py --expect-counters rewrite/benchmarks/ownership/baseline-linux-clang17.json
 # Linux, with separate whole-process peak RSS measurements:
 python tools/benchmark_rewrite_ownership.py --rss --json .build/ownership-current.json
@@ -139,7 +139,52 @@ claimed.
 counters for every measured row, rejecting missing or changed baselines. Omit
 it when measuring intentional ownership/runtime changes.
 
-No optimization is introduced by this baseline or the conservative pass.
-Dictionary overwrite-heavy
+## Direct accumulation transfers (December 3)
+
+The raw and elaborated MIR dumps of the scalar-array fixture show the original
+copy/temporary/update/copy chain reduced to a same-slot take. The binding
+is slot 2 in both versions. Selected elaborated instructions:
+
+```text
+before:                    after:
+dup 2 <- 1                 move 2 <- 1
+dup 9 <- 2
+dup 52 <- 9
+append_take 11 <- 52       append_take 2 <- 2
+dup 2 <- 11
+dup 15 <- 2
+length 16 <- 15            length 16 <- 2
+```
+
+The same shape holds for both dictionary fixtures and the record array. In
+shared fixtures the snapshot copies remain, and the nested aggregate dump is
+unchanged. To reproduce a focused raw/elaborated dump, copy `src/*.sirius` and
+`tests/drivers/accumulation_ir.sirius` (as `dump.sirius`) into a temporary module
+root, compile `dump` with `--compile-modules`, link the emitted C with the rewrite
+runtime, and run it with the path to a fixture.
+
+At n=2,048 (same runtime/header hashes and fixtures, with LF-normalized fixture
+identities matching the historical baseline):
+
+| Workload | Clones before → after | Copied before → after | Alloc calls before → after |
+| --- | ---: | ---: | ---: |
+| `array_i64` | 2,048 → 0 | 2,096,128 → 0 | 2,049 → 1 |
+| `array_record` | 2,048 → 0 | 2,096,128 → 0 | 4,099 → 3 |
+| `dict_i64` | 2,048 → 0 | 2,096,128 → 0 | 2,102,283 → 2,059 |
+| `dict_record` | 2,048 → 0 | 2,096,128 → 0 | 2,102,284 → 2,060 |
+| `array_shared` | 2,048 → 2,048 | 2,096,128 → 2,096,128 | 2,049 → 2,049 |
+| `dict_shared` | 2,048 → 2,048 | 2,096,128 → 2,096,128 | 2,102,283 → 2,102,283 |
+| `aggregate` | 2,048 → 2,048 | 2,096,128 → 2,096,128 | 4,099 → 4,099 |
+
+All four unshared cases have zero receiver-buffer retains at all three sizes;
+managed record workloads reduce string retains from 2,112,513 to 16,385 at
+n=2,048. Shared receiver retains fall from 18,433 to 4,096 without changing
+clone counts. All 27 nested aggregate counters match the baseline exactly.
+Separate ARC runs and deterministic counter/checksum checks passed for all
+seven workloads. The profile regression test now enforces these clone/copy
+criteria at two small sizes. Buffer growth is not counted as CoW copying.
+These are operation-count results, not a controlled native timing comparison.
+
+Field-level nested transfers, dictionary overwrite-heavy
 and managed-key workloads, physical-root auditing and full compiler-process
 performance remain separate extensions.

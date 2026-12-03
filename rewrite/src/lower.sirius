@@ -67,6 +67,36 @@ def input_slot(id: i64, redirected: Dict[i64, i64]) -> i64
 		return id
 	return redirected.get(id) or id
 
+# Expressions cannot reassign caller bindings. Use a binding directly for
+# single-use borrowing operands, but not for persistent iterable snapshots.
+def direct_container_owner(checked: Semantic.Checked, node: i64) -> i64
+	if node < 0 or not Parser.kind_is(checked.parsed.nodes[!node].kind, Parser.Variable())
+		return -1
+	let type = checked.types[!node]
+	if not IR.is_array(checked.type_table, type) and not IR.is_dict(checked.type_table, type)
+		return -1
+	if (checked.conversions.get(node) or Semantic.Conversion(IR.NO_TYPE, -1)).type != IR.NO_TYPE
+		return -1
+	return checked.references[!node]
+
+# A whole plain self-assignment of one append/insert. Evaluate arguments
+# before consuming the binding. Nested and chained updates stay conservative.
+def direct_update_owner(checked: Semantic.Checked, id: i64) -> i64
+	let assignment = checked.parsed.nodes[!id]
+	if assignment.right < 0 or assignment.left != id - 1
+		return -1
+	let update = checked.parsed.nodes[!assignment.left]
+	if not Parser.kind_is(update.kind, Parser.ArrayAppend()) and not Parser.kind_is(update.kind, Parser.DictInsert())
+		return -1
+	if update.left != assignment.right
+		return -1
+	let owner = direct_container_owner(checked, update.left)
+	if owner < 0 or owner != checked.references[!id]
+		return -1
+	if (checked.conversions.get(assignment.left) or Semantic.Conversion(IR.NO_TYPE, -1)).type != IR.NO_TYPE
+		return -1
+	return owner
+
 def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i64) -> IR.Program
 	let parsed = checked.parsed
 	let source = parsed.source
@@ -79,6 +109,21 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 		if conversion.type != IR.NO_TYPE
 			redirects = redirects.insert(id, function.end + len(extra_types))
 			extra_types = extra_types.append(conversion.type)
+	var direct_reads = Dict[i64, i64]()
+	var direct_updates = Dict[i64, i64]()
+	for i in function.start..function.end
+		let node = parsed.nodes[!i]
+		if Parser.kind_is(node.kind, Parser.Assign())
+			let owner = direct_update_owner(checked, i)
+			if owner >= 0
+				direct_reads = direct_reads.insert(parsed.nodes[!node.left].left, owner)
+				direct_updates = direct_updates.insert(node.left, owner)
+		elif Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(node.kind, Parser.ArrayRead()) or Parser.kind_is(node.kind, Parser.ArrayGet()) or Parser.kind_is(node.kind, Parser.DictGet())
+			# Synthetic iterable Length follows a Zero, not its receiver.
+			if not Parser.kind_is(node.kind, Parser.Length()) or node.left == i - 1
+				let owner = direct_container_owner(checked, node.left)
+				if owner >= 0
+					direct_reads = direct_reads.insert(node.left, owner)
 	var starts = Array[i64]()
 	for i in function.start..function.end
 		starts = starts.append(len(instructions))
@@ -153,10 +198,14 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.DictPair
 				instructions = instructions.append(IR.Nop())
 			Parser.DictGet
-				instructions = instructions.append(IR.DictGet(i, node.left, node.right))
+				instructions = instructions.append(IR.DictGet(i, direct_reads.get(node.left) or node.left, node.right))
 			Parser.DictInsert
 				let pair = parsed.nodes[!node.right]
-				instructions = instructions.append(IR.DictInsert(i, node.left, pair.left, input_slot(pair.right, redirects)))
+				let owner = direct_updates.get(i) or -1
+				if owner >= 0
+					instructions = instructions.append(IR.DictInsertTake(owner, owner, pair.left, input_slot(pair.right, redirects)))
+				else
+					instructions = instructions.append(IR.DictInsert(i, node.left, pair.left, input_slot(pair.right, redirects)))
 			Parser.ArrayLiteral
 				var reversed = Array[i64]()
 				var argument = node.left
@@ -169,7 +218,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					inputs = inputs.append(input_slot(reversed[!len(reversed) - 1 - index], redirects))
 				instructions = instructions.append(IR.MakeArray(i, inputs))
 			Parser.ArrayRead | Parser.ArrayGet
-				var input = node.left
+				var input = direct_reads.get(node.left) or node.left
 				if Parser.kind_is(parsed.nodes[!input].kind, Parser.ArrayTarget()) or Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
 					input = checked.references[!input]
 				if IR.is_dict(checked.type_table, checked.types[!input])
@@ -182,7 +231,11 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				else
 					instructions = instructions.append(IR.ArrayRead(i, input, node.right))
 			Parser.ArrayAppend
-				instructions = instructions.append(IR.ArrayAppend(i, node.left, input_slot(node.right, redirects)))
+				let owner = direct_updates.get(i) or -1
+				if owner >= 0
+					instructions = instructions.append(IR.ArrayAppendTake(owner, owner, input_slot(node.right, redirects)))
+				else
+					instructions = instructions.append(IR.ArrayAppend(i, node.left, input_slot(node.right, redirects)))
 			Parser.ArrayTarget
 				instructions = instructions.append(IR.Nop())
 			Parser.ArraySet
@@ -279,9 +332,9 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				instructions = instructions.append(IR.StringConstant(i, literal.value))
 			Parser.Length
 				if IR.is_dict(checked.type_table, checked.types[!node.left])
-					instructions = instructions.append(IR.DictLength(i, node.left))
+					instructions = instructions.append(IR.DictLength(i, direct_reads.get(node.left) or node.left))
 				elif IR.is_array(checked.type_table, checked.types[!node.left])
-					instructions = instructions.append(IR.ArrayLength(i, node.left))
+					instructions = instructions.append(IR.ArrayLength(i, direct_reads.get(node.left) or node.left))
 				else
 					instructions = instructions.append(IR.StringLength(i, node.left))
 			Parser.StringConvert
@@ -389,11 +442,23 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.ShiftRight
 				instructions = instructions.append(IR.ShiftRight(i, node.left, node.right))
 			Parser.Variable
-				instructions = instructions.append(copy(i, checked.references[!i], checked.types[!i], checked.type_table))
+				if (direct_reads.get(i) or -1) >= 0
+					instructions = instructions.append(IR.Nop())
+				else
+					instructions = instructions.append(copy(i, checked.references[!i], checked.types[!i], checked.type_table))
 			Parser.Binding | Parser.MutableBinding
-				instructions = instructions.append(copy(i, input_slot(node.left, redirects), checked.types[!i], checked.type_table))
+				let input = input_slot(node.left, redirects)
+				let kind = parsed.nodes[!node.left].kind
+				# Move fresh literal credits instead of keeping a dead alias.
+				if node.left == i - 1 and input == node.left and (Parser.kind_is(kind, Parser.ArrayLiteral()) or Parser.kind_is(kind, Parser.DictLiteral()))
+					instructions = instructions.append(IR.Move(i, input))
+				else
+					instructions = instructions.append(copy(i, input, checked.types[!i], checked.type_table))
 			Parser.Assign
-				instructions = instructions.append(copy(checked.references[!i], input_slot(node.left, redirects), checked.types[!i], checked.type_table))
+				if (direct_updates.get(node.left) or -1) >= 0
+					instructions = instructions.append(IR.Nop())
+				else
+					instructions = instructions.append(copy(checked.references[!i], input_slot(node.left, redirects), checked.types[!i], checked.type_table))
 			Parser.Print | Parser.Eprint
 				var type: IR.OutputType = IR.Integer()
 				if checked.types[!node.left] == IR.TYPE_BOOL

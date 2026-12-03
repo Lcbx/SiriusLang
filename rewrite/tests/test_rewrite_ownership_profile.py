@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Validate counter semantics and native benchmark fixtures at small sizes."""
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -7,9 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from benchmark_rewrite_ownership import parse_profile
-from build_support import C_FLAGS, execute, link_flags, require_cc
-from project_paths import ROOT, executable_path
-from rewrite_paths import DRIVERS, RUNTIME, RUNTIME_C
+from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
+from project_paths import ROOT, executable_path, normalize_newlines
+from rewrite_paths import DRIVERS, ENTRY, MODULES, RUNTIME, RUNTIME_C, compile_rewrite_c
 
 
 def main():
@@ -48,10 +50,32 @@ def main():
             assert int(old[b'clone']) == counts['dict_clone']
             assert int(old[b'cloned_entries']) == counts['dict_copied']
         print('PASS ownership profile: unique/shared runtime paths, legacy dictionary counter agreement', flush=True)
+        override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+        compiler = Path(override).resolve() if override else BuildCache(cc).native_driver(
+            'restart-compiler', ENTRY, extra_modules=MODULES)
         execute([sys.executable, str(ROOT / 'tools/benchmark_rewrite_ownership.py'),
-                 '--sizes', '8', '16', '--repeats', '1', '--optimization', '0',
-                 '--json', str(root / 'report.json')])
-        print('PASS ownership benchmark: seven native workloads, two sizes, ARC and deterministic profiles', flush=True)
+                 '--compiler', str(compiler), '--sizes', '8', '16', '--repeats', '1',
+                 '--optimization', '0', '--json', str(root / 'report.json')])
+        rows = json.loads((root / 'report.json').read_text())['rows']
+        assert len(rows) == 14, rows
+        for row in rows:
+            case, n, counts = row['case'], row['n'], row['counts']
+            kind = ('i64' if case in ('array_i64', 'array_shared') else
+                    'dict' if case.startswith('dict') else 'array')
+            shared = case in ('array_shared', 'dict_shared', 'aggregate')
+            assert counts[kind + '_clone'] == (n if shared else 0), row
+            assert counts[kind + '_copied'] == (n * (n - 1) // 2 if shared else 0), row
+            if not shared:
+                assert counts[kind + '_retain'] == 0, row
+        print('PASS accumulation: zero clones and receiver retains for four unshared cases; exact shared/nested clone counts', flush=True)
+        generated = root / 'updates.c'
+        execute([str(compiler), str(DRIVERS / 'consuming_updates.sirius'), str(generated)])
+        audited = root / 'audit.o'
+        execute([cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
+        compile_rewrite_c(cc, generated, binary, audited)
+        result = subprocess.run([binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'PASS consuming updates\n', b''), result
+        print('PASS consuming updates: argument reads, optional lookups, iteration snapshots, nonself/chained updates, managed elements', flush=True)
 
 
 if __name__ == '__main__':

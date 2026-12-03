@@ -66,15 +66,14 @@ parenthesized numbers are the milestones below, which hold the details.
    benchmarks](benchmarks/ownership/README.md), consuming append/insert, typed
    `Dup`/`Move`/`Drop` for all managed and inline aggregate types, and explicit
    return ownership and function-exit cleanup, explicit copy/move initialization
-   and overwrite cleanup. Next: borrowed operands and remaining result
-   operations, verified across calls, branches, loops,
-   overwrites, early exits and returns before any transfer is optimized.
-3. **Interim ownership transfers (6A, ahead of general liveness).** Variable
-   reads that only feed borrowing operations use the variable slot directly;
-   `v = take(v, ...)` becomes a move; field-level take/put with verifier
-   support for partially moved aggregates. Target zero clones for `array_i64`,
-   `array_record` and `aggregate`. Treat `dict_*` results as provisional until
-   item 6.
+   and overwrite cleanup. Next: remaining result operations and general
+   borrowed operands, verified across calls, branches, loops and exits.
+3. **Interim ownership transfers (6A, ahead of general liveness).** Done:
+   direct container reads, fresh literal moves and whole-binding append/insert
+   takes. The four unshared array/dictionary fixtures have zero clones and
+   receiver retains. Next: field-level take/put with verifier support for
+   partially moved aggregates. Target zero clones for `aggregate`. Treat
+   `dict_*` results as provisional until item 6.
 4. **Liveness and last-use drops (6A).** Establish liveness facts and
    deterministic scope/last-use drops, then use them for last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
@@ -128,6 +127,16 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **December 3 direct accumulation transfer check.** Two successive optimized
+  rewrite-built compilers emit identical C (3,075,770 bytes, SHA-256
+  `d014e615051aeffbe355dbd52536f443fa191c28923a421f6cea28f20645e257`), strict
+  Clang C11 at the default 8 MiB Linux stack limit. Translation of the same
+  updated compiler graph took 66.92 seconds with the old-lowering build and
+  8.58 seconds with the optimized-lowering build, both `-O0`; this was not
+  an isolated repeated timing experiment. A profiled optimized compiler also
+  reproduced the fixed point and balanced all four allocation/credit totals.
+  Full compiler ARC auditing and cross-platform validation remain open.
 
 - **December 3 explicit copy/move initialization check.** Two successive
   rewrite-built compilers emit identical C for the full graph (3,242,224
@@ -449,14 +458,14 @@ transfer. That is a call-pattern measurement, not an end-to-end speedup;
 repeated array accumulation has the same structural risk, so measure it
 independently.
 
-*Lowering today* (from reading `lower.sirius`; confirm with an IR dump of the
-fixtures): one slot per AST node, and a variable read is a retained copy in
-that node's slot. `values = values.append(i)` therefore holds the buffer in the
-variable slot, a dead node-slot copy and the `DupInit` temporary, so turning that
-`DupInit` into a `MoveInit` still leaves a count of two. Nested updates such as
-`values.items = values.items.append(...)` additionally need the child buffer
-moved out of its parent. The first two open items below address both ahead of
-general liveness.
+*Lowering today:* one typed slot per value-producing AST node. Ordinary
+container length/index/get expressions use their binding directly, fresh array
+and dictionary literals move into bindings, and eligible whole-binding updates
+consume and replace the binding. Other variable reads still retain a copy in
+an expression slot; calls, arbitrary aliases and nested or chained updates
+remain conservative. Nested updates such as
+`values.items = values.items.append(...)` need the child buffer moved out of
+its parent (or a fused verified equivalent). No general liveness yet.
 
 Done:
 
@@ -521,15 +530,24 @@ Done:
   The pass deliberately retains conservative clears for ordinary copy/move
   destinations until empty-slot facts are reused by elaboration.
 
+- [x] **Direct container reads and `v = take(v, ...)`.** Lower ordinary
+  array/dictionary length, index and get receiver reads directly from a binding
+  rather than materializing an owned node-slot copy. Recognize a plain whole-
+  binding assignment of one append/insert whose receiver is the same binding;
+  evaluate its arguments before taking the receiver and writing the result to
+  that binding. Move fresh literal credits into bindings. No new IR instruction
+  or runtime ownership flag is required. Preserve actual snapshot copies,
+  especially iterable snapshots, and fall back for chained/nested updates and
+  conversions. Verified before/after IR using `tests/drivers/accumulation_ir.sirius`.
+  All four unshared array/dictionary fixtures have zero clones, copied entries
+  and container retains at 512, 1,024 and 2,048 updates; shared clone/copied
+  counts are exact and all 27 nested aggregate counters are unchanged. Tests
+  cover receiver reads in arguments, optional lookups, iterable mutation,
+  nonself/chained assignments and managed elements under ARC auditing. General
+  borrowed variable reads, earlier drops and field-level transfers remain open.
+
 Open:
 
-- [ ] **Borrowed reads and `v = take(v, ...)`.** Stop materializing retained
-  node-slot copies for variable reads that only feed borrowing operations, and
-  treat `v = take(v, ...)` (append, insert) as a move out of `v` when `v` is not
-  otherwise read before the overwrite. This needs no CFG liveness and no scope
-  drops. Require zero clones for `array_i64` and `array_record`; keep the
-  shared-snapshot fixtures cloning with exact counters. Dump and compare IR for
-  the fixtures before and after.
 - [ ] **Field-level ownership for nested updates.** A take that moves a child
   buffer out of an inline aggregate (leaving it zero) and a put that restores
   it, or a fused nested-update operation. Extend the verifier beyond one

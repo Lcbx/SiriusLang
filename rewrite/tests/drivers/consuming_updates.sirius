@@ -1,0 +1,53 @@
+def identity(x: i64) -> i64
+	return x
+
+def main() -> i64
+	var a = [1]
+	for i in 0..8
+		a = a.append(identity(a[!len(a) - 1]) + 1)
+		if len(a) != i + 2
+			return 1
+		if (a[?i + 1] or -1) != i + 2
+			return 2
+	let saved = a
+	a = a.append(10)
+	if len(saved) != 9 or saved[!8] != 9 or len(a) != 10
+		return 3
+	# The iterable is an owned snapshot, not a delayed binding read.
+	var sum = 0
+	for item in a
+		a = a.append(item + 10)
+		sum += item
+	if len(a) != 20 or sum != 55 or a[!19] != 20
+		return 4
+	var other = Array[i64]()
+	other = a.append(21)
+	if len(a) != 20 or len(other) != 21
+		return 5
+	a = a.append(21).append(22)
+	if len(a) != 22 or a[!21] != 22
+		return 6
+	var d = Dict[i64, i64]()
+	d = d.insert(0, 1)
+	for i in 1..8
+		d = d.insert(i, (d.get(i - 1) or -1) + 1)
+	if len(d) != 8 or d[!7] != 8
+		return 7
+	let old = d
+	d = d.insert(7, 99)
+	if old[!7] != 8 or d[!7] != 99
+		return 8
+	var keys = 0
+	for key in d
+		d = d.insert(key + 10, d[!key])
+		keys += 1
+	if keys != 8 or len(d) != 16 or d[!17] != 99
+		return 9
+	# Managed item derived from the receiver must be fully evaluated first.
+	var nested = [[1]]
+	nested = nested.append(nested[!0])
+	nested[!0][!0] = 2
+	if nested[!1][!0] != 1 or nested[!0][!0] != 2
+		return 10
+	print("PASS consuming updates")
+	return 0
