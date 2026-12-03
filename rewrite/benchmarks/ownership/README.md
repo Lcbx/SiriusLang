@@ -10,7 +10,7 @@ From the repository root:
 ```sh
 python tools/benchmark_rewrite_ownership.py --json .build/ownership-current.json
 # Historical conservative-pass check (expected to fail after direct transfers):
-python tools/benchmark_rewrite_ownership.py --expect-counters rewrite/benchmarks/ownership/baseline-linux-clang17.json
+python tools/benchmark_rewrite_ownership.py --ownership conservative --expect-counters rewrite/benchmarks/ownership/baseline-linux-clang17.json
 # Linux, with separate whole-process peak RSS measurements:
 python tools/benchmark_rewrite_ownership.py --rss --json .build/ownership-current.json
 # A faster correctness/instrumentation check (also in the rewrite test suite):
@@ -18,6 +18,11 @@ python rewrite/tests/test_rewrite_ownership_profile.py
 # Larger scalar arrays, where native runtime dominates startup more clearly:
 python tools/benchmark_rewrite_ownership.py --cases array_i64 array_shared --sizes 8192 16384 32768
 ```
+
+Ownership modes: default (last-use drops and call transfers), `--ownership
+conservative` (verified elaboration only), and `--ownership scope-drops`
+(experimental lexical cleanup). Reports record the selected policy. Older
+measurements below use "normal" for the then-default conservative mode.
 
 Defaults: sizes 512, 1024, 2048; C11 `-O2` with strict warnings; one untimed
 warmup and five timed native processes per case/size; two separate profiled

@@ -102,7 +102,7 @@ def main():
         binary = executable_path(root / 'test')
         for i, (program, expected, managed, rewrap_managed) in enumerate(CASES):
             source.write_text(program, encoding='utf-8')
-            for flags in ([], ['--early-drops'], ['--scope-drops']):
+            for flags in (['--conservative-ownership'], [], ['--scope-drops']):
                 execute([str(compiler), *flags, str(source), str(generated)])
                 c = generated.read_text(encoding='utf-8')
                 makes = [line for line in c.splitlines() if 's_array_make(' in line]

@@ -43,6 +43,24 @@ def main():
         compile_rewrite_c(cc, generated, program, audited)
         result = run([program])
         assert result.stdout.replace(b'\r\n', b'\n') == expected and not result.stderr, result
+        # Default and explicit early-drop spellings must produce identical C.
+        # A module entry exercises the linked lowering path independently.
+        source = DRIVERS / 'multi_take.sirius'
+        default_c, alias_c, baseline_c = (root / f'{mode}.c' for mode in ('default', 'alias', 'baseline'))
+        for commands in (([source], ['--early-drops', source], ['--conservative-ownership', source]),
+                         (['--compile-modules', root, 'Entry'],
+                          ['--compile-modules-early-drops', root, 'Entry'],
+                          ['--compile-modules-conservative-ownership', root, 'Entry'])):
+            shutil.copyfile(source, root / 'Entry.sirius')
+            for command, path in zip(commands, (default_c, alias_c, baseline_c)):
+                run([compiler, *command, path])
+            assert default_c.read_bytes() == alias_c.read_bytes()
+            assert default_c.read_bytes() != baseline_c.read_bytes()
+            for path in (default_c, baseline_c):
+                compile_rewrite_c(cc, path, program, audited)
+                result = run([program])
+                assert result.stdout.replace(b'\r\n', b'\n') == multi_expected and not result.stderr, result
+        print('PASS default and explicit early-drop C are identical for source and module CLI; conservative mode preserves results')
         # Compile and execute the hand-written typed MIR verification fixture.
         for path in MODULES:
             shutil.copyfile(path, root / path.name)

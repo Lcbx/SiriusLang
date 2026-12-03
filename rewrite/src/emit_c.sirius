@@ -1053,10 +1053,13 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool) -> Result
 	return Result("".join(lines), "", 0)
 
 export def emit(raw: IR.Module) -> Result
+	return emit_mode(raw, true, false)
+
+export def emit_conservative(raw: IR.Module) -> Result
 	return emit_mode(raw, false, false)
 
 export def emit_early_drops(raw: IR.Module) -> Result
-	return emit_mode(raw, true, false)
+	return emit(raw)
 
 export def emit_scope_drops(raw: IR.Module) -> Result
 	return emit_mode(raw, false, true)

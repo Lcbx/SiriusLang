@@ -54,8 +54,8 @@ def main() -> i64
 	if IR.drop_dead_values(bad_module).error != "main: initialization requires empty destination" or Emit.emit_early_drops(bad_module).error == ""
 		return 4
 	let args = arguments()
-	let normal = Emit.emit(raw)
-	let early = Emit.emit_early_drops(raw)
+	let normal = Emit.emit_conservative(raw)
+	let early = Emit.emit(raw)
 	if normal.error != "" or early.error != "" or not write_text(args[!1], normal.code) or not write_text(args[!2], early.code)
 		return 5
 	return 0

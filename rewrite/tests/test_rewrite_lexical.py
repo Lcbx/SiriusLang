@@ -24,7 +24,7 @@ def compare(compiler, cc, root, source, expected, audit, profile):
     measurements = []
     generated = root / 'program.c'
     binary = executable_path(root / 'program')
-    for flag in ([], ['--scope-drops'], ['--early-drops']):
+    for flag in (['--conservative-ownership'], ['--scope-drops'], []):
         run([compiler, *flag, source, generated])
         compile_rewrite_c(cc, generated, binary, audit)
         result = run([binary])
@@ -57,7 +57,7 @@ def main():
         print(f'PASS lexical branches, nested loops, match, return, optional, snapshot: '
               f'array clones {normal["i64_clone"]} -> {scoped["i64_clone"]}; '
               f'dict clones {normal["dict_clone"]} -> {scoped["dict_clone"]}; peak {p0} -> {p1}')
-        # Equal allocations, independent lexical blocks; default retains each
+        # Equal allocations, independent lexical blocks; conservative mode retains each
         # dead block's buffer until function return. No last-use pass needed.
         source = root / 'peak.sirius'
         source.write_text('def main() -> i64\n\tvar total = 0\n' + ''.join(

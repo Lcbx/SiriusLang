@@ -92,7 +92,7 @@ def main():
         # parameters retained on entry, recursive calls, present/absent
         # optionals, nonzero union tags, and post-call CoW snapshots.
         source = root / 'source-returns.c'
-        run([compiler, DRIVERS / 'return_ownership.sirius', source])
+        run([compiler, '--conservative-ownership', DRIVERS / 'return_ownership.sirius', source])
         expected = b'1\n9\nold\nnew\nsaved\nchanged\n2\n8\npair\ntag\nsome\nnone\nrecursive\n'
         compile_rewrite_c(cache.cc, source, program, audited)
         run([program], expected)
@@ -114,6 +114,11 @@ def main():
             assert counts[f'{kind}_clone'] == clones, counts
         assert counts['string_new'] == counts['string_free'] == 10, counts
         assert counts['string_retain'] == 44 and counts['string_release'] == 54, counts
+        # Preserve the exact conservative counters above, but also check the
+        # same managed-return program through the default last-use pipeline.
+        run([compiler, DRIVERS / 'return_ownership.sirius', source])
+        compile_rewrite_c(cache.cc, source, program, audited)
+        run([program], expected)
     print('PASS explicit typed ownership: expansion, branch/loop verification, use after take, slot 63, idempotence, ARC, empty-destination verification, exact direct-take/return/overwrite counters')
 
 

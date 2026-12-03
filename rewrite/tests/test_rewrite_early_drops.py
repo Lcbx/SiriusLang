@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in backward liveness: native results, ARC, CoW and peak live buffers."""
+"""Default backward liveness: native results, ARC, CoW and peak live buffers."""
 import os
 import shutil
 import subprocess
@@ -22,7 +22,7 @@ def compare(compiler, cc, root, source, expected, audited, profiled):
     measurements = []
     generated = root / 'program.c'
     program = executable_path(root / 'program')
-    for flag in ([], ['--early-drops']):
+    for flag in (['--conservative-ownership'], []):
         run([compiler, *flag, source, generated])
         compile_rewrite_c(cc, generated, program, audited)
         result = run([program])
@@ -154,12 +154,13 @@ def main() -> i64
         result = run([program])
         assert (normalize_newlines(result.stdout), result.stderr) == (b'live\nlive\n2\n', b''), result
         print('PASS direct edge MIR: entry drop, backedge to original zero, private taken-edge trampoline')
-        # Invalid programs must still fail before the experimental pass.
+        # Invalid programs must fail before emission in every ownership mode.
         source.write_text('def main() -> i64\n\tlet a = [1]\n\treturn missing\n', encoding='utf-8')
-        result = subprocess.run([str(compiler), '--early-drops', str(source), str(root / 'bad.c')],
-                                capture_output=True, timeout=240)
-        assert result.returncode == 1 and not (root / 'bad.c').exists(), result
-        print('PASS invalid source rejected before early drops')
+        for flags in ([], ['--early-drops'], ['--conservative-ownership'], ['--scope-drops']):
+            result = subprocess.run([str(compiler), *flags, str(source), str(root / 'bad.c')],
+                                    capture_output=True, timeout=240)
+            assert result.returncode == 1 and b'ERROR ' in result.stderr and not (root / 'bad.c').exists(), result
+        print('PASS invalid source rejected in all ownership modes')
 
 
 if __name__ == '__main__':

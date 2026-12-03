@@ -33,13 +33,18 @@ both into one executable. The rewrite runtime starts from the legacy CoW/ARC
 implementation, but its ABI is not required to remain compatible. See
 [runtime/README.md](runtime/README.md).
 
-### Experimental earlier drops and transfers
+### Default ownership optimization
 
-Native compilation normally retains the conservative full-frame cleanup
-policy. To opt in to backward liveness, last-use drops and transfers, run the rewrite
-compiler with `--early-drops input.sirius output.c`, or with
-`--compile-modules-early-drops source-root Entry output.c`. This uses the
-existing descriptor-driven drop operations and verifies the transformed MIR.
+Native compilation runs backward liveness, last-use drops and transfers by
+default, including direct-call argument consumption. The emitter verifies raw,
+elaborated and transformed MIR. The same pipeline runs for single-file and
+linked-module compilation, and in the `Emit.emit` and `Emit.compile` APIs.
+The old `--early-drops` and `--compile-modules-early-drops` flags remain aliases
+for the default. For differential testing and profiling, explicitly select
+`--conservative-ownership input.sirius output.c` or
+`--compile-modules-conservative-ownership source-root Entry output.c`.
+This bypasses last-use optimization but retains verified ownership elaboration,
+local receiver takes, overwrite cleanup and frame cleanup.
 A dead-source `DupInit` and its planned source `Drop` become one `MoveInit`;
 inline aggregates transfer their children, not reference-counted wrappers.
 A direct call can also transfer all dead managed arguments (each distinct
@@ -59,13 +64,15 @@ splitting. `--scope-drops input.sirius output.c` (or
 `Clear` operations when an edge leaves a managed slot's interval, including
 loop backedges and break/continue. Return still transfers its result and
 cleans the frame. Inline aggregates release managed children, not wrappers.
-This mode is experimental and separate from `--early-drops`; temporaries
+This mode is experimental and replaces (rather than combines with) the default
+last-use optimization; temporaries
 conservatively inherit lexical ranges. Physical slots are not reused yet.
 See the [lexical-drop measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
 See the [edge-drop study](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
 See the [ownership measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
 peak-buffer reductions are substantial, but compiler time increased in the
-initial same-source comparison. The default stays conservative; the
+initial same-source comparison. The historical experiments preceded call
+transfers and the switch to default last-use optimization; the
 [last-use transfer study](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3)
 measures subsequent retain/release reductions.
 
@@ -79,11 +86,12 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
-Linux 8 MiB stack limit. After the lexical lifetime work, normal, early-drop and scope-drop builds
-reach separate byte-identical fixed points (3,409,822, 4,210,804 and 4,328,218
-bytes respectively, Clang, strict C11, 8 MiB stack). See TODO.md
-for hashes and remaining bootstrap checks. Reproduce from the root with `R1` set to the seed-built
-rewrite executable:
+Linux 8 MiB stack limit. The current default last-use ownership pipeline
+also reaches a byte-identical fixed point (4,252,068 bytes, strict Clang C11,
+8 MiB stack); seed-built R1 produces the same C. The conservative diagnostic
+mode produces the same C as the preceding compiler's unflagged mode on the
+updated sources. See TODO.md for hashes and remaining bootstrap checks.
+Reproduce from the root with `R1` set to the seed-built rewrite executable:
 
 ```sh
 "$R1" --compile-modules rewrite/src main r2.c

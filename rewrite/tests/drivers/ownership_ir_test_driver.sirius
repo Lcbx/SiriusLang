@@ -5,7 +5,7 @@ def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -
 	return IR.Module([IR.Function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
 
 def invalid(module: IR.Module) -> bool
-	return IR.verify_module(module) == "main: undefined input slot" and Emit.emit(module).error != ""
+	return IR.verify_module(module) == "main: undefined input slot" and Emit.emit_conservative(module).error != ""
 
 # Verify strict consumption of string slots independently of buffer updates.
 def invalid_values(table: IR.TypeTable) -> bool
@@ -43,7 +43,7 @@ def invalid_initialization(table: IR.TypeTable) -> bool
 	let self = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.MoveInit(1, 1), IR.Return(0)], types)
 	let bypass = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.StringConstant(2, "y"), IR.Constant(3, 0), IR.Branch(3, 6), IR.Clear(2), IR.DupInit(2, 1), IR.Return(0)], types)
 	for module in [busy, join, loop, self, bypass]
-		if IR.verify_module(module) != "main: initialization requires empty destination" or Emit.emit(module).error == ""
+		if IR.verify_module(module) != "main: initialization requires empty destination" or Emit.emit_conservative(module).error == ""
 			return false
 	let after_clear = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Clear(1), IR.DupInit(2, 1), IR.Return(0)], types)
 	let bad_clear = entry(table, [IR.Constant(0, 0), IR.Clear(0), IR.Return(0)], types)
@@ -69,7 +69,7 @@ def invalid_returns(table: IR.TypeTable) -> bool
 	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING]
 	for cleanup in [[1], [1, 1], [2, 1], [0, 1], [1, 99]]
 		let module = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.ReturnTake(0, cleanup)], types)
-		if IR.verify_module(module) != "main: invalid return cleanup slots" or Emit.emit(module).error == ""
+		if IR.verify_module(module) != "main: invalid return cleanup slots" or Emit.emit_conservative(module).error == ""
 			return false
 	let missing_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(0, [1, 2])], types)
 	let invalid_slot = entry(table, [IR.Constant(0, 0), IR.ReturnTake(-1, [1, 2])], types)
@@ -106,12 +106,12 @@ def invalid_field_updates(table: IR.TypeTable, array: i64, dictionary: i64) -> b
 	let types = [IR.TYPE_I64, array, inner.id, dictionary, outer.id, IR.TYPE_BOOL]
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeRecord(2, inner.id, [1]), IR.MakeDict(3), IR.MakeRecord(4, outer.id, [2, 3])]
 	let valid = entry(outer.table, prefix.append(IR.FieldUpdateTake(4, [0, 0], -1, 0)).append(IR.FieldUpdateTake(4, [1], 0, 0)).append(IR.Return(0)), types)
-	if IR.verify_module(valid) != "" or Emit.emit(valid).error != ""
+	if IR.verify_module(valid) != "" or Emit.emit_conservative(valid).error != ""
 		return false
 	let bad: Array[IR.Instruction] = [IR.FieldUpdateTake(4, [], -1, 0), IR.FieldUpdateTake(4, [2], -1, 0), IR.FieldUpdateTake(4, [0], -1, 0), IR.FieldUpdateTake(4, [0, 0, 0], -1, 0), IR.FieldUpdateTake(4, [0, 0], 0, 0), IR.FieldUpdateTake(4, [1], -1, 0), IR.FieldUpdateTake(4, [1], -2, 0), IR.FieldUpdateTake(4, [1], 99, 0), IR.FieldUpdateTake(4, [0, 0], -1, 4), IR.FieldUpdateTake(4, [0, 0], -1, 1)]
 	for instruction in bad
 		let module = entry(outer.table, prefix.append(instruction).append(IR.Return(0)), types)
-		if IR.verify_module(module) == "" or Emit.emit(module).error == ""
+		if IR.verify_module(module) == "" or Emit.emit_conservative(module).error == ""
 			return false
 	let dropped = entry(outer.table, prefix.append(IR.Drop(4)).append(IR.FieldUpdateTake(4, [0, 0], -1, 0)).append(IR.Return(0)), types)
 	let join = entry(outer.table, prefix.append(IR.Constant(5, 0)).append(IR.Branch(5, 8)).append(IR.Drop(4)).append(IR.FieldUpdateTake(4, [0, 0], -1, 0)).append(IR.Return(0)), types)
@@ -158,13 +158,13 @@ def main() -> i64
 	let code = expanded.functions[!0].body.instructions
 	if len(code) != 15 or IR.Instruction.index(code[!6]) != IR.Instruction.index(IR.DupInit) or IR.Instruction.index(code[!7]) != IR.Instruction.index(IR.ArrayAppendTake) or IR.Instruction.index(code[!8]) != IR.Instruction.index(IR.DupInit) or IR.Instruction.index(code[!9]) != IR.Instruction.index(IR.DictInsertTake)
 		return 10
-	let emitted = Emit.emit(raw)
-	if emitted.error != "" or Emit.emit(expanded).code != emitted.code
+	let emitted = Emit.emit_conservative(raw)
+	if emitted.error != "" or Emit.emit_conservative(expanded).code != emitted.code
 		return 11
 	# Valid takes into the same slot and distinct slots, including subsequent
 	# re-initialization of a consumed slot. No implicit retain is necessary.
 	let direct = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(1, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.MakeArray(1, []), IR.ArrayLength(3, 2), IR.Output(3, IR.Integer(), false), IR.MakeDict(5), IR.DictInsertTake(5, 5, 0, 0), IR.DictInsertTake(6, 5, 0, 0), IR.MakeDict(5), IR.DictLength(3, 6), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
-	let direct_c = Emit.emit(direct)
+	let direct_c = Emit.emit_conservative(direct)
 	if direct_c.error != ""
 		return 12
 	# Test bit 63 in both straight-line and CFG paths.
@@ -205,8 +205,8 @@ def main() -> i64
 			return 18
 	if duplicates != 7
 		return 19
-	let value_c = Emit.emit(value_module)
-	if value_c.error != "" or Emit.emit(value_expanded).code != value_c.code
+	let value_c = Emit.emit_conservative(value_module)
+	if value_c.error != "" or Emit.emit_conservative(value_expanded).code != value_c.code
 		return 20
 	if not invalid_returns(table)
 		return 21
@@ -226,12 +226,12 @@ def main() -> i64
 					return 26
 		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.FieldUpdateTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.CallTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake
 			return 26
-	let return_c = Emit.emit(returns)
-	if return_c.error != "" or Emit.emit(return_expanded).code != return_c.code
+	let return_c = Emit.emit_conservative(returns)
+	if return_c.error != "" or Emit.emit_conservative(return_expanded).code != return_c.code
 		return 24
 	let overwrite = overwrite_values(table)
-	let overwrite_c = Emit.emit(overwrite)
-	if overwrite_c.error != "" or Emit.emit(IR.elaborate_ownership(overwrite)).code != overwrite_c.code
+	let overwrite_c = Emit.emit_conservative(overwrite)
+	if overwrite_c.error != "" or Emit.emit_conservative(IR.elaborate_ownership(overwrite)).code != overwrite_c.code
 		return 28
 	let args = arguments()
 	if not write_text(args[!5], overwrite_c.code)

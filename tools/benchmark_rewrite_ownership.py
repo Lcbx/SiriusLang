@@ -83,6 +83,8 @@ def main():
     parser.add_argument('--audit-size', type=int, default=16, help='0 disables separate small ARC run')
     parser.add_argument('--optimization', choices=['0', '2', '3'], default='2')
     parser.add_argument('--cc', help='C11 compiler path (default project selection)')
+    parser.add_argument('--ownership', choices=['default', 'conservative', 'scope-drops'], default='default',
+                        help='ownership policy for generated programs')
     parser.add_argument('--compiler', type=Path, help='existing rewrite compiler (default seed-built R1)')
     parser.add_argument('--timeout', type=float, default=120, help='per native run/translation, seconds')
     parser.add_argument('--rss', action='store_true', help='separate GNU time peak RSS run (Linux)')
@@ -102,7 +104,9 @@ def main():
     rss_tool = Path('/usr/bin/time')
     if args.rss and (platform.system() != 'Linux' or not rss_tool.is_file()):
         parser.error('--rss requires GNU /usr/bin/time on Linux')
-    report = {'schema': 1, 'platform': platform.platform(), 'machine': platform.machine(),
+    ownership_flags = {'default': [], 'conservative': ['--conservative-ownership'],
+                       'scope-drops': ['--scope-drops']}[args.ownership]
+    report = {'schema': 1, 'ownership': args.ownership, 'platform': platform.platform(), 'machine': platform.machine(),
               'processor': platform.processor(), 'cc': execute([cc, '--version']).stdout.splitlines()[0],
               'flags': list(flags), 'link_flags': list(link_flags(cc)),
               'compiler_sha256': digest(compiler), 'runtime_sha256': digest(RUNTIME_C),
@@ -124,7 +128,7 @@ def main():
             source, generated = root / 'source.sirius', root / 'generated.c'
             source.write_text(fixture.read_text(encoding='utf-8') +
                               f'\ndef main() -> i64\n\tprint(benchmark({n}))\n\treturn 0\n', encoding='utf-8')
-            result = run([compiler, source, generated], args.timeout)
+            result = run([compiler, *ownership_flags, source, generated], args.timeout)
             if result.stderr:
                 raise RuntimeError(result.stderr)
             return generated

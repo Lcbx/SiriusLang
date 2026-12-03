@@ -74,11 +74,12 @@ parenthesized numbers are the milestones below, which hold the details.
    the shared fixtures preserve their clone/copy counts. Next: liveness and
    earlier drops, then indexed aggregate transfers. Treat
    `dict_*` results as provisional until item 6.
-4. **Liveness and last-use drops (6A).** Experimental backward block liveness
+4. **Liveness and last-use drops (6A).** Default backward block liveness
    and last-use drops and transfers, including branch-specific drops, now
    work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
    show fewer dead-alias clones and lower peak live buffers, but a slower
-   compiler workload in the initial experiment; keep the pass opt-in. Done:
+   compiler workload in the initial experiment. Subsequent consuming-call work
+   makes the pass standard; retain the conservative diagnostic mode. Done:
    reuse decoded verifier facts and replace dead-source `DupInit` + `Drop`
    pairs with `MoveInit`; split branch edges and release unused parameters on
    entry. Lexical ranges and source points now survive lowering and MIR rewriting;
@@ -89,7 +90,7 @@ parenthesized numbers are the milestones below, which hold the details.
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
    stable. Done: internal owned-parameter ABI and multiple last-use direct-call
-   argument transfers (`CallTake`, experimental early-drop pass). Matched
+   argument transfers (`CallTake`, default last-use pass). Matched
    self-compilation: generic array clones 60,937 -> 21,416, copied elements
    251.9M -> 74.7M; a focused state-accumulation fixture retains only its
    intentional snapshot clone. Next: isolate remaining parser-state aliases,
@@ -146,6 +147,26 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **December 3 default ownership pipeline.** Last-use drops and all proven
+  direct-call transfers are standard, with verified conservative elaboration
+  available explicitly for differential tests. Seed-built R1, native R2/R3
+  and GCC-built R3 emit identical default C (4,252,068 bytes,
+  SHA-256 `38413c97a35b58092e50e5446f92c9f6aa2df1c9d9ace5d8fe10e07bc0518c30`).
+  Conservative output is byte-identical to the preceding compiler on the
+  updated sources (3,462,329 bytes, SHA-256
+  `bf23dc01ee880b40e639e0624b6c68e27120065c5d04eab70a73eacc4d809813`).
+  Full-graph runtime ownership counters balance in all four buffer kinds;
+  this is not a full shadow-root/ARC audit. Lexical scope cleanup stays
+  experimental until combined with last-use analysis. Historical "normal"
+  measurements below refer to the conservative policy.
+  All 41 rewrite suite scripts pass after correcting stale frontend type IDs,
+  the legacy reference runtime link in the record suite, and moving the
+  type-table driver audit to rewrite-emitted C. The legacy-seed-emitted
+  type-table driver reports an ARC retain-credit mismatch under the legacy
+  runtime audit; its cause has not been established. The rewrite-emitted
+  driver and its emitted test program pass ARC audit using both R1 and R2
+  as builders. Windows and a full compiler shadow-root audit remain open.
 
 - **December 3 experimental edge-drop check.** Normal and experimental
   rewrite builds reach byte-identical native fixed points under strict Clang
@@ -543,7 +564,7 @@ consume and replace the binding. Other variable reads still retain a copy in
 an expression slot; calls, arbitrary aliases and nested or chained updates
 remain conservative. Nested updates such as
 `values.items = values.items.append(...)` need the child buffer moved out of
-its parent (or a fused verified equivalent). The opt-in liveness pass now
+its parent (or a fused verified equivalent). The default liveness pass now
 handles ordinary last-use drops and transfers after ownership elaboration.
 
 Done:
@@ -700,13 +721,16 @@ Open:
   array clones and the remaining unnecessary dictionary clone; the one live
   fallback snapshot still clones. See [measurements](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
   Paths without a proven last read/definition or edge death still retain
-  conservative exit cleanup. No persistent borrows exist in current MIR. `--early-drops` and
-  `--compile-modules-early-drops` opt in; default emission is unchanged in
-  policy. A 128-update dead-alias test avoids all loop clones, preserving one
+  conservative exit cleanup. No persistent borrows exist in current MIR.
+  Last-use drops and transfers are the default; `--early-drops` and `--compile-modules-early-drops` are aliases.
+  `--conservative-ownership` and its module equivalent preserve the original
+  verified ownership-elaboration policy for differential tests. A 128-update
+  dead-alias test avoids all loop clones, preserving one
   real snapshot clone per container; 64 independent arrays reduce peak live
   buffers from 64 to one with identical allocation and ARC totals. Compiler
-  timing increased in the initial drop-only experiment, so do not enable by
-  default pending broader measurements. See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
+  timing increased in the initial drop-only experiment, before consuming
+  calls reduced cloning and allocations. The historical comparison is retained.
+  See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
   The elaborated module is now checked and transformed function by function
   using the same decoded flow; raw and transformed MIR are still verified.
   Lexical metadata is now carried through parser scopes, semantic resolution,

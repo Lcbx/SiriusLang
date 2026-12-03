@@ -18,7 +18,7 @@ def main() -> None:
 	driver = DRIVERS / 'frontend_test_driver.sirius'
 	native = cache.native_driver('rewrite-frontend', driver, extra_modules=modules)
 	valid = [
-		('rec A(z: i64, a: string)\nrec B(a: string, z: i64)\ndef make() -> A\n\treturn B("ok", 7)\ndef main() -> i64\n\tprint(make().a)\n\treturn 0\n', 'make() -> 6\nmain() -> 0\nconstruct -> 6\ncall make -> 6\n'),
+		('rec A(z: i64, a: string)\nrec B(a: string, z: i64)\ndef make() -> A\n\treturn B("ok", 7)\ndef main() -> i64\n\tprint(make().a)\n\treturn 0\n', 'make() -> 7\nmain() -> 0\nconstruct -> 7\ncall make -> 7\n'),
 		('def main() -> i64\n\treturn 0\n', 'main() -> 0\n'),
 		('def main() -> i64\n\treturn 0\ndef f(x) -> i64\n\treturn 0\n', 'main() -> 0\nf( -1) -> 0\n'),
 		('def main() -> i64\n\treturn 0\ndef f()\n\treturn 0\n', 'main() -> 0\nf() -> 0\n'),
