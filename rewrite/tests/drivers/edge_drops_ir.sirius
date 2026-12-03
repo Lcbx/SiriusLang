@@ -1,0 +1,38 @@
+import ir alias IR
+import emit_c alias Emit
+
+# The unused parameter is released on entry, not on the loop's backedge
+# to original instruction zero. A second parameter is live around the loop.
+def main() -> i64
+	let i = IR.TYPE_I64
+	let t = IR.TYPE_STRING
+	let b = IR.TYPE_BOOL
+	let types = [t, t, i, i, i, b]
+	let loop_code: Array[IR.Instruction] = [IR.Output(1, IR.Text(), false), IR.Constant(3, 1), IR.Add(2, 2, 3), IR.Constant(4, 2), IR.Compare(5, 2, 4, "<"), IR.Branch(5, 7), IR.Jump(0), IR.Return(2)]
+	let loop = IR.Function("loop", IR.Program(loop_code, len(types), "", 0), [t, t, i], i, types)
+	let main_types = [i, t, t, i]
+	let main_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "unused"), IR.StringConstant(2, "live"), IR.Call(3, 0, [1, 2, 0]), IR.Output(3, IR.Integer(), false), IR.Return(0)]
+	let entry = IR.Function("main", IR.Program(main_code, len(main_types), "", 0), [], i, main_types)
+	let raw = IR.Module([loop, entry], 1, IR.runtime_types(), "", 0)
+	if IR.verify_module(raw) != ""
+		print(IR.verify_module(raw))
+		return 1
+	let transformed = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(transformed) != ""
+		print(IR.verify_module(transformed))
+		return 2
+	let code = transformed.functions[!0].body.instructions
+	# Entry Drop, original Output, ... Branch -> private Drop+Jump,
+	# original loop backedge -> original Output (not entry Drop).
+	let expected: Array[IR.Instruction] = [IR.Drop(0), IR.Output(1, IR.Text(), false), IR.Constant(3, 1), IR.Add(2, 2, 3), IR.Constant(4, 2), IR.Compare(5, 2, 4, "<"), IR.Branch(5, 9), IR.Jump(1), IR.ReturnTake(2, [0, 1]), IR.Drop(1), IR.Jump(8)]
+	if len(code) != len(expected)
+		return 3
+	for j in 0..len(expected)
+		if code[!j] != expected[!j]
+			print(j)
+			return 4
+	let result = Emit.emit_early_drops(raw)
+	let args = arguments()
+	if result.error != "" or not write_text(args[!1], result.code)
+		return 5
+	return 0

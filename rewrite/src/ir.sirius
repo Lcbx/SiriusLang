@@ -1706,7 +1706,7 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 # Only drop a slot just read or defined on an ordinary fallthrough. The
 # verifier proves these inputs available; the instruction creates its result.
 # Consumed inputs already lost their credit. Deduplicate repeated operands.
-# No edge splitting or conditional cleanup is attempted in this first pass.
+# Edge-specific deaths are handled separately at branching terminals.
 def last_use_drops(flow: Flow, live: Array[i64], types: Array[i64], table: TypeTable) -> Array[i64]
 	var result = Array[i64]()
 	var candidates = flow.inputs
@@ -1725,13 +1725,46 @@ def last_use_drops(flow: Flow, live: Array[i64], types: Array[i64], table: TypeT
 			result = result.append(slot)
 	return result
 
+# Any live-out value has a path to a read without an intervening definition
+# or consume. The original definite-initialization verifier therefore proves
+# its availability at the branch, even on an edge where it is no longer live.
+# Include the terminal's own operands/result (OptionalDefault reads and writes
+# on both edges). Mask out scalar slots and already-consumed inputs.
+def edge_drops(flow: Flow, after: Array[i64], successor: Array[i64], managed: Array[i64]) -> Array[i64]
+	var candidates = after
+	for slot in flow.inputs
+		candidates = live_set(candidates, slot)
+	if flow.consumed >= 0
+		candidates = live_remove(candidates, flow.consumed)
+	if flow.dst >= 0
+		candidates = live_set(candidates, flow.dst)
+	var result = Array[i64]()
+	for word in 0..len(managed)
+		let possible = candidates[!word] & managed[!word]
+		let dead = possible - (possible & successor[!word])
+		if dead != 0
+			for bit in 0..INTEGER_BITS
+				if (dead & (1 << bit)) != 0
+					result = result.append(word * INTEGER_BITS + bit)
+	return result
+
 def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable) -> Function
 	let body = function.body
 	let facts = backward_liveness(flows, body.slots)
+	var managed = zero_words(body.slots)
+	for slot in ownership_slots(table, function.types)
+		managed = live_set(managed, slot)
+	# Entry-only prologue; backedges to original instruction zero skip it.
+	var entry = Array[i64]()
+	for slot in 0..len(function.parameters)
+		if initialized(managed, slot) and not initialized(facts.incoming[!0], slot)
+			entry = entry.append(slot)
+	var taken_drops = Array[Array[i64]]()
 	var drops = Array[Array[i64]]()
 	var transfers = Array[i64]()
 	for flow in flows
 		drops = drops.append([])
+		taken_drops = taken_drops.append([])
 		transfers = transfers.append(-1)
 	for b in 0..len(facts.blocks)
 		let block = facts.blocks[!b]
@@ -1748,15 +1781,32 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 						if slot == input
 							transfers[!i] = input
 				drops[!i] = candidates
+			elif flow.other >= 0
+				drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.next]], managed)
+				taken_drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.other]], managed)
 			live = live_before(flow, live)
 	var starts = Array[i64]()
-	var size = 0
+	var size = len(entry)
 	for i in 0..len(drops)
 		starts = starts.append(size)
 		size += 1 + len(drops[!i])
 		if transfers[!i] >= 0
 			size -= 1
+	# A taken edge with cleanup targets a private appended trampoline;
+	# the fallthrough cleanup stays inline. Other predecessors still target
+	# the original successor, skipping the edge-specific drops.
+	var taken = Array[i64]()
+	for i in 0..len(flows)
+		if len(taken_drops[!i]) != 0
+			taken = taken.append(size)
+			size += len(taken_drops[!i]) + 1
+		elif flows[!i].other >= 0
+			taken = taken.append(starts[!flows[!i].other])
+		else
+			taken = taken.append(-1)
 	var code = Array[Instruction]()
+	for slot in entry
+		code = code.append(Drop(slot))
 	for i in 0..len(flows)
 		let instruction = body.instructions[!i]
 		let moved = transfers[!i]
@@ -1768,18 +1818,23 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 				else
 					code = code.append(instruction)
 			Branch(input, target)
-				code = code.append(Branch(input, starts[!target]))
+				code = code.append(Branch(input, taken[!i]))
 			Jump(target)
 				code = code.append(Jump(starts[!target]))
 			ShortCircuit(dst, input, target, when_true)
-				code = code.append(ShortCircuit(dst, input, starts[!target], when_true))
+				code = code.append(ShortCircuit(dst, input, taken[!i], when_true))
 			OptionalDefault(dst, input, target)
-				code = code.append(OptionalDefault(dst, input, starts[!target]))
+				code = code.append(OptionalDefault(dst, input, taken[!i]))
 			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake
 				code = code.append(instruction)
 		for slot in drops[!i]
 			if slot != moved
 				code = code.append(Drop(slot))
+	for i in 0..len(flows)
+		if len(taken_drops[!i]) != 0
+			for slot in taken_drops[!i]
+				code = code.append(Drop(slot))
+			code = code.append(Jump(starts[!flows[!i].other]))
 	return Function(function.name, Program(code, body.slots, body.error, body.line), function.parameters, function.result, function.types)
 
 # Experimental entry point for ownership-elaborated modules. Verify each

@@ -434,3 +434,131 @@ root/edge auditing. Both normal and early-drop fixed points and the focused
 native/ARC, accumulation and nested-field tests passed; the new regression
 also passes using the original seed-built rewrite compiler. The complete
 rewrite suite, optimized C and cross-platform runs remain outstanding.
+
+## Experimental edge drops (December 3)
+
+The preceding pass only dropped values after a just-read or just-defined
+ordinary fallthrough. The new pass uses successor-specific live-in sets at
+branching terminals. The union of successor live-in sets (live-out), plus
+terminal operands and results, identifies values which might otherwise be
+retained across the branch. Intersect with owned slots, exclude consumed
+inputs and subtract the actual successor's live-in. For a live-out slot, a
+path to a verified read without an intervening definition/consume proves
+availability at the branch; the transformed verifier still independently
+checks each new `Drop`. Optional defaults define their destination on both
+edges (zero value on absence), so both edges can use the same flow rule.
+Fallthrough cleanup is inline; a taken edge with cleanup targets a private
+appended `Drop`/`Jump` block. Other predecessors still target the remapped
+original successor. Unused owned parameters are dropped once in an entry
+prologue that backedges to original instruction zero skip.
+
+This is not lexical scope tracking; values without a proven last read,
+definition or branch death still use conservative overwrite/exit cleanup.
+No runtime changes or reference-counted aggregate wrappers are needed.
+
+### Focused comparison
+
+Use `rewrite/tests/drivers/edge_drops.sirius`, emitting normal C, the previous
+revision's `--early-drops` C and the current `--early-drops` C. Compile each
+with the same runtime and `-DSIRIUS_OWNERSHIP_PROFILE -DSIRIUS_OWNERSHIP_PEAK`.
+The normal and new variants also pass native ARC auditing in
+`python rewrite/tests/test_rewrite_early_drops.py`.
+
+| Counter | Normal | Previous early drops | New early drops |
+| --- | ---: | ---: | ---: |
+| Allocation requests | 26 | 22 | 15 |
+| Reallocation requests | 0 | 0 | 3 |
+| i64 array retains | 24 | 13 | 13 |
+| i64 array clones | 4 | 4 | 1 |
+| i64 copied elements | 4 | 4 | 1 |
+| Dictionary retains | 8 | 2 | 2 |
+| Dictionary clones | 3 | 1 | 0 |
+| Dictionary copied entries | 1 | 1 | 0 |
+| Peak live buffers | 3 | 3 | 2 |
+
+Both branch directions and optional default paths are exercised. The final
+array clone preserves the real snapshot on the absent-optional path. The
+three additional reallocations are array capacity growth after avoiding
+clones; the reduction in allocation requests must not be interpreted alone.
+The existing 128-iteration fixture still has exactly one clone of each
+container (live snapshots); peak buffers fall from six to four relative to
+the preceding early-drop experiment. The separate 64-array fixture still
+has 64 -> 1 peak buffers with unchanged allocation and ARC counters. The
+typed MIR regression asserts exact entry, loop-exit and backedge targets,
+including a backedge to original instruction zero. A separate boolean
+short-circuit fixture removes two of two array clones while preserving
+both lazy-evaluation paths; peak live buffers fall from two to one.
+
+### Same-source full-graph comparison
+
+Linux x86-64, Clang 17 strict C11 at `-O0`, default 8 MiB stack. Generate
+all three C files for the updated source graph. The native normal compiler
+of the preceding last-use-transfer revision is `PREVIOUS`:
+
+```sh
+"$PREVIOUS" --compile-modules rewrite/src main normal.c
+"$PREVIOUS" --compile-modules-early-drops rewrite/src main previous.c
+clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+  -I rewrite/runtime normal.c rewrite/runtime/sirius_rewrite_runtime.c -lm -o normal
+./normal --compile-modules-early-drops rewrite/src main early.c
+for mode in previous early; do
+  clang -std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function \
+    -I rewrite/runtime "$mode.c" rewrite/runtime/sirius_rewrite_runtime.c -lm -o "$mode"
+done
+for modes in 'normal previous early' 'early previous normal' 'previous normal early'; do
+  for mode in $modes; do
+    /usr/bin/time -f "$mode %e %M" "./$mode" --compile-modules rewrite/src main out.c
+    cmp normal.c out.c || exit 1
+  done
+done
+/usr/bin/time -f 'experimental-emission %e %M' ./normal \
+  --compile-modules-early-drops rewrite/src main next.c
+cmp early.c next.c
+```
+
+All binaries contain the updated compiler logic. The timed normal-emission
+workload distinguishes the execution effect of generated edge drops from
+changes to that source graph; it does not isolate the cost of the new pass.
+| Run | Normal s | Previous early s | New early s | Normal RSS KiB | Previous early RSS KiB | New early RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 8.93 | 8.96 | 9.12 | 46,456 | 24,828 | 24,588 |
+| 2 | 8.87 | 8.74 | 8.98 | 46,780 | 24,652 | 24,588 |
+| 3 | 9.10 | 8.78 | 9.11 | 46,680 | 24,780 | 24,660 |
+| Median | 8.93 | 8.78 | 9.11 | 46,680 | 24,780 | 24,588 |
+
+Normal C: 3,304,369 bytes; previous early C: 3,898,697 bytes; new early
+C: 4,082,881 bytes (+4.7% relative to previous early). Median elapsed time
+increases 3.8% relative to previous early, and median RSS falls 0.8%. No
+other tests or profiles ran concurrently with the timing samples. A single
+new experimental-emission run on the normal binary takes 11.20 s; this
+is not an isolated measurement of the incremental analysis cost. No
+compiler throughput improvement is demonstrated. Retain the opt-in pass
+for its focused CoW benefit and edge-drop infrastructure; do not activate
+it by default. Investigate cheaper analysis/emission before changing that
+policy.
+
+### Full compiler ownership counters
+
+The previous and new early C binaries were also linked with
+`-DSIRIUS_OWNERSHIP_PROFILE -DSIRIUS_OWNERSHIP_PEAK` and executed on the
+same normal-emission workload. Both reproduced the normal C byte for byte.
+
+| Counter | Previous early drops | New early drops |
+| --- | ---: | ---: |
+| Allocation requests | 10,228,617 | 10,228,355 |
+| Reallocation requests | 189,841 | 189,731 |
+| Generic array clones | 51,908 | 51,777 |
+| Generic array copied elements | 228,362,035 | 228,358,363 |
+| String retains | 16,120,823 | 16,117,134 |
+| Peak live buffers | 37,255 | 37,253 |
+
+All i64-array and dictionary counters are identical. String releases fall
+by the same 3,689 as string retains. Array retains are unchanged; fewer
+clones reduce array allocation and release counts. All buffer kinds balance
+at normal exit. See [raw data](edge-drops-linux-clang17.json) for all 27
+counters, individual timings and C hashes. These relatively small full-graph
+improvements do not offset the measured time and code-size costs. Normal
+and early fixed points pass, along with focused native/ARC ownership,
+accumulation and optional regressions. Compiler-wide ARC root/edge auditing,
+optimized builds, the complete rewrite suite and other platforms remain
+outstanding.

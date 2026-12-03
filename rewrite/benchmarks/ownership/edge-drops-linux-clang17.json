@@ -1,0 +1,255 @@
+{
+  "environment": {
+    "system": "Linux x86_64",
+    "cc": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+    "c_flags": "-std=c11 -O0 -Wall -Wextra -Werror -pedantic -Wno-unused-function",
+    "stack_kib": 8192
+  },
+  "fixture": {
+    "source": "rewrite/tests/drivers/edge_drops.sirius",
+    "stdout": "1\n1\n2\n2\n1\n1\n10\n10\n20\n9\n2\n7\n2\n1\n2\n42\n",
+    "profiles": {
+      "normal": {
+        "counts": {
+          "alloc_calls": 26,
+          "realloc_calls": 0,
+          "i64_new": 12,
+          "i64_retain": 24,
+          "i64_release": 36,
+          "i64_free": 12,
+          "i64_clone": 4,
+          "i64_copied": 4,
+          "i64_grow": 0,
+          "array_new": 0,
+          "array_retain": 0,
+          "array_release": 0,
+          "array_free": 0,
+          "array_clone": 0,
+          "array_copied": 0,
+          "array_grow": 0,
+          "dict_new": 5,
+          "dict_retain": 8,
+          "dict_release": 13,
+          "dict_free": 5,
+          "dict_clone": 3,
+          "dict_copied": 1,
+          "dict_grow": 0,
+          "string_new": 0,
+          "string_retain": 0,
+          "string_release": 0,
+          "string_free": 0
+        },
+        "peak_live_buffers": 3
+      },
+      "previous": {
+        "counts": {
+          "alloc_calls": 22,
+          "realloc_calls": 0,
+          "i64_new": 12,
+          "i64_retain": 13,
+          "i64_release": 25,
+          "i64_free": 12,
+          "i64_clone": 4,
+          "i64_copied": 4,
+          "i64_grow": 0,
+          "array_new": 0,
+          "array_retain": 0,
+          "array_release": 0,
+          "array_free": 0,
+          "array_clone": 0,
+          "array_copied": 0,
+          "array_grow": 0,
+          "dict_new": 3,
+          "dict_retain": 2,
+          "dict_release": 5,
+          "dict_free": 3,
+          "dict_clone": 1,
+          "dict_copied": 1,
+          "dict_grow": 0,
+          "string_new": 0,
+          "string_retain": 0,
+          "string_release": 0,
+          "string_free": 0
+        },
+        "peak_live_buffers": 3
+      },
+      "early": {
+        "counts": {
+          "alloc_calls": 15,
+          "realloc_calls": 3,
+          "i64_new": 9,
+          "i64_retain": 13,
+          "i64_release": 22,
+          "i64_free": 9,
+          "i64_clone": 1,
+          "i64_copied": 1,
+          "i64_grow": 3,
+          "array_new": 0,
+          "array_retain": 0,
+          "array_release": 0,
+          "array_free": 0,
+          "array_clone": 0,
+          "array_copied": 0,
+          "array_grow": 0,
+          "dict_new": 2,
+          "dict_retain": 2,
+          "dict_release": 4,
+          "dict_free": 2,
+          "dict_clone": 0,
+          "dict_copied": 0,
+          "dict_grow": 0,
+          "string_new": 0,
+          "string_retain": 0,
+          "string_release": 0,
+          "string_free": 0
+        },
+        "peak_live_buffers": 2
+      }
+    }
+  },
+  "self_compile": {
+    "modes": {
+      "normal": {
+        "c_bytes": 3304369,
+        "sha256": "a65d6ddd85258c4d9b6a432600ba079ac734aab79c7f5ba429230be35cd07a0b",
+        "median_seconds": 8.93,
+        "median_rss_kib": 46680
+      },
+      "previous": {
+        "c_bytes": 3898697,
+        "sha256": "ae1988dd5085676bbd1c6b086cf91562ee37038763726a94708c84595737b575",
+        "median_seconds": 8.78,
+        "median_rss_kib": 24780
+      },
+      "early": {
+        "c_bytes": 4082881,
+        "sha256": "99ccb28b9ac4361563acc8f0b3b67e937c311d59eb3f4f05d583e4130e4791d6",
+        "median_seconds": 9.11,
+        "median_rss_kib": 24588
+      }
+    },
+    "normal_emission_samples": [
+      {
+        "mode": "normal",
+        "seconds": 8.93,
+        "rss_kib": 46456
+      },
+      {
+        "mode": "previous",
+        "seconds": 8.96,
+        "rss_kib": 24828
+      },
+      {
+        "mode": "early",
+        "seconds": 9.12,
+        "rss_kib": 24588
+      },
+      {
+        "mode": "early",
+        "seconds": 8.98,
+        "rss_kib": 24588
+      },
+      {
+        "mode": "previous",
+        "seconds": 8.74,
+        "rss_kib": 24652
+      },
+      {
+        "mode": "normal",
+        "seconds": 8.87,
+        "rss_kib": 46780
+      },
+      {
+        "mode": "previous",
+        "seconds": 8.78,
+        "rss_kib": 24780
+      },
+      {
+        "mode": "normal",
+        "seconds": 9.1,
+        "rss_kib": 46680
+      },
+      {
+        "mode": "early",
+        "seconds": 9.11,
+        "rss_kib": 24660
+      }
+    ],
+    "experimental_emission_sample": {
+      "mode": "experimental-emission",
+      "seconds": 11.2,
+      "rss_kib": 46564
+    },
+    "profiles": {
+      "previous": {
+        "counts": {
+          "alloc_calls": 10228617,
+          "realloc_calls": 189841,
+          "i64_new": 762822,
+          "i64_retain": 6696102,
+          "i64_release": 7458924,
+          "i64_free": 762822,
+          "i64_clone": 87938,
+          "i64_copied": 4028349,
+          "i64_grow": 115239,
+          "array_new": 70001,
+          "array_retain": 80347912,
+          "array_release": 80417913,
+          "array_free": 70001,
+          "array_clone": 51908,
+          "array_copied": 228362035,
+          "array_grow": 74602,
+          "dict_new": 11306,
+          "dict_retain": 70232842,
+          "dict_release": 70244148,
+          "dict_free": 11306,
+          "dict_clone": 10025,
+          "dict_copied": 5716521,
+          "dict_grow": 692,
+          "string_new": 3566213,
+          "string_retain": 16120823,
+          "string_release": 19687036,
+          "string_free": 3566213
+        },
+        "peak_live_buffers": 37255
+      },
+      "early": {
+        "counts": {
+          "alloc_calls": 10228355,
+          "realloc_calls": 189731,
+          "i64_new": 762822,
+          "i64_retain": 6696102,
+          "i64_release": 7458924,
+          "i64_free": 762822,
+          "i64_clone": 87938,
+          "i64_copied": 4028349,
+          "i64_grow": 115239,
+          "array_new": 69870,
+          "array_retain": 80347912,
+          "array_release": 80417782,
+          "array_free": 69870,
+          "array_clone": 51777,
+          "array_copied": 228358363,
+          "array_grow": 74492,
+          "dict_new": 11306,
+          "dict_retain": 70232842,
+          "dict_release": 70244148,
+          "dict_free": 11306,
+          "dict_clone": 10025,
+          "dict_copied": 5716521,
+          "dict_grow": 692,
+          "string_new": 3566213,
+          "string_retain": 16117134,
+          "string_release": 19683347,
+          "string_free": 3566213
+        },
+        "peak_live_buffers": 37253
+      }
+    },
+    "fixed_points": {
+      "normal": true,
+      "early": true
+    },
+    "all_timed_outputs_match": true
+  }
+}

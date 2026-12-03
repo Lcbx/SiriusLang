@@ -43,7 +43,11 @@ existing descriptor-driven drop operations and verifies the transformed MIR.
 A dead-source `DupInit` and its planned source `Drop` become one `MoveInit`;
 inline aggregates transfer their children, not reference-counted wrappers.
 The verification of elaborated MIR shares decoded flow facts with liveness.
-It does not yet implement lexical scope exits or edge-specific cleanup.
+Branch-specific last-use drops now split taken edges as needed (fallthrough
+cleanup stays inline), and unused owned parameters drop at entry without
+repeating the prologue on backedges. These are value-liveness proofs, not
+lexical scope metadata; full lexical scope exits remain unimplemented.
+See the [edge-drop study](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
 See the [ownership measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
 peak-buffer reductions are substantial, but compiler time increased in the
 initial same-source comparison. The default stays conservative; the
@@ -60,9 +64,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
-Linux 8 MiB stack limit. After the last-use transfer experiment, normal and
+Linux 8 MiB stack limit. After the edge-drop experiment, normal and
 experimental rewrite-built generations reach separate byte-identical fixed
-points (3,285,878 and 3,877,293 bytes respectively, Clang, strict C11, 8 MiB
+points (3,304,369 and 4,082,881 bytes respectively, Clang, strict C11, 8 MiB
 stack). See TODO.md
 for hashes and remaining bootstrap checks. Reproduce from the root with `R1` set to the seed-built
 rewrite executable:

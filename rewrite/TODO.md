@@ -75,12 +75,14 @@ parenthesized numbers are the milestones below, which hold the details.
    earlier drops, then indexed aggregate transfers. Treat
    `dict_*` results as provisional until item 6.
 4. **Liveness and last-use drops (6A).** Experimental backward block liveness
-   and ordinary-fallthrough last-use drops and transfers now work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
+   and last-use drops and transfers, including branch-specific drops, now
+   work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
    show fewer dead-alias clones and lower peak live buffers, but a slower
    compiler workload in the initial experiment; keep the pass opt-in. Done:
    reuse decoded verifier facts and replace dead-source `DupInit` + `Drop`
-   pairs with `MoveInit`. Next: lexical/edge-specific scope drops, broader
-   last-use transfers and cheaper bitset/code generation.
+   pairs with `MoveInit`; split branch edges and release unused parameters on
+   entry. Next: lexical scope metadata/drops, broader last-use transfers and
+   cheaper bitset/code generation.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
@@ -132,6 +134,20 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **December 3 experimental edge-drop check.** Normal and experimental
+  rewrite builds reach byte-identical native fixed points under strict Clang
+  C11 at the default 8 MiB Linux stack limit. Normal C: 3,304,369 bytes,
+  SHA-256 `a65d6ddd85258c4d9b6a432600ba079ac734aab79c7f5ba429230be35cd07a0b`.
+  Edge-drop C: 4,082,881 bytes,
+  SHA-256 `99ccb28b9ac4361563acc8f0b3b67e937c311d59eb3f4f05d583e4130e4791d6`.
+  Three interleaved same-source runs of previous early and new edge-drop
+  code: median normal-emission time 8.78 -> 9.11 s, peak RSS 24,780 -> 24,588
+  KiB; normal-mode median 8.93 s and 46,680 KiB. New early C grows 4.7%.
+  Full-graph profiling removes 131 generic array clones and 3,689 string
+  retain/release pairs. Focused branch aliases benefit much more; retain
+  the pass as opt-in, not a proven compiler speedup. See
+  [measurements](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
 
 - **December 3 experimental last-use transfer check.** Normal and experimental
   rewrite builds reach byte-identical native fixed points under strict Clang
@@ -651,14 +667,24 @@ Open:
   through loop backedges. After elaboration, insert `Drop` for a just-read or
   just-defined owned slot dead on every successor of an ordinary fallthrough;
   skip consumed inputs, deduplicate repeated operands, remap targets and
-  reverify. Conditional branch instructions, unused parameters and paths with
-  no last read/definition retain conservative exit cleanup. No persistent
-  borrows exist in current MIR. `--early-drops` and
+  reverify. At a branching terminal, intersect live-out plus its own
+  operands/result with the owned-slot mask and subtract the successor's
+  live-in; exclude consumed inputs. The original definite-initialization
+  verifier proves availability on these edges, and transformed MIR is checked
+  again. Inline fallthrough drops and private taken-edge `Drop`/`Jump`
+  blocks preserve other predecessors. Dead owned parameters drop once at
+  entry; backedges to original instruction zero skip the prologue. A focused
+  comparison with the previous experimental mode eliminates three of four
+  array clones and the remaining unnecessary dictionary clone; the one live
+  fallback snapshot still clones. See [measurements](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
+  Paths without a proven last read/definition or edge death still retain
+  conservative exit cleanup. No persistent borrows exist in current MIR. `--early-drops` and
   `--compile-modules-early-drops` opt in; default emission is unchanged in
   policy. A 128-update dead-alias test avoids all loop clones, preserving one
   real snapshot clone per container; 64 independent arrays reduce peak live
   buffers from 64 to one with identical allocation and ARC totals. Compiler
-  timing is not improved, so do not enable by default. See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
+  timing increased in the initial drop-only experiment, so do not enable by
+  default pending broader measurements. See the [experiment](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3).
   The elaborated module is now checked and transformed function by function
   using the same decoded flow; raw and transformed MIR are still verified.
   Next: improve bitset and generated-code costs, and extend liveness to future borrowed values'
@@ -666,8 +692,9 @@ Open:
   parallel-region rule (§8.1, proposed) reuses it. Preserve lexical scope
   boundaries or equivalent lifetime information through lowering. Insert
   deterministic drops at scope exits (§8.2), including `break`, `continue` and
-  `return`, plus earlier drops of dead temporaries where safe. Split edges when
-  predecessor-specific cleanup is needed, verify definitely/maybe-owned states,
+  `return`, plus earlier drops of dead temporaries where safe. Extend the existing
+  branch-edge splitting to lexical scope exits as needed, verify
+  definitely/maybe-owned states,
   avoid double cleanup, and release managed children of inline aggregates, not
   the aggregates themselves. Test branch-local allocations, loop-local
   temporaries, early exits and a dead alias that previously prevented

@@ -1,0 +1,59 @@
+# The alias is live on exactly one successor. Both edge directions must
+# release it before the opposite path's consuming update.
+def taken(flag: bool) -> i64
+	var a = [1]
+	let alias = a
+	if flag
+		print(len(alias))
+	else
+		a = a.append(2)
+	return len(a)
+
+def fallthrough(flag: bool) -> i64
+	var a = [3]
+	let alias = a
+	if flag
+		a = a.append(4)
+	else
+		print(len(alias))
+	return len(a)
+
+def dictionary(flag: bool) -> i64
+	var d = Dict[i64, i64]().insert(1, 10)
+	let alias = d
+	if flag
+		print(alias[!1])
+	else
+		d = d.insert(1, 20)
+	return d[!1]
+
+# On the present path the fallback alias dies. On the absent path the
+# result is a real snapshot of a, so the subsequent update must clone.
+def optional(maybe: Optional[Array[i64]]) -> i64
+	var a = [7]
+	let alias = a
+	let chosen = maybe or alias
+	a = a.append(8)
+	print(chosen[!0])
+	return len(a)
+
+# Unused owned parameter; a live caller snapshot must remain valid.
+def ignore(value: Array[i64], flag: bool) -> i64
+	if flag
+		return 1
+	return 2
+
+def main() -> i64
+	print(taken(true))
+	print(taken(false))
+	print(fallthrough(true))
+	print(fallthrough(false))
+	print(dictionary(true))
+	print(dictionary(false))
+	print(optional(Array[i64]?([9])))
+	print(optional(Array[i64]?()))
+	let a = [42]
+	print(ignore(a, true))
+	print(ignore(a, false))
+	print(a[!0])
+	return 0

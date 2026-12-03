@@ -115,6 +115,45 @@ def main():
         assert (before['string_retain'], after['string_retain']) == (13, 9), measurements
         assert (before['string_release'], after['string_release']) == (18, 14), measurements
         print('PASS last-use transfers: six moves, five live copies; snapshot and aggregate ARC counts')
+        # Edge cleanup must run before either branch's update, including
+        # OptionalDefault's present edge. One live fallback snapshot remains.
+        expected = b'1\n1\n2\n2\n1\n1\n10\n10\n20\n9\n2\n7\n2\n1\n2\n42\n'
+        (before, peak_before), (after, peak_after) = compare(
+            compiler, cc, root, DRIVERS / 'edge_drops.sirius', expected, audited, profiled)
+        assert (before['i64_clone'], after['i64_clone']) == (4, 1), (before, after)
+        assert (before['dict_clone'], after['dict_clone']) == (3, 0), (before, after)
+        assert after['i64_copied'] == 1 and after['dict_copied'] == 0, after
+        assert (peak_before, peak_after) == (3, 2), (peak_before, peak_after)
+        print('PASS edge-specific cleanup: both branch directions, optional default, unused parameter, snapshot')
+        # Boolean ShortCircuit has scalar operands/result, but a managed
+        # value used only in its right-hand expression can die on the skip edge.
+        source.write_text('''def choose(flag: bool) -> i64
+	var a = [1]
+	let alias = a
+	let ok = flag or (len(alias) > 0)
+	a = a.append(2)
+	if ok
+		return len(a)
+	return 0
+
+def main() -> i64
+	print(choose(true))
+	print(choose(false))
+	return 0
+''', encoding='utf-8')
+        (before, _), (after, _) = compare(compiler, cc, root, source, b'2\n2\n', audited, profiled)
+        assert (before['i64_clone'], after['i64_clone']) == (2, 0), (before, after)
+        print('PASS short-circuit skip edge releases alias; both boolean paths preserved')
+        # A backedge to original instruction zero must bypass the entry-only
+        # parameter drop. Its taken loop-exit edge releases the live parameter.
+        shutil.copyfile(DRIVERS / 'edge_drops_ir.sirius', root / 'Main.sirius')
+        run([compiler, '--compile-modules', root, 'Main', driver_c])
+        compile_rewrite_c(cc, driver_c, driver, RUNTIME_C)
+        run([driver, direct_c])
+        compile_rewrite_c(cc, direct_c, program, audited)
+        result = run([program])
+        assert (normalize_newlines(result.stdout), result.stderr) == (b'live\nlive\n2\n', b''), result
+        print('PASS direct edge MIR: entry drop, backedge to original zero, private taken-edge trampoline')
         # Invalid programs must still fail before the experimental pass.
         source.write_text('def main() -> i64\n\tlet a = [1]\n\treturn missing\n', encoding='utf-8')
         result = subprocess.run([str(compiler), '--early-drops', str(source), str(root / 'bad.c')],
