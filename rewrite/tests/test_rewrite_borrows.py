@@ -30,16 +30,25 @@ def main():
         print('PASS recursive reads, nested fields, consuming forwarding, owned return and snapshots; '
               f'array retains {before["i64_retain"]} -> {after["i64_retain"]}, '
               f'string retains {before["string_retain"]} -> {after["string_retain"]}')
+        expected = b'5120\n2\n3\n23\n22\n22\n86\n'
+        (before, _), (after, _) = compare(compiler, cc, root, DRIVERS / 'borrows_cfg.sirius', expected, audited, profiled)
+        # Previous block-local inference used 87 array and 78 string retains.
+        assert after['i64_retain'] <= 17 and after['string_retain'] <= 17, after
+        assert after['i64_clone'] == 2 and after['i64_copied'] == 4, after
+        print('PASS cross-block loans: stable loops, sibling writes, refreshed loans, snapshots; '
+              f'array retains {before["i64_retain"]} -> {after["i64_retain"]}, '
+              f'string retains {before["string_retain"]} -> {after["string_retain"]}')
         for path in MODULES:
             shutil.copyfile(path, root / path.name)
-        shutil.copyfile(DRIVERS / 'borrows_ir.sirius', root / 'Main.sirius')
-        generated = root / 'driver.c'
-        program = executable_path(root / 'driver')
-        run([compiler, '--compile-modules', root, 'Main', generated])
-        compile_rewrite_c(cc, generated, program, audited)
-        result = run([program])
-        assert not result.stdout and not result.stderr, result
-        print('PASS typed borrow contracts and negative verifier cases')
+        for name in ('borrows_ir', 'borrows_cfg_ir'):
+            shutil.copyfile(DRIVERS / (name + '.sirius'), root / 'Main.sirius')
+            generated = root / 'driver.c'
+            program = executable_path(root / 'driver')
+            run([compiler, '--compile-modules', root, 'Main', generated])
+            compile_rewrite_c(cc, generated, program, audited)
+            result = run([program])
+            assert not result.stdout and not result.stderr, result
+            print(f'PASS {name}: typed borrow contracts and negative verifier cases')
 
 
 if __name__ == '__main__':

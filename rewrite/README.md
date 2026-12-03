@@ -55,9 +55,12 @@ Managed parameter conventions are inferred across the linked call graph, startin
 recursive groups borrowed and propagating ownership demand to a fixed point.
 Results remain owned. `BorrowCopy` and `BorrowField` create explicit non-owning
 slots with immediate owner dependencies; nested uses keep transitive owners live.
-Local loans require a single definition, a stable owner and same-basic-block
-uses within its lexical lifetime. Cross-block or invalidated snapshots retain
-ownership. The verifier checks the loan interval and rejects consumption,
+Local loans require a single static definition and a stable owner throughout
+the CFG region connecting that definition to all uses, including transitive
+uses. Both slots must remain within their lexical lifetimes. Branches without
+a later use do not constrain the loan; a loop may refresh it by reexecuting
+its definition. Invalidated or unproven snapshots retain ownership. The
+verifier checks the loan region and rejects consumption,
 mutation and cleanup of borrowed cells. C emission uses separate non-owning
 cells, without entry zeroing or exit cleanup. No runtime record reference
 count or borrow flag is introduced. Explicit MIR conventions are preserved.
@@ -97,8 +100,8 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (4,167,511 bytes, strict Clang C11, 8 MiB stack), SHA-256
-`120e37c0fd610c537d0d026a865b67374363eb4e0b7eec689c66d8e7b62a5ef1`.
+fixed point (4,167,801 bytes with cross-block loans, strict Clang C11, 8 MiB stack), SHA-256
+`2b912fe9d6ac6ba5596fede797fd5ae6373a0a1d88af2062d98b78549e4cb516`.
 The final emitter was rebuilt from the prior rewrite executable; the complete
 seed-to-final fixed point and Windows validation remain to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.

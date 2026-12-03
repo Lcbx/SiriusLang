@@ -1,0 +1,64 @@
+rec Inner(nodes: Array[i64], label: string)
+rec Outer(inner: Inner)
+
+def stable(x: Outer, flag: bool) -> i64
+	let view = x.inner
+	let nodes = view.nodes
+	let label = view.label
+	var total = 0
+	for i in 0..32
+		if flag
+			total += len(nodes)
+		else
+			total += len(label)
+	return total
+
+def sibling(flag: bool) -> i64
+	var x = Outer(Inner([1, 2], "abc"))
+	let view = x.inner.nodes
+	if flag
+		return len(view)
+	x.inner.nodes = x.inner.nodes.append(3)
+	return len(x.inner.nodes)
+
+def snapshot(flag: bool) -> i64
+	var x = Outer(Inner([1, 2], "abc"))
+	let view = x.inner.nodes
+	if flag
+		x.inner.nodes = x.inner.nodes.append(3)
+	return len(view) * 10 + len(x.inner.nodes)
+
+def refreshed() -> i64
+	var x = Outer(Inner([1, 2], "abc"))
+	var total = 0
+	for i in 0..4
+		let view = x.inner.nodes
+		if i % 2 == 0
+			total += len(view)
+		else
+			total += len(view) * 2
+		x.inner.nodes = x.inner.nodes.append(i)
+	return total
+
+def loop_snapshot() -> i64
+	var x = Outer(Inner([1, 2], "abc"))
+	let view = x.inner.nodes
+	var total = 0
+	for i in 0..4
+		total += len(view)
+		x.inner.nodes = x.inner.nodes.append(i)
+	return total * 10 + len(x.inner.nodes)
+
+def main() -> i64
+	let x = Outer(Inner([1, 2], "abc"))
+	var total = 0
+	for i in 0..64
+		total += stable(x, i % 2 == 0)
+	print(total)
+	print(sibling(true))
+	print(sibling(false))
+	print(snapshot(true))
+	print(snapshot(false))
+	print(refreshed())
+	print(loop_snapshot())
+	return 0

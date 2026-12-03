@@ -1,0 +1,68 @@
+import ir alias IR
+
+# Check inference, independently verified explicit loans, and last-use rewriting.
+def inferred(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, slot: i64, owner: i64) -> bool
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	let raw = IR.Module([f], 0, table, "", 0)
+	if IR.verify_module(raw) != ""
+		print(IR.verify_module(raw))
+		return false
+	let result = IR.infer_borrows(IR.elaborate_ownership(raw))
+	if IR.verify_module(result) != ""
+		print(IR.verify_module(result))
+		return false
+	if IR.borrow_owner(result.functions[!0].borrows, slot) != owner
+		return false
+	let dropped = IR.drop_dead_values(result)
+	if IR.verify_module(dropped) != ""
+		print(IR.verify_module(dropped))
+		return false
+	return true
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let r = record.id
+	let types = [t, r, t, b, i]
+	# A write on the sibling path cannot affect the loan's read.
+	let sibling: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.ReadField(2, 1, 0), IR.Constant(3, 1), IR.Branch(3, 7), IR.StringLength(4, 2), IR.Return(4), IR.SetField(1, 0, 0), IR.StringLength(4, 0), IR.Return(4)]
+	if not inferred(sibling, types, record.table, 2, 1)
+		return 1
+	# The same write on a path reaching the join requires an owned snapshot.
+	let join: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.ReadField(2, 1, 0), IR.Constant(3, 1), IR.Branch(3, 6), IR.SetField(1, 0, 0), IR.StringLength(4, 2), IR.Return(4)]
+	if not inferred(join, types, record.table, 2, -1)
+		return 2
+	var invalid = join
+	invalid[!2] = IR.BorrowField(2, 1, 0)
+	invalid[!7] = IR.ReturnTake(4, [0, 1])
+	let bad = IR.Function("main", IR.plain_program(invalid, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+	if IR.verify_module(IR.Module([bad], 0, record.table, "", 0)) == ""
+		return 3
+	# Reexecuting the definition on the backedge refreshes the loan.
+	var loop: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.ReadField(2, 1, 0), IR.Constant(3, 1), IR.Branch(3, 7), IR.SetField(1, 0, 0), IR.Jump(2), IR.StringLength(4, 2), IR.Return(4)]
+	if not inferred(loop, types, record.table, 2, 1)
+		return 4
+	# Without refresh, a loop-carried read can observe a stale loan.
+	loop[!6] = IR.Jump(4)
+	if not inferred(loop, types, record.table, 2, -1)
+		return 5
+	# Textual instruction order is not dominance order.
+	let reordered: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.Jump(5), IR.StringLength(4, 2), IR.Return(4), IR.ReadField(2, 1, 0), IR.Jump(3)]
+	if not inferred(reordered, types, record.table, 2, 1)
+		return 6
+	# Ancestor stability must include uses of a descendant after a branch.
+	let outer = IR.intern_record(record.table, [IR.RecordField("inner", r)])
+	let o = outer.id
+	let nested_types = [t, r, o, r, t, b, i]
+	let nested: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.MakeRecord(2, o, [1]), IR.ReadField(3, 2, 0), IR.ReadField(4, 3, 0), IR.Constant(5, 1), IR.Branch(5, 8), IR.SetField(2, 0, 1), IR.StringLength(6, 4), IR.Return(6)]
+	if not inferred(nested, nested_types, outer.table, 3, -1) or not inferred(nested, nested_types, outer.table, 4, 3)
+		return 7
+	# Lexical lifetime must hold along the path, not just at the read.
+	let lexical_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.BorrowField(2, 1, 0), IR.Jump(4), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
+	let lexical = IR.Lexical([IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(2, 8), IR.Lifetime(0, 8), IR.Lifetime(0, 8)], [0, 1, 2, 3, 6, 4, 7], 8)
+	let scoped_bad = IR.Function("main", IR.Program(lexical_code, len(types), "", 0, lexical), [], i, types, [-1, -1, 1, -1, -1])
+	if IR.verify_module(IR.Module([scoped_bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+		return 8
+	return 0

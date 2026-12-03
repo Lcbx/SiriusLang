@@ -1908,26 +1908,32 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 			incoming[!b] = before
 	return Liveness(blocks, ids, incoming, outgoing)
 
-# Local loans have a single static definition and block-local reads. The
-# owner must not be changed during the inclusive loan interval.
-rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64])
+# Single-definition loans may cross CFG edges. Keep the common block-local
+# proof cheap, and walk predecessors only for cross-block reads.
+rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Array[i64]])
 
 def borrow_facts(program: Program, flows: Array[Flow]) -> BorrowFacts
 	var first = Array[i64]()
 	var last = Array[i64]()
 	var definitions = Array[i64]()
 	var changes = Array[Array[i64]]()
+	var reads = Array[Array[i64]]()
+	var predecessors = Array[Array[i64]]()
 	for slot in 0..program.slots
 		first = first.append(len(flows))
 		last = last.append(-1)
 		definitions = definitions.append(0)
 		changes = changes.append([])
+		reads = reads.append([])
+	for pc in 0..len(flows)
+		predecessors = predecessors.append([])
 	for pc in 0..len(flows)
 		let flow = flows[!pc]
 		for slot in flow.inputs
 			if first[!slot] > pc
 				first[!slot] = pc
 			last[!slot] = pc
+			reads[!slot] = reads[!slot].append(pc)
 		if flow.dst >= 0
 			definitions[!flow.dst] += 1
 			changes[!flow.dst] = changes[!flow.dst].append(pc)
@@ -1936,26 +1942,84 @@ def borrow_facts(program: Program, flows: Array[Flow]) -> BorrowFacts
 		let mutated = mutation_slot(program.instructions[!pc])
 		if mutated >= 0
 			changes[!mutated] = changes[!mutated].append(pc)
-	return BorrowFacts(first, last, definitions, changes, block_boundaries(flows).ids)
+		for successor in [flow.next, flow.other]
+			if successor >= 0
+				predecessors[!successor] = predecessors[!successor].append(pc)
+	return BorrowFacts(first, last, definitions, changes, block_boundaries(flows).ids, reads, predecessors)
 
-def local_loan(program: Program, facts: BorrowFacts, slot: i64, owner: i64, pc: i64, last: i64) -> bool
-	if slot == owner or facts.definitions[!slot] != 1 or facts.first[!slot] < pc
+# Add effective reads from proposed descendants. Use original direct reads
+# for each chain, so traversal order cannot omit a nested dependency.
+# Single-definition candidates in verified MIR cannot form a cycle: the
+# first executed definition in such a cycle would read an undefined slot.
+def expand_borrow_reads(facts: BorrowFacts, borrows: Array[i64]) -> BorrowFacts
+	var result = facts
+	for slot in 0..len(borrows)
+		var child = slot
+		var owner = borrows[!child]
+		while owner >= 0 and owner != child
+			for pc in facts.reads[!slot]
+				result.reads[!owner] = result.reads[!owner].append(pc)
+			if facts.first[!slot] < result.first[!owner]
+				result.first[!owner] = facts.first[!slot]
+			if facts.last[!slot] > result.last[!owner]
+				result.last[!owner] = facts.last[!slot]
+			child = owner
+			owner = borrows[!child]
+	return result
+
+def loan_point_active(program: Program, slot: i64, owner: i64, pc: i64) -> bool
+	if len(program.lexical.points) == 0
+		return true
+	let point = program.lexical.points[!pc]
+	return lexical_active(program.lexical.ranges[!owner], point) and lexical_active(program.lexical.ranges[!slot], point)
+
+# Traverse the live region backwards from every effective use. Stop at the
+# defining instruction, including when a loop executes it again. A write,
+# consume or scope exit on ANY path from that definition invalidates the loan.
+# A sibling branch not leading to a use is irrelevant. Definite initialization
+# was already verified on the original owned (or explicit borrowed) MIR.
+def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: i64, owner: i64, pc: i64) -> bool
+	if slot == owner or facts.definitions[!slot] != 1
 		return false
-	if last >= 0 and facts.blocks[!last] != facts.blocks[!pc]
-		return false
-	if len(program.lexical.points) != 0
-		let range = program.lexical.ranges[!owner]
-		for point in pc..last + 1
-			if not lexical_active(range, program.lexical.points[!point])
+	var end = facts.last[!slot]
+	if end < pc
+		end = pc
+	if facts.first[!slot] >= pc and facts.blocks[!end] == facts.blocks[!pc]
+		for point in pc..end + 1
+			if not loan_point_active(program, slot, owner, point)
 				return false
-	for change in facts.changes[!owner]
-		if change >= pc and change <= last
+		for change in facts.changes[!owner]
+			if change >= pc and change <= end
+				return false
+		return true
+	var visited = zero_words(len(flows))
+	var queue = facts.reads[!slot].append(pc)
+	var cursor = 0
+	while cursor < len(queue)
+		let point = queue[!cursor]
+		cursor += 1
+		if initialized(visited, point)
+			continue
+		visited = live_set(visited, point)
+		if not loan_point_active(program, slot, owner, point)
 			return false
+		let flow = flows[!point]
+		if flow.dst == owner or contains_slot(flow.consumed, owner) or mutation_slot(program.instructions[!point]) == owner
+			return false
+		if point == pc
+			continue
+		# Entry is a predecessor even when it also has loop backedges.
+		if point == 0
+			return false
+		for previous in facts.predecessors[!point]
+			if not initialized(visited, previous)
+				queue = queue.append(previous)
 	return true
 
 def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Flow]) -> string
 	if len(borrows) == 0
 		return ""
+	# Decoded inputs already include all transitive owners.
 	let facts = borrow_facts(program, flows)
 	for slot in len(parameters)..len(borrows)
 		if borrows[!slot] >= 0 and facts.definitions[!slot] != 1
@@ -1964,12 +2028,8 @@ def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64]
 		let dst = flows[!pc].dst
 		if dst < len(parameters) or borrow_owner(borrows, dst) < 0
 			continue
-		let owner = borrows[!dst]
-		var end = facts.last[!dst]
-		if end < pc
-			end = pc
-		if not local_loan(program, facts, dst, owner, pc, end)
-			return "borrow outlives stable owner or basic block"
+		if not stable_loan(program, flows, facts, dst, borrows[!dst], pc)
+			return "borrow outlives stable owner or lexical lifetime"
 	return ""
 
 # Demand propagates from mutation, owned results and consuming callees
@@ -2014,12 +2074,11 @@ def ownership_demand(function: Function, flows: Array[Flow], conventions: Array[
 					let unused = 0
 	return demand
 
-# Select backwards so child uses extend parent loans. Retain the original
-# owned read whenever a snapshot crosses a block or an owner write.
+# Select candidates using direct reads first, then validate transitive reads.
+# Removing a rejected loan only reduces the remaining owner dependencies.
 def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool], table: TypeTable) -> Function
 	let body = function.body
 	let facts = borrow_facts(body, flows)
-	var last = facts.last
 	var borrows = Array[i64]()
 	for slot in 0..body.slots
 		var owner = -1
@@ -2036,14 +2095,16 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 		let owner = flow.inputs[!0]
 		if dst < len(function.parameters) or demand[!dst] or not has_managed_children(table, function.types[!dst])
 			continue
-		var end = last[!dst]
-		if end < pc
-			end = pc
-		if not local_loan(body, facts, dst, owner, pc, end)
+		if not stable_loan(body, flows, facts, dst, owner, pc)
 			continue
 		borrows[!dst] = owner
-		if last[!owner] < end
-			last[!owner] = end
+	let expanded = expand_borrow_reads(facts, borrows)
+	for pc in 0..len(flows)
+		let dst = flows[!pc].dst
+		if dst < len(function.parameters) or borrows[!dst] < 0
+			continue
+		if not stable_loan(body, flows, expanded, dst, borrows[!dst], pc)
+			borrows[!dst] = -1
 	var any = false
 	for owner in borrows
 		if owner >= 0

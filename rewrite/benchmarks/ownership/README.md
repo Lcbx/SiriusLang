@@ -737,7 +737,7 @@ separate byte-identical fixed points.
 ## Inferred borrows (December 3)
 
 The default pipeline now infers managed direct-call parameter conventions and
-stable basic-block-local loans before last-use drops/transfers. A borrow's
+stable loans before last-use drops/transfers (initially basic-block-local). A borrow's
 immediate owner is recorded in typed MIR, and its transitive owner chain is
 live at every use. The conservative and scope-drop modes remain unborrowed.
 
@@ -773,3 +773,32 @@ The updated emitter reaches byte-identical native self-compilation C
 The final source was rebuilt via the previous rewrite executable; the
 legacy bootstrap C remains unchanged. Full seed-to-final, whole-compiler ARC
 and Windows validation are not established by this measurement.
+
+### Cross-block loans
+
+`tests/drivers/borrows_cfg.sirius` exercises nested aliases used inside loops,
+mutations confined to a sibling path, mutations reaching a join, refreshed
+loop-local projections and snapshots that survive mutations on a backedge.
+`tests/drivers/borrows_cfg_ir.sirius` additionally checks non-topological
+instruction order, transitive dependencies, and a lexical exit/reentry path.
+The preceding block-local compiler and the new cross-block compiler emitted
+this identical source; both outputs passed the native ARC audit.
+
+| Metric | Conservative | Block-local default | Cross-block default |
+| --- | ---: | ---: | ---: |
+| i64 array retains | 638 | 87 | 17 |
+| String retains | 1640 | 78 | 17 |
+| i64 array releases | — | 96 | 26 |
+| String releases | — | 85 | 24 |
+| i64 array clones | — | 2 | 2 |
+| Existing i64 elements copied | — | 4 | 4 |
+| Allocation calls | — | 16 | 16 |
+| Peak live buffers | — | 3 | 3 |
+
+A dash denotes a counter not recorded in this comparison. The same test
+command checks outputs, audited execution and the improved retain counts.
+Cross-block inference reaches a byte-identical native fixed point (4,167,801
+bytes; SHA-256
+`2b912fe9d6ac6ba5596fede797fd5ae6373a0a1d88af2062d98b78549e4cb516`).
+The proof is conservative for nested loans: removing a failed candidate
+can make another candidate safe, but the pass does not retry rejected loans.

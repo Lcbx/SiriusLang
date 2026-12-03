@@ -93,7 +93,7 @@ parenthesized numbers are the milestones below, which hold the details.
    self-compilation: generic array clones 60,937 -> 21,416, copied elements
    251.9M -> 74.7M; a focused state-accumulation fixture retains only its
    intentional snapshot clone. Next: isolate remaining parser-state aliases,
-   measure parser scaling and broaden read-only loans beyond one basic block. Multi-
+   measure parser scaling and broaden read-only loan coverage. Multi-
    argument transfer now eliminates all unnecessary clones in a two-buffer
    accumulation fixture and reduces compiler-workload dictionary clones from
    10,283 to 2,318 (matched updated sources); generic array copies remain
@@ -101,7 +101,9 @@ parenthesized numbers are the milestones below, which hold the details.
    reuse (first item of 8A).
    Done: inferred direct-call conventions and explicit stable local loans
    (`BorrowCopy`, `BorrowField`), including transitive owner liveness and
-   verification. Borrowed cells need neither zero initialization nor cleanup.
+   verification. Single-definition loans now extend across CFG edges and loop
+   backedges when owner stability and lexical lifetimes hold on every path
+   to a use. Borrowed cells need neither zero initialization nor cleanup.
    Measure remaining owned-frame costs before physical reuse; reuse the
    explicit owner dependencies for the parallel-region check (item 9).
 5. **ARC auditing of compiler workloads and physical ownership roots**,
@@ -663,9 +665,9 @@ Open:
   CoW and child ownership. Chained updates and nonidentical paths remain
   conservative. If separate take/put operations are needed, verify partially
   moved aggregates (no parent read or exit until restoration or verified
-  cleanup); the fused record operation has no such window. General field
-  borrows spanning control-flow edges and additional argument-read aliases
-  remain open.
+  cleanup); the fused record operation has no such window. Single-definition
+  field borrows now span CFG edges; multiple-definition loans, indexed
+  projections and additional argument-read aliases remain open.
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
@@ -721,8 +723,9 @@ Open:
   array clones and the remaining unnecessary dictionary clone; the one live
   fallback snapshot still clones. See [measurements](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
   Paths without a proven last read/definition or edge death still retain
-  conservative exit cleanup. Local loans now have explicit owners and
-  remain within a basic block; borrowed parameters may span blocks.
+  conservative exit cleanup. Local loans have explicit owners and can span
+  blocks, with transitive uses, loop refresh and lexical scope exits checked
+  by a backwards CFG proof.
   Last-use drops and transfers are the default; `--early-drops` and `--compile-modules-early-drops` are aliases.
   `--conservative-ownership` and its module equivalent preserve the original
   verified ownership-elaboration policy for differential tests. A 128-update
@@ -780,10 +783,12 @@ Open:
   while ordinary calls retain only for consuming parameters. Implemented:
   direct-call convention inference starts recursive groups borrowed and
   iterates ownership demand to a fixed point; results stay owned. Stable
-  block-local `BorrowCopy` and `BorrowField` use explicit owner dependencies
-  and the verifier rejects invalid loans, transfers and cleanup. See
+  single-definition `BorrowCopy` and `BorrowField` use explicit owner dependencies
+  across blocks and backedges; the verifier rejects invalid loans, transfers
+  and cleanup. See
   [measurements](benchmarks/ownership/README.md#inferred-borrows-december-3).
-  Remaining: cross-block loans, eventual `Fn` adapter copies and module
+  Remaining: multiple-definition loans and more precise projection aliases,
+  eventual `Fn` adapter copies and module
   interface fingerprints (D31); convention changes introducing caller copies
   should be diagnosable (D3). No uniqueness polymorphism is introduced.
   Fingerprints remain two-level (interface versus implementation).
