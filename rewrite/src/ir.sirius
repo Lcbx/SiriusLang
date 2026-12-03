@@ -570,6 +570,24 @@ def storage(table: TypeTable, type: i64) -> StorageKind
 		return DictionaryReference()
 	return Scalar()
 
+# Runtime ARC is needed only for reference-bearing values. Inline aggregate
+# layout and MIR initialization/ownership rules remain independent of this.
+export def has_managed_children(table: TypeTable, type: i64) -> bool
+	if not valid_type(table, type)
+		return false
+	match table.entries[!type].kind
+		String | Array | Dictionary
+			return true
+		I64 | Bool | Enum
+			return false
+		Optional
+			return has_managed_children(table, optional_payload(table, type))
+		Record | Union
+			for field in table.entries[!type].fields
+				if has_managed_children(table, field.type)
+					return true
+			return false
+
 # Inline aggregates have ownership operations even if their fields are trivial.
 export def ownership_type(table: TypeTable, type: i64) -> bool
 	return type == TYPE_STRING or is_array(table, type) or is_dict(table, type) or is_record(table, type) or is_union(table, type) or is_optional(table, type)

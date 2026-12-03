@@ -598,8 +598,13 @@ S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy
     S_Array *a = s_array_new(size, copy, drop);
     a->capacity = a->length = n;
     a->data = s_alloc(n, size);
-    for (size_t i=0; i<n; i++)
-        s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
+    /* s_alloc checked n * size; an empty literal may have NULL values. */
+    if (!copy) {
+        if (n) memcpy(a->data, values, n * size);
+    } else {
+        for (size_t i=0; i<n; i++)
+            s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
+    }
     return a;
 }
 S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); } return a; }

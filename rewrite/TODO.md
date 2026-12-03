@@ -88,7 +88,12 @@ parenthesized numbers are the milestones below, which hold the details.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
-   stable. The same liveness drives physical slot reuse (first item of 8A).
+   stable. Prioritize consuming parser state: profiling found 51,715 AST
+   array clones copying 244 million nodes in one self-compilation. Trivial
+   generic array elements now use bulk copies, but this does not remove
+   the clones. Measure parser scaling and copied-element counts before and
+   after calling-convention changes. The same liveness drives physical slot
+   reuse (first item of 8A).
    Frame size also sets per-call cost, since every managed cell is zeroed on
    entry and walked by the exit cleanup list, so measure that cost before
    deciding slot reuse can wait. Record each borrow's owner so the

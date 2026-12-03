@@ -377,8 +377,14 @@ def value_definitions(table: IR.TypeTable) -> string
 		parts = parts.append(equality_definition(table, type))
 	return "".join(parts)
 
-# Generic arrays need one copy/drop/get group per distinct element descriptor.
-# Specializations use the *element's* ownership rules, not the outer depth.
+# Only reference-bearing elements need runtime callbacks. Trivial elements
+# use the runtime's raw-byte copy path (not bytewise equality).
+def array_callbacks(table: IR.TypeTable, element: i64) -> string
+	if not IR.has_managed_children(table, element)
+		return "NULL, NULL"
+	return "copy_item_" + str(element) + ", drop_item_" + str(element)
+
+# Generic arrays need a get helper per distinct element descriptor.
 def array_item_helpers(table: IR.TypeTable) -> string
 	var parts = Array[string]()
 	for type in 0..len(table.entries)
@@ -387,8 +393,9 @@ def array_item_helpers(table: IR.TypeTable) -> string
 		let element = IR.array_element(table, type)
 		let c = c_type(element, table)
 		let name = str(element)
-		parts = parts.append("static inline void copy_item_" + name + "(void *dst, const void *src) { *(" + c + "*)dst = " + retain_value(table, element, "*(" + c + "const *)src") + "; }\n")
-		parts = parts.append("static inline void drop_item_" + name + "(void *item) { " + release_value(table, element, "*(" + c + "const *)item") + "; }\n")
+		if IR.has_managed_children(table, element)
+			parts = parts.append("static inline void copy_item_" + name + "(void *dst, const void *src) { *(" + c + "*)dst = " + retain_value(table, element, "*(" + c + "const *)src") + "; }\n")
+			parts = parts.append("static inline void drop_item_" + name + "(void *item) { " + release_value(table, element, "*(" + c + "const *)item") + "; }\n")
 		parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "const *ptr = s_array_at(a, managed_array_index(a, i)); if (!ptr) s_panic(\"index out of bounds\"); return " + retain_value(table, element, "*ptr") + "; }\n")
 	return "".join(parts)
 
@@ -451,7 +458,7 @@ def rewrap_definition(table: IR.TypeTable, source: i64, target: i64) -> string
 		let c = c_type(from_element, table)
 		let converted = rewrap_expr(table, from_element, to_element, "*item")
 		var lines = ["static inline S_Array *" + name + "(" + argument + ") {\n"]
-		lines = lines.append("S_Array *result = s_array_new(sizeof(" + c_type(to_element, table) + "), copy_item_" + str(to_element) + ", drop_item_" + str(to_element) + ");\n")
+		lines = lines.append("S_Array *result = s_array_new(sizeof(" + c_type(to_element, table) + "), " + array_callbacks(table, to_element) + ");\n")
 		lines = lines.append("for (size_t i = 0; i < s_array_length(value); ++i) {\n")
 		lines = lines.append(c + "const *item = s_array_at(value, (int64_t)i);\n")
 		lines = lines.append(c_type(to_element, table) + "converted = " + converted + ";\n")
@@ -665,7 +672,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					else
 						data = "(int64_t[]){" + ", ".join(items) + "}"
 				if managed_array(table, function.types[!dst])
-					lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), copy_item_" + str(element) + ", drop_item_" + str(element) + "));\n")
+					lines = lines.append("store_managed_array(&" + names[!dst] + ", s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + "));\n")
 				else
 					lines = lines.append("store_array(&" + names[!dst] + ", s_array_i64_make(" + str(len(items)) + ", " + data + "));\n")
 			IR.ArrayLength(dst, input)

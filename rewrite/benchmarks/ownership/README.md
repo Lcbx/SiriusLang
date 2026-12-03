@@ -611,3 +611,31 @@ The broader rewrite group was stopped after twelve suites passed and the
 frontend suite failed on a stale numeric type-ID assertion (expected 6,
 actual 7). The original uploaded compiler reproduces that mismatch. The
 full suite was not completed; the unrelated assertion is left unchanged.
+
+
+## Trivial generic array elements (December 3)
+
+The emitter now omits copy/drop callbacks for recursively reference-free
+array elements (including nested records, optionals, enums and unions).
+The runtime copies these buffers with one `memcpy`; managed elements retain
+per-element callbacks. MIR ownership classification remains unchanged.
+
+Two Clang `-O0` builds of the same updated compiler source, linked against
+the same updated runtime, compiled that source graph into identical C.
+The first build was emitted by the preceding compiler (old callbacks), the
+second by the updated compiler (trivial-element specialization). Interleaved
+order: control, specialized, specialized, control.
+
+| Run | Control s | Specialized s | Control RSS KiB | Specialized RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 13.25 | 7.82 | 58,200 | 58,260 |
+| 2 | 12.66 | 7.56 | 58,188 | 58,136 |
+| Median | 12.955 | 7.69 | 58,194 | 58,198 |
+
+Elapsed time fell by 40.6% (1.68x speedup); peak RSS was essentially unchanged.
+This changes the cost of copying, not clone counts. Consuming parameter
+conventions are still needed to address quadratic AST accumulation.
+Reproduce focused correctness checks with
+`python rewrite/tests/test_rewrite_trivial_arrays.py`; the six fixtures cover
+all three ownership modes under native ARC auditing. The normal compiler
+also reaches a byte-identical C fixed point.
