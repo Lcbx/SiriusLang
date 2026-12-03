@@ -802,3 +802,51 @@ bytes; SHA-256
 `2b912fe9d6ac6ba5596fede797fd5ae6373a0a1d88af2062d98b78549e4cb516`).
 The proof is conservative for nested loans: removing a failed candidate
 can make another candidate safe, but the pass does not retry rejected loans.
+
+### Selective loan stability facts
+
+After identity and field-path canonicalization, final loans have direct owner
+edges. Rather than caching these roots again, collect read and definition
+histories only for local loan candidates and change histories only for their
+immediate owners. During inference, expand descendant reads through proposed
+local loans, but not into owned roots or caller-owned parameters. Parameter-only
+borrow maps skip local stability analysis; the decoder still validates all
+borrowed parameter uses. The same CFG and lexical stability checks apply.
+
+Matched native Clang 17 `-O0` compiler translations of the preceding
+field-path compiler source graph (three alternating runs, seconds):
+
+| Run | Before | Selective facts |
+| --- | ---: | ---: |
+| 1 | 7.419 | 6.596 |
+| 2 | 6.631 | 6.352 |
+| 3 | 6.990 | 6.539 |
+| Median | 6.990 | 6.539 |
+
+All six outputs were identical (4,242,209 bytes, SHA-256
+`be057f90fb1b15ec4cd8ffb0039ee944afb793fdeb1d9a1b5a914b8da08b9667`).
+The median elapsed time decreased by 6.5%; the sample is small.
+
+To reproduce, build the preceding revision and this revision as native rewrite
+compilers with the same C compiler and flags; run each with
+`--compile-modules <preceding-rewrite-src> main <output.c>` on the same
+unchanged source graph. Alternate the execution order. To measure compiler-side
+allocation and ARC counters rather than generated-program counters, link each
+compiler's generated C against the same rewrite runtime with
+`SIRIUS_OWNERSHIP_PROFILE` and `SIRIUS_OWNERSHIP_PEAK` defined.
+
+| Compiler runtime counter | Before | Selective facts |
+| --- | ---: | ---: |
+| Allocation calls | 8,186,919 | 7,854,164 |
+| i64 array retains | 51,075,179 | 17,065,557 |
+| i64 array clones | 839,615 | 570,573 |
+| Existing i64 elements copied | 23,087,995 | 14,249,621 |
+| Generic array clones | 39,471 | 25,967 |
+| Existing generic array elements copied | 148,609,726 | 115,076,094 |
+| Peak live buffers | 161,042 | 160,924 |
+
+These are whole-compiler counters for a separate profiled translation of the
+same graph, not direct measurements of the isolated pass. All tracked buffers
+were freed in both runs. The profiled translations also emitted identical C.
+The updated native compiler reaches a 4,251,300-byte fixed point (SHA-256
+`6cf71ef54820e281c1d9a48ffe729d96d0c1f5254ee10fdf4e1d10e23063a7ee`).

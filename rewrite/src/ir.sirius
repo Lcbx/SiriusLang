@@ -2061,7 +2061,19 @@ def decoded_slot_intervals(function: Function, flows: Array[Flow], table: TypeTa
 # proof cheap, and walk predecessors only for cross-block reads.
 rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Array[i64]])
 
-def borrow_facts(program: Program, flows: Array[Flow]) -> BorrowFacts
+# Only loan destinations need read/definition histories, and only their
+# immediate owners need change histories. Keep slot-indexed storage so the
+# stability proof works unchanged for both proposed and explicit loans.
+# A candidate with multiple definitions will be rejected before its owner
+# history is consulted, so one proposed owner per destination suffices.
+def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], parameters: i64) -> BorrowFacts
+	var owners = Array[bool]()
+	for slot in 0..program.slots
+		owners = owners.append(false)
+	for slot in parameters..len(candidates)
+		let owner = candidates[!slot]
+		if owner >= 0
+			owners[!owner] = true
 	var first = Array[i64]()
 	var last = Array[i64]()
 	var definitions = Array[i64]()
@@ -2079,17 +2091,21 @@ def borrow_facts(program: Program, flows: Array[Flow]) -> BorrowFacts
 	for pc in 0..len(flows)
 		let flow = flows[!pc]
 		for slot in flow.inputs
-			if first[!slot] > pc
-				first[!slot] = pc
-			last[!slot] = pc
-			reads[!slot] = reads[!slot].append(pc)
+			if slot >= parameters and candidates[!slot] >= 0
+				if first[!slot] > pc
+					first[!slot] = pc
+				last[!slot] = pc
+				reads[!slot] = reads[!slot].append(pc)
 		if flow.dst >= 0
-			definitions[!flow.dst] += 1
-			changes[!flow.dst] = changes[!flow.dst].append(pc)
+			if flow.dst >= parameters and candidates[!flow.dst] >= 0
+				definitions[!flow.dst] += 1
+			if owners[!flow.dst]
+				changes[!flow.dst] = changes[!flow.dst].append(pc)
 		for slot in flow.consumed
-			changes[!slot] = changes[!slot].append(pc)
+			if owners[!slot]
+				changes[!slot] = changes[!slot].append(pc)
 		let mutated = mutation_slot(program.instructions[!pc])
-		if mutated >= 0
+		if mutated >= 0 and owners[!mutated]
 			changes[!mutated] = changes[!mutated].append(pc)
 		for successor in [flow.next, flow.other]
 			if successor >= 0
@@ -2100,21 +2116,23 @@ def borrow_facts(program: Program, flows: Array[Flow]) -> BorrowFacts
 # for each chain, so traversal order cannot omit a nested dependency.
 # Single-definition candidates in verified MIR cannot form a cycle: the
 # first executed definition in such a cycle would read an undefined slot.
-def expand_borrow_reads(facts: BorrowFacts, borrows: Array[i64]) -> BorrowFacts
-	var result = facts
-	for slot in 0..len(borrows)
-		var child = slot
-		var owner = borrows[!child]
-		while owner >= 0 and owner != child
+def expand_borrow_reads(facts: BorrowFacts, borrows: Array[i64], parameters: i64) -> BorrowFacts
+	var first = facts.first
+	var last = facts.last
+	var reads = facts.reads
+	for slot in parameters..len(borrows)
+		var owner = borrows[!slot]
+		# Only local loans are checked for stability. An owned root or a
+		# borrowed parameter never needs a descendant read history.
+		while owner >= parameters and borrows[!owner] >= 0
 			for pc in facts.reads[!slot]
-				result.reads[!owner] = result.reads[!owner].append(pc)
-			if facts.first[!slot] < result.first[!owner]
-				result.first[!owner] = facts.first[!slot]
-			if facts.last[!slot] > result.last[!owner]
-				result.last[!owner] = facts.last[!slot]
-			child = owner
-			owner = borrows[!child]
-	return result
+				reads[!owner] = reads[!owner].append(pc)
+			if facts.first[!slot] < first[!owner]
+				first[!owner] = facts.first[!slot]
+			if facts.last[!slot] > last[!owner]
+				last[!owner] = facts.last[!slot]
+			owner = borrows[!owner]
+	return BorrowFacts(first, last, facts.definitions, facts.changes, facts.blocks, reads, facts.predecessors)
 
 def loan_point_active(program: Program, slot: i64, owner: i64, pc: i64) -> bool
 	if len(program.lexical.points) == 0
@@ -2168,8 +2186,15 @@ def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: 
 def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Flow]) -> string
 	if len(borrows) == 0
 		return ""
+	var local = false
+	for slot in len(parameters)..len(borrows)
+		if borrows[!slot] >= 0
+			local = true
+			break
+	if not local
+		return ""
 	# Decoded inputs already include all transitive owners.
-	let facts = borrow_facts(program, flows)
+	let facts = borrow_facts(program, flows, borrows, len(parameters))
 	for slot in len(parameters)..len(borrows)
 		if borrows[!slot] >= 0 and facts.definitions[!slot] != 1
 			return "borrow requires one definition"
@@ -2227,13 +2252,15 @@ def ownership_demand(function: Function, flows: Array[Flow], conventions: Array[
 # Removing a rejected loan only reduces the remaining owner dependencies.
 def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool], table: TypeTable) -> Function
 	let body = function.body
-	let facts = borrow_facts(body, flows)
 	var borrows = Array[i64]()
+	var candidates = Array[i64]()
 	for slot in 0..body.slots
 		var owner = -1
 		if slot < len(function.parameters) and not demand[!slot] and has_managed_children(table, function.types[!slot])
 			owner = slot
 		borrows = borrows.append(owner)
+		candidates = candidates.append(-1)
+	var any_candidate = false
 	for offset in 0..len(flows)
 		let pc = len(flows) - 1 - offset
 		let flow = flows[!pc]
@@ -2244,16 +2271,23 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 		let owner = flow.inputs[!0]
 		if dst < len(function.parameters) or demand[!dst] or not has_managed_children(table, function.types[!dst])
 			continue
-		if not stable_loan(body, flows, facts, dst, owner, pc)
-			continue
-		borrows[!dst] = owner
-	let expanded = expand_borrow_reads(facts, borrows)
-	for pc in 0..len(flows)
-		let dst = flows[!pc].dst
-		if dst < len(function.parameters) or borrows[!dst] < 0
-			continue
-		if not stable_loan(body, flows, expanded, dst, borrows[!dst], pc)
-			borrows[!dst] = -1
+		candidates[!dst] = owner
+		any_candidate = true
+	if any_candidate
+		let facts = borrow_facts(body, flows, candidates, len(function.parameters))
+		for pc in 0..len(flows)
+			let dst = flows[!pc].dst
+			if dst < len(function.parameters) or candidates[!dst] < 0
+				continue
+			if stable_loan(body, flows, facts, dst, candidates[!dst], pc)
+				borrows[!dst] = candidates[!dst]
+		let expanded = expand_borrow_reads(facts, borrows, len(function.parameters))
+		for pc in 0..len(flows)
+			let dst = flows[!pc].dst
+			if dst < len(function.parameters) or borrows[!dst] < 0
+				continue
+			if not stable_loan(body, flows, expanded, dst, borrows[!dst], pc)
+				borrows[!dst] = -1
 	var any = false
 	for owner in borrows
 		if owner >= 0

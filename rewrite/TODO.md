@@ -803,6 +803,10 @@ Open:
   Nested field loans now use a canonical root and field path; projection-only
   intermediate slots are eliminated before liveness. Retained snapshots remain
   boundaries. [Measurements](benchmarks/frames/README.md#canonical-field-loan-paths).
+  Stability fact collection now filters by local loan candidates and their
+  owners; descendant read propagation stops at owned roots and borrowed
+  parameters. The matched compiler graph emits identical C with less compiler
+  ARC and CoW traffic. [Measurements](benchmarks/ownership/README.md#selective-loan-stability-facts).
   Remaining: multiple-definition loans and path-sensitive mutation analysis,
   eventual `Fn` adapter copies and module
   interface fingerprints (D31); convention changes introducing caller copies

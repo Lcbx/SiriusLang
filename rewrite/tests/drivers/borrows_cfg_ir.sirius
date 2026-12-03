@@ -65,4 +65,18 @@ def main() -> i64
 	let scoped_bad = IR.Function("main", IR.Program(lexical_code, len(types), "", 0, lexical), [], i, types, [-1, -1, 1, -1, -1])
 	if IR.verify_module(IR.Module([scoped_bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 		return 8
+	# A destination with multiple definitions and different candidate owners
+	# cannot become a single-definition loan, even with filtered histories.
+	let multiple: Array[IR.Instruction] = [IR.StringConstant(0, "first"), IR.StringConstant(1, "second"), IR.StringCopy(2, 0), IR.StringCopy(2, 1), IR.StringLength(3, 2), IR.Return(3)]
+	if not inferred(multiple, [t, t, t, i], record.table, 2, -1)
+		return 9
+	# A parameter-only borrow map needs no local stability proof, but the
+	# decoder must still reject consumes or writes to that parameter.
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
+	let reader = IR.Function("reader", IR.plain_program([IR.StringLength(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
+	if IR.verify_module(IR.Module([entry, reader], 0, record.table, "", 0)) != ""
+		return 10
+	let invalid_reader = IR.Function("reader", IR.plain_program([IR.Drop(0), IR.Constant(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
+	if IR.verify_module(IR.Module([entry, invalid_reader], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
+		return 11
 	return 0
