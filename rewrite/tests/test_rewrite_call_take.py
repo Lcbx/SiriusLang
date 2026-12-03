@@ -28,6 +28,14 @@ def main():
         assert before['i64_clone'] == 133 and before['i64_copied'] == 8911, before
         assert after['i64_clone'] == 1 and after['i64_copied'] == 129, after
         print('PASS consuming record argument: 133 -> 1 clones; recursion, repeated operands, live snapshot and ARC')
+        # Two independent growing buffers; only the intentionally live snapshot
+        # should force a clone. Single-argument transfer previously cloned the
+        # second buffer on all 128 loop iterations.
+        multi_expected = b'129\n129\n129\n130\n130\n'
+        (before, _), (after, _) = compare(compiler, cc, root, DRIVERS / 'multi_take.sirius', multi_expected, audited, profiled)
+        assert (before['i64_clone'], before['i64_copied']) == (258, 16770), before
+        assert (after['i64_clone'], after['i64_copied']) == (1, 129), after
+        print('PASS multiple consuming arguments: 258 -> 1 clones; independent buffers, live snapshot and ARC')
         # Scope-drop mode still uses ordinary calls with caller-side retention.
         generated = root / 'scope.c'
         program = executable_path(root / 'scope')
@@ -45,7 +53,7 @@ def main():
         compile_rewrite_c(cc, generated, program, audited)
         result = run([program])
         assert not result.stdout and not result.stderr, result
-        print('PASS typed MIR: exact transfer, repeated/absent operand and use-after-consume rejection')
+        print('PASS typed MIR: exact single/multiple transfers; repeated, absent, duplicate and empty takes; must/may facts at joins and slot 64')
 
 
 if __name__ == '__main__':

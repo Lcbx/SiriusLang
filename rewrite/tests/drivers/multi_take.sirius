@@ -1,0 +1,24 @@
+rec Pair(a: Array[i64], b: Array[i64])
+
+def advance(a: Array[i64], b: Array[i64], n: i64) -> Pair
+	var left = a
+	var right = b
+	left = left.append(n)
+	right = right.append(n + 1)
+	return Pair(left, right)
+
+def main() -> i64
+	var a = [0]
+	var b = [1]
+	for i in 0..128
+		let result = advance(a, b, i)
+		a = result.a
+		b = result.b
+	print(len(a))
+	print(len(b))
+	let snapshot = b
+	let final = advance(a, b, 999)
+	print(len(snapshot))
+	print(len(final.a))
+	print(len(final.b))
+	return 0

@@ -677,3 +677,53 @@ The fixture clones 133 times (8,911 copied elements) with the previous
 early-drop compiler, and once (129 copied elements) after the change. The
 remaining clone preserves the explicit live snapshot. Normal and early-drop
 self-compilation reached separate byte-identical C fixed points.
+
+
+## Multiple last-use direct-call transfers (December 3)
+
+`CallTake` now lists every distinct transferred slot. Decoded flows likewise
+track all consumed slots, including conditional initialization joins; empty
+consumption lists are shared within the function rather than allocated per
+instruction. No calling-convention or runtime ABI change is required.
+
+The `multi_take.sirius` fixture passes two growing arrays through a direct
+call 128 times, then intentionally preserves a snapshot of the second array.
+Normal, single-transfer early-drop, and multi-transfer early-drop builds
+produce identical output. Native ARC auditing covers normal and multi-transfer
+modes; `test_rewrite_call_take.py` asserts exact counters for both.
+
+| Metric | Normal | Single transfer | Multiple transfers |
+| --- | ---: | ---: | ---: |
+| i64 array clones | 258 | 129 | 1 |
+| Existing i64 elements copied | 16,770 | 8,385 | 129 |
+| i64 array retains | 2,838 | 904 | 775 |
+| Allocation calls | 260 | 131 | 3 |
+
+The remaining clone is needed by the intentionally live snapshot.
+
+For self-compilation, build the previous compiler and updated compiler, and
+use each to emit early-drop C for the **same updated rewrite source graph**.
+Build both generated C files with Clang `-O0` and the same rewrite runtime
+(`-DSIRIUS_OWNERSHIP_PROFILE`). Run each executable with `--compile-modules
+rewrite/src main output.c` (normal emission). Output C matches byte-for-byte.
+
+| Metric | Single transfer | Multiple transfers |
+| --- | ---: | ---: |
+| Allocation calls | 10,969,263 | 4,784,175 |
+| Dictionary clones | 10,283 | 2,318 |
+| Dictionary entries copied | 6,331,427 | 162,275 |
+| Generic array clones | 21,512 | 21,509 |
+| Generic array elements copied | 75,569,650 | 75,569,263 |
+| Median elapsed (two interleaved runs) | 6.44 s | 6.09 s |
+| Median peak RSS | 25,202 KiB | 25,088 KiB |
+
+Individual times (single, multiple, multiple, single): 6.46, 6.03, 6.15,
+6.42 s. Other correctness tests were running concurrently, so timing is
+indicative; deterministic ownership counters are stronger evidence. The
+major benefit is removing dictionary clones, not the remaining AST copying.
+These measurements describe the transitional dictionary implementation.
+The shared empty consumption list avoids per-instruction empty-array
+allocations, but extra ownership metadata still exists; this matched test
+isolates the effect of multi-argument transfer, not metadata overhead relative
+to the previous compiler source. Normal and early-drop compilers reach
+separate byte-identical fixed points.

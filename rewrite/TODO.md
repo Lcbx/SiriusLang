@@ -88,13 +88,16 @@ parenthesized numbers are the milestones below, which hold the details.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    borrowed/consumed parameter conventions once ownership verification is
-   stable. Done: internal owned-parameter ABI and single last-use direct-call
-   argument transfer (`CallTake`, experimental early-drop pass). Matched
+   stable. Done: internal owned-parameter ABI and multiple last-use direct-call
+   argument transfers (`CallTake`, experimental early-drop pass). Matched
    self-compilation: generic array clones 60,937 -> 21,416, copied elements
    251.9M -> 74.7M; a focused state-accumulation fixture retains only its
    intentional snapshot clone. Next: isolate remaining parser-state aliases,
-   measure parser scaling, support multiple consumed operands and infer
-   read-only borrowing conventions. The same liveness drives physical slot
+   measure parser scaling and infer read-only borrowing conventions. Multi-
+   argument transfer now eliminates all unnecessary clones in a two-buffer
+   accumulation fixture and reduces compiler-workload dictionary clones from
+   10,283 to 2,318 (matched updated sources); generic array copies remain
+   essentially unchanged. The same liveness drives physical slot
    reuse (first item of 8A).
    Frame size also sets per-call cost, since every managed cell is zeroed on
    entry and walked by the exit cleanup list, so measure that cost before
@@ -748,9 +751,9 @@ Open:
   contracts. Do not conflate source binding immutability with a calling
   convention. Record conventions for eventual module interfaces without
   introducing a portable ABI. The internal ABI now supplies owned arguments
-  from the caller; `CallTake` transfers a single last-use managed argument,
-  while ordinary calls retain. Multi-argument transfer and borrowing remain
-  open; no per-function inference is implemented yet. Conventions are inferred from bodies, so
+  from the caller; `CallTake` transfers distinct last-use managed arguments,
+  while ordinary calls retain. Borrowing remains open; no per-function
+  inference is implemented yet. Conventions are inferred from bodies, so
   they must enter interface fingerprints (D31), and a convention change that
   adds a caller-side copy should be diagnosable (D3). Proposed details (§8.3):
   inference only, with no uniqueness polymorphism; recursive groups start

@@ -42,9 +42,9 @@ compiler with `--early-drops input.sirius output.c`, or with
 existing descriptor-driven drop operations and verifies the transformed MIR.
 A dead-source `DupInit` and its planned source `Drop` become one `MoveInit`;
 inline aggregates transfer their children, not reference-counted wrappers.
-A direct call can also transfer one dead managed argument (distinct from the
-result and occurring once) via `CallTake`, eliminating that caller credit
-and its planned drop. Live/repeated arguments are retained. The verifier
+A direct call can also transfer all dead managed arguments (each distinct
+from the result and occurring once) via `CallTake`, eliminating their caller
+credits and planned drops. Live/repeated arguments are retained. The verifier
 checks consumption and definite availability, including loop backedges.
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
@@ -427,7 +427,7 @@ initialization in every function, including unused helpers. Arguments evaluate
 once in source order. C declarations precede definitions. The internal direct-call ABI
 passes owned parameters: ordinary calls retain managed arguments at the call
 site; the experimental last-use pass can instead emit `CallTake` to transfer
-one dead, non-repeated argument into the callee. The callee initializes its
+all eligible dead, non-repeated arguments into the callee. The callee initializes its
 parameter slots directly. Call results transfer ownership to the caller. Duplicate declarations, invalid arguments and mismatched
 returns fail during checking.
 `main` must remain `main() -> i64`; definitions of the builtins `len`, `str`,

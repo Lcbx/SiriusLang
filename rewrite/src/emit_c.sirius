@@ -782,14 +782,16 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 					inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
 				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
 				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call))
-			IR.CallTake(dst, target, arguments, take)
-				let type = function.types[!take]
-				# Move before evaluating call operands; the consumed slot occurs once.
-				lines = lines.append("{ " + c_type(type, table) + "taken = " + names[!take] + "; " + names[!take] + " = (" + c_type(type, table) + "){0};\n")
+			IR.CallTake(dst, target, arguments, takes)
+				# Snapshot and clear every transferred slot before evaluating operands.
+				lines = lines.append("{\n")
+				for take in takes
+					let type = function.types[!take]
+					lines = lines.append(c_type(type, table) + "taken" + str(take) + " = " + names[!take] + "; " + names[!take] + " = (" + c_type(type, table) + "){0};\n")
 				var inputs = Array[string]()
 				for input in arguments
-					if input == take
-						inputs = inputs.append("taken")
+					if IR.contains_slot(takes, input)
+						inputs = inputs.append("taken" + str(input))
 					else
 						inputs = inputs.append(retain_value(table, function.types[!input], names[!input]))
 				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"

@@ -429,8 +429,8 @@ export rec Return(input: i64)
 # the result cell (which is empty after the transfer).
 export rec ReturnTake(input: i64, cleanup: Array[i64])
 export rec Call(dst: i64, function: i64, arguments: Array[i64])
-# Transfer exactly one owned argument slot into the callee.
-export rec CallTake(dst: i64, function: i64, arguments: Array[i64], take: i64)
+# Transfer distinct owned argument slots into the callee.
+export rec CallTake(dst: i64, function: i64, arguments: Array[i64], takes: Array[i64])
 export rec MakeArray(dst: i64, inputs: Array[i64])
 export rec MakeDict(dst: i64)
 export rec CopyDict(dst: i64, input: i64)
@@ -555,7 +555,13 @@ enum StorageKind
 	ArrayReference
 	DictionaryReference
 
-rec Flow(dst: i64, inputs: Array[i64], types: Array[i64], next: i64, other: i64, type: i64, consumed: i64, requires_empty: bool)
+export def contains_slot(slots: Array[i64], slot: i64) -> bool
+	for candidate in slots
+		if candidate == slot
+			return true
+	return false
+
+rec Flow(dst: i64, inputs: Array[i64], types: Array[i64], next: i64, other: i64, type: i64, consumed: Array[i64], requires_empty: bool)
 
 def storage(table: TypeTable, type: i64) -> StorageKind
 	if type == TYPE_STRING
@@ -664,6 +670,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 	let typed = len(types) != 0
 	var cleanup_slots = Array[i64]()
 	var cleanup_known = false
+	let no_consumed = Array[i64]()
 	for i in 0..count
 		var dst = -1
 		var first = -1
@@ -672,7 +679,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		var next = i + 1
 		var other = -1
 		var writes = false
-		var consumed = -1
+		var consumed = no_consumed
 		var requires_empty = false
 		var strings = 0
 		var optionals = 0
@@ -699,7 +706,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				input_types = [output_type]
 				let tag = Instruction.index(instruction)
 				if tag == Instruction.index(Move) or tag == Instruction.index(MoveInit)
-					consumed = input
+					consumed = [input]
 				requires_empty = tag == Instruction.index(DupInit) or tag == Instruction.index(MoveInit)
 				if requires_empty
 					checks_empty = true
@@ -708,7 +715,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					return DecodedFlow([], false, false, "invalid ownership slot")
 				if not ownership_type(table, types[!input])
 					return DecodedFlow([], false, false, "ownership operation requires managed or aggregate type")
-				consumed = input
+				consumed = [input]
 			Drop(input)
 				if not typed or not in_bounds(input, program.slots)
 					return DecodedFlow([], false, false, "invalid ownership slot")
@@ -716,7 +723,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					return DecodedFlow([], false, false, "ownership operation requires managed or aggregate type")
 				inputs = [input]
 				input_types = [types[!input]]
-				consumed = input
+				consumed = [input]
 			CopyDict(target, input)
 				if not typed or not in_bounds(input, program.slots) or not in_bounds(target, program.slots) or not is_dict(table, types[!target])
 					return DecodedFlow([], false, false, "dictionary copy requires dictionary")
@@ -743,7 +750,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if Instruction.index(instruction) == Instruction.index(DictInsertTake)
 					if input == key or input == value
 						return DecodedFlow([], false, false, "consumed receiver aliases borrowed operand")
-					consumed = input
+					consumed = [input]
 			DictGet(target, input, key)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(key, program.slots)
 					return DecodedFlow([], false, false, "dictionary get requires dictionary")
@@ -841,7 +848,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if Instruction.index(instruction) == Instruction.index(ArrayAppendTake)
 					if input == item
 						return DecodedFlow([], false, false, "consumed receiver aliases borrowed operand")
-					consumed = input
+					consumed = [input]
 			ArraySet(input, index, item)
 				if not in_bounds(index, program.slots) or not in_bounds(item, program.slots)
 					return DecodedFlow([], false, false, "undefined input slot")
@@ -925,7 +932,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				for input in inputs
 					if not in_bounds(input, program.slots)
 						return DecodedFlow([], false, false, "undefined input slot")
-			CallTake(target, function, arguments, take)
+			CallTake(target, function, arguments, takes)
 				if not in_bounds(function, len(functions))
 					return DecodedFlow([], false, false, "invalid call target")
 				let callee = functions[!function]
@@ -939,15 +946,22 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				for input in inputs
 					if not in_bounds(input, program.slots)
 						return DecodedFlow([], false, false, "undefined input slot")
-				if not typed or not in_bounds(take, program.slots) or not ownership_type(table, types[!take]) or take == target
-					return DecodedFlow([], false, false, "invalid consumed call argument")
-				var occurrences = 0
-				for input in arguments
-					if input == take
-						occurrences += 1
-				if occurrences != 1
-					return DecodedFlow([], false, false, "consumed call argument must occur once")
-				consumed = take
+				if len(takes) == 0
+					return DecodedFlow([], false, false, "empty consumed call arguments")
+				for index in 0..len(takes)
+					let take = takes[!index]
+					if not typed or not in_bounds(take, program.slots) or not ownership_type(table, types[!take]) or take == target
+						return DecodedFlow([], false, false, "invalid consumed call argument")
+					for previous in 0..index
+						if takes[!previous] == take
+							return DecodedFlow([], false, false, "duplicate consumed call argument")
+					var occurrences = 0
+					for input in arguments
+						if input == take
+							occurrences += 1
+					if occurrences != 1
+						return DecodedFlow([], false, false, "consumed call argument must occur once")
+					consumed = takes
 			StringFormat(target, input, type)
 				dst = target
 				first = input
@@ -1208,7 +1222,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					if cleanup[!slot] != cleanup_slots[!slot]
 						return DecodedFlow([], false, false, "invalid return cleanup slots")
 				first = input
-				consumed = input
+				consumed = [input]
 				next = -1
 				returned = true
 			Return(input)
@@ -1399,7 +1413,7 @@ def verify_decoded_body(program: Program, parameters: Array[i64], table: TypeTab
 				continue
 			if i > 0 and not targets[!i]
 				let prev = flows[!i - 1]
-				if prev.next == i and prev.consumed == flow.dst and prev.dst != flow.dst
+				if prev.next == i and contains_slot(prev.consumed, flow.dst) and prev.dst != flow.dst
 					continue
 			let word = flow.dst / INTEGER_BITS
 			may_mask[!word] = may_mask[!word] | (1 << (flow.dst % INTEGER_BITS))
@@ -1426,9 +1440,9 @@ def verify_decoded_body(program: Program, parameters: Array[i64], table: TypeTab
 					return "undefined input slot"
 			if checks_empty and flow.requires_empty and initialized(blank, words * INTEGER_BITS + flow.dst)
 				return "initialization requires empty destination"
-			if flow.consumed >= 0
-				let word = flow.consumed / INTEGER_BITS
-				let bit = 1 << (flow.consumed % INTEGER_BITS)
+			for consumed_slot in flow.consumed
+				let word = consumed_slot / INTEGER_BITS
+				let bit = 1 << (consumed_slot % INTEGER_BITS)
 				blank[!word] = blank[!word] - (blank[!word] & bit)
 				if checks_empty and (may_mask[!word] & bit) != 0
 					blank[!(words + word)] = blank[!(words + word)] - (blank[!(words + word)] & bit)
@@ -1452,9 +1466,9 @@ def verify_decoded_body(program: Program, parameters: Array[i64], table: TypeTab
 		cursor += 1
 		let flow = flows[!index]
 		var outgoing = incoming[!index]
-		if flow.consumed >= 0
-			let word = flow.consumed / INTEGER_BITS
-			let bit = 1 << (flow.consumed % INTEGER_BITS)
+		for consumed_slot in flow.consumed
+			let word = consumed_slot / INTEGER_BITS
+			let bit = 1 << (consumed_slot % INTEGER_BITS)
 			outgoing[!word] = outgoing[!word] - (outgoing[!word] & bit)
 			if checks_empty and (may_mask[!word] & bit) != 0
 				outgoing[!(words + word)] = outgoing[!(words + word)] - (outgoing[!(words + word)] & bit)
@@ -1729,8 +1743,8 @@ def live_before(flow: Flow, after: Array[i64]) -> Array[i64]
 	var live = after
 	if flow.dst >= 0
 		live = live_remove(live, flow.dst)
-	if flow.consumed >= 0
-		live = live_remove(live, flow.consumed)
+	for consumed_slot in flow.consumed
+		live = live_remove(live, consumed_slot)
 	for input in flow.inputs
 		live = live_set(live, input)
 	return live
@@ -1775,8 +1789,8 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 			gen = live_before(flow, gen)
 			if flow.dst >= 0
 				kill = live_set(kill, flow.dst)
-			if flow.consumed >= 0
-				kill = live_set(kill, flow.consumed)
+			for consumed_slot in flow.consumed
+				kill = live_set(kill, consumed_slot)
 		blocks = blocks.append(LiveBlock(start, end, gen, kill))
 		incoming = incoming.append(blank)
 		outgoing = outgoing.append(blank)
@@ -1812,7 +1826,7 @@ def last_use_drops(flow: Flow, live: Array[i64], types: Array[i64], table: TypeT
 	if flow.dst >= 0
 		candidates = candidates.append(flow.dst)
 	for slot in candidates
-		if slot == flow.consumed and slot != flow.dst
+		if contains_slot(flow.consumed, slot) and slot != flow.dst
 			continue
 		if not ownership_type(table, types[!slot]) or initialized(live, slot)
 			continue
@@ -1833,8 +1847,8 @@ def edge_drops(flow: Flow, after: Array[i64], successor: Array[i64], managed: Ar
 	var candidates = after
 	for slot in flow.inputs
 		candidates = live_set(candidates, slot)
-	if flow.consumed >= 0
-		candidates = live_remove(candidates, flow.consumed)
+	for consumed_slot in flow.consumed
+		candidates = live_remove(candidates, consumed_slot)
 	if flow.dst >= 0
 		candidates = live_set(candidates, flow.dst)
 	var result = Array[i64]()
@@ -1860,11 +1874,12 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 			entry = entry.append(slot)
 	var taken_drops = Array[Array[i64]]()
 	var drops = Array[Array[i64]]()
-	var transfers = Array[i64]()
+	var transfers = Array[Array[i64]]()
+	let no_transfer = Array[i64]()
 	for flow in flows
 		drops = drops.append([])
 		taken_drops = taken_drops.append([])
-		transfers = transfers.append(-1)
+		transfers = transfers.append(no_transfer)
 	for b in 0..len(facts.blocks)
 		let block = facts.blocks[!b]
 		var live = facts.outgoing[!b]
@@ -1874,12 +1889,12 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 			if flow.next == i + 1 and flow.other < 0 and Instruction.index(body.instructions[!i]) != Instruction.index(Jump)
 				let candidates = last_use_drops(flow, live, function.types, table)
 				# Only DupInit has an empty destination and no consumed input.
-				if flow.requires_empty and flow.consumed < 0 and flow.dst != flow.inputs[!0]
+				if flow.requires_empty and len(flow.consumed) == 0 and flow.dst != flow.inputs[!0]
 					let input = flow.inputs[!0]
 					for slot in candidates
 						if slot == input
-							transfers[!i] = input
-				# One consumed argument fits the existing Flow representation.
+							transfers[!i] = [input]
+				# Transfer every eligible distinct dead argument.
 				# Leave repeated operands and the result cell for normal handling.
 				if Instruction.index(body.instructions[!i]) == Instruction.index(Call)
 					for slot in candidates
@@ -1890,8 +1905,7 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable)
 							if input == slot
 								occurrences += 1
 						if occurrences == 1
-							transfers[!i] = slot
-							break
+							transfers[!i] = transfers[!i].append(slot)
 				drops[!i] = candidates
 			elif flow.other >= 0
 				drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.next]], managed)
@@ -1907,15 +1921,14 @@ def cleanup_instruction(slot: i64, conditional: bool) -> Instruction
 		return Clear(slot)
 	return Drop(slot)
 
-def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64], drops: Array[Array[i64]], taken_drops: Array[Array[i64]], transfers: Array[i64], conditional: bool) -> Function
+def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64], drops: Array[Array[i64]], taken_drops: Array[Array[i64]], transfers: Array[Array[i64]], conditional: bool) -> Function
 	let body = function.body
 	var starts = Array[i64]()
 	var size = len(entry)
 	for i in 0..len(drops)
 		starts = starts.append(size)
 		size += 1 + len(drops[!i])
-		if transfers[!i] >= 0
-			size -= 1
+		size -= len(transfers[!i])
 	# A taken edge with cleanup targets a private appended trampoline;
 	# the fallthrough cleanup stays inline. Other predecessors still target
 	# the original successor, skipping the edge-specific drops.
@@ -1941,12 +1954,12 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 		match instruction
 			DupInit(dst, input)
 				# Replace the duplicate and its last-use drop by one transfer.
-				if moved >= 0
+				if len(moved) != 0
 					code = code.append(MoveInit(dst, input))
 				else
 					code = code.append(instruction)
 			Call(dst, target, arguments)
-				if moved >= 0
+				if len(moved) != 0
 					code = code.append(CallTake(dst, target, arguments, moved))
 				else
 					code = code.append(instruction)
@@ -1964,7 +1977,7 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 				code = code.append(instruction)
 		if Instruction.index(instruction) != Instruction.index(Jump)
 			for slot in drops[!i]
-				if slot != moved
+				if not contains_slot(moved, slot)
 					code = code.append(cleanup_instruction(slot, conditional))
 		if len(body.lexical.points) != 0
 			for j in begin..len(code)
@@ -2022,7 +2035,8 @@ def drop_scope_function(function: Function, flows: Array[Flow], table: TypeTable
 	let boundaries = lexical_boundaries(function, table)
 	var drops = Array[Array[i64]]()
 	var taken = Array[Array[i64]]()
-	var transfers = Array[i64]()
+	var transfers = Array[Array[i64]]()
+	let no_transfer = Array[i64]()
 	for i in 0..len(flows)
 		let flow = flows[!i]
 		let source = lexical.points[!i]
@@ -2034,7 +2048,7 @@ def drop_scope_function(function: Function, flows: Array[Flow], table: TypeTable
 			other_drops = scope_edge_slots(lexical, boundaries, source, lexical.points[!flow.other])
 		drops = drops.append(next_drops)
 		taken = taken.append(other_drops)
-		transfers = transfers.append(-1)
+		transfers = transfers.append(no_transfer)
 	return rewrite_drop_edges(function, flows, [], drops, taken, transfers, true)
 
 # Input must be ownership-elaborated; output still requires verification.
@@ -2168,11 +2182,14 @@ export def rebase(instruction: Instruction, base: i64) -> Instruction
 			for input in arguments
 				inputs = inputs.append(input - base)
 			return Call(dst - base, function, inputs)
-		CallTake(dst, function, arguments, take)
+		CallTake(dst, function, arguments, takes)
 			var inputs = Array[i64]()
 			for input in arguments
 				inputs = inputs.append(input - base)
-			return CallTake(dst - base, function, inputs, take - base)
+			var moved = Array[i64]()
+			for take in takes
+				moved = moved.append(take - base)
+			return CallTake(dst - base, function, inputs, moved)
 		Constant(dst, value)
 			return Constant(dst - base, value)
 		StringConstant(dst, value)
