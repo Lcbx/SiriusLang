@@ -36,7 +36,7 @@ implementation, but its ABI is not required to remain compatible. See
 ### Default ownership optimization
 
 Native compilation runs ownership elaboration, inferred borrowing, identity-loan
-propagation, then backward liveness, last-use drops and transfers by default. The emitter verifies raw,
+propagation, canonical record-field paths, then backward liveness, last-use drops and transfers by default. The emitter verifies raw,
 elaborated and transformed MIR. The same pipeline runs for single-file and
 linked-module compilation, and in the `Emit.emit` and `Emit.compile` APIs.
 The old `--early-drops` and `--compile-modules-early-drops` flags remain aliases
@@ -53,8 +53,8 @@ credits and planned drops. Live/repeated arguments are retained. The verifier
 checks consumption and definite availability, including loop backedges.
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
-Results remain owned. `BorrowCopy` and `BorrowField` create explicit non-owning
-slots with immediate owner dependencies; nested uses keep transitive owners live.
+Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
+non-owning slots with owner dependencies; nested uses keep transitive owners live.
 Local loans require a single static definition and a stable owner throughout
 the CFG region connecting that definition to all uses, including transitive
 uses. Both slots must remain within their lexical lifetimes. Branches without
@@ -69,9 +69,13 @@ nearest surviving same-value representative (owned slot, borrowed parameter or
 field projection). Eliminated slots become `NO_TYPE` and their definitions
 become `Nop`; lexical coordinates and CFG edges remain unchanged. The pass
 rebuilds affected decoded inputs and transitive owner dependencies, preserving
-explicit operand multiplicity for transfers. Surviving field loans still have
-immediate owners; owned snapshots are not propagated. Final MIR verification
-independently decodes and checks the result. See the [matched measurements](benchmarks/frames/README.md#identity-loan-propagation-december-3).
+explicit operand multiplicity for transfers. A second pass flattens nested
+record projections into `BorrowPath(dst, root, path)`, discarding intermediate
+loans only if they have no independent reads. The root is an owned slot or
+a borrowed parameter, and paths contain canonical record field indices.
+Owned snapshots remain boundaries; root mutations conservatively invalidate
+all paths. Final MIR verification independently validates the field types,
+ownership and lifetimes. See the [matched measurements](benchmarks/frames/README.md#canonical-field-loan-paths).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
@@ -108,10 +112,10 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (4,181,586 bytes with identity-loan propagation, strict Clang C11, 8 MiB stack), SHA-256
-`8c8f5c79bab95afb7866cb86d9f50dc91f97dc90ea4524777d2a848549b95b2f`.
-The final emitter was rebuilt from the prior rewrite executable; the complete
-seed-to-final fixed point and Windows validation remain to be checked. See
+fixed point (4,242,209 bytes with canonical field paths, strict Clang C11, 8 MiB stack), SHA-256
+`be057f90fb1b15ec4cd8ffb0039ee944afb793fdeb1d9a1b5a914b8da08b9667`.
+The legacy C seed builds the updated rewrite and its emitted R2/R3 C matches
+the native fixed point. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:
 

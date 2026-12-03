@@ -100,7 +100,7 @@ parenthesized numbers are the milestones below, which hold the details.
    essentially unchanged. The same liveness drives physical slot
    reuse (first item of 8A).
    Done: inferred direct-call conventions and explicit stable local loans
-   (`BorrowCopy`, `BorrowField`), including transitive owner liveness and
+   (`BorrowCopy`, `BorrowField`, `BorrowPath`), including transitive owner liveness and
    verification. Single-definition loans now extend across CFG edges and loop
    backedges when owner stability and lexical lifetimes hold on every path
    to a use. Borrowed cells need neither zero initialization nor cleanup.
@@ -150,6 +150,14 @@ open. They are scheduling inputs, not settled design; do not implement them as
 if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
+
+- **Canonical field loan paths.** The seed-built rewrite and native rebuild
+  emit identical 4,242,209-byte C (SHA-256
+  `be057f90fb1b15ec4cd8ffb0039ee944afb793fdeb1d9a1b5a914b8da08b9667`).
+  Explicit `Instruction` bindings restore legacy seed compatibility after
+  identity propagation. Eight focused ownership and layout suites pass.
+  [Matched measurements](benchmarks/frames/README.md#canonical-field-loan-paths).
+  Full regression, compiler shadow-root audit and Windows remain open.
 
 - **December 3 default ownership pipeline.** Last-use drops and all proven
   direct-call transfers are standard, with verified conservative elaboration
@@ -785,14 +793,17 @@ Open:
   while ordinary calls retain only for consuming parameters. Implemented:
   direct-call convention inference starts recursive groups borrowed and
   iterates ownership demand to a fixed point; results stay owned. Stable
-  single-definition `BorrowCopy` and `BorrowField` use explicit owner dependencies
+  single-definition `BorrowCopy`, `BorrowField` and `BorrowPath` use explicit owner dependencies
   across blocks and backedges; the verifier rejects invalid loans, transfers
   and cleanup. See
   [measurements](benchmarks/ownership/README.md#inferred-borrows-december-3).
   Identity-loan propagation now eliminates verified `BorrowCopy` slots before
   last-use analysis, stopping at owned snapshots and field projections.
   [Matched measurements](benchmarks/frames/README.md#identity-loan-propagation-december-3).
-  Remaining: multiple-definition loans and more precise projection aliases,
+  Nested field loans now use a canonical root and field path; projection-only
+  intermediate slots are eliminated before liveness. Retained snapshots remain
+  boundaries. [Measurements](benchmarks/frames/README.md#canonical-field-loan-paths).
+  Remaining: multiple-definition loans and path-sensitive mutation analysis,
   eventual `Fn` adapter copies and module
   interface fingerprints (D31); convention changes introducing caller copies
   should be diagnosable (D3). No uniqueness polymorphism is introduced.
@@ -965,8 +976,9 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   with unchanged owning/scalar layouts and no established speedup.
   Identity-loan propagation eliminates redundant `BorrowCopy` chains before
   liveness and slot allocation, reducing dense borrowed cells from 6,218 to
-  1,543 on the matched 199-function graph. Next: investigate canonical field
-  paths and remaining forward/backward fact costs; then consider interval
+  1,543 on the matched 199-function graph. Canonical field paths eliminate
+  another 81 borrowed cells on the later 202-function graph, with unchanged
+  owning cells. Next: investigate remaining forward/backward fact costs; then consider interval
   holes or per-block interference if worthwhile.
   Linux sampled stack mappings shrink, but
   verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both

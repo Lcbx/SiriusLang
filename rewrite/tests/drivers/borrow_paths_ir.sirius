@@ -1,0 +1,70 @@
+import ir alias IR
+
+# Paths use canonical record field order. The middle segment is deliberately
+# nonzero to distinguish concatenation from reversal or repeated indices.
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let inner = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let r = inner.id
+	let outer = IR.intern_record(inner.table, [IR.RecordField("a", i), IR.RecordField("inner", r)])
+	let o = outer.id
+	let top = IR.intern_record(outer.table, [IR.RecordField("outer", o)])
+	let q = top.id
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
+	# Reordered blocks, identity loan between projections, and a
+	# three-segment path whose intermediate values are unused.
+	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowField(4, 3, 0), IR.StringLength(5, 4), IR.ReturnTake(5, []), IR.BorrowField(1, 0, 0), IR.BorrowCopy(2, 1), IR.BorrowField(3, 2, 1), IR.Jump(1)]
+	let reader = IR.Function("reader", IR.plain_program(code, 6, "", 0), [q], i, [q, o, o, r, t, i], [0, 0, 1, 2, 3, -1])
+	let raw = IR.Module([entry, reader], 0, top.table, "", 0)
+	if IR.verify_module(raw) != ""
+		print(IR.verify_module(raw))
+		return 1
+	let result = IR.drop_dead_values(raw)
+	if IR.verify_module(result) != ""
+		print(IR.verify_module(result))
+		return 2
+	let f = result.functions[!1]
+	if f.types[!1] != IR.NO_TYPE or f.types[!2] != IR.NO_TYPE or f.types[!3] != IR.NO_TYPE or f.borrows[!4] != 0
+		return 3
+	var found = false
+	for instruction in f.body.instructions
+		match instruction
+			IR.BorrowPath(dst, root, path)
+				if dst == 4 and root == 0 and len(path) == 3 and path[!0] == 0 and path[!1] == 1 and path[!2] == 0
+					found = true
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.CallTake
+				let unused = 0
+	if not found
+		return 4
+	# Explicit path verifier must reject malformed paths and wrong owners.
+	let direct: Array[IR.Instruction] = [IR.BorrowPath(1, 0, [0, 1, 0]), IR.StringLength(2, 1), IR.ReturnTake(2, [])]
+	let direct_reader = IR.Function("direct", IR.plain_program(direct, 3, "", 0), [q], i, [q, t, i], [0, 0, -1])
+	let direct_module = IR.Module([entry, direct_reader], 0, top.table, "", 0)
+	if IR.verify_module(direct_module) != ""
+		return 5
+	for path in [Array[i64](), [0, 0, 0], [0, 2], [0, 1]]
+		var invalid = direct_reader
+		invalid.body.instructions[!0] = IR.BorrowPath(1, 0, path)
+		if IR.verify_module(IR.Module([entry, invalid], 0, top.table, "", 0)) == ""
+			return 6
+	var wrong_owner = direct_reader
+	wrong_owner.borrows[!1] = -1
+	if IR.verify_module(IR.Module([entry, wrong_owner], 0, top.table, "", 0)) == ""
+		return 7
+	# A materialized intermediate that has a non-projection use survives.
+	let fan: Array[IR.Instruction] = [IR.BorrowField(1, 0, 0), IR.BorrowField(2, 1, 1), IR.BorrowField(3, 2, 0), IR.ReadField(4, 1, 0), IR.StringLength(5, 3), IR.Add(6, 4, 5), IR.ReturnTake(6, [])]
+	let fan_reader = IR.Function("fan", IR.plain_program(fan, 7, "", 0), [q], i, [q, o, r, t, i, i, i], [0, 0, 1, 2, -1, -1, -1])
+	let fan_result = IR.drop_dead_values(IR.Module([entry, fan_reader], 0, top.table, "", 0))
+	if IR.verify_module(fan_result) != ""
+		return 8
+	let fan_f = fan_result.functions[!1]
+	if fan_f.types[!1] != o or fan_f.types[!2] != IR.NO_TYPE or fan_f.borrows[!3] != 0
+		return 9
+	# Reject explicit flattened loans across root mutation, rather than
+	# treating a borrowed path as a retained snapshot.
+	let mutation: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.Constant(2, 0), IR.MakeRecord(3, o, [2, 1]), IR.BorrowPath(4, 3, [1, 0]), IR.SetField(3, 1, 1), IR.StringLength(5, 4), IR.ReturnTake(5, [0, 1, 3])]
+	let bad = IR.Function("main", IR.plain_program(mutation, 6, "", 0), [], i, [t, r, i, o, t, i], [-1, -1, -1, -1, 3, -1])
+	if IR.drop_dead_values(IR.Module([bad], 0, top.table, "", 0)).error == ""
+		return 10
+	return 0

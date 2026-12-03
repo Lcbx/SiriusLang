@@ -364,4 +364,58 @@ non-topological definitions, snapshots and ARC-audited fixtures. R3/R4 emit
 byte-identical 4,181,586-byte C under strict Clang C11. The updated rewrite
 was built through the preceding native compiler, not directly from the legacy
 seed; the complete direct seed build and full compiler ARC audit remain open.
-Nested field paths and physical removal of `NO_TYPE` logical IDs are deferred.
+Physical removal of `NO_TYPE` logical IDs is deferred. See the next section
+for canonical field paths.
+
+## Canonical field loan paths
+
+After identity propagation, flatten nested `BorrowField` and `BorrowPath`
+loans to the first owned slot or borrowed parameter. Projection-only
+intermediates become `NO_TYPE`/`Nop`; independently read values remain
+materialized. Verify paths against the canonical record descriptors and
+rebuild the affected direct/implicit inputs before last-use analysis.
+Root mutations still invalidate loans conservatively. No runtime changes.
+
+Matched translation of the preceding 202-function compiler graph (the
+identity-propagation revision), native Clang 17 `-O0`, Linux x86-64, dense
+storage, three alternating runs:
+
+| Metric | Identity only | Canonical paths |
+| --- | ---: | ---: |
+| Borrowed C cells | 1,565 | 1,484 |
+| Owning cleanup cells | 16,858 | 16,858 |
+| Materialized field-loan assignments | 1,291 | 1,210 |
+| Multi-field path assignments | 0 | 144 |
+| Generated C bytes | 4,181,586 | 4,176,647 |
+| Largest single C frame (`-fstack-usage`, bytes) | 261,912 | 261,768 |
+| Sum of static C function frames (bytes) | 1,727,800 | 1,721,640 |
+| Matched translation median (3 runs) | 6.580 s | 6.441 s |
+
+Raw times (seconds): before 6.580, 6.674, 6.444; after 6.441, 6.312,
+6.539. These timings precede the explicit typed-binding seed compatibility
+fix; the final compiler emits byte-identical matched C. Counts from the frame
+instrumenter and emitted field-assignment patterns; static frame sizes from
+Clang `-O0 -fstack-usage`. Before and after C SHA-256:
+`8c8f5c79bab95afb7866cb86d9f50dc91f97dc90ea4524777d2a848549b95b2f` and
+`d7cf58e75fc3d6dd5d2bd1cc84f312d68be0fb62965a6d37ab08929a3c6c942e`.
+The improvement in matched C size is only 0.12%; the added compiler code
+increases its own fixed-point C size to 4,242,209 bytes. Keep the pass for
+canonical root dependencies and removal of inline-record temporaries, not
+on the basis of an established timing win.
+
+The `borrow_paths_ir` fixture checks a reordered three-field chain with an
+identity loan, malformed field paths and owner maps, independent uses and
+root mutation rejection. Native borrowed-slot tests preserve all measured
+ARC/CoW counters between dense and reused layouts; the three reader functions
+of `borrowed_slots` use 4/4/3 dense and 3/4/3 reused borrowed cells (previously
+6/6/4 and 4/6/4). Logical slot holes remain; array and dictionary element loans
+and path-sensitive mutation analysis are not added by this change.
+
+The eight focused suites (borrows, slots, call-take, early-drops, lexical,
+frames, ownership-IR and ownership-profile) pass on the final compiler.
+The initial seed build exposed an inherited indexed union assignment
+incompatibility; explicitly typed `Instruction` bindings fix it without
+changing the legacy compiler. The seed-built R1 and its native R2 emit
+byte-identical 4,242,209-byte C, also matching the native fixed point.
+The full compiler shadow-root audit, complete regression suite and Windows
+validation remain open.
