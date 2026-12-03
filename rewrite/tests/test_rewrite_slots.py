@@ -73,7 +73,7 @@ def main():
         # Return cleanup must visit each physical owning cell once (not each
         # logical root), and reuse must not inflate any storage class.
         for before, after in zip(dense_rows, reused_rows):
-            assert before['borrowed_cells'] == after['borrowed_cells']
+            assert after['borrowed_cells'] <= before['borrowed_cells']
             assert before['groups'].keys() == after['groups'].keys()
             assert all(after['groups'][k] <= n for k, n in before['groups'].items())
             assert after['return_cells'] == [after['zero_cells']] * after['return_sites']
@@ -93,11 +93,14 @@ def main():
         profile = root / 'profile.o'
         execute([cache.cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK',
                  '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profile)])
-        for name in ('borrows_cfg', 'early_drops', 'edge_drops'):
+        for name in ('borrowed_slots', 'borrows_cfg', 'early_drops', 'edge_drops'):
             source = DRIVERS / (name + '.sirius')
             results = []
+            layouts = []
             for flags in ([], ['--reuse-slots']):
                 run([compiler, *flags, source, generated])
+                _, rows = instrument(generated.read_text(), 1)
+                layouts.append(rows)
                 compile_rewrite_c(cache.cc, generated, program, audited)
                 output = run([program]).stdout
                 compile_rewrite_c(cache.cc, generated, program, profile)
@@ -105,6 +108,19 @@ def main():
                 assert result.stdout == output
                 results.append((output, result.stderr))
             assert results[0] == results[1], (name, results)
+            before, after = layouts
+            assert len(before) == len(after)
+            for d, r in zip(before, after):
+                assert r['borrowed_cells'] <= d['borrowed_cells']
+                assert r['return_cells'] == [r['zero_cells']] * r['return_sites']
+            if name == 'borrowed_slots':
+                # Sequential nested projections reuse cells; overlapping loans
+                # through a loop cannot. Mixed string/array/record cells remain
+                # separate, as do the two incoming parameter stores.
+                assert results[0][0].replace(b'\r\n', b'\n') == b'24\n72\n126\n23\n'
+                assert [r['borrowed_cells'] for r in before] == [16, 18, 11, 7], before
+                assert [r['borrowed_cells'] for r in after] == [9, 15, 10, 2], after
+                print('PASS borrowed cell reuse: sequential and overlapping nested loans, mixed types, parameters and loops')
         print('PASS dense/reused ARC and CoW counters, peak buffers and output on cross-block borrow and edge-drop workloads')
 
 

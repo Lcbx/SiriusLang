@@ -681,7 +681,9 @@ instruction-use/definition/consume intervals. The allocator assigns disjoint
 intervals to compatible cells, checks the resulting mapping, and retains
 logical MIR IDs. It includes conditional `Clear` writes even when their logical
 slot may be empty, and keeps possibly occupied roots until they are cleared or
-transferred. Borrowed slots retain separate non-owning storage. Return cleanup
+transferred. Borrowed slots reuse compatible non-owning cells in a disjoint
+storage group range, using the same verified intervals and owner dependencies.
+They are never initialized or cleaned as owning roots. Return cleanup
 walks each physical owning cell once; logical cleanup remains verified and
 unchanged. Final verification shares decoded flow information with interval
 construction; only interval envelopes survive verification. Boundary extrema
@@ -690,7 +692,8 @@ compatible storage. ARC/CoW policy is unchanged. Reuse is opt-in because it redu
 sizes and cleanup visits but adds compilation time; see the
 [frame measurements](benchmarks/frames/README.md).
 `tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,
-multiple returns, joins, backedges, conditional clears and borrow dependencies.
+multiple returns, joins, backedges, conditional clears and borrow dependencies,
+including sequential/overlapping borrowed projections and mixed C types.
 The emitter verifies slot bounds, jump targets, initialization on every
 incoming path and return placement before execution or emission. Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear

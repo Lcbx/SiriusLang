@@ -283,3 +283,40 @@ may-owned joins, backedges, nested loans, slots 63/64 at a bitset word boundary,
 invalid modules with no partial layout result, and unchanged ARC/CoW counters.
 Full compiler ARC/physical-root auditing and platform stack validation remain
 open.
+
+## Non-owning physical cell reuse (December 3)
+
+The existing verified interval envelopes include all transitive borrow-owner
+reads, as well as definitions and prologue parameter stores. Color borrowed
+slots in disjoint storage groups with the same C-type compatibility rules as
+owning slots. Keep non-owning declarations uninitialized and exclude their
+groups from return cleanup. The replay check now covers both classes. No
+ownership analysis or runtime policy changes.
+
+Matched translation of the preceding revision (`sirius-reuse-analysis.zip`)
+with dense-layout compiler binaries on Linux x86-64, Clang 17 `-O0`. Static
+counts are from the frame instrumenter; maximum C frame sizes are from
+`clang -fstack-usage` on the two reused outputs.
+
+| Metric | Previous reuse | Borrowed-cell reuse |
+| --- | ---: | ---: |
+| Borrowed cells | 6,206 | 1,413 |
+| Non-borrowed cells | 15,704 | 15,704 |
+| Owning cells (subset of non-borrowed) | 8,529 | 8,529 |
+| Generated C bytes | 4,174,390 | 3,986,434 |
+| Largest individual C frame (bytes) | 241,368 | 209,128 |
+
+The owning/scalar groups and cleanup visit counts match for all 198 functions.
+Dense output is byte-identical across versions. Two runs per binary/mode give
+median dense emission of 6.253 and 6.400 s and reused emission of 7.351 and
+7.468 s (previous and updated respectively). The reused output is smaller but
+there is no established elapsed-time improvement; reuse remains opt-in. The
+first benchmark batch was interrupted after its first comparison; the second
+comparison was run separately in reverse order. Raw times, hashes and frame
+sizes are in [borrow-reuse-linux-clang17.json](borrow-reuse-linux-clang17.json).
+
+Both native fixed points pass. Four source workloads compare exact ARC/CoW
+counters, peak buffers and output under audit/profile builds. The dedicated
+borrowed-slot workload checks sequential, overlapping and mixed-type loans
+and parameter prologue interference. Full compiler ARC auditing, dynamic
+stack high-water and Windows validation remain open.

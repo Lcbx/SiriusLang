@@ -1,0 +1,39 @@
+rec Leaf(text: string, values: Array[i64])
+rec Pair(left: Leaf, right: Leaf)
+
+def sequential(x: Pair, y: Pair) -> i64
+	let a = x.left
+	let t = a.text
+	let n = len(t)
+	let b = y.right
+	let u = b.text
+	return n * 10 + len(u)
+
+def overlap(x: Pair, y: Pair, flag: bool) -> i64
+	let a = x.left
+	let t = a.text
+	let b = y.right
+	let u = b.text
+	var n = 0
+	for i in 0..3
+		if flag
+			n += len(t) * 10 + len(u)
+		else
+			n += len(u) * 10 + len(t)
+	return n
+
+def mixed(x: Pair) -> i64
+	let a = x.left
+	let t = a.text
+	let n = len(t)
+	let v = a.values
+	return n * 10 + len(v)
+
+def main() -> i64
+	let x = Pair(Leaf("aa", [1, 2, 3]), Leaf("bbb", [4]))
+	let y = Pair(Leaf("c", [5]), Leaf("dddd", [6, 7]))
+	print(sequential(x, y))
+	print(overlap(x, y, true))
+	print(overlap(x, y, false))
+	print(mixed(x))
+	return 0

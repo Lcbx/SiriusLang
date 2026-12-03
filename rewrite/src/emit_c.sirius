@@ -132,13 +132,24 @@ def storage_prefix(table: IR.TypeTable, group: i64) -> string
 
 # First-fit interval coloring within each compatible C storage class.
 # Buckets order logical IDs by their first point (ties retain logical order).
-# Borrowed cells are deliberately separate from owning and scalar storage.
+# Borrowed cells use a disjoint range of groups with the same C types.
+# They are never zero-initialized or included in return cleanup.
 rec SlotColor(group: i64, index: i64, last: i64)
 
+def slot_group(function: IR.Function, table: IR.TypeTable, slot: i64, owning_groups: i64) -> i64
+	let group = storage_group(table, function.types[!slot])
+	if IR.borrow_owner(function.borrows, slot) >= 0
+		return owning_groups + group
+	return group
+
 def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.SlotInterval], reuse: bool) -> SlotLayout
+	let owning_groups = SLOT_AGGREGATE_BASE + len(table.entries)
 	var counts = Array[i64]()
-	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
+	for i in 0..owning_groups
 		counts = counts.append(0)
+	if reuse
+		for i in 0..owning_groups
+			counts = counts.append(0)
 	var names = Array[string]()
 	var declarations = Array[string]()
 	for slot in 0..len(function.types)
@@ -181,12 +192,12 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 		let type = function.types[!slot]
 		if type == IR.NO_TYPE
 			continue
-		if IR.borrow_owner(function.borrows, slot) >= 0
+		if not reuse and IR.borrow_owner(function.borrows, slot) >= 0
 			let name = "borrowed" + str(slot)
 			names[!slot] = name
 			declarations = declarations.append(c_type(type, table) + name + "; (void)&" + name + ";\n")
 			continue
-		let group = storage_group(table, type)
+		let group = slot_group(function, table, slot, owning_groups)
 		var index = counts[!group]
 		if reuse
 			let interval = intervals[!slot]
@@ -212,7 +223,13 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 					next_colors[!tail] = found
 				group_tails[!group] = found
 			assignments[!slot] = found
-		names[!slot] = storage_prefix(table, group) + "[" + str(index) + "]"
+			if group >= owning_groups
+				let name = "borrowed" + str(found)
+				names[!slot] = name
+				if index == counts[!group]
+					declarations = declarations.append(c_type(type, table) + name + "; (void)&" + name + ";\n")
+		if group < owning_groups
+			names[!slot] = storage_prefix(table, group) + "[" + str(index) + "]"
 		if index == counts[!group]
 			counts[!group] += 1
 	# Check the mapping independently of the color search. Replaying ordered
@@ -233,15 +250,15 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 		for slot in order
 			let color = assignments[!slot]
 			if color < 0
-				if function.types[!slot] != IR.NO_TYPE and IR.borrow_owner(function.borrows, slot) < 0
+				if function.types[!slot] != IR.NO_TYPE
 					return SlotLayout([], "", [])
 				continue
 			let interval = intervals[!slot]
 			let cell = colors[!color]
-			if cell.group != storage_group(table, function.types[!slot]) or ends[!color] >= interval.first
+			if cell.group != slot_group(function, table, slot, owning_groups) or ends[!color] >= interval.first
 				return SlotLayout([], "", [])
 			ends[!color] = interval.last
-	for group in 0..len(counts)
+	for group in 0..owning_groups
 		let count = counts[!group]
 		if count == 0
 			continue
@@ -268,7 +285,8 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 # cells exactly once, including zero cells and the reset result cell.
 def exit_cleanup(table: IR.TypeTable, counts: Array[i64]) -> string
 	var cleanup = Array[string]()
-	for group in 1..len(counts)
+	# The upper half of a reused layout contains only non-owning cells.
+	for group in 1..SLOT_AGGREGATE_BASE + len(table.entries)
 		let count = counts[!group]
 		if count == 0
 			continue

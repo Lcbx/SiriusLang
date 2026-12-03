@@ -1,0 +1,93 @@
+{
+  "platform": "Linux x86-64",
+  "compiler": "Clang 17 -O0",
+  "source_graph": "sirius-reuse-analysis.zip",
+  "notes": "First batch interrupted after four completed runs; second comparison run separately in reverse order. Same dense-layout compiler input binaries and source graph in all runs.",
+  "runs": [
+    {
+      "compiler": "previous",
+      "mode": "dense",
+      "seconds": 6.1130248239996945,
+      "sha256": "b000c9baf7b3b5e46067ae50399035178414aba7e355fd7c3603e6b8258d4494",
+      "bytes": 4256486,
+      "borrowed_cells": 6206,
+      "owning_cells": 16347,
+      "non_borrowed_cells": 40232
+    },
+    {
+      "compiler": "previous",
+      "mode": "reuse",
+      "seconds": 7.4682469370000035,
+      "sha256": "f3b0ec280d5d99471a45191ca32ba29ce6cc91a68b35edfaa9ff31104df83ea4",
+      "bytes": 4174390,
+      "borrowed_cells": 6206,
+      "owning_cells": 8529,
+      "non_borrowed_cells": 15704
+    },
+    {
+      "compiler": "updated",
+      "mode": "dense",
+      "seconds": 6.503601649000302,
+      "sha256": "b000c9baf7b3b5e46067ae50399035178414aba7e355fd7c3603e6b8258d4494",
+      "bytes": 4256486,
+      "borrowed_cells": 6206,
+      "owning_cells": 16347,
+      "non_borrowed_cells": 40232
+    },
+    {
+      "compiler": "updated",
+      "mode": "reuse",
+      "seconds": 7.28329303999999,
+      "sha256": "b1e284bc6e4106e9e353e1f62e303c6f31c4423daa358bffb1dbb17003296646",
+      "bytes": 3986434,
+      "borrowed_cells": 1413,
+      "owning_cells": 8529,
+      "non_borrowed_cells": 15704
+    },
+    {
+      "compiler": "updated",
+      "mode": "dense",
+      "seconds": 6.295979339000041,
+      "sha256": "b000c9baf7b3b5e46067ae50399035178414aba7e355fd7c3603e6b8258d4494",
+      "bytes": 4256486,
+      "borrowed_cells": 6206,
+      "owning_cells": 16347,
+      "non_borrowed_cells": 40232
+    },
+    {
+      "compiler": "updated",
+      "mode": "reuse",
+      "seconds": 7.652729491000173,
+      "sha256": "b1e284bc6e4106e9e353e1f62e303c6f31c4423daa358bffb1dbb17003296646",
+      "bytes": 3986434,
+      "borrowed_cells": 1413,
+      "owning_cells": 8529,
+      "non_borrowed_cells": 15704
+    },
+    {
+      "compiler": "previous",
+      "mode": "dense",
+      "seconds": 6.393970175000504,
+      "sha256": "b000c9baf7b3b5e46067ae50399035178414aba7e355fd7c3603e6b8258d4494",
+      "bytes": 4256486,
+      "borrowed_cells": 6206,
+      "owning_cells": 16347,
+      "non_borrowed_cells": 40232
+    },
+    {
+      "compiler": "previous",
+      "mode": "reuse",
+      "seconds": 7.234370297999703,
+      "sha256": "f3b0ec280d5d99471a45191ca32ba29ce6cc91a68b35edfaa9ff31104df83ea4",
+      "bytes": 4174390,
+      "borrowed_cells": 6206,
+      "owning_cells": 8529,
+      "non_borrowed_cells": 15704
+    }
+  ],
+  "stack_usage_max_bytes": {
+    "previous_reuse": 241368,
+    "updated_reuse": 209128
+  },
+  "functions_with_identical_nonborrowed_layouts_and_cleanup": 198
+}

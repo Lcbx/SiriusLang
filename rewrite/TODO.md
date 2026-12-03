@@ -947,8 +947,9 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   live-in/out (including borrow owners) and forward may-owned roots at block
   boundaries. All parameter stores interfere at the prologue. A deterministic
   interval coloring and replay check preserve logical MIR IDs, and full return
-  cleanup visits each physical owning cell exactly once. Borrowed cells are
-  still separate. Native fixed points, direct interval fixtures and matching
+  cleanup visits each physical owning cell exactly once. Non-owning cells also
+  reuse storage within disjoint compatible groups; they require no new analysis
+  or cleanup. Native fixed points, direct interval fixtures and matching
   ARC/CoW counts pass. The first experiment reduces static owning cells and
   dynamic cleanup visits but adds compiler analysis time, so retain the dense
   layout as default. See [measurements](benchmarks/frames/README.md).
@@ -956,8 +957,12 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   interval bounds visit each slot at most twice at CFG boundaries, and coloring
   searches only compatible cells. Matched compiler output is byte-identical;
   reuse emission is faster but still costs more than dense emission.
-  Next: profile remaining forward/backward fact costs, consider interval holes
-  or per-block interference and reuse of non-owning cells, then remeasure.
+  Borrowed-cell reuse reduces the matched compiler graph from 6,206 to 1,413
+  borrowed cells and the largest C frame from 241,368 to 209,128 bytes,
+  with unchanged owning/scalar layouts and no established speedup.
+  Next: profile remaining forward/backward fact costs and redundant borrow
+  copies (nested chains prolong ancestor intervals); then consider interval
+  holes or per-block interference if worthwhile.
   Linux sampled stack mappings shrink, but
   verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both
   layouts, and Windows is not yet validated. Audit physical roots on the full
