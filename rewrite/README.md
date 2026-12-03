@@ -41,10 +41,13 @@ present, I/O errors absent), and `write_text(string, string)` returns `bool`.
 The filesystem primitives borrow their inputs; read results own their data.
 The inherited byte-oriented string and path behavior remains transitional.
 
-R1 (seed-built) now compiles the complete rewrite source graph. The resulting
-R2 executable, linked only with the rewrite runtime, produces byte-identical
-R3 C (2,730,044 bytes) at the default Linux 8 MiB stack limit; GCC-built R3
-also emits identical R4 C. Reproduce from the root of the repository with `R1` set to the seed-built rewrite executable:
+R1 (seed-built) now compiles the complete rewrite source graph. The December 1
+audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
+Linux 8 MiB stack limit. After direct return transfer, two successive
+rewrite-built generations again emit byte-identical C (2,881,753 bytes,
+Clang, strict C11, 8 MiB stack). See TODO.md for the current hash and remaining
+bootstrap checks. Reproduce from the root with `R1` set to the seed-built
+rewrite executable:
 
 ```sh
 "$R1" --compile-modules rewrite/src main r2.c
@@ -644,14 +647,18 @@ invalidates its slot. Both clear consumed storage when applicable. Explicit
 duplication and moves still replace the destination using the current store
 contract. Source lowering does not yet synthesize early moves or drops;
 parameter ownership and explicit overwrite cleanup remain future work.
-Managed source returns elaborate to `Dup` into one shared result slot per
-function and `ReturnTake(result, cleanup_slots)`; scalar returns need no `Dup`.
-The terminator transfers the owned result, clears its cell, and releases the
-listed slots. The verifier requires the canonical ascending list of all
-ownership-typed slots, including the emptied result cell, and definite
+Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
+extra result slot or return-specific `Dup`. Every available managed slot
+currently owns its value, including retained parameter slots. A return ends
+that control-flow path, so the terminator transfers its existing credit,
+clears its cell, and releases the listed slots (including independent aliases).
+The verifier requires the canonical ascending list of all ownership-typed
+slots, including the emptied result cell for managed results, and definite
 availability of the return operand. This covers partially initialized and
 already consumed slots: empty cells contain zero/null values and release
-helpers are safe on them. Inline records/optionals/unions have no runtime
+helpers are safe on them. Source-level variable reads may still create
+retained copies; general last-use transfers and future borrowed parameter
+conventions need separate analysis. Inline records/optionals/unions have no runtime
 ownership flags or reference counts. The emitter groups the explicit list by
 physical storage class; there is no independently inferred return cleanup.
 General may-owned analysis and selective early cleanup remain future work.

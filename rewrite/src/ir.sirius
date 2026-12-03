@@ -1414,8 +1414,6 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 	var starts = Array[i64]()
 	var position = 0
 	var types = function.types
-	var needs_return_slot = false
-	let managed_result = ownership_type(table, function.result)
 	for instruction in body.instructions
 		starts = starts.append(position)
 		position += 1
@@ -1426,16 +1424,8 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 			DictInsert(dst, input, key, value)
 				types = types.append(types[!input])
 				position += 1
-			Return
-				if managed_result
-					needs_return_slot = true
-					position += 1
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | Branch | Jump | ShortCircuit | OptionalDefault
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | ArrayAppendTake | DictInsertTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | Branch | Jump | ShortCircuit | OptionalDefault
 				continue
-	# One result slot is sufficient for all mutually exclusive return edges.
-	let return_slot = len(types)
-	if needs_return_slot
-		types = types.append(function.result)
 	let cleanup = ownership_slots(table, types)
 	var temporary = len(function.types)
 	var instructions = Array[Instruction]()
@@ -1452,11 +1442,10 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 				instructions = instructions.append(DictInsertTake(dst, temporary, key, value))
 				temporary += 1
 			Return(input)
-				if managed_result
-					instructions = instructions.append(Dup(return_slot, input))
-					instructions = instructions.append(ReturnTake(return_slot, cleanup))
-				else
-					instructions = instructions.append(ReturnTake(input, cleanup))
+				# Every available managed slot owns its value, including retained
+				# parameters. Return ends this path; move that credit to the caller
+				# before cleaning the other slots (which may own independent aliases).
+				instructions = instructions.append(ReturnTake(input, cleanup))
 			ReturnTake(input, old_cleanup)
 				# Raw IR was verified; new temporary slots extend the frame.
 				instructions = instructions.append(ReturnTake(input, cleanup))

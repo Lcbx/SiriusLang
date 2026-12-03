@@ -1,0 +1,54 @@
+rec Pair(text: string, values: Array[i64])
+rec Number(value: i64)
+rec Text(value: string)
+let Outcome = Number | Text
+def scalar_array(x: Array[i64]) -> Array[i64]
+	return x
+def text_array(x: Array[string]) -> Array[string]
+	return x
+def mapping(x: Dict[i64, string]) -> Dict[i64, string]
+	return x
+def pair(x: Pair) -> Pair
+	return x
+def outcome(x: Outcome) -> Outcome
+	return x
+def optional(x: Optional[string], yes: bool) -> Optional[string]
+	if yes
+		return x
+	return string?()
+def repeated(x: string, n: i64) -> string
+	if n == 0
+		return x
+	return repeated(x, n - 1)
+def main() -> i64
+	let a = [1, 2]
+	var b = scalar_array(a)
+	b[!0] = 9
+	print(a[!0])
+	print(b[!0])
+	let c = ["old"]
+	var d = text_array(c)
+	d[!0] = "new"
+	print(c[!0])
+	print(d[!0])
+	let e = Dict[i64, string]().insert(1, "saved")
+	var f = mapping(e)
+	f = f.insert(1, "changed")
+	print(e[!1])
+	print(f[!1])
+	let g = Pair("pair", a)
+	var h = pair(g)
+	h.values[!1] = 8
+	print(g.values[!1])
+	print(h.values[!1])
+	print(h.text)
+	let u = outcome(Outcome.Text(Text("tag")))
+	match u
+		Number(value)
+			print(value)
+		Text(value)
+			print(value)
+	print(optional(string?("some"), true)!)
+	print(optional(string?("ignored"), false) or "none")
+	print(repeated("recursive", 4))
+	return 0

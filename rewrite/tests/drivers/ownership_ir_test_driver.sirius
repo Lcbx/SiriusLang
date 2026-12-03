@@ -59,7 +59,7 @@ def return_values(table: IR.TypeTable) -> IR.Module
 	let r = record.id
 	# The true path leaves the string in slot 1 and constructs a union/optional.
 	# The false path explicitly drops slot 3; slot 4 is never initialized.
-	# Both jump/fall through to Return, which must expand to Dup before Take.
+	# Both jump/fall through to Return, which must transfer slot 2 directly.
 	let choose_types = [b, t, r, t, r, union.id, optional.id]
 	let choose = IR.Function("choose", IR.Program([IR.Branch(0, 6), IR.StringConstant(1, "left"), IR.MakeRecord(2, r, [1]), IR.MakeUnion(5, 2, 1), IR.MakeOptional(6, 5), IR.Jump(9), IR.StringConstant(3, "right"), IR.MakeRecord(2, r, [3]), IR.Drop(3), IR.Return(2)], len(choose_types), "", 0), [b], r, choose_types)
 	# Direct transfer of an already owned parameter slot: no return retain.
@@ -156,8 +156,17 @@ def main() -> i64
 	if IR.verify_module(returns) != "" or IR.verify_module(return_expanded) != ""
 		return 22
 	let choose = return_expanded.functions[!0]
-	if choose.body.slots != 8 or len(choose.body.instructions) != 11
+	if choose.body.slots != 7 or len(choose.body.instructions) != 10
 		return 23
+	match choose.body.instructions[!9]
+		IR.ReturnTake(input, cleanup)
+			if input != 2 or len(cleanup) != 6
+				return 26
+			for i in 0..6
+				if cleanup[!i] != i + 1
+					return 26
+		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.ArrayAppendTake | IR.DictInsertTake
+			return 26
 	let return_c = Emit.emit(returns)
 	if return_c.error != "" or Emit.emit(return_expanded).code != return_c.code
 		return 24

@@ -75,10 +75,33 @@ def main():
         result = subprocess.run([program], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'left\nright\n'), result
         counts = parse_profile(result.stderr)
-        # Two constructors, two conservative return Dups, union + optional
+        # Two constructors, union + optional
         # copies, two field reads and one borrowed direct parameter retain.
         assert counts['string_new'] == counts['string_free'] == 2, counts
-        assert counts['string_retain'] == 9 and counts['string_release'] == 11, counts
+        assert counts['string_retain'] == 7 and counts['string_release'] == 9, counts
+        # Source-level returns of each ownership type, including borrowed
+        # parameters retained on entry, recursive calls, present/absent
+        # optionals, nonzero union tags, and post-call CoW snapshots.
+        source = root / 'source-returns.c'
+        run([compiler, DRIVERS / 'return_ownership.sirius', source])
+        expected = b'1\n9\nold\nnew\nsaved\nchanged\n2\n8\npair\ntag\nsome\nnone\nrecursive\n'
+        compile_rewrite_c(cache.cc, source, program, audited)
+        run([program], expected)
+        compile_rewrite_c(cache.cc, source, program, profiled)
+        result = subprocess.run([program], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), result
+        counts = parse_profile(result.stderr)
+        # Before direct return transfer: i64=23, array=8, dict=12, string=53
+        # retains. Each removed return Dup removes one retain/release for
+        # each owned buffer in the result, including inline aggregate fields.
+        for kind, retained, allocated, clones in (
+                ('i64', 21, 3, 2), ('array', 7, 2, 1), ('dict', 11, 3, 2)):
+            assert counts[f'{kind}_retain'] == retained, counts
+            assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == allocated, counts
+            assert counts[f'{kind}_release'] == retained + allocated, counts
+            assert counts[f'{kind}_clone'] == clones, counts
+        assert counts['string_new'] == counts['string_free'] == 10, counts
+        assert counts['string_retain'] == 45 and counts['string_release'] == 55, counts
     print('PASS explicit typed ownership: expansion, branch/loop verification, use after take, slot 63, idempotence, ARC, exact direct-take/return counters')
 
 

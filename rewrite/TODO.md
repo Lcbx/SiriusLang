@@ -128,7 +128,12 @@ if the decision were closed, and promote or revise them in the design first.
 
 ## Audit status
 
-- **Evidence.** R1 (built by the original compiler) compiles the full
+- **December 3 return-transfer check.** Two successive rewrite-built
+  compilers emit identical C for the full graph (2,881,753 bytes, SHA-256
+  `2642ab1e0c5bf4550144f849fc342b961ee854870b18aa0064b655932acc620b`), with
+  strict Clang C11 and the default Linux stack limit. This rerun does not
+  establish audited or cross-platform bootstrap.
+- **December 1 evidence.** R1 (built by the original compiler) compiles the full
   eight-module graph. Clang-built R2 emits C identical to R3's, and GCC-built R3
   emits identical R4 C (2,730,044 bytes, SHA-256
   `11fe8513d64b1605cc5e031335df88efc85a0812eaec4ca7c5efa8f540810402`) at the
@@ -475,15 +480,18 @@ Done:
   clean up. Direct IR tests cover consumption, invalid uses, destination
   overwrites, nonzero union tags, present/absent optionals and exact ARC
   counts. No last-use moves or early drops are synthesized yet.
-- [x] **Return ownership and function-exit cleanup.** Managed results
-  conservatively `Dup` into a shared result slot; `ReturnTake` moves the result
-  out and conditionally drops a canonical list of all ownership slots
-  (including the now-empty result slot). The verifier checks full coverage, slot
-  types and definite availability of the result. The zero representation of
+- [x] **Return ownership and function-exit cleanup.** `ReturnTake` transfers
+  the existing owned result directly, without a return-specific `Dup` or
+  result slot, and conditionally drops a canonical list of all ownership
+  slots (including the now-empty result slot for managed results). The
+  verifier checks full coverage, slot types and definite availability of the result. The zero representation of
   uninitialized/consumed cells makes the conservative cleanup valid on all
   paths, without runtime ownership flags or a may-live matrix. Grouped C cleanup
   loops come from the MIR list, and there is no runtime record RC. All 27
   counters still match the baseline in all 21 accumulation configurations.
+  The managed-return fixture `tests/drivers/return_ownership.sirius` measures
+  84 retains instead of 96, with 12 fewer releases and identical allocation,
+  CoW clone and copied-element counts.
 
 Open:
 
@@ -505,8 +513,9 @@ Open:
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
   Generalize verification to track may-owned slots, so selective and earlier
-  drops replace full-frame exit lists; then optimize return `Dup` into a
-  transfer where justified.
+  drops replace full-frame exit lists. Direct terminal return transfer is
+  already safe for the current all-owned slots; recheck it when borrowed
+  parameters or borrowed result operands are introduced.
 - [ ] **Cost of the zero representation.** Measure cells zeroed on entry and
   cells walked by the exit cleanup list, per function (static counts from
   generated C, then timing on call-heavy compiler functions). If significant,
@@ -533,7 +542,8 @@ Open:
   allocation-policy changes.
 - [ ] **Last-use transfers.** Use verified last-use facts to replace unnecessary
   duplicates with transfers to consuming runtime operations: `a = a.append(x)`,
-  dictionary insertion, string construction, return values and nested updates.
+  dictionary insertion, string construction, copies feeding returns and nested
+  updates.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero
