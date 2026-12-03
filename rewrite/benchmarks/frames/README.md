@@ -244,3 +244,42 @@ The `--reuse-slots` benchmark flag controls the translation workload, not the
 input binary's physical layout. Compare identical output policy on both input
 binaries to isolate layout changes. To measure layout-analysis cost, run the
 same binary with `--compile-modules` and `--compile-modules-reuse-slots`.
+
+## Shared final verification and cheaper interval allocation (December 3)
+
+Final verification now computes interval envelopes from the same decoded MIR
+that it checks for initialized values, empty destinations and stable loans.
+Only the envelopes are retained across functions. Two boundary sweeps mask
+already-seen bits, visiting each slot at most twice instead of at every live
+boundary. First-fit searches use insertion-ordered per-storage-group lists.
+The original interval bounds and first-fit decisions are preserved.
+
+Matched translation of the preceding revision's source graph, using two
+Clang 17 `-O0` dense-layout compiler binaries on Linux x86-64, interleaved in
+old/new/new/old order. Both compilers produce byte-identical C for each output
+mode (SHA-256 recorded in the raw report).
+
+| Output layout | Previous compiler median | Updated compiler median |
+| --- | ---: | ---: |
+| Dense | 6.631 s | 6.308 s |
+| Reused | 8.029 s | 7.336 s |
+| Additional reuse cost | 1.398 s | 1.028 s |
+
+The observed reused-emission elapsed time is about 8.6% lower; the incremental
+reuse cost drops about 26.5%. The sample is small and the compiler binaries
+also differ in their own generated code. It does not isolate the cost of each
+individual optimization. The shared-decoding-only trial is included for
+comparison. Reuse still adds about 16% to translation time; keep it opt-in.
+
+[Raw timing and output-hash report](reuse-analysis-linux-clang17.json).
+To reproduce, build the previous and current rewrite compilers with dense
+emission, then use each to translate the same previous source graph with both
+`--compile-modules` and `--compile-modules-reuse-slots`. Compare generated
+files within each mode, not between modes. The previous graph is the revision
+before this change (`sirius-slot-reuse.zip`).
+
+Both updated native fixed points pass. The slot tests cover conditional clears,
+may-owned joins, backedges, nested loans, slots 63/64 at a bitset word boundary,
+invalid modules with no partial layout result, and unchanged ARC/CoW counters.
+Full compiler ARC/physical-root auditing and platform stack validation remain
+open.

@@ -952,9 +952,13 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   ARC/CoW counts pass. The first experiment reduces static owning cells and
   dynamic cleanup visits but adds compiler analysis time, so retain the dense
   layout as default. See [measurements](benchmarks/frames/README.md).
-  Next: reuse final verifier's decoded flows, reduce the forward/backward fact
-  costs, consider interval holes or per-block interference and reuse of
-  non-owning cells, then remeasure. Linux sampled stack mappings shrink, but
+  Final verification now shares decoded flows with interval construction,
+  interval bounds visit each slot at most twice at CFG boundaries, and coloring
+  searches only compatible cells. Matched compiler output is byte-identical;
+  reuse emission is faster but still costs more than dense emission.
+  Next: profile remaining forward/backward fact costs, consider interval holes
+  or per-block interference and reuse of non-owning cells, then remeasure.
+  Linux sampled stack mappings shrink, but
   verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both
   layouts, and Windows is not yet validated. Audit physical roots on the full
   self-compilation workload before enabling by default.

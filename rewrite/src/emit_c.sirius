@@ -135,7 +135,7 @@ def storage_prefix(table: IR.TypeTable, group: i64) -> string
 # Borrowed cells are deliberately separate from owning and scalar storage.
 rec SlotColor(group: i64, index: i64, last: i64)
 
-def slot_layout(function: IR.Function, table: IR.TypeTable, functions: Array[IR.Function], reuse: bool) -> SlotLayout
+def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.SlotInterval], reuse: bool) -> SlotLayout
 	var counts = Array[i64]()
 	for i in 0..SLOT_AGGREGATE_BASE + len(table.entries)
 		counts = counts.append(0)
@@ -144,9 +144,7 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, functions: Array[IR.
 	for slot in 0..len(function.types)
 		names = names.append("")
 	var order = Array[i64]()
-	var intervals = Array[IR.SlotInterval]()
 	if reuse
-		intervals = IR.slot_intervals(function, functions, table)
 		if len(intervals) != len(function.types)
 			return SlotLayout([], "", [])
 		var heads = Array[i64]()
@@ -167,7 +165,13 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, functions: Array[IR.
 				slot = links[!slot]
 	var colors = Array[SlotColor]()
 	var assignments = Array[i64]()
+	var group_heads = Array[i64]()
+	var group_tails = Array[i64]()
+	var next_colors = Array[i64]()
 	if reuse
+		for group in counts
+			group_heads = group_heads.append(-1)
+			group_tails = group_tails.append(-1)
 		for slot in 0..len(function.types)
 			assignments = assignments.append(-1)
 	for position in 0..len(function.types)
@@ -187,16 +191,26 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, functions: Array[IR.
 		if reuse
 			let interval = intervals[!slot]
 			var found = -1
-			for color in 0..len(colors)
-				if colors[!color].group == group and colors[!color].last < interval.first
+			# Search only compatible cells, in original insertion order.
+			var color = group_heads[!group]
+			while color >= 0
+				if colors[!color].last < interval.first
 					found = color
 					break
+				color = next_colors[!color]
 			if found >= 0
 				index = colors[!found].index
 				colors[!found] = SlotColor(group, index, interval.last)
 			else
 				found = len(colors)
 				colors = colors.append(SlotColor(group, index, interval.last))
+				next_colors = next_colors.append(-1)
+				let tail = group_tails[!group]
+				if tail < 0
+					group_heads[!group] = found
+				else
+					next_colors[!tail] = found
+				group_tails[!group] = found
 			assignments[!slot] = found
 		names[!slot] = storage_prefix(table, group) + "[" + str(index) + "]"
 		if index == counts[!group]
@@ -1087,20 +1101,18 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 		module = IR.drop_dead_values(module)
 		if module.error != ""
 			return Result("", "ownership elaboration: " + module.error, module.line)
-		let drop_error = IR.verify_module(module)
-		if drop_error != ""
-			return Result("", "early drops: " + drop_error, module.line)
 	elif scope_drops
 		module = IR.drop_lexical_values(module)
 		if module.error != ""
 			return Result("", "ownership elaboration: " + module.error, module.line)
-		let drop_error = IR.verify_module(module)
-		if drop_error != ""
-			return Result("", "scope drops: " + drop_error, module.line)
-	else
-		let ownership_error = IR.verify_module(module)
-		if ownership_error != ""
-			return Result("", "ownership elaboration: " + ownership_error, module.line)
+	let verified = IR.verify_module_layout(module, reuse)
+	if verified.error != ""
+		var phase = "ownership elaboration: "
+		if early_drops
+			phase = "early drops: "
+		elif scope_drops
+			phase = "scope drops: "
+		return Result("", phase + verified.error, module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	var has_strings = false
 	for function in module.functions
@@ -1129,7 +1141,10 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
 	for id in 0..len(module.functions)
 		let function = module.functions[!id]
-		let layout = slot_layout(function, module.type_table, module.functions, reuse)
+		var intervals = Array[IR.SlotInterval]()
+		if reuse
+			intervals = verified.intervals[!id]
+		let layout = slot_layout(function, module.type_table, intervals, reuse)
 		if len(layout.names) != len(function.types)
 			return Result("", function.name + ": invalid physical slot layout", module.line)
 		let code = emit_function(function, id, module.type_table, module.functions, layout)

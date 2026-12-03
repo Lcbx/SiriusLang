@@ -4,10 +4,11 @@ import ir alias IR
 def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> Array[IR.SlotInterval]
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
 	let m = IR.Module([f], 0, table, "", 0)
-	if IR.verify_module(m) != ""
-		print(IR.verify_module(m))
+	let verified = IR.verify_module_layout(m, true)
+	if verified.error != ""
+		print(verified.error)
 		return []
-	return IR.slot_intervals(f, [f], table)
+	return verified.intervals[!0]
 
 def main() -> i64
 	let table = IR.runtime_types()
@@ -51,9 +52,32 @@ def main() -> i64
 	let types = [t, r, t, t, r, i]
 	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.MakeRecord(4, r, [0]), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
 	let f = IR.Function("main", IR.plain_program(loan, len(types), "", 0), [], i, types, [-1, -1, 1, 2, -1, -1])
-	if IR.verify_module(IR.Module([f], 0, record.table, "", 0)) != ""
+	let verified = IR.verify_module_layout(IR.Module([f], 0, record.table, "", 0), true)
+	if verified.error != ""
 		return 7
-	let l = IR.slot_intervals(f, [f], record.table)
+	let l = verified.intervals[!0]
 	if len(l) != 6 or l[!2].last != 6 or l[!1].last != 7 or l[!4].first != 5
 		return 8
+	# The shared verification path must never return partial layout data.
+	let bad = IR.owned_function("bad", IR.plain_program([IR.Return(0)], 1, "", 0), [], i, [i])
+	let invalid = IR.Module([f, bad], 0, record.table, "", 0)
+	let rejected = IR.verify_module_layout(invalid, true)
+	if rejected.error == "" or rejected.error != IR.verify_module(invalid) or len(rejected.intervals) != 0
+		return 9
+	let dense = IR.verify_module_layout(IR.Module([f], 0, record.table, "", 0), false)
+	if dense.error != "" or len(dense.intervals) != 0
+		return 10
+	# Word-boundary slots, including the signed top bit of word zero.
+	# Both roots flow backwards to an earlier textual block and are live
+	# there even though neither is read; an untyped hole stays empty.
+	var wide_types = Array[i64]()
+	for slot in 0..66
+		wide_types = wide_types.append(IR.NO_TYPE)
+	wide_types[!63] = t
+	wide_types[!64] = t
+	wide_types[!65] = i
+	let wide_code: Array[IR.Instruction] = [IR.Jump(4), IR.Clear(63), IR.Constant(65, 0), IR.Return(65), IR.StringConstant(63, "left"), IR.StringConstant(64, "right"), IR.Jump(1)]
+	let wide = bounds(wide_code, wide_types, table)
+	if len(wide) != 66 or wide[!63].first != 2 or wide[!63].last != 7 or wide[!64].first != 2 or wide[!64].last != 7 or wide[!62].first != 0 or wide[!62].last != 0
+		return 11
 	return 0

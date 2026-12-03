@@ -683,7 +683,10 @@ logical MIR IDs. It includes conditional `Clear` writes even when their logical
 slot may be empty, and keeps possibly occupied roots until they are cleared or
 transferred. Borrowed slots retain separate non-owning storage. Return cleanup
 walks each physical owning cell once; logical cleanup remains verified and
-unchanged. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
+unchanged. Final verification shares decoded flow information with interval
+construction; only interval envelopes survive verification. Boundary extrema
+are computed with packed-bitset sweeps and the first-fit search is grouped by
+compatible storage. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
 sizes and cleanup visits but adds compilation time; see the
 [frame measurements](benchmarks/frames/README.md).
 `tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,

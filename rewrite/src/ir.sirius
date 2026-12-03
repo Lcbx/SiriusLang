@@ -1698,15 +1698,30 @@ def verify_module_signatures(module: Module) -> string
 				return unsupported_type(module.type_table, type)
 	return ""
 
-export def verify_module(module: Module) -> string
+# Verify and compute intervals from the same decoded final body. Keep only
+# interval envelopes across functions, not the full decoded flows.
+export rec SlotInterval(first: i64, last: i64)
+export rec VerifiedLayout(intervals: Array[Array[SlotInterval]], error: string)
+
+export def verify_module_layout(module: Module, reuse: bool) -> VerifiedLayout
 	let signature_error = verify_module_signatures(module)
 	if signature_error != ""
-		return signature_error
+		return VerifiedLayout([], signature_error)
+	var intervals = Array[Array[SlotInterval]]()
 	for function in module.functions
-		let error = verify_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table, function.borrows)
+		let decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table, function.borrows)
+		let error = verify_decoded_body(function.body, function.parameters, module.type_table, decoded)
 		if error != ""
-			return function.name + ": " + error
-	return ""
+			return VerifiedLayout([], function.name + ": " + error)
+		let loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
+		if loan_error != ""
+			return VerifiedLayout([], function.name + ": " + loan_error)
+		if reuse
+			intervals = intervals.append(decoded_slot_intervals(function, decoded.flows, module.type_table))
+	return VerifiedLayout(intervals, "")
+
+export def verify_module(module: Module) -> string
+	return verify_module_layout(module, false).error
 
 # Expand typed copies and borrowed update receivers before native emission. Input must have
 # passed verify_module; the result is verified again before emission. Old
@@ -1912,7 +1927,6 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 # parameter prologue; instruction i occupies point i+1. A slot may be touched
 # even when empty (Clear/Init), so every operand, definition and consume is
 # included. CFG boundaries extend the envelopes across loops and joins.
-export rec SlotInterval(first: i64, last: i64)
 
 rec MayOwnership(incoming: Array[Array[i64]], outgoing: Array[Array[i64]])
 
@@ -1973,26 +1987,41 @@ def include_point(interval: SlotInterval, point: i64) -> SlotInterval
 		last = point
 	return SlotInterval(first, last)
 
-# The union includes implicit owner reads and possibly occupied cleanup roots.
-# Only boundary facts are needed: inside a block, definitions/consumes delimit
-# occupancy, and operand/definition points delimit value liveness.
-def extend_intervals(intervals: Array[SlotInterval], live: Array[i64], owned: Array[i64], point: i64) -> Array[SlotInterval]
+# Only the earliest and latest boundary containing a slot affect its
+# interval envelope. Sweep in both directions, masking bits already seen;
+# each slot is visited at most twice rather than at every live boundary.
+def extend_boundaries(intervals: Array[SlotInterval], facts: Liveness, owned: MayOwnership) -> Array[SlotInterval]
 	var result = intervals
-	for word in 0..len(live)
-		let bits = live[!word] | owned[!word]
-		if bits == 0
-			continue
-		for bit in 0..INTEGER_BITS
-			if (bits & (1 << bit)) != 0
-				let slot = word * INTEGER_BITS + bit
-				result[!slot] = include_point(result[!slot], point)
+	let count = len(facts.blocks)
+	for word in 0..len(facts.incoming[!0])
+		for direction in 0..2
+			var seen = 0
+			for offset in 0..count * 2
+				var boundary = offset
+				if direction == 1
+					boundary = count * 2 - 1 - offset
+				let b = boundary / 2
+				var bits = 0
+				var point = 0
+				if boundary % 2 == 0
+					bits = facts.incoming[!b][!word] | owned.incoming[!b][!word]
+					point = facts.blocks[!b].start + 1
+				else
+					bits = facts.outgoing[!b][!word] | owned.outgoing[!b][!word]
+					point = facts.blocks[!b].end
+				var pending = bits - (bits & seen)
+				seen = seen | bits
+				for bit in 0..INTEGER_BITS
+					if pending == 0
+						break
+					let mask = 1 << bit
+					if (pending & mask) != 0
+						let slot = word * INTEGER_BITS + bit
+						result[!slot] = include_point(result[!slot], point)
+						pending = pending - (pending & mask)
 	return result
 
-export def slot_intervals(function: Function, functions: Array[Function], table: TypeTable) -> Array[SlotInterval]
-	let decoded = decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
-	if decoded.error != ""
-		return []
-	let flows = decoded.flows
+def decoded_slot_intervals(function: Function, flows: Array[Flow], table: TypeTable) -> Array[SlotInterval]
 	let facts = backward_liveness(flows, function.body.slots)
 	let owned = may_ownership(function, flows, facts, table)
 	var intervals = Array[SlotInterval]()
@@ -2009,10 +2038,7 @@ export def slot_intervals(function: Function, functions: Array[Function], table:
 			intervals[!slot] = include_point(intervals[!slot], i + 1)
 		if flow.dst >= 0
 			intervals[!flow.dst] = include_point(intervals[!flow.dst], i + 1)
-	for b in 0..len(facts.blocks)
-		let block = facts.blocks[!b]
-		intervals = extend_intervals(intervals, facts.incoming[!b], owned.incoming[!b], block.start + 1)
-		intervals = extend_intervals(intervals, facts.outgoing[!b], owned.outgoing[!b], block.end)
+	intervals = extend_boundaries(intervals, facts, owned)
 	for slot in 0..len(intervals)
 		if intervals[!slot].last < 0
 			intervals[!slot] = SlotInterval(0, 0)
