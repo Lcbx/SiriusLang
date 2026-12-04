@@ -1497,3 +1497,68 @@ shrinks from 3,679,972 to 3,631,780 bytes. Native self-compilation reaches
 a byte-identical fixed point of 3,631,780 bytes (SHA-256
 `e460eba86ddb991133bddb90ae18ace6474650291237b1ce91aeb1b041db76f7`).
 No execution-time improvement is claimed.
+
+
+## Scalar MIR analysis iteration (December 4)
+
+The default compiler emission path verifies the raw module, verifies the
+ownership-elaborated body before inferred borrowing, checks the inferred-borrow
+body before last-use rewriting, and verifies the transformed module before C
+emission. A Clang `-O2 -g -pg` run of the preceding compiler on the updated
+source graph recorded 892 calls each to `decode_body` and `verify_decoded_plan`
+(223 functions, four passes); `gprof` attributed 1,476,548 calls to
+`s_array_i64_make` directly to the decoder and 301,839 to the verifier.
+The profile has only 62 sampled CPU ticks; these call counts identify work,
+not reliable timing proportions. The remaining graph transformations and
+independent verifier boundaries are unchanged.
+
+The fixed-operand decoding loop no longer constructs `[first, second, third]`
+for each operand. Definite initialization, backward liveness, may-ownership
+and borrow facts no longer construct `[next, other]` successor arrays.
+Scalar selection preserves operand and successor order, negative sentinel
+handling and duplicate successors. No new MIR forms or runtime APIs are needed.
+
+Matched compiler self-compilation (same updated source graph and runtime,
+Clang `-O2 -DSIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,201,606 | 6,888,274 |
+| Reallocation requests | 454,002 | 454,002 |
+| i64 array allocations / frees | 3,317,922 | 2,004,590 |
+| i64 array retains | 15,253,047 | 15,253,047 |
+| i64 array releases | 18,570,969 | 17,257,637 |
+| i64 array clones | 563,200 | 563,200 |
+| i64 copied elements | 16,837,871 | 16,837,871 |
+
+All other counters match, and all 27 counters satisfy the ownership balance
+checks. The 1,313,332 fewer allocations (16.01% of total) are paired with
+exactly as many fewer releases/frees; there is no trade-off against CoW.
+Both executables emit identical C on the updated graph, and the native fixed
+point is 3,631,719 bytes (SHA-256
+`6168477131adec4d6f811c2f269e08374fc74680fe1dbc89df7718bccd1b24b0`).
+
+Three interleaved runs of each profiled executable gave median wall times
+of 1.676 s and 1.655 s (median process CPU time 1.673 s and 1.649 s).
+The ranges overlap (1.655–1.779 s before; 1.629–1.664 s after); these
+small samples, with other validation activity, do not establish a robust
+execution-time improvement.
+
+To reproduce, emit the preceding compiler's own C and the updated compiler's
+C into `before.c` and `after.c` respectively, then from the updated root:
+
+```sh
+for version in before after; do
+  clang -O2 -DSIRIUS_OWNERSHIP_PROFILE -I rewrite/runtime "$version.c" \
+    rewrite/runtime/sirius_rewrite_runtime.c -o "$version"
+  "./$version" --compile-modules rewrite/src main "$version-output.c" \
+    2>"$version.profile"
+done
+cmp before-output.c after-output.c
+```
+
+Use `parse_profile` from `tools/benchmark_rewrite_ownership.py` to validate
+counter schema and lifetime balances. The existing explicit-ownership test
+now expects 15 i64, 3 generic-array, 5 dictionary and 39 string retains for
+conservative source-level returns, matching both versions after direct call
+argument lowering. Exact clone, allocation and ARC assertions remain intact.

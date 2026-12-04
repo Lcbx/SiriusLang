@@ -1420,7 +1420,11 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		if writes and not in_bounds(dst, program.slots)
 			return DecodedFlow([], false, false, "invalid destination slot")
 		for operand in 0..FIXED_INPUT_COUNT
-			let input = [first, second, third][!operand]
+			var input = first
+			if operand == 1
+				input = second
+			elif operand == 2
+				input = third
 			if input < 0
 				continue
 			var type = integer
@@ -1759,7 +1763,10 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			outgoing[!word] = outgoing[!word] | (1 << (flow.dst % INTEGER_BITS))
 			if checks_empty and (may_mask[!word] & (1 << (flow.dst % INTEGER_BITS))) != 0
 				outgoing[!(words + word)] = outgoing[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
-		for successor in [flow.next, flow.other]
+		for edge in 0..2
+			var successor = flow.next
+			if edge == 1
+				successor = flow.other
 			if successor < 0
 				continue
 			if successor >= count
@@ -2171,7 +2178,10 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 			let block = blocks[!b]
 			let terminal = flows[!block.end - 1]
 			var after = blank
-			for successor in [terminal.next, terminal.other]
+			for edge in 0..2
+				var successor = terminal.next
+				if edge == 1
+					successor = terminal.other
 				if successor >= 0
 					let next_live = incoming[!ids[!successor]]
 					for word in 0..len(blank)
@@ -2227,7 +2237,10 @@ def may_ownership(function: Function, flows: Array[Flow], facts: Liveness, table
 				after[!word] = after[!word] | (before[!word] - (before[!word] & block.kill[!word]))
 			outgoing[!b] = after
 			let terminal = flows[!block.end - 1]
-			for successor in [terminal.next, terminal.other]
+			for edge in 0..2
+				var successor = terminal.next
+				if edge == 1
+					successor = terminal.other
 				if successor < 0
 					continue
 				let target = facts.block_ids[!successor]
@@ -2356,7 +2369,10 @@ def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], p
 		let mutated = mutation_slot(program.instructions[!pc])
 		if mutated >= 0 and owners[!mutated]
 			changes[!mutated] = changes[!mutated].append(pc)
-		for successor in [flow.next, flow.other]
+		for edge in 0..2
+			var successor = flow.next
+			if edge == 1
+				successor = flow.other
 			if successor >= 0
 				predecessors[!successor] = predecessors[!successor].append(pc)
 	return BorrowFacts(first, last, definitions, changes, block_boundaries(flows).ids, reads, predecessors)

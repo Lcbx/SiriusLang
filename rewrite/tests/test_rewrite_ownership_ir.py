@@ -106,14 +106,16 @@ def main():
         # Direct receiver reads, literal moves and self-insert remove another
         # 11 container retains without changing allocations or clones.
         # Fresh record moves remove one more i64-buffer and string retain.
+        # Direct managed call argument lowering removes two i64, one generic
+        # array, one dictionary and five string retains in conservative mode.
         for kind, retained, allocated, clones in (
-                ('i64', 17, 3, 2), ('array', 4, 2, 1), ('dict', 6, 3, 2)):
+                ('i64', 15, 3, 2), ('array', 3, 2, 1), ('dict', 5, 3, 2)):
             assert counts[f'{kind}_retain'] == retained, counts
             assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == allocated, counts
             assert counts[f'{kind}_release'] == retained + allocated, counts
             assert counts[f'{kind}_clone'] == clones, counts
         assert counts['string_new'] == counts['string_free'] == 10, counts
-        assert counts['string_retain'] == 44 and counts['string_release'] == 54, counts
+        assert counts['string_retain'] == 39 and counts['string_release'] == 49, counts
         # Preserve the exact conservative counters above, but also check the
         # same managed-return program through the default last-use pipeline.
         run([compiler, DRIVERS / 'return_ownership.sirius', source])

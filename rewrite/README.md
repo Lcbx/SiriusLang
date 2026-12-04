@@ -171,9 +171,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,631,780 bytes after direct managed call argument lowering,
+fixed point (3,631,719 bytes after removing transient MIR analysis arrays,
 Clang C11, December 4), SHA-256
-`e460eba86ddb991133bddb90ae18ace6474650291237b1ce91aeb1b041db76f7`.
+`6168477131adec4d6f811c2f269e08374fc74680fe1dbc89df7718bccd1b24b0`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:
