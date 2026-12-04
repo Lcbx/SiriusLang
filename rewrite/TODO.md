@@ -126,8 +126,17 @@ parenthesized numbers are the milestones below, which hold the details.
    one variadic MIR operation, retaining left-to-right leaf evaluation.
    Matched self-compilation removes 531,381 allocations net.
    [Measurements](benchmarks/ownership/README.md#string-concatenation-fusion-december-4).
-   Next: profile decoder operand/type-list construction and repeated storage
-   checks.
+   Done: keep expected operand types only in the legacy untyped verifier;
+   exact typed MIR validation uses scalar expectations or existing descriptors
+   and signatures. Compact static definition bits replace redundant storage
+   classification. The validated acyclic type table proves runtime
+   admissibility for current kinds, eliminating repeated recursive checks.
+   Matched self-compilation removes 332,847 allocations and 22,806,934
+   retain/release pairs. [Measurements](benchmarks/ownership/README.md#typed-mir-decoding-and-type-verification-december-4).
+   Next: measure repeated ownership/managed-child type queries and consider
+   per-table facts computed in descriptor order. Profile remaining operand
+   array construction and reuse decoded facts only where verifier boundaries
+   remain explicit.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer

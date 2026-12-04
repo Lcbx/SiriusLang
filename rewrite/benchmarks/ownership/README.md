@@ -1687,3 +1687,83 @@ had median wall times 1.808 s and 1.795 s (ranges 1.696–1.847 s and
 1.693–2.077 s), with concurrent regression/seed builds. Median process CPU
 times were 1.790 s and 1.794 s. The overlapping timings establish neither
 a reliable speedup nor a slowdown; the allocation reduction is established.
+
+
+## Typed MIR decoding and type verification (December 4)
+
+Typed `Flow` records now carry only the inputs, destination, edges and
+ownership facts used by later passes. Expected types for fixed-arity
+instructions are scalars; array literals and concat chains use one element
+type, and record constructors and calls consult the existing field and
+parameter descriptors. The decoder compares exact slot type IDs as before.
+The standalone, storage-inferred `Program` verifier has separate legacy
+metadata, populated only for that path. Borrow canonicalization no longer
+rebuilds unused type lists.
+
+The typed verifier still checks that every input has a static definition,
+including references in unreachable code, with a packed bitset. Definite and
+possible initialization, consumed slots, lexical and borrow checks are
+unchanged. Module entry points validate the complete canonical type table
+before decoding. All currently supported descriptor kinds are admissible
+when their earlier-ID children are valid; consequently recursive
+`runtime_type` checks at signature and instruction verification are redundant.
+Invalid IDs and missing result descriptors remain errors. The public
+recursive predicate remains available for semantic checking of tables not
+yet verified. A new unsupported type kind would require updating this
+admissibility contract in `verify_types`.
+
+An initial experiment kept per-flow type metadata and introduced an empty
+record-field array per decoded instruction; profiling found 203,690 additional
+allocation requests on its matched source graph. The final implementation
+removes this metadata entirely from typed flows, rather than trading one
+class of temporary buffers for another.
+
+Matched compiler translation of the same updated source graph with the
+preceding and new native compiler (Clang 17 `-O2`, `SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 6,200,330 | 5,867,483 |
+| Reallocation requests | 440,673 | 321,729 |
+| i64 array allocations / frees | 1,996,264 | 1,663,417 |
+| i64 array retains | 15,164,691 | 11,767,616 |
+| Generic array retains | 17,135,472 | 4,426,885 |
+| Dictionary retains | 753,324 | 753,324 |
+| String retains | 7,940,935 | 1,239,663 |
+| Total retains | 40,994,422 | 18,187,488 |
+| i64 array CoW clones | 569,320 | 568,955 |
+| i64 array copied elements | 16,522,185 | 16,521,006 |
+| Generic array / dictionary clones | 27,953 / 2,619 | 27,953 / 2,619 |
+
+Net elimination: 332,847 allocations (5.37%), 118,944 reallocations
+(26.99%) and 22,806,934 retain/release pairs (55.63%). All allocation and
+ownership balances pass. Generic-array, dictionary and string allocation
+counts are unchanged; so are generic-array and dictionary copied-element
+counts. Both compilers emit identical C on this graph. An ablation restoring
+only the seven recursive admissibility checks in module signatures and
+instruction decoding, leaving the new Flow representation intact, emits
+identical C and restores 18,187,320 retain/release pairs (11,446,944 generic
+array and 6,740,376 string pairs), with every other counter unchanged. The
+remaining 4,619,614 eliminated pairs and all allocation reductions are due
+to the decoder/verification representation changes.
+
+Reproduce the matched comparison by building the two native compilers with
+Clang `-O2 -DSIRIUS_OWNERSHIP_PROFILE`, linking the same rewrite runtime,
+and translating `rewrite/src` entry `main` with `--compile-modules`. Compare
+output C and the runtime's final profile records. The native fixed point is
+3,547,184 bytes (SHA-256
+`33e8c838fb3736a0aa37b2f6a217566ea23d533eed5685f1e01486dfc4ce6100`).
+
+Five interleaved timing pairs of the profiled compilers give median wall
+times 2.203 s and 2.067 s (ranges 2.082–2.430 s and 1.913–2.139 s), and
+median process CPU times 1.741 s and 1.619 s. Concurrent seed builds and
+regressions were running; the observed median improvement is not an isolated
+speed benchmark. Peak memory has not been measured.
+
+The typed descriptor driver adds exact-ID mismatches (including fourth call,
+record, array and concat operands), three-operand mutation, type holes,
+static undefined reads in unreachable code, 64-bit bitset boundaries and
+malformed descriptor graphs/missing result descriptors. The added checks
+pass with both compiler implementations. The existing untyped verifier
+passes under native ARC auditing. All 52 emitted-C comparisons (13 source
+fixtures, four modes) are byte-identical.

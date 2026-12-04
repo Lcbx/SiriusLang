@@ -5,7 +5,76 @@ def entry(table: IR.TypeTable) -> IR.Module
 	let body = IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0)
 	return IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, [IR.TYPE_I64])], 0, table, "", 0)
 
+def typed_case(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64], expected: string) -> bool
+	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.verify_module(IR.Module([function], 0, table, "", 0)) == expected
+
+# The decoder checks exact IDs without building a second type array. The
+# static definition check must still reject undefined reads in dead code.
+def decoded_types() -> bool
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let t = IR.TYPE_STRING
+	let table = IR.runtime_types()
+	let mismatch = "main: slot type mismatch"
+	let undefined = "main: undefined input slot"
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Return(0)]
+	if not typed_case(table, prefix.append(IR.Output(1, IR.Integer(), false)), [i, i], undefined)
+		return false
+	if not typed_case(table, prefix.append(IR.Output(0, IR.Integer(), false)), [i], "main: unreachable instruction")
+		return false
+	if not typed_case(table, prefix.append(IR.Output(0, IR.Boolean(), false)), [i], mismatch)
+		return false
+	if not typed_case(table, prefix, [i, IR.NO_TYPE], "")
+		return false
+	if not typed_case(table, prefix.append(IR.Output(1, IR.Integer(), false)), [i, IR.NO_TYPE], mismatch)
+		return false
+	var types = Array[i64]()
+	for slot in 0..130
+		types = types.append(i)
+	if not typed_case(table, [IR.Constant(63, 1), IR.Constant(64, 2), IR.Add(127, 63, 64), IR.Return(127)], types, "")
+		return false
+	if not typed_case(table, [IR.Constant(63, 1), IR.Add(127, 63, 64), IR.Return(127)], types, undefined)
+		return false
+	let array = IR.find_array(table, i)
+	let record = IR.intern_record(table, [IR.RecordField("a", i), IR.RecordField("b", i), IR.RecordField("c", i), IR.RecordField("d", b)])
+	let init: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(1, 1)]
+	let array_types = [i, b, array]
+	if not typed_case(record.table, init.append(IR.MakeArray(2, [0, 0, 0, 1], IR.NoTransfer())).append(IR.Return(0)), array_types, mismatch)
+		return false
+	let set = init.append(IR.MakeArray(2, [0], IR.NoTransfer())).append(IR.ArraySet(2, 0, 1, false)).append(IR.Return(0))
+	if not typed_case(record.table, set, array_types, mismatch)
+		return false
+	let record_types = [i, b, record.id]
+	if not typed_case(record.table, init.append(IR.MakeRecord(2, record.id, [0, 0, 0, 1], IR.NoTransfer())).append(IR.Return(0)), record_types, "")
+		return false
+	if not typed_case(record.table, init.append(IR.MakeRecord(2, record.id, [0, 0, 0, 0], IR.NoTransfer())).append(IR.Return(0)), record_types, mismatch)
+		return false
+	let concat: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.StringConcatMany(2, [1, 1, 1, 0]), IR.Return(0)]
+	if not typed_case(table, concat, [i, t, t], mismatch)
+		return false
+	let helper = IR.owned_function("helper", IR.plain_program([IR.Return(0)], 4, "", 0), [i, i, i, b], i, [i, i, i, b])
+	let main_types = [i, b]
+	let good_call = IR.owned_function("main", IR.plain_program(init.append(IR.Call(0, 1, [0, 0, 0, 1], IR.NoTransfer())).append(IR.Return(0)), 2, "", 0), [], i, main_types)
+	let bad_call = IR.owned_function("main", IR.plain_program(init.append(IR.Call(0, 1, [0, 0, 0, 0], IR.NoTransfer())).append(IR.Return(0)), 2, "", 0), [], i, main_types)
+	if IR.verify_module(IR.Module([good_call, helper], 0, table, "", 0)) != "" or IR.verify_module(IR.Module([bad_call, helper], 0, table, "", 0)) != mismatch
+		return false
+	# The admissibility proof comes from verify_types, not from slot uses.
+	var corrupt = record.table
+	corrupt.entries[!array].payload = record.id
+	if IR.verify_module(entry(corrupt)) != "invalid array element type"
+		return false
+	corrupt = record.table
+	corrupt.entries[!record.id].fields[!0].type = record.id
+	if IR.verify_module(entry(corrupt)) != "noncanonical record fields"
+		return false
+	# A missing result descriptor is not a valid use of a NO_TYPE hole.
+	let missing: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Return(1)]
+	return typed_case(IR.initial_types(), missing, [t, i, IR.NO_TYPE], "main: invalid instruction type")
+
 def main() -> i64
+	if not decoded_types()
+		return 38
 	let original = IR.initial_types()
 	if IR.verify_types(original) != "" or IR.verify_module(entry(original)) != ""
 		return 1
