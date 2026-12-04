@@ -594,17 +594,24 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
     a->refcount = 1; s_arc_audit_new(a, a->refcount); a->size = size; a->copy = copy; a->drop = drop;
     return a;
 }
-S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
+static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_DropElem drop) {
     S_Array *a = s_array_new(size, copy, drop);
     a->capacity = a->length = n;
     a->data = s_alloc(n, size);
-    /* s_alloc checked n * size; an empty literal may have NULL values. */
-    if (!copy) {
-        if (n) memcpy(a->data, values, n * size);
-    } else {
-        for (size_t i=0; i<n; i++)
-            s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
-    }
+    return a;
+}
+S_Array *s_array_make_take(size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
+    S_Array *a = s_array_make_storage(n, size, copy, drop);
+    /* The input already owns one credit per element. Keep callbacks for
+       subsequent CoW and destruction, but transfer the initial bytes. */
+    if (n) memcpy(a->data, values, n * size);
+    return a;
+}
+S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
+    if (!copy) return s_array_make_take(n, values, size, copy, drop);
+    S_Array *a = s_array_make_storage(n, size, copy, drop);
+    for (size_t i=0; i<n; i++)
+        s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
     return a;
 }
 S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); } return a; }
@@ -679,6 +686,16 @@ void s_array_set(S_Array **owned, int64_t idx, const void *item) {
     if (a->drop) a->drop(place);
     memcpy(place, saved, a->size); /* transfer saved's ownership */
     s_elem_temp_free(&temp, saved);
+}
+
+/* The item is an independent owned cell, not a pointer into array data. */
+void s_array_set_item_take(S_Array **owned, int64_t idx, const void *item) {
+    if (!s_array_at(*owned, idx)) s_panic("index out of bounds");
+    s_array_unique(owned);
+    S_Array *a = *owned;
+    void *place = (char*)a->data+(size_t)idx*a->size;
+    if (a->drop) a->drop(place);
+    memcpy(place, item, a->size);
 }
 
 /* Optional counters for profiling dictionaries in compiled Sirius programs.

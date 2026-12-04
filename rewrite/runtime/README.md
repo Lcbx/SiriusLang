@@ -51,6 +51,16 @@ original dictionary key survives and the incoming taken key is dropped; on
 shared overwrite the replacement entry owns the incoming key. All keys/values
 have exactly one destination or disposal for each transferred credit.
 
+`s_array_make_take` accepts initial element bytes that already own one credit
+per element: the emitter retains non-taking inputs before construction and
+clears transferred source cells afterwards. Copy/drop callbacks remain installed
+for subsequent cloning and destruction. `s_array_set_item_take` accepts a
+separate owned replacement cell, checks the index, makes the receiver unique,
+drops the old element, and moves the new bytes. The receiver itself remains
+owned. `FieldUpdateEntriesTake` uses the existing append/insert helpers with a
+receiver moved out of and restored to its inline record field in one MIR
+instruction. No interior pointer may be passed as a taken operand.
+
 ## Ownership profiling
 
 `SIRIUS_OWNERSHIP_PROFILE` enables optional whole-process counters for active

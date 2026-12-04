@@ -512,7 +512,10 @@ export rec UnionFieldTake(dst: i64, input: i64, tag: i64, field: i64)
 export rec UnionFieldsTake(dst: i64, input: i64, tags: Array[i64], fields: Array[i64])
 export rec ArrayAppendItemTake(dst: i64, input: i64, item: i64)
 export rec DictInsertEntriesTake(dst: i64, input: i64, key: i64, value: i64, takes: Array[i64])
-export let Instruction = EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+export rec MakeArrayTake(dst: i64, inputs: Array[i64], takes: Array[i64])
+export rec ArraySetItemTake(input: i64, index: i64, item: i64)
+export rec FieldUpdateEntriesTake(record: i64, path: Array[i64], key: i64, value: i64, takes: Array[i64])
+export let Instruction = EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 # Stable source-relative arena coordinates, not physical PCs. Each slot has a
 # half-open lexical lifetime; each instruction records its originating point.
 # Empty metadata is allowed for hand-written MIR. Synthetic instructions retain
@@ -677,13 +680,15 @@ rec DecodedFlow(flows: Array[Flow], has_control: bool, checks_empty: bool, error
 # In-place writes do not have a Flow destination.
 def mutation_slot(instruction: Instruction) -> i64
 	match instruction
-		ArraySet(input, index, item)
+		(ArraySet | ArraySetItemTake)(input, index, item)
 			return input
 		SetField(record, index, input)
 			return record
 		FieldUpdateTake(record, path, key, value)
 			return record
-		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+		FieldUpdateEntriesTake(record, path, key, value, takes)
+			return record
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake
 			return -1
 
 def decode_body(program: Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[Function], table: TypeTable, borrows: Array[i64]) -> DecodedFlow
@@ -727,6 +732,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		let instruction = program.instructions[!i]
 		var aggregate_take = false
 		var aggregate_start = 0
+		var aggregate_receiver = -1
 		match instruction
 			MakeDict(target)
 				if not typed or not in_bounds(target, program.slots) or not is_dict(table, types[!target]) or not runtime_type(table, types[!target])
@@ -855,6 +861,21 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					if not in_bounds(input, program.slots)
 						return DecodedFlow([], false, false, "undefined input slot")
 					input_types = input_types.append(array_element(table, output_type))
+			MakeArrayTake(target, fields, takes)
+				if not in_bounds(target, program.slots)
+					return DecodedFlow([], false, false, "invalid destination slot")
+				if not typed or not is_array(table, types[!target]) or not runtime_type(table, types[!target])
+					return DecodedFlow([], false, false, "invalid array type")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = fields
+				for input in fields
+					if not in_bounds(input, program.slots)
+						return DecodedFlow([], false, false, "undefined input slot")
+					input_types = input_types.append(array_element(table, output_type))
+				aggregate_take = true
+				consumed = takes
 			CopyArray(target, input)
 				if not in_bounds(input, program.slots)
 					return DecodedFlow([], false, false, "undefined input slot")
@@ -910,13 +931,17 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					aggregate_take = true
 					aggregate_start = 1
 					consumed = [input, item]
-			ArraySet(input, index, item)
+			(ArraySet | ArraySetItemTake)(input, index, item)
 				if not in_bounds(index, program.slots) or not in_bounds(item, program.slots)
 					return DecodedFlow([], false, false, "undefined input slot")
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return DecodedFlow([], false, false, "array set requires array")
 				inputs = [input, index, item]
 				input_types = [types[!input], TYPE_I64, array_element(table, types[!input])]
+				if Instruction.index(instruction) == Instruction.index(ArraySetItemTake)
+					aggregate_take = true
+					aggregate_receiver = input
+					consumed = [item]
 			MakeRecord(target, type, fields)
 				if not typed or not is_record(table, type) or not runtime_type(table, type)
 					return DecodedFlow([], false, false, "invalid record type")
@@ -1002,6 +1027,21 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					input_types = [types[!record], dict_key(table, leaf), dict_value(table, leaf)]
 				else
 					return DecodedFlow([], false, false, "invalid field update path or key")
+			FieldUpdateEntriesTake(record, path, key, value, takes)
+				if not typed or not in_bounds(record, program.slots) or not in_bounds(value, program.slots) or record == value or record == key
+					return DecodedFlow([], false, false, "invalid field update operands")
+				let leaf = field_path_type(table, types[!record], path)
+				if key == -1 and is_array(table, leaf)
+					inputs = [record, value]
+					input_types = [types[!record], array_element(table, leaf)]
+				elif in_bounds(key, program.slots) and is_dict(table, leaf)
+					inputs = [record, key, value]
+					input_types = [types[!record], dict_key(table, leaf), dict_value(table, leaf)]
+				else
+					return DecodedFlow([], false, false, "invalid field update path or key")
+				aggregate_take = true
+				aggregate_receiver = record
+				consumed = takes
 			SetField(record, index, input)
 				if not in_bounds(record, program.slots) or not in_bounds(input, program.slots)
 					return DecodedFlow([], false, false, "undefined input slot")
@@ -1448,7 +1488,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			StringFormat(target, input, type)
 				if type == FormatType.Boolean(Boolean())
 					input_types[!0] = boolean
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Negate | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringSlice | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Negate | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringSlice | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				if not runtime_type(table, output_type)
 					return DecodedFlow([], false, false, "invalid instruction type")
 		if typed
@@ -1465,11 +1505,11 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if not lexical_active(program.lexical.ranges[!input], point)
 					return DecodedFlow([], false, false, "input outside lexical lifetime")
 		if aggregate_take
-			if not typed or len(consumed) <= aggregate_start or dst < 0 or not has_managed_children(table, output_type)
+			if not typed or len(consumed) <= aggregate_start or (aggregate_receiver < 0 and (dst < 0 or not has_managed_children(table, output_type)))
 				return DecodedFlow([], false, false, "invalid aggregate transfer")
 			for index in aggregate_start..len(consumed)
 				let take = consumed[!index]
-				if not in_bounds(take, program.slots) or take == dst or not has_managed_children(table, types[!take])
+				if not in_bounds(take, program.slots) or take == dst or take == aggregate_receiver or not has_managed_children(table, types[!take])
 					return DecodedFlow([], false, false, "invalid aggregate transfer source")
 				for previous in 0..index
 					if consumed[!previous] == take
@@ -1796,7 +1836,7 @@ export def prune(program: Program) -> Program
 				queue = queue.append(pc + 1)
 			Return | ReturnTake | Trap
 				continue
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				queue = queue.append(pc + 1)
 	var size = 0
 	for i in 0..count
@@ -1828,7 +1868,7 @@ export def prune(program: Program) -> Program
 				if target < 0 or target >= count
 					return plain_program([], 0, "invalid jump target", 0)
 				result = result.append(ShortCircuit(dst, input, ids[!target], when_true))
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				result = result.append(instruction)
 	return Program(result, program.slots, "", program.line, Lexical(program.lexical.ranges, points, program.lexical.end))
 
@@ -1947,7 +1987,7 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 			DictInsert(dst, input, key, value)
 				types = types.append(types[!input])
 				position += 1
-			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | Branch | Jump | ShortCircuit | OptionalDefault | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | Branch | Jump | ShortCircuit | OptionalDefault | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				position += 0
 		if len(body.lexical.points) != 0
 			let point = body.lexical.points[!pc]
@@ -1998,7 +2038,7 @@ def elaborate_function(function: Function, table: TypeTable) -> Function
 				instructions = instructions.append(ShortCircuit(dst, input, starts[!target], when_true))
 			OptionalDefault(dst, input, target)
 				instructions = instructions.append(OptionalDefault(dst, input, starts[!target]))
-			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | MakeRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalUnwrap | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				instructions = instructions.append(instruction)
 	return owned_function(function.name, Program(instructions, len(types), body.error, body.line, Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types)
 
@@ -2418,7 +2458,7 @@ def ownership_demand(function: Function, flows: Array[Flow], conventions: Array[
 				for arg in 0..len(arguments)
 					if conventions[!target][!arg]
 						demand[!arguments[!arg]] = true
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				let unused = 0
 	var changed = true
 	while changed
@@ -2430,7 +2470,7 @@ def ownership_demand(function: Function, flows: Array[Flow], conventions: Array[
 					if demand[!dst] and not demand[!input]
 						demand[!input] = true
 						changed = true
-				EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+				EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 					let unused = 0
 	return demand
 
@@ -2501,7 +2541,7 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 					code = code.append(instruction)
 			ReturnTake(input, slots)
 				code = code.append(ReturnTake(input, cleanup))
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				code = code.append(instruction)
 	return Function(function.name, Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, function.types, borrows)
 
@@ -2536,7 +2576,7 @@ export def infer_borrows(module: Module) -> Module
 					for arg in 0..len(arguments)
 						if contains_slot(takes, arguments[!arg])
 							conventions[!target][!arg] = true
-				EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+				EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 					let unused = 0
 	var changed = true
 	while changed
@@ -2653,11 +2693,12 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 									occurrences += 1
 							if occurrences == 1
 								transfers[!i] = transfers[!i].append(slot)
-					MakeRecord | MakeOptional | MakeUnion | ReadField | OptionalUnwrap | UnionField | UnionFields | ArrayAppendTake | DictInsertTake
-						if has_managed_children(table, function.types[!flow.dst])
+					MakeRecord | MakeOptional | MakeUnion | ReadField | OptionalUnwrap | UnionField | UnionFields | ArrayAppendTake | DictInsertTake | MakeArray | ArraySet | FieldUpdateTake
+						let receiver = mutation_slot(body.instructions[!i])
+						if receiver >= 0 or has_managed_children(table, function.types[!flow.dst])
 							for operand in 0..flow.direct_inputs
 								let slot = flow.inputs[!operand]
-								if slot == flow.dst or contains_slot(flow.consumed, slot) or not contains_slot(candidates, slot) or not has_managed_children(table, function.types[!slot])
+								if slot == flow.dst or slot == receiver or contains_slot(flow.consumed, slot) or not contains_slot(candidates, slot) or not has_managed_children(table, function.types[!slot])
 									continue
 								var occurrences = 0
 								for input in flow.inputs
@@ -2683,7 +2724,7 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 											transfers[!i] = transfers[!i].append(slot)
 											absorbed[!following] = true
 									following += 1
-					EnumConstant | EnumIndex | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalDefault | Dup | Move | Drop | Clear | DupInit | MoveInit | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+					EnumConstant | EnumIndex | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalDefault | Dup | Move | Drop | Clear | DupInit | MoveInit | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 						let unused = 0
 
 				drops[!i] = candidates
@@ -2759,6 +2800,21 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 					code = code.append(DictInsertEntriesTake(dst, input, key, value, moved))
 				else
 					code = code.append(instruction)
+			MakeArray(dst, inputs)
+				if len(moved) != 0
+					code = code.append(MakeArrayTake(dst, inputs, moved))
+				else
+					code = code.append(instruction)
+			ArraySet(input, index, item)
+				if len(moved) != 0
+					code = code.append(ArraySetItemTake(input, index, item))
+				else
+					code = code.append(instruction)
+			FieldUpdateTake(record, path, key, value)
+				if len(moved) != 0
+					code = code.append(FieldUpdateEntriesTake(record, path, key, value, moved))
+				else
+					code = code.append(instruction)
 			MakeRecord(dst, type, inputs)
 				if len(moved) != 0
 					code = code.append(MakeRecordTake(dst, type, inputs, moved))
@@ -2804,7 +2860,7 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 				code = code.append(ShortCircuit(dst, input, taken[!i], when_true))
 			OptionalDefault(dst, input, target)
 				code = code.append(OptionalDefault(dst, input, taken[!i]))
-			EnumConstant | EnumIndex | RewrapValue | UnionIndex | TagTest | TagAny | Trap | MakeDict | Drop | Clear | MoveInit | FieldUpdateTake | DictLength | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArraySet | BorrowCopy | BorrowField | BorrowPath | SetField | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+			EnumConstant | EnumIndex | RewrapValue | UnionIndex | TagTest | TagAny | Trap | MakeDict | Drop | Clear | MoveInit | DictLength | DictRead | DictGet | DictNext | DictKey | ArrayLength | ArrayRead | ArrayGet | BorrowCopy | BorrowField | BorrowPath | SetField | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 				code = code.append(instruction)
 		if Instruction.index(instruction) != Instruction.index(Jump)
 			for slot in drops[!i]
@@ -2957,6 +3013,11 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 			for input in inputs
 				fields = fields.append(aliases[!input])
 			return MakeArray(dst, fields)
+		MakeArrayTake(dst, inputs, takes)
+			var fields = Array[i64]()
+			for input in inputs
+				fields = fields.append(aliases[!input])
+			return MakeArrayTake(dst, fields, takes)
 		CopyArray(dst, input)
 			return CopyArray(dst, aliases[!input])
 		ArrayLength(dst, input)
@@ -2969,6 +3030,8 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 			return ArrayAppend(dst, aliases[!input], aliases[!item])
 		ArraySet(input, index, item)
 			return ArraySet(input, aliases[!index], aliases[!item])
+		ArraySetItemTake(input, index, item)
+			return ArraySetItemTake(input, aliases[!index], item)
 		MakeRecord(dst, type, inputs)
 			var fields = Array[i64]()
 			for input in inputs
@@ -2992,6 +3055,11 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 			if key >= 0
 				local_key = aliases[!key]
 			return FieldUpdateTake(record, path, local_key, aliases[!value])
+		FieldUpdateEntriesTake(record, path, key, value, takes)
+			var local_key = -1
+			if key >= 0
+				local_key = aliases[!key]
+			return FieldUpdateEntriesTake(record, path, local_key, aliases[!value], takes)
 		SetField(record, index, input)
 			return SetField(record, index, aliases[!input])
 		Call(dst, function, arguments)
@@ -3176,7 +3244,7 @@ def projection_path(instruction: Instruction) -> Array[i64]
 			return [index]
 		BorrowPath(dst, input, path)
 			return path
-		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdateTake | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake
 			return []
 
 # Input has passed loan verification and identity propagation. Its original
@@ -3384,6 +3452,14 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 			for input in inputs
 				fields = fields.append(slots[!input - base])
 			return MakeArray(slots[!dst - base], fields)
+		MakeArrayTake(dst, inputs, takes)
+			var fields = Array[i64]()
+			for input in inputs
+				fields = fields.append(slots[!input - base])
+			var moved = Array[i64]()
+			for take in takes
+				moved = moved.append(slots[!take - base])
+			return MakeArrayTake(slots[!dst - base], fields, moved)
 		CopyArray(dst, input)
 			return CopyArray(slots[!dst - base], slots[!input - base])
 		ArrayLength(dst, input)
@@ -3396,6 +3472,8 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 			return ArrayAppend(slots[!dst - base], slots[!input - base], slots[!item - base])
 		ArraySet(input, index, item)
 			return ArraySet(slots[!input - base], slots[!index - base], slots[!item - base])
+		ArraySetItemTake(input, index, item)
+			return ArraySetItemTake(slots[!input - base], slots[!index - base], slots[!item - base])
 		MakeRecord(dst, type, inputs)
 			var fields = Array[i64]()
 			for input in inputs
@@ -3416,6 +3494,14 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 			if key >= 0
 				local_key = slots[!key - base]
 			return FieldUpdateTake(slots[!record - base], path, local_key, slots[!value - base])
+		FieldUpdateEntriesTake(record, path, key, value, takes)
+			var local_key = -1
+			if key >= 0
+				local_key = slots[!key - base]
+			var moved = Array[i64]()
+			for take in takes
+				moved = moved.append(slots[!take - base])
+			return FieldUpdateEntriesTake(slots[!record - base], path, local_key, slots[!value - base], moved)
 		SetField(record, index, input)
 			return SetField(slots[!record - base], index, slots[!input - base])
 		Call(dst, function, arguments)

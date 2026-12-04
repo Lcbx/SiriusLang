@@ -91,8 +91,10 @@ parenthesized numbers are the milestones below, which hold the details.
    managed children into/from inline aggregates; transfer append elements and
    independent dictionary keys/values into consumed receivers (including equal-key
    overwrites). [Matched measurements](benchmarks/ownership/README.md#collection-element-transfers-december-4).
-   Next: array literals, indexed updates and field-path updates, then indexed
-   extraction with runtime uniqueness fallback.
+   Done: array literals, indexed array replacements and field-path append/insert
+   transfers with distinct ownership credits. [Matched measurements](benchmarks/ownership/README.md#collection-construction-and-update-transfers-december-4).
+   Next: indexed extraction with runtime uniqueness fallback and ordinary
+   record-field replacement, then optional default edges and structural rewraps.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -807,9 +809,10 @@ Open:
   live aliases and loan dependencies. Verify consumption and release only the
   unselected managed siblings when extracting. Native fixed point and ARC
   regressions pass; [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
-  Next: extend verified last-use facts to further consuming operations: `a = a.append(x)`,
-  dictionary insertion, string construction, copies feeding returns and nested
-  updates.
+  Done: append and dictionary insertion, array literal construction, indexed
+  replacement and inline field-path collection updates with selective transfer
+  of managed operands. Next: consuming indexed extraction, ordinary record-field
+  replacement, string construction, copies feeding returns and other nested updates.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

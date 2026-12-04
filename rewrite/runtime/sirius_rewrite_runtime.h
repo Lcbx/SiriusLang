@@ -130,6 +130,8 @@ typedef uint64_t (*S_HashKey)(const void *);
 typedef bool (*S_EqualKey)(const void *, const void *);
 S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_make(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
+/* Each initial element already owns its credit; callbacks remain active. */
+S_Array *s_array_make_take(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
 size_t s_array_length(const S_Array *a);
@@ -139,6 +141,7 @@ S_Array *s_array_append(S_Array *owned, const void *item);
    The caller clears the moved cells without dropping them after the call. */
 S_Array *s_array_append_item_take(S_Array *owned, const void *item);
 void s_array_set(S_Array **owned, int64_t index, const void *item);
+void s_array_set_item_take(S_Array **owned, int64_t index, const void *item);
 S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdrop,
                    S_CopyElem vcopy, S_DropElem vdrop, S_HashKey hash, S_EqualKey eq);
 S_Dict *s_dict_retain(S_Dict *d);

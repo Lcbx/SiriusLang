@@ -1,0 +1,50 @@
+rec Item(text: string, values: Array[i64])
+rec Inner(items: Array[Item], entries: Dict[string, Item])
+rec State(inner: Inner)
+
+def from_borrowed(item: Item) -> Array[Item]
+	return [item, Item("fresh", [20])]
+
+def main() -> i64
+	let live = Item("live", [1])
+	let repeated = Item("repeat", [2])
+	var a = [live, repeated, repeated, Item("dead", [3])]
+	if live.values[!0] != 1 or a[!1].text != "repeat" or a[!2].values[!0] != 2 or a[!3].text != "dead"
+		return 1
+	let borrowed = from_borrowed(live)
+	if borrowed[!0].text != "live" or borrowed[!1].values[!0] != 20
+		return 2
+	a[!0] = Item("unique", [4])
+	let old = a
+	a[!-1] = Item("shared", [5])
+	if old[!3].text != "dead" or a[!3].text != "shared" or a[!0].values[!0] != 4
+		return 3
+	# RHS has an independent owning credit even if extracted from the receiver.
+	a[!0] = a[!1]
+	if a[!0].text != "repeat" or old[!0].text != "unique"
+		return 4
+	a[!2] = live
+	if live.text != "live" or a[!2].values[!0] != 1
+		return 5
+	var state = State(Inner([], Dict[string, Item]()))
+	state.inner.items = state.inner.items.append(Item("first", [6]))
+	state.inner.entries = state.inner.entries.insert("key", Item("initial", [7]))
+	state.inner.entries = state.inner.entries.insert("key", Item("unique overwrite", [8]))
+	let snapshot = state
+	state.inner.items = state.inner.items.append(Item("second", [9]))
+	state.inner.entries = state.inner.entries.insert("key", Item("shared overwrite", [10]))
+	if len(snapshot.inner.items) != 1 or state.inner.items[!1].text != "second" or snapshot.inner.entries[!"key"].values[!0] != 8 or state.inner.entries[!"key"].values[!0] != 10
+		return 6
+	let key = "still live"
+	state.inner.entries = state.inner.entries.insert(key, Item("new", [11]))
+	if key != "still live" or state.inner.entries[!key].values[!0] != 11
+		return 7
+	state.inner.entries = state.inner.entries.insert("another", live)
+	if live.values[!0] != 1 or state.inner.entries[!"another"].text != "live"
+		return 8
+	# Directly copying a selected value from the mutated field is safe.
+	state.inner.items = state.inner.items.append(state.inner.items[!0])
+	if state.inner.items[!2].values[!0] != 6
+		return 9
+	print("PASS collection update takes")
+	return 0

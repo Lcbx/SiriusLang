@@ -63,8 +63,13 @@ loan-owner dependencies cannot be taken. Presence and tag checks are unchanged.
 `DictInsertEntriesTake` independently moves an owned key and/or value. Live or
 borrowed operands still use copy callbacks. Equal-key overwrites dispose of an
 unused taken key; shared containers still clone their existing contents.
-Array literals, indexed updates/extraction, inline field-path collection updates,
-optional default edges and structural rewraps are not consumed by this pass.
+`MakeArrayTake` transfers selected elements into an array literal;
+`ArraySetItemTake` transfers the replacement element while preserving receiver
+ownership. `FieldUpdateEntriesTake` transfers appended elements or selected
+dictionary entries in an inline record-field path. These use the same CoW
+fallback and exclude live, repeated or borrowed ownership credits. Indexed
+extraction, ordinary record-field replacement, optional default edges and
+structural rewraps are not consumed by this pass.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
@@ -130,9 +135,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,631,535 bytes with inline aggregate and collection transfers,
+fixed point (3,700,748 bytes with inline aggregate and collection transfers,
 strict Clang C11, December 4), SHA-256
-`eb6246273b83cd0dbaae98525ee052fdd902d2d1a69403790f63d3d51fffd222`.
+`ef072212d38c30d73645edfa9596c2e5881d61a5c632e17aa1c508dce7456890`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:

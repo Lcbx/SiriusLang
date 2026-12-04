@@ -1,0 +1,57 @@
+import ir alias IR
+
+def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.Module([f], 0, table, "", 0)
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let a = IR.intern_array(IR.runtime_types(), t)
+	let d = IR.intern_dict(a.table, t, t)
+	let r = IR.intern_record(d.table, [IR.RecordField("items", a.id), IR.RecordField("entries", d.id)])
+	let table = r.table
+	let types = [t, t, t, a.id, d.id, i, r.id, a.id, t]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.StringConstant(2, "z"), IR.MakeArray(3, [0]), IR.MakeDict(4), IR.Constant(5, 0), IR.MakeRecord(6, r.id, [4, 3]), IR.StringConstant(8, "w")]
+	let valid = prefix.append(IR.MakeArrayTake(7, [0, 1, 0], [1])).append(IR.ArraySetItemTake(3, 5, 2)).append(IR.FieldUpdateEntriesTake(6, [1], -1, 8, [8])).append(IR.Return(5))
+	if IR.verify_module(module(valid, types, table)) != ""
+		print(IR.verify_module(module(valid, types, table)))
+		return 1
+	let invalid: Array[IR.Instruction] = [IR.MakeArrayTake(7, [0], []), IR.MakeArrayTake(7, [0], [0, 0]), IR.MakeArrayTake(7, [0, 0], [0]), IR.MakeArrayTake(7, [0], [1]), IR.ArraySetItemTake(3, 5, 5), IR.FieldUpdateEntriesTake(6, [0], 0, 1, []), IR.FieldUpdateEntriesTake(6, [0], 0, 1, [6]), IR.FieldUpdateEntriesTake(6, [0], 0, 0, [0]), IR.FieldUpdateEntriesTake(6, [1], -1, 0, [1]), IR.FieldUpdateEntriesTake(6, [0], 0, 1, [0, 0])]
+	for instruction in invalid
+		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(5)), types, table)) == ""
+			return 2
+	let takes: Array[IR.Instruction] = [IR.MakeArrayTake(7, [0], [0]), IR.ArraySetItemTake(3, 5, 0), IR.FieldUpdateEntriesTake(6, [1], -1, 0, [0]), IR.FieldUpdateEntriesTake(6, [0], 0, 1, [0, 1])]
+	for instruction in takes
+		if IR.verify_module(module(prefix.append(instruction).append(IR.Output(0, IR.Text(), false)).append(IR.Return(5)), types, table)) == ""
+			return 3
+	# Borrowed operands and implicit owner dependencies must not be consumed.
+	let loans = [-1, -1, -1, -1, -1, -1, -1, -1, 0]
+	let loan_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.StringConstant(2, "z"), IR.MakeArray(3, [0]), IR.MakeDict(4), IR.Constant(5, 0), IR.MakeRecord(6, r.id, [4, 3]), IR.BorrowCopy(8, 0)]
+	let bad_loans: Array[IR.Instruction] = [IR.MakeArrayTake(7, [8], [8]), IR.MakeArrayTake(7, [0, 8], [0]), IR.ArraySetItemTake(3, 5, 8), IR.FieldUpdateEntriesTake(6, [1], -1, 8, [8]), IR.FieldUpdateEntriesTake(6, [0], 8, 0, [0])]
+	for instruction in bad_loans
+		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7])), len(types), "", 0)
+		let f = IR.Function("main", body, [], i, types, loans)
+		if IR.verify_module(IR.Module([f], 0, table, "", 0)) == ""
+			return 4
+	# Repeated array inputs remain borrowed, other inputs move. Both mutations
+	# may be the last use of their receiver, but must not consume that credit.
+	let raw = module(prefix.append(IR.MakeArray(7, [0, 0, 1])).append(IR.ArraySet(7, 5, 2)).append(IR.FieldUpdateTake(6, [0], 0, 8)).append(IR.Return(5)), types, table)
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(optimized) != ""
+		print(IR.verify_module(optimized))
+		return 5
+	var made = false
+	var updated = false
+	var field = false
+	for instruction in optimized.functions[!0].body.instructions
+		if instruction == IR.Instruction.MakeArrayTake(IR.MakeArrayTake(7, [0, 0, 1], [1]))
+			made = true
+		if instruction == IR.Instruction.ArraySetItemTake(IR.ArraySetItemTake(7, 5, 2))
+			updated = true
+		if instruction == IR.Instruction.FieldUpdateEntriesTake(IR.FieldUpdateEntriesTake(6, [0], 0, 8, [0, 8]))
+			field = true
+	if not made or not updated or not field
+		return 6
+	print("PASS collection update MIR takes")
+	return 0

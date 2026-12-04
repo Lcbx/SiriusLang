@@ -938,3 +938,57 @@ buffer creation. A single profiled translation per variant measured 5.14 s
 and 4.73 s respectively; this is not a repeated timing benchmark. Native R3
 and R4 emit a byte-identical fixed point (3,631,535 bytes, SHA-256
 `eb6246273b83cd0dbaae98525ee052fdd902d2d1a69403790f63d3d51fffd222`).
+
+
+## Collection construction and update transfers (December 4)
+
+`test_rewrite_collection_update_take.py` exercises `MakeArrayTake`,
+`ArraySetItemTake` and `FieldUpdateEntriesTake` in MIR and source. Mixed literals
+preserve repeated/live/borrowed operands. Unique and shared replacement,
+negative indices, independently owned elements extracted from the receiver,
+nested field append/insert, and equal-key overwrites preserve snapshots and
+balance credits. Conservative, default and physical-reuse native modes pass
+ARC checks. Default and reuse have identical counters.
+
+Matched source fixture, previous default versus new default (strict Clang C11
+`-O0`, same runtime and ownership counters):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| String retains | 48 | 33 |
+| String releases | 80 | 65 |
+| i64 retains | 43 | 31 |
+| i64 releases | 55 | 43 |
+| Allocation calls | 63 | 63 |
+| Generic array / i64 / dictionary clones | 2 / 0 / 1 | 2 / 0 / 1 |
+| Copied elements/entries (array / i64 / dictionary) | 5 / 0 / 1 | 5 / 0 / 1 |
+
+All new/free counts match. The existing append/insert regression also drops
+from 32 to 30 i64 retains (38 string retains unchanged) due to literal and
+replacement transfers.
+
+Matched compiler self-compilation uses the updated source graph emitted by
+the preceding and updated compilers, compiled with strict Clang C11 `-O0`
+and `SIRIUS_OWNERSHIP_PROFILE`, linking the same updated runtime. Both profiled
+executables generate identical output C.
+
+| Counter | Previous emission | Updated emission |
+|---|---:|---:|
+| i64 retains | 15,922,379 | 15,480,170 |
+| Generic array retains | 18,263,730 | 18,262,765 |
+| Dictionary retains | 762,618 | 762,586 |
+| String retains | 8,460,155 | 8,411,466 |
+| Total retains | 43,408,882 | 42,916,987 |
+| Allocation calls | 8,354,899 | 8,354,891 |
+| i64 clones | 616,318 | 616,318 |
+| Generic array clones | 28,242 | 28,242 |
+| Dictionary clones | 2,676 | 2,676 |
+| C bytes | 3,701,668 | 3,700,748 |
+
+491,895 retain/release pairs are eliminated (1.13%). All tracked buffer
+creation/destruction and clone/copied-element counts are identical. A single
+profiled run under concurrent test load measured 6.69 s / 6.90 s and RSS
+38,964 / 39,020 KiB; these are not controlled timing or memory benchmarks.
+No wall-clock or peak-memory improvement is claimed. Native R3/R4 reach
+byte-identical C (3,700,748 bytes, SHA-256
+`ef072212d38c30d73645edfa9596c2e5881d61a5c632e17aa1c508dce7456890`).

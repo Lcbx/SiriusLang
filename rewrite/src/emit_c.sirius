@@ -630,7 +630,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.MakeArrayTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -666,6 +666,44 @@ def extract_field_take(table: IR.TypeTable, root_type: i64, root: string, record
 	lines = lines.append(root + " = (" + c_type(root_type, table) + "){0};\n")
 	lines = lines.append(store_value(table, type, target, "taken", initialize) + "}\n")
 	return "".join(lines)
+
+def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[string], record: i64, path: Array[i64], key: i64, value: i64, takes: Array[i64]) -> string
+	var lines = Array[string]()
+	let type = IR.field_path_type(table, function.types[!record], path)
+	var target = names[!record]
+	for field in path
+		target += ".f" + str(field)
+	# The field owns exactly one credit. Move it out and restore
+	# the result in the same MIR instruction, without retaining.
+	lines = lines.append("{ " + c_type(type, table) + "receiver = " + target + "; " + target + " = NULL;\n")
+	if key >= 0
+		var value_expr = "&" + names[!value]
+		if function.types[!value] == IR.TYPE_BOOL
+			value_expr = "&(bool){" + names[!value] + " != 0}"
+		if len(takes) == 0
+			lines = lines.append(target + " = s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ");\n")
+		else
+			var take_key = "false"
+			var take_value = "false"
+			if IR.contains_slot(takes, key)
+				take_key = "true"
+			if IR.contains_slot(takes, value)
+				take_value = "true"
+			lines = lines.append(target + " = s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ");\n")
+	elif managed_array(table, type)
+		if len(takes) != 0
+			lines = lines.append(target + " = s_array_append_item_take(receiver, &" + names[!value] + ");\n")
+		elif IR.array_element(table, type) == IR.TYPE_BOOL
+			lines = lines.append("bool array_item = " + names[!value] + " != 0; " + target + " = s_array_append(receiver, &array_item);\n")
+		else
+			lines = lines.append(target + " = s_array_append(receiver, &" + names[!value] + ");\n")
+	else
+		lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
+	for take in takes
+		lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
+	lines = lines.append("}\n")
+	return "".join(lines)
+
 
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool) -> string
 	let program = function.body
@@ -816,6 +854,19 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ")", initialize))
 				else
 					lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_make(" + str(len(items)) + ", " + data + ")", initialize))
+			IR.MakeArrayTake(dst, inputs, takes)
+				let element = IR.array_element(table, function.types[!dst])
+				var items = Array[string]()
+				for input in inputs
+					var value = names[!input]
+					if not IR.contains_slot(takes, input)
+						value = retain_value(table, element, value)
+					items = items.append(value)
+				let data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
+				lines = lines.append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ");\n")
+				for take in takes
+					lines = lines.append(names[!take] + " = (" + c_type(element, table) + "){0};\n")
+				lines = lines.append(store_named("store_managed_array", names[!dst], "constructed", initialize) + "}\n")
 			IR.ArrayLength(dst, input)
 				if managed_array(table, function.types[!input])
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_length(" + names[!input] + ");\n")
@@ -880,6 +931,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						lines = lines.append("s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
 				else
 					lines = lines.append("s_array_i64_set(&" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), signed_value(" + names[!item] + "));\n")
+			IR.ArraySetItemTake(input, index, item)
+				lines = lines.append("s_array_set_item_take(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
+				lines = lines.append(names[!item] + " = (" + c_type(function.types[!item], table) + "){0};\n")
 			IR.MakeRecord(dst, type, inputs)
 				var fields = Array[string]()
 				for input in inputs
@@ -925,26 +979,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				else
 					lines = lines.append(names[!dst] + " = " + value + ";\n")
 			IR.FieldUpdateTake(record, path, key, value)
-				let type = IR.field_path_type(table, function.types[!record], path)
-				var target = names[!record]
-				for field in path
-					target += ".f" + str(field)
-				# The field owns exactly one credit. Move it out and restore
-				# the result in the same MIR instruction, without retaining.
-				lines = lines.append("{ " + c_type(type, table) + "receiver = " + target + "; " + target + " = NULL;\n")
-				if key >= 0
-					var value_expr = "&" + names[!value]
-					if function.types[!value] == IR.TYPE_BOOL
-						value_expr = "&(bool){" + names[!value] + " != 0}"
-					lines = lines.append(target + " = s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ");\n")
-				elif managed_array(table, type)
-					if IR.array_element(table, type) == IR.TYPE_BOOL
-						lines = lines.append("bool array_item = " + names[!value] + " != 0; " + target + " = s_array_append(receiver, &array_item);\n")
-					else
-						lines = lines.append(target + " = s_array_append(receiver, &" + names[!value] + ");\n")
-				else
-					lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
-				lines = lines.append("}\n")
+				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, []))
+			IR.FieldUpdateEntriesTake(record, path, key, value, takes)
+				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, takes))
 			IR.SetField(record, field, input)
 				let record_type = function.types[!record]
 				let field_type = table.entries[!record_type].fields[!field].type
