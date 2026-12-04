@@ -72,7 +72,54 @@ def decoded_types() -> bool
 	let missing: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Return(1)]
 	return typed_case(IR.initial_types(), missing, [t, i, IR.NO_TYPE], "main: invalid instruction type")
 
+# Managed-child facts are derived from canonical earlier descriptors, not
+# from the outer aggregate kind. Ownership tracking is a separate property.
+def managed_facts() -> bool
+	let base = IR.initial_types()
+	let empty = IR.intern_record(base, [])
+	let scalar = IR.intern_record(empty.table, [IR.RecordField("x", IR.TYPE_I64)])
+	let text = IR.intern_record(scalar.table, [IR.RecordField("text", IR.TYPE_STRING)])
+	let enumeration = IR.intern_enum(text.table, ["A", "B"])
+	let flat = IR.intern_union(enumeration.table, [IR.RecordField("A", empty.id), IR.RecordField("B", scalar.id)])
+	let managed = IR.intern_union(flat.table, [IR.RecordField("A", scalar.id), IR.RecordField("B", text.id)])
+	let none = IR.intern_optional(managed.table, flat.id)
+	let some = IR.intern_optional(none.table, managed.id)
+	let array = IR.intern_array(some.table, IR.TYPE_I64)
+	let dict = IR.intern_dict(array.table, IR.TYPE_I64, scalar.id)
+	let table = dict.table
+	for type in [IR.TYPE_I64, IR.TYPE_BOOL, empty.id, scalar.id, enumeration.id, flat.id, none.id]
+		if IR.has_managed_children(table, type)
+			return false
+	for type in [IR.TYPE_STRING, text.id, managed.id, some.id, array.id, dict.id]
+		if not IR.has_managed_children(table, type) or not IR.ownership_type(table, type)
+			return false
+	for type in [empty.id, scalar.id, flat.id, none.id]
+		if not IR.ownership_type(table, type)
+			return false
+	if IR.ownership_type(table, enumeration.id) or IR.has_managed_children(table, IR.NO_TYPE) or IR.has_managed_children(table, len(table.entries))
+		return false
+	# A diamond of trivial aggregates must not require exponential recursion.
+	var deep = scalar.id
+	var nested = table
+	for level in 0..24
+		let record = IR.intern_record(nested, [IR.RecordField("left", deep), IR.RecordField("right", deep)])
+		deep = record.id
+		nested = record.table
+	if IR.has_managed_children(nested, deep) or IR.verify_types(nested) != "" or IR.verify_types(table) != ""
+		return false
+	# Reject corrupted facts even when no instruction references the type.
+	for type in [empty.id, scalar.id, enumeration.id, flat.id, none.id, text.id, managed.id, some.id, array.id, dict.id]
+		var corrupt = table
+		corrupt.entries[!type].managed = not corrupt.entries[!type].managed
+		if IR.verify_module(entry(corrupt)) != "invalid managed type fact" or Emit.emit(entry(corrupt)).error != "invalid managed type fact"
+			return false
+	var corrupt = table
+	corrupt.entries[!IR.TYPE_STRING].managed = false
+	return IR.verify_types(corrupt) == "invalid primitive descriptor" and IR.verify_types(table) == ""
+
 def main() -> i64
+	if not managed_facts()
+		return 39
 	if not decoded_types()
 		return 38
 	let original = IR.initial_types()

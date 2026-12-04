@@ -17,12 +17,12 @@ export let TYPE_STRING = 2
 let PRIMITIVE_TYPE_COUNT = 3
 
 export rec RecordField(name: string, type: i64)
-export rec TypeDescriptor(kind: TypeKind, payload: i64, fields: Array[RecordField], key: i64)
+export rec TypeDescriptor(kind: TypeKind, payload: i64, fields: Array[RecordField], key: i64, managed: bool)
 export rec TypeTable(entries: Array[TypeDescriptor], optionals: Dict[i64, i64], records: Dict[string, i64])
 export rec InternedType(table: TypeTable, id: i64)
 
 export def initial_types() -> TypeTable
-	return TypeTable([TypeDescriptor(I64(), NO_TYPE, [], NO_TYPE), TypeDescriptor(Bool(), NO_TYPE, [], NO_TYPE), TypeDescriptor(String(), NO_TYPE, [], NO_TYPE)], Dict[i64, i64](), Dict[string, i64]())
+	return TypeTable([TypeDescriptor(I64(), NO_TYPE, [], NO_TYPE, false), TypeDescriptor(Bool(), NO_TYPE, [], NO_TYPE, false), TypeDescriptor(String(), NO_TYPE, [], NO_TYPE, true)], Dict[i64, i64](), Dict[string, i64]())
 
 export def valid_type(table: TypeTable, id: i64) -> bool
 	return id >= 0 and id < len(table.entries)
@@ -49,7 +49,7 @@ export def intern_optional(table: TypeTable, payload: i64) -> InternedType
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(Optional(), payload, [], NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Optional(), payload, [], NO_TYPE, has_managed_children(table, payload)))
 	result.optionals = result.optionals.insert(payload, id)
 	return InternedType(result, id)
 
@@ -75,7 +75,7 @@ export def intern_array(table: TypeTable, element: i64) -> InternedType
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(Array(), element, [], NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Array(), element, [], NO_TYPE, true))
 	return InternedType(result, id)
 
 export def is_dict(table: TypeTable, id: i64) -> bool
@@ -105,7 +105,7 @@ export def intern_dict(table: TypeTable, key: i64, value: i64) -> InternedType
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(Dictionary(), value, [], key))
+	result.entries = result.entries.append(TypeDescriptor(Dictionary(), value, [], key, true))
 	return InternedType(result, id)
 
 export def is_enum(table: TypeTable, id: i64) -> bool
@@ -145,7 +145,7 @@ export def intern_enum(table: TypeTable, labels: Array[string]) -> InternedType
 			return InternedType(table, id)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(Enum(), NO_TYPE, fields, NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Enum(), NO_TYPE, fields, NO_TYPE, false))
 	return InternedType(result, id)
 
 export def is_union(table: TypeTable, id: i64) -> bool
@@ -180,7 +180,7 @@ export def intern_union(table: TypeTable, variants: Array[RecordField]) -> Inter
 			return InternedType(table, id)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(Union(), NO_TYPE, variants, NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Union(), NO_TYPE, variants, NO_TYPE, fields_have_managed_children(table, variants)))
 	return InternedType(result, id)
 
 export def is_record(table: TypeTable, id: i64) -> bool
@@ -213,7 +213,7 @@ export def intern_record(table: TypeTable, fields: Array[RecordField]) -> Intern
 		return InternedType(table, existing)
 	var result = table
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(Record(), NO_TYPE, ordered, NO_TYPE))
+	result.entries = result.entries.append(TypeDescriptor(Record(), NO_TYPE, ordered, NO_TYPE, fields_have_managed_children(table, ordered)))
 	result.records = result.records.insert(key, id)
 	return InternedType(result, id)
 
@@ -347,6 +347,8 @@ export def verify_types(table: TypeTable) -> string
 						return "noncanonical enum type"
 			I64 | Bool | String
 				return "duplicate primitive type"
+		if descriptor.managed != descriptor_managed(table, descriptor)
+			return "invalid managed type fact"
 	if len(table.optionals) != optionals
 		return "invalid optional type cache"
 	if len(table.records) != records
@@ -640,25 +642,37 @@ def storage(table: TypeTable, type: i64) -> StorageKind
 
 # Runtime ARC is needed only for reference-bearing values. Inline aggregate
 # layout and MIR initialization/ownership rules remain independent of this.
+# Interning computes this fact once from earlier descriptors; verify_types
+# checks it in dependency order before any MIR analysis uses the table.
 export def has_managed_children(table: TypeTable, type: i64) -> bool
-	if not valid_type(table, type)
-		return false
-	match table.entries[!type].kind
+	return valid_type(table, type) and table.entries[!type].managed
+
+def fields_have_managed_children(table: TypeTable, fields: Array[RecordField]) -> bool
+	for field in fields
+		if has_managed_children(table, field.type)
+			return true
+	return false
+
+def descriptor_managed(table: TypeTable, descriptor: TypeDescriptor) -> bool
+	match descriptor.kind
 		String | Array | Dictionary
 			return true
 		I64 | Bool | Enum
 			return false
 		Optional
-			return has_managed_children(table, optional_payload(table, type))
+			return has_managed_children(table, descriptor.payload)
 		Record | Union
-			for field in table.entries[!type].fields
-				if has_managed_children(table, field.type)
-					return true
-			return false
+			return fields_have_managed_children(table, descriptor.fields)
 
 # Inline aggregates have ownership operations even if their fields are trivial.
 export def ownership_type(table: TypeTable, type: i64) -> bool
-	return type == TYPE_STRING or is_array(table, type) or is_dict(table, type) or is_record(table, type) or is_union(table, type) or is_optional(table, type)
+	if not valid_type(table, type)
+		return false
+	match table.entries[!type].kind
+		I64 | Bool | Enum
+			return false
+		String | Array | Dictionary | Optional | Record | Union
+			return true
 
 def ownership_slots(table: TypeTable, types: Array[i64], borrows: Array[i64]) -> Array[i64]
 	var slots = Array[i64]()

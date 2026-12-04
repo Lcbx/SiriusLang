@@ -133,10 +133,14 @@ parenthesized numbers are the milestones below, which hold the details.
    admissibility for current kinds, eliminating repeated recursive checks.
    Matched self-compilation removes 332,847 allocations and 22,806,934
    retain/release pairs. [Measurements](benchmarks/ownership/README.md#typed-mir-decoding-and-type-verification-december-4).
-   Next: measure repeated ownership/managed-child type queries and consider
-   per-table facts computed in descriptor order. Profile remaining operand
-   array construction and reuse decoded facts only where verifier boundaries
-   remain explicit.
+   Done: cache managed-child facts in canonical descriptors at interning,
+   validate them in descriptor order, and classify MIR ownership by kind
+   once. Matched self-compilation eliminates 1,005,157 retain/release pairs
+   with unchanged allocation and CoW counts; the shared-type diamond query
+   is no longer exponential. [Measurements](benchmarks/ownership/README.md#per-type-ownership-facts-december-4).
+   Next: profile remaining operand-array construction, repeated canonical
+   type-table verification (including interning-cache checks), and reuse
+   decoded facts only where verifier boundaries remain explicit.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer

@@ -1767,3 +1767,75 @@ malformed descriptor graphs/missing result descriptors. The added checks
 pass with both compiler implementations. The existing untyped verifier
 passes under native ARC auditing. All 52 emitted-C comparisons (13 source
 fixtures, four modes) are byte-identical.
+
+
+## Per-type ownership facts (December 4)
+
+`TypeDescriptor.managed` caches whether a value contains a reference requiring
+runtime ARC (directly for strings, arrays and dictionaries; transitively for
+inline records, optionals and unions). Interning derives it from earlier
+canonical descriptors. `verify_types` validates each fact after checking the
+structural descriptor and its earlier references, including unused types.
+The flag is not an independent part of type identity. MIR ownership tracking
+still applies to trivial inline aggregates. `ownership_type` now examines
+one descriptor kind instead of repeatedly testing it.
+
+Matched previous and updated native compilers, each Clang 17 `-O2` with
+`SIRIUS_OWNERSHIP_PROFILE`, translating the same updated `rewrite/src` graph
+via `--compile-modules rewrite/src main output.c`:
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 5,872,253 | 5,872,253 |
+| Reallocation requests | 322,767 | 322,767 |
+| i64 array retains | 11,775,055 | 11,775,055 |
+| Generic array retains | 4,429,644 | 3,463,466 |
+| Dictionary retains | 753,813 | 754,047 |
+| String retains | 1,240,515 | 1,201,302 |
+| Total retains | 18,199,027 | 17,193,870 |
+| i64 array / generic array / dictionary clones | 569,268 / 27,981 / 2,619 | 569,268 / 27,981 / 2,619 |
+
+Net elimination of 1,005,157 retain/release pairs (5.52%), with unchanged
+allocation, growth, clone and copied-element counts. A kind-classification-only
+build has 17,288,586 total retains; this isolates 910,441 saved pairs from
+classification and a further net 94,716 from descriptor caching. Restoring
+recursive managed-child queries while preserving the descriptor field and
+its validation gives 17,275,118 retains, confirming 81,248 pairs attributable
+to the constant-time lookup in that representation. All four compilers emit
+identical C on the updated graph, and all ownership counters balance.
+
+The cached boolean increases the compiler's own descriptor C layout from
+32 to 40 bytes on the measured 64-bit target; no user value or runtime ABI
+layout changes. Three interleaved timing pairs (concurrent regression and
+seed builds) give median wall time 1.65 -> 2.01 s, CPU time 1.64 -> 1.61 s,
+and maximum process RSS 34,876 -> 34,592 KiB. Wall/CPU ranges overlap, so
+no reliable timing improvement is claimed; RSS is whole-process peak, not
+heap bytes. Native fixed point: 3,549,132 bytes, SHA-256
+`45eb4ac81dd9f45e4e31d3e7949d055fc2f78734e466518075e64c5c11b73144`.
+
+### Shared descriptor graph stress case
+
+Stage `rewrite/benchmarks/type_facts_diamond.sirius` as `Main.sirius` next to
+the corresponding revision's `rewrite/src/ir.sirius` in a temporary module
+root. Compile with its rewrite compiler (`--compile-modules ROOT Main
+output.c`), then build the generated C with Clang `-O2
+-DSIRIUS_OWNERSHIP_PROFILE`, linking the rewrite runtime. Run without arguments.
+The workload interns a scalar record and twenty records whose two fields
+refer to the preceding canonical descriptor, validates the table, and queries
+whether the final type is managed. It allocates descriptors, not expanded
+aggregate values.
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Total retains | 8,388,979 | 603 |
+| Allocation requests | 770 | 770 |
+| CoW clones | 0 | 0 |
+
+The updated managed-child classification visits the descriptor DAG in order
+instead of recursively traversing repeated child references. This is a
+synthetic scaling test, not a representative compiler wall-time benchmark.
+The canonical-type regression also checks a 24-level graph, trivial and
+managed optionals/records/unions, reference buffers, old table snapshots and
+corrupted facts (including an unused type and a primitive). The native ARC
+and ASan/UBSan checks pass; all 52 comparisons of emitted C across 13 source
+fixtures and four ownership modes remain byte-identical.
