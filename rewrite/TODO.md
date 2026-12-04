@@ -16,7 +16,8 @@ dependencies; Python handles test/build orchestration only.
 
 ## Current subset
 
-The original compiler builds the rewrite. The executable subset accepts:
+The original compiler can seed the rewrite, and native rewrite generations
+compile the complete current source graph. The executable subset accepts:
 
 - typed functions with one `main() -> i64`, forward and mutually recursive
   calls, scalar/string expressions, `Optional[T]` over executable payloads,
@@ -50,205 +51,258 @@ functions.
 - A separate rewrite C seed reproduces that fixed point without the original
   compiler or its MIR runner.
 
-## Current priority order (2026-12-01 audit)
+## Current priority order (2026-12-04)
 
-Independent self-compilation is the immediate goal, but ownership architecture
-is not postponed until after bootstrap. Remaining work runs in this order;
-parenthesized numbers are the milestones below, which hold the details.
+Native self-compilation is reproducible; independent bootstrap and a complete
+compiler-process ARC audit are still open. Finish the current ownership and
+copying work with a bounded scope, then prioritize correctness and bootstrap.
+The milestones below retain detailed requirements and historical evidence.
 
-1. **Done (Linux): dense generated C slot layout** (6A, 7). One cell per typed
-   slot, no untyped arena holes, shared layout for references, initialization
-   and cleanup. R2 reproduces its C at the default 8 MiB stack limit. Verify on
-   other platforms during bootstrap validation, notably Windows, whose default
-   main-thread stack is typically 1 MiB. Stopgap if needed: run the compiler's
-   `main` on a thread with an explicitly large stack.
-2. **Ownership elaboration (in progress, 6A).** Done: [accumulation
-   benchmarks](benchmarks/ownership/README.md), consuming append/insert, typed
-   `Dup`/`Move`/`Drop` for all managed and inline aggregate types, and explicit
-   return ownership and function-exit cleanup, explicit copy/move initialization
-   and overwrite cleanup. Next: remaining result operations and general
-   borrowed operands, verified across calls, branches, loops and exits.
-3. **Interim ownership transfers (6A, ahead of general liveness).** Done:
-   direct container reads, fresh literal/record moves, whole-binding and inline
-   record-path append/insert takes. All five unshared fixtures have zero clones;
-   the shared fixtures preserve their clone/copy counts. Next: liveness and
-   earlier drops, then indexed aggregate transfers. Treat
-   `dict_*` results as provisional until item 6.
-4. **Liveness and last-use drops (6A).** Default backward block liveness
-   and last-use drops and transfers, including branch-specific drops, now
-   work. [Measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3)
-   show fewer dead-alias clones and lower peak live buffers, but a slower
-   compiler workload in the initial experiment. Subsequent consuming-call work
-   makes the pass standard; retain the conservative diagnostic mode. Done:
-   reuse decoded verifier facts and replace dead-source `DupInit` + `Drop`
-   pairs with `MoveInit`; split branch edges and release unused parameters on
-   entry. Lexical ranges and source points now survive lowering and MIR rewriting;
-   a separate opt-in scope-drop pass uses conditional clears on exiting edges.
-   Done: reuse final verifier may-initialization facts to omit proven-empty
-   clears and exit cleanup in both last-use layouts. Done: use empty-destination
-   facts to separate initialization from overwrite release. Done: omit entry
-   zeroing for groups without possible-only release operands. Done: take last-use
-   managed children into/from inline aggregates; transfer append elements and
-   independent dictionary keys/values into consumed receivers (including equal-key
-   overwrites). [Matched measurements](benchmarks/ownership/README.md#collection-element-transfers-december-4).
-   Done: array literals, indexed array replacements and field-path append/insert
-   transfers with distinct ownership credits. [Matched measurements](benchmarks/ownership/README.md#collection-construction-and-update-transfers-december-4).
-   Done: checked/optional indexed extraction of managed elements with runtime
-   uniqueness fallback; [measurements](benchmarks/ownership/README.md#consuming-indexed-extraction-december-4).
-   Done: ordinary record-field replacement via `SetField` with `take_input = true`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
-   Done: consuming lazy optional defaults, including absent-edge restoration
-   without extending the verifier's ownership-state model; [measurements](benchmarks/ownership/README.md#consuming-optional-defaults-december-4).
-   Done: consuming structural rewraps of inline aggregates and unique collection
-   storage; shared conversions transfer their newly built elements into the
-   destination without another retain. [Measurements](benchmarks/ownership/README.md#consuming-structural-rewraps-december-4).
-   Done: share last-use transfer eligibility, operand occurrence checks,
-   slot-list remapping and typed construction/update emission. Last-use drops
-   now reuse the edge-drop owned-slot mask without copying the input list.
-   [Matched measurements](benchmarks/ownership/README.md#ownership-transfer-consolidation-december-4).
-   Done: unify variable-arity construction/call transfers around direct
-   **operand positions** and enable one-credit transfers from repeated owned
-   operands. [Measurements](benchmarks/ownership/README.md#operand-position-transfers-december-4).
-   Done: consolidate receiver/element updates and repeated dictionary operands;
-   consolidate indexed and inline aggregate extraction with `take_input`.
-   Done: unify optional/union constructors, rewraps, field and indexed replacement.
-   [Measurements](benchmarks/ownership/README.md#fixed-arity-ownership-consolidation-december-4).
-   Done: bare unconverted managed call arguments use the binding slot directly,
-   including repeated names. Last-use transfer and borrow conventions remain
-   MIR decisions. [Measurements](benchmarks/ownership/README.md#direct-call-argument-lowering-december-4).
-   Done: avoid fixed-operand and successor array literals in MIR analysis;
-   matched self-compilation removes 1,313,332 allocations without changing
-   retains, clones or copied elements. [Measurements](benchmarks/ownership/README.md#scalar-mir-analysis-iteration-december-4).
-   Done: reuse formatted fallthrough labels, format each octal byte escape
-   once, and bypass join construction when a literal has no escapes.
-   Matched self-compilation eliminates 152,124 allocations with unchanged
-   retains and CoW. [Measurements](benchmarks/ownership/README.md#string-emission-and-literal-decoding-december-4).
-   Done: fuse typed string addition trees (including interpolation) into
-   one variadic MIR operation, retaining left-to-right leaf evaluation.
-   Matched self-compilation removes 531,381 allocations net.
-   [Measurements](benchmarks/ownership/README.md#string-concatenation-fusion-december-4).
-   Done: keep expected operand types only in the legacy untyped verifier;
-   exact typed MIR validation uses scalar expectations or existing descriptors
-   and signatures. Compact static definition bits replace redundant storage
-   classification. The validated acyclic type table proves runtime
-   admissibility for current kinds, eliminating repeated recursive checks.
-   Matched self-compilation removes 332,847 allocations and 22,806,934
-   retain/release pairs. [Measurements](benchmarks/ownership/README.md#typed-mir-decoding-and-type-verification-december-4).
-   Done: cache managed-child facts in canonical descriptors at interning,
-   validate them in descriptor order, and classify MIR ownership by kind
-   once. Matched self-compilation eliminates 1,005,157 retain/release pairs
-   with unchanged allocation and CoW counts; the shared-type diamond query
-   is no longer exponential. [Measurements](benchmarks/ownership/README.md#per-type-ownership-facts-december-4).
-   Done: validate the canonical type table once inside `prepare_emission`;
-   unchanged tables need no revalidation across ownership passes, but signatures,
-   bodies and loans retain their existing checks. Public standalone analysis
-   entry points still validate their input tables. Matched self-compilation
-   eliminates 121,749 retain/release pairs and 7,241 allocations.
-   [Measurements](benchmarks/ownership/README.md#shared-type-table-validation-december-4).
-   Done: use packed inline `FlowSlots` for zero to three small slot IDs
-   (including short variadic lists); reuse or spill to ordinary arrays for
-   longer dependencies or full-width IDs. No program slot limit is added.
-   Matched self-compilation eliminates 7,233,834 retain/release pairs and
-   375,526 allocations; the wider unpacked alternative was rejected after
-   timing and RSS measurements. [Measurements](benchmarks/ownership/README.md#inline-decoded-operands-december-4).
-   Done: profile generic-array clone sites in emitted C, including logical
-   bytes copied. Whole-flow copies account for only about 7 MB of the
-   preceding compiler's 5.77 GB of copied generic-array element data; the
-   node arena dominates. Extract parser node IDs before threading the
-   owned state through expressions, match arms, loops and interpolation,
-   exploiting existing last-use aggregate extraction. Matched compiler
-   copying falls to 1.94 GB (66.4% less), median profiled wall time 1.56 s
-   to 0.67 s. [Measurements](benchmarks/ownership/README.md#parser-state-threading-december-4).
-   Done: bounded block-local scalar record projection scheduling after loan
-   canonicalization, before last-use transfer. Reuse decoded flows and liveness
-   block boundaries; preserve mutations, CFG entries, old destination reads,
-   loans and lexical validity. The native fixture eliminates two of six array
-   clones; the earlier parser's copy count drops from 3.10M to 2.81M, recovering
-   part of the manual state-threading improvement without source changes.
-   [Measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
-   Done: detach the parser node and scope arenas before indexed fixups;
-   hoist remaining guard/optional node IDs, and keep semantic rewrites in a
-   local resolved-node array until checking succeeds. Preserve the original
-   parse snapshot and all diagnostics. Matched compiler generic-array copied
-   bytes fall from 1.99 GB to 194 MB; median profiled wall time 0.70 to 0.58 s.
-   [Measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
-   Next: investigate direct indexed mutation of record-field arrays through
-   existing path-update lowering, so users need not explicitly detach fields
-   with an empty array. Preserve argument evaluation and bounds-check order,
-   loans and CoW snapshots. Profile the remaining parser append aliases
-   (about 176 MB of copied bytes); avoid speculative whole-flow refactors.
-   Reuse decoded flows across passes only when profiling justifies it and
-   verifier boundaries remain explicit.
-   Prioritize measured compiler hot spots over additional opcodes.
-   Measure retain/release, clone and copied-element counts plus native time and
-   memory; preserve shared snapshots and the runtime CoW fallback. Infer
-   broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
-   argument transfers (`Call` with transfer positions, default last-use pass). Matched
-   self-compilation: generic array clones 60,937 -> 21,416, copied elements
-   251.9M -> 74.7M; a focused state-accumulation fixture retains only its
-   intentional snapshot clone. Continue isolating the remaining parser-state
-   aliases after the measured state-threading improvement above; measure
-   parser scaling and broaden read-only loan coverage. Multi-
-   argument transfer now eliminates all unnecessary clones in a two-buffer
-   accumulation fixture and reduces compiler-workload dictionary clones from
-   10,283 to 2,318 (matched updated sources); generic array copies remain
-   essentially unchanged. The same liveness drives physical slot
-   reuse (first item of 8A).
-   Done: inferred direct-call conventions and explicit stable local loans
-   (`BorrowCopy`, `BorrowField`, `BorrowPath`), including transitive owner liveness and
-   verification. Single-definition loans now extend across CFG edges and loop
-   backedges when owner stability and lexical lifetimes hold on every path
-   to a use. Borrowed cells need neither zero initialization nor cleanup.
-   Done: omit untyped parser-arena slots during lowering. Late full logical-slot
-   compaction and lifetime-preserving Nop coalescing were measured and discarded
-   due to translation overhead. Loan holes remain; revisit only with evidence
-   of a cheaper integration.
-   See [matched MIR measurements](benchmarks/frames/README.md#logical-mir-compaction).
-   Experimental physical slot reuse now combines those dependencies with
-   forward may-ownership (8A). Keep it opt-in pending lower analysis overhead;
-   reuse the explicit owner dependencies for the parallel-region check (item 9).
-5. **ARC auditing of compiler workloads and physical ownership roots**,
-   recursing into managed fields of inline aggregates. Simplify the rewrite
-   runtime only after its ownership contracts and tests show which helpers are
-   needed. Keep non-atomic RC on shared buffers, inline aggregates and typed
-   copy/drop helpers; do not restore refcounted record/union wrappers.
-6. **Specialization/inference fixes the graph needs (5) and insertion-ordered
-   dictionaries (6B)** before the independent seed. The 6B change replaces the
-   dictionary representation (dense key/value columns plus an index), so
-   schedule it before drawing conclusions from dictionary ownership
-   measurements, or re-run them afterwards. Fix UTF-8 and equality
-   discrepancies in focused changes; if deferred, keep explicit conformance
-   failures rather than blessing them.
-7. **Independent self-compilation**, audited generations and a fixed point (7).
-8. **Generalized descriptors, method/operation resolution and array layout
-   boundaries (8).** Replace the transitional intrinsic dictionary with the
-   Sirius library design over safe arrays/buffers once prerequisites exist,
-   without optimizing its temporary representation absent evidence. Before
-   changing array storage, settle in the design the reference-count
-   granularity of arrays of records and the semantics of boxed recursive types;
-   both shape generated copy/drop helpers (D9, D12). The design now proposes
-   per-column counts with a per-field AoS fallback and an SCC-rooted boxing rule
-   (§6.6, §7.2); accept or revise those before coding.
-9. **Remaining design workstreams** (see "After independent self-compilation"):
-   ranked arrays, SoA, pure callbacks, fusion, dead-buffer reuse (§8.1) and
-   SIMD. These remove allocations outright, so they precede the escape-analysis
-   and region experiments. Ordinary buffers keep thread-confined, non-atomic
-   counts, and parallel operations are limited to flat element and result
-   types, where they are RC-free (proposed, §8.1, D5). `Shared[T]` is a
-   separate deferred workstream.
-10. **Escape analysis and bounded frame/scratch allocation** (rest of 8A).
-    These are separate from ownership correctness and are not bootstrap
-    prerequisites. Start only after fusion and dead-buffer reuse exist or are
-    ruled out, and continue only for workloads whose residual allocator calls or
-    peak memory justify it. Slot reuse becomes a bootstrap prerequisite only if
-    measured stack pressure, including on Windows, blocks bootstrap.
+### P0 — Finish nested updates and the measured parser bottleneck (6A)
 
-Items citing *proposed* rules depend on LANGUAGE_DESIGN.md decisions not yet
-accepted. The design now records proposed resolutions for most open decisions
-(see its Appendix A.4); only D5's concurrency API, D29 and D32 remain fully
-open. They are scheduling inputs, not settled design; do not implement them as
-if the decision were closed, and promote or revise them in the design first.
+1. Generalize the existing MIR `FieldUpdateTake` to `FieldUpdate`; rename the
+   lowering-only `FieldUpdate` helper to `FieldUpdatePattern`. Use an explicit
+   operation kind (append, dictionary insert, indexed array replacement)
+   rather than the `key == -1` sentinel. Reuse `OperandOwnership`, field-path
+   verification, last-use eligibility, loan stability, remapping and typed
+   emission. First preserve append/insert output and ownership counters.
+   The record remains owned; its collection field is moved, updated and
+   restored within one instruction.
+2. Implement direct checked indexed replacement of record-field arrays,
+   including updates of fields within inline array elements (e.g.
+   `p.nodes[!id].right = target`). Preserve evaluation and bounds-check order,
+   parent CoW, managed children, repeated operands and live borrows. Fall back
+   to conservative lowering when the root or path cannot be proven safe.
+   Prefer fused operations with no observable partially moved parent. Cover
+   unique and shared arrays, nested fields, negative/out-of-bounds indices,
+   argument reads of the receiver and malformed MIR. Require zero avoidable
+   clones in unique updates and exact snapshot preservation. Do not introduce
+   user-visible mutation or runtime record tracking.
+3. Remove manual parser arena detachment where the generalized instruction
+   achieves the same or better copy budget. Preserve the semantic checker's
+   original syntax snapshot and separate resolved arena unless measurements
+   justify a change. Verify fingerprints, diagnostics and the native fixed point.
+4. Profile remaining parser node-append aliases with
+   `tools/profile_rewrite_clone_sites.py`. The latest matched run copies
+   193.6 MB of generic-array element data, of which node append accounts for
+   175.7 MB. The 32/64-block parser workloads copy 265,488/1,052,192 elements:
+   doubling input still nearly quadruples copy volume. Extend the scaling
+   benchmark to larger sizes and isolate avoidable snapshots; aim for linear
+   or amortized-linear copying for unshared parsing. If eliminating the
+   remaining quadratic scaling requires a larger redesign, record the evidence
+   and defer it rather than block the independent seed indefinitely.
+
+Exit: focused ARC/CoW and invalid-MIR tests, parser/semantic regressions,
+matched clone/copy/time/RSS measurements, and a reproducible native fixed point.
+Do not expand this phase into speculative ownership opcode or storage changes.
+
+### P1 — Close ownership correctness gaps (6A, 8A)
+
+- Resolve the known compiler-process ARC credit failures and audit physical
+  ownership roots recursively through inline aggregates. Run full audited
+  self-compilation, not just generated-program tests or balanced counters.
+- Validate the interaction of lexical scope drops, last-use transfers,
+  transitive loans and CFG exits. Keep scope drops opt-in until their combined
+  behavior is verified; retain conservative emission for differential tests.
+- Validate physical slot reuse against the same ownership roots, CFG/lifetime
+  facts and actual stack high-water measurements. Keep dense layout as the
+  default unless stack pressure or measured benefit warrants a change.
+  Check Windows and constrained stack limits during bootstrap validation.
+- Address remaining initialization/overwrite, consumption and borrow correctness
+  gaps found by these audits. Runtime helper cleanup follows verified contracts.
+  Records, optionals and unions remain inline; only shared backing buffers use
+  runtime RC/CoW.
+
+### P2 — Correct observable semantics and required specialization (3, 5, 6B)
+
+- Implement insertion-ordered dictionaries, including replacement, growth,
+  managed entries and iteration snapshots. Re-run dictionary ownership
+  benchmarks after the representation change; older results are provisional.
+- Fix UTF-8 validity and slicing/input boundaries and reject composite equality
+  that requires unsupported equality. Keep proposed whole-value array equality
+  (D15) gated on design acceptance and schedule it after the fixed point as in
+  6B. If a nonblocking correction is deferred, record an explicit conformance
+  failure rather than silently accepting the discrepancy.
+- Finish specialization/result inference, comparison and output operations
+  actually needed by the rewrite graph. Verify any remaining symbol-table
+  migration work; do not make unrestricted generics or unrelated language
+  features prerequisites for the seed.
+
+### P3 — Complete independent bootstrap (7)
+
+- Pin the source graph, runtime, options and deterministic fixed-point check.
+  Extend compiler overrides and build test drivers with rewrite generations
+  without silent legacy fallback. Run the entire rewrite regression suite,
+  including invalid programs, ARC-audited compiler executions and CoW tests.
+- Validate Clang/GCC and Windows, including stack limits and the opt-in slot
+  layout if needed. Commit a separate rewrite C seed and document the clean
+  regeneration/check path using only that seed, the rewrite runtime and a
+  system C compiler. Keep the original seed and tooling until a reviewed cutover.
+
+### P4 — Resume design-conformance development (8, then 8A)
+
+- Generalized descriptors, general member calls, statically checked ordinary
+  indexing and layout-independent array operations. Settle boxed recursion
+  and array-of-record RC granularity (D9, D12) before implementing storage
+  changes; migrate the transitional dictionary to safe Sirius-native buffer
+  primitives when prerequisites exist.
+- Ranked arrays, borrowed slices/projections and SoA; pure callbacks,
+  functional array operations, broadcasting and numerical library support.
+  Establish unfused semantics first, then fusion, dead-buffer reuse and SIMD.
+  Parallel execution and `Shared[T]` follow accepted design rules.
+- Escape analysis and bounded frame/scratch allocation only after the above
+  allocation-eliminating work exists or is ruled out, and residual allocator
+  or peak-memory measurements justify it. These are not bootstrap prerequisites.
+
+### Evidence-gated follow-up optimizations (not bootstrap blockers)
+
+- Profile remaining i64-array and dictionary clone sites after the dictionary
+  change; investigate field-sensitive mutation, read-only loan coverage,
+  managed field extraction and redundant aggregate snapshots where measured.
+- Extend scalar projection scheduling only for demonstrated missed cases;
+  cross-block motion requires a separate CFG/lifetime proof. The current
+  bounded block-local pass is not a general alias analysis.
+- Consider broader collection-update consolidation (empty field path for a
+  local receiver, separate source/destination where needed) and optional-default
+  consolidation only if they simplify verified semantics. Preserve branch
+  restoration, ownership credits and the unique/shared runtime paths.
+- Whole-flow copying, decoded-flow sharing, descriptor copies, unused logical
+  slots and loop string accumulation are lower priorities. Existing analysis
+  already shares verified flows, packed operand dependencies and type-table
+  validation. Earlier full logical-slot compaction and Nop coalescing were
+  rejected on measured translation cost; revisit only with a cheaper approach
+  and new evidence. Whole-flow copies were about 7 MB of the previous 5.77 GB
+  copied generic-array data; reprofile before redesigning `Flow`.
+
+Items citing proposed rules depend on LANGUAGE_DESIGN.md decisions not yet
+accepted. The design records proposals for most open decisions (Appendix A.4);
+D5's concurrency API, D29 and D32 remain open. Accept or revise proposals in the
+language design before implementing them as final semantics.
+
+## Completed ownership and performance work (December 3–4)
+
+Historical record, not another active priority list. See 6A and the
+[ownership benchmarks](benchmarks/ownership/README.md) for precise contracts
+and measurements. Dense slot layout works at the default Linux stack limit;
+physical slot reuse remains opt-in. Consuming calls, inferred borrowed
+parameters, canonical identity and field loans, and backward block liveness
+with branch-specific drops are implemented; conservative emission remains
+available. The following optimizations build on that foundation:
+
+- reuse decoded verifier facts and replace dead-source `DupInit` + `Drop`
+  pairs with `MoveInit`; split branch edges and release unused parameters on
+  entry. Lexical ranges and source points now survive lowering and MIR rewriting;
+  a separate opt-in scope-drop pass uses conditional clears on exiting edges.
+- reuse final verifier may-initialization facts to omit proven-empty
+  clears and exit cleanup in both last-use layouts; use empty-destination
+  facts to separate initialization from overwrite release; omit entry zeroing
+  for groups without possible-only release operands.
+- take last-use managed children into/from inline aggregates; transfer append elements and
+  independent dictionary keys/values into consumed receivers (including equal-key
+  overwrites). [Matched measurements](benchmarks/ownership/README.md#collection-element-transfers-december-4).
+- array literals, indexed array replacements and field-path append/insert
+  transfers with distinct ownership credits. [Matched measurements](benchmarks/ownership/README.md#collection-construction-and-update-transfers-december-4).
+- checked/optional indexed extraction of managed elements with runtime
+  uniqueness fallback; [measurements](benchmarks/ownership/README.md#consuming-indexed-extraction-december-4).
+- ordinary record-field replacement via `SetField` with `take_input = true`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
+- consuming lazy optional defaults, including absent-edge restoration
+  without extending the verifier's ownership-state model; [measurements](benchmarks/ownership/README.md#consuming-optional-defaults-december-4).
+- consuming structural rewraps of inline aggregates and unique collection
+  storage; shared conversions transfer their newly built elements into the
+  destination without another retain. [Measurements](benchmarks/ownership/README.md#consuming-structural-rewraps-december-4).
+- share last-use transfer eligibility, operand occurrence checks,
+  slot-list remapping and typed construction/update emission. Last-use drops
+  now reuse the edge-drop owned-slot mask without copying the input list.
+  [Matched measurements](benchmarks/ownership/README.md#ownership-transfer-consolidation-december-4).
+- unify variable-arity construction/call transfers around direct
+  **operand positions** and enable one-credit transfers from repeated owned
+  operands. [Measurements](benchmarks/ownership/README.md#operand-position-transfers-december-4).
+- consolidate receiver/element updates and repeated dictionary operands;
+  consolidate indexed and inline aggregate extraction with `take_input`.
+- unify optional/union constructors, rewraps, field and indexed replacement.
+  [Measurements](benchmarks/ownership/README.md#fixed-arity-ownership-consolidation-december-4).
+- bare unconverted managed call arguments use the binding slot directly,
+  including repeated names. Last-use transfer and borrow conventions remain
+  MIR decisions. [Measurements](benchmarks/ownership/README.md#direct-call-argument-lowering-december-4).
+- avoid fixed-operand and successor array literals in MIR analysis;
+  matched self-compilation removes 1,313,332 allocations without changing
+  retains, clones or copied elements. [Measurements](benchmarks/ownership/README.md#scalar-mir-analysis-iteration-december-4).
+- reuse formatted fallthrough labels, format each octal byte escape
+  once, and bypass join construction when a literal has no escapes.
+  Matched self-compilation eliminates 152,124 allocations with unchanged
+  retains and CoW. [Measurements](benchmarks/ownership/README.md#string-emission-and-literal-decoding-december-4).
+- fuse typed string addition trees (including interpolation) into
+  one variadic MIR operation, retaining left-to-right leaf evaluation.
+  Matched self-compilation removes 531,381 allocations net.
+  [Measurements](benchmarks/ownership/README.md#string-concatenation-fusion-december-4).
+- keep expected operand types only in the legacy untyped verifier;
+  exact typed MIR validation uses scalar expectations or existing descriptors
+  and signatures. Compact static definition bits replace redundant storage
+  classification. The validated acyclic type table proves runtime
+  admissibility for current kinds, eliminating repeated recursive checks.
+  Matched self-compilation removes 332,847 allocations and 22,806,934
+  retain/release pairs. [Measurements](benchmarks/ownership/README.md#typed-mir-decoding-and-type-verification-december-4).
+- cache managed-child facts in canonical descriptors at interning,
+  validate them in descriptor order, and classify MIR ownership by kind
+  once. Matched self-compilation eliminates 1,005,157 retain/release pairs
+  with unchanged allocation and CoW counts; the shared-type diamond query
+  is no longer exponential. [Measurements](benchmarks/ownership/README.md#per-type-ownership-facts-december-4).
+- validate the canonical type table once inside `prepare_emission`;
+  unchanged tables need no revalidation across ownership passes, but signatures,
+  bodies and loans retain their existing checks. Public standalone analysis
+  entry points still validate their input tables. Matched self-compilation
+  eliminates 121,749 retain/release pairs and 7,241 allocations.
+  [Measurements](benchmarks/ownership/README.md#shared-type-table-validation-december-4).
+- use packed inline `FlowSlots` for zero to three small slot IDs
+  (including short variadic lists); reuse or spill to ordinary arrays for
+  longer dependencies or full-width IDs. No program slot limit is added.
+  Matched self-compilation eliminates 7,233,834 retain/release pairs and
+  375,526 allocations; the wider unpacked alternative was rejected after
+  timing and RSS measurements. [Measurements](benchmarks/ownership/README.md#inline-decoded-operands-december-4).
+- profile generic-array clone sites in emitted C, including logical
+  bytes copied. Whole-flow copies account for only about 7 MB of the
+  preceding compiler's 5.77 GB of copied generic-array element data; the
+  node arena dominates. Extract parser node IDs before threading the
+  owned state through expressions, match arms, loops and interpolation,
+  exploiting existing last-use aggregate extraction. Matched compiler
+  copying falls to 1.94 GB (66.4% less), median profiled wall time 1.56 s
+  to 0.67 s. [Measurements](benchmarks/ownership/README.md#parser-state-threading-december-4).
+- bounded block-local scalar record projection scheduling after loan
+  canonicalization, before last-use transfer. Reuse decoded flows and liveness
+  block boundaries; preserve mutations, CFG entries, old destination reads,
+  loans and lexical validity. The native fixture eliminates two of six array
+  clones; the earlier parser's copy count drops from 3.10M to 2.81M, recovering
+  part of the manual state-threading improvement without source changes.
+  [Measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
+- detach the parser node and scope arenas before indexed fixups;
+  hoist remaining guard/optional node IDs, and keep semantic rewrites in a
+  local resolved-node array until checking succeeds. Preserve the original
+  parse snapshot and all diagnostics. Matched compiler generic-array copied
+  bytes fall from 1.99 GB to 194 MB; median profiled wall time 0.70 to 0.58 s.
+  [Measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
+- Direct-call conventions and explicit stable local loans (`BorrowCopy`,
+  `BorrowField`, `BorrowPath`) account for transitive owner liveness, including
+  CFG edges and loop backedges. Borrowed cells need no zeroing or cleanup.
+  Multiple last-use call transfers eliminate avoidable two-buffer accumulation
+  clones; see [ownership benchmarks](benchmarks/ownership/README.md).
+- Untyped parser-arena slots are omitted during lowering. Late full logical-slot
+  compaction and lifetime-preserving Nop coalescing were measured and rejected
+  due to translation overhead; loan holes remain.
+  See [matched MIR measurements](benchmarks/frames/README.md#logical-mir-compaction).
+  Experimental slot reuse combines owner dependencies and forward may-ownership.
 
 ## Audit status
+
+- **December 4 arena fixups (latest).** Native fixed point: 3,613,568 bytes,
+  SHA-256 `3bd794f4654f9a7eb280562de382819654a78aad7017fa71de0a3deb11ef909c`.
+  Parser and semantic arena fingerprints and invalid-input diagnostics are
+  preserved; matched generic-array copied bytes drop from 1.99 GB to 194 MB,
+  and median profiled wall time from 0.70 to 0.58 s. See
+  [measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
+  The preceding seed-built rewrite, Clang and GCC reproduce the fixed point;
+  a fresh legacy-seed rebuild, complete regression run, compiler-process ARC
+  audit and Windows validation remain unconfirmed. This does not establish an
+  independent committed seed.
 
 - **Canonical field loan paths.** The seed-built rewrite and native rebuild
   emit identical 4,242,209-byte C (SHA-256
@@ -370,7 +424,7 @@ if the decision were closed, and promote or revise them in the design first.
   limit came from a generated checker function with 6,484 slots replicated
   across type-specific arrays: a C frame-layout problem, not an I/O error. It is
   resolved on Linux.
-- **Open.** An ARC-audited R2 passes a linked-module smoke test, but its full
+- **Open (historical audit; retest in P1).** An ARC-audited R2 passes a linked-module smoke test, but its full
   self-compilation exceeds a 140-second timeout. Separately, the compiler
   process fails ARC credit checks when linked to an audited runtime (C emission
   fails even for `return 0`). These failures are independent of
@@ -420,8 +474,14 @@ number of ways that an operand's ownership is represented.
    Done: `MakeOptional`, `MakeUnion`, `RewrapValue`, `SetField` use `take_input`;
    `ArraySet` uses `take_item`. Keep runtime unique/shared paths explicit;
    the branch-specific optional-default edge restoration and `ReturnTake` cleanup
-   contracts stay distinct. Do not model partially owned aggregates or infer ownership
+   contracts stay distinct for now. Do not model partially owned aggregates or infer ownership
    from C emission. `DupInit`, `MoveInit`, `Drop` and `Clear` remain explicit.
+
+5. Next (P0): generalize `FieldUpdateTake` as `FieldUpdate` with explicit
+   append/insert/replace semantics and reuse the current position-based credit
+   model. The lowering helper becomes `FieldUpdatePattern`. Extend fused paths
+   to indexed replacements before considering broader standalone collection
+   update or optional-default consolidation; those are evidence-gated follow-ups.
 
 Do not add an unconditional wrapper or heap-backed operand vector to every
 MIR instruction without measuring its effect on the compiler's own storage
@@ -818,20 +878,28 @@ Done:
 
 Open:
 
-- [ ] **Indexed aggregate paths and broader field transfers.** Extend to
-  arrays of records only after preserving checked index evaluation, parent
-  CoW and child ownership. Chained updates and nonidentical paths remain
-  conservative. If separate take/put operations are needed, verify partially
-  moved aggregates (no parent read or exit until restoration or verified
-  cleanup); the fused record operation has no such window. Single-definition
-  field borrows now span CFG edges; multiple-definition loans, indexed
-  projections and additional argument-read aliases remain open.
+- [ ] **Generalized field updates and indexed aggregate paths (P0).** Rename
+  `FieldUpdateTake` to `FieldUpdate` and the lowering helper to
+  `FieldUpdatePattern`. Replace the append sentinel with an explicit operation
+  kind. Extend the fused path to checked array replacement, including fields
+  of inline elements; preserve evaluation and bounds-check order, parent CoW,
+  child ownership and loan dependencies. Verify managed replacement credits and
+  repeated inputs with the existing position-based machinery. Chained updates
+  and nonidentical paths remain conservative unless proven safe. Keep any
+  temporarily detached child internal to one instruction; do not introduce
+  partially moved aggregate states without a separate verified design. Compare
+  native output, exact ARC/CoW counts, invalid MIR and the self-hosted fixed
+  point. Remove manual arena detachment only after reproducing its measured
+  copy benefit. Single-definition field borrows already span CFG edges;
+  multiple-definition loans, indexed projections and additional argument-read
+  aliases remain evidence-gated follow-ups.
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
   The final verifier now derives sparse clear/exit emission from possible
   initialization in last-use mode, including proven-empty result writes.
-  Next: account for partially moved values and broader loans. Direct terminal
+  Broader loans and any future partially moved values require a separate
+  verified design; they are not prerequisites for the fused P0 updates. Direct terminal
   return transfer now verifies that its result is owned, including with
   borrowed parameters and projections.
 - [x] **Measure the cost of the zero representation.** The
@@ -876,7 +944,7 @@ Open:
   returns, and no double drops or use after transfer. Account for borrowed
   values and their owners, including nested aggregate operations, and add
   malformed-IR tests.
-- [ ] **Liveness and scope drops (experimental partial implementation).**
+- [ ] **Liveness and scope drops (default last-use; experimental lexical drops).**
   `ir.sirius` shares checked instruction flow decoding with the verifier and
   computes backward packed live-in/live-out sets at block boundaries, iterating
   through loop backedges. After elaboration, insert `Drop` for a just-read or
@@ -919,13 +987,11 @@ Open:
   loops, branch edges, return, optional values and CoW snapshots. See
   [measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
   Keep scope drops opt-in: metadata increases compiler memory/time even in
-  normal mode. Next: reduce metadata costs, use may-ownership facts to omit
-  redundant clears, improve bitsets/generated code, and combine lexical
-  cleanup with earlier dead-temporary drops only after validating their
-  interaction. Liveness now includes transitive borrow-owner dependencies;
+  normal mode. P1: validate combined lexical cleanup and last-use drops;
+  reduce metadata costs and redundant clears if measurements justify it. Liveness now includes transitive borrow-owner dependencies;
   those facts now drive experimental physical slot reuse (8A); reuse them for
   the parallel-region rule (§8.1).
-- [ ] **Last-use transfers (experimental partial implementation).**
+- [ ] **Last-use transfers (default; remaining coverage and audit open).**
   `DupInit` whose distinct source is an ordinary last-use drop candidate
   becomes `MoveInit`; skip only that source drop and remap branch targets.
   This covers typed copies (including inline aggregates), copies feeding
@@ -954,8 +1020,13 @@ Open:
   transient arrays in decoding, verification, liveness and borrow facts.
   Done: reduce literal decoding and C-emission string allocation costs;
   fuse string concat trees with a single allocation and no heap operand array.
-  Next: profile operand/type-list allocation and repeated decode/verification
-  costs; preserve independent checks at transformed-MIR boundaries.
+  Done: exact typed verification without redundant operand-type arrays or
+  recursive admissibility checks, cached managed-child facts, shared canonical
+  type-table validation and packed decoded operand lists. Done: bounded scalar
+  projection scheduling, parser state threading and arena fixups. See the
+  completed-work record and benchmark links above. Next: P0 nested updates
+  and parser scaling, then P1 correctness audits; further decoding/sharing
+  changes require new profiling evidence.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero
@@ -1160,8 +1231,8 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   liveness and slot allocation, reducing dense borrowed cells from 6,218 to
   1,543 on the matched 199-function graph. Canonical field paths eliminate
   another 81 borrowed cells on the later 202-function graph, with unchanged
-  owning cells. Next: investigate remaining forward/backward fact costs; then consider interval
-  holes or per-block interference if worthwhile.
+  owning cells. Investigate remaining forward/backward fact costs, interval
+  holes or per-block interference only if new measurements justify it.
   Linux sampled stack mappings shrink, but
   verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both
   layouts, and Windows is not yet validated. Audit physical roots on the full
@@ -1234,10 +1305,13 @@ record tracking.
 - Use the current arena IDs, dictionary lookup and bitset facts where suitable.
   Separate semantic checking, lowering and ownership elaboration as types grow,
   but avoid speculative frameworks and storage rewrites.
-- Broad profiling can wait until independent self-compilation. Targeted
-  measurement of ownership changes is required now, because the audit found a
-  concrete accumulation problem. Use comparable workloads, record regressions
-  and revert unsuccessful experiments.
+- Use targeted profiling to select optimization work. Compare the same source
+  graph, toolchain and emission options; attribute clone counts and copied
+  bytes to actual sites, record ARC/CoW and memory, and measure time without
+  concurrent builds. Fewer ownership operations alone do not establish a
+  speedup. Record regressions and revert unsuccessful experiments. After P0,
+  defer nonblocking performance work until correctness and independent bootstrap
+  are complete unless new evidence establishes a blocker.
 - Compatibility with the original compiler is **not** a language goal: restore
   only features that serve the authoritative design. Floating-point computing,
   broader collections, first-class functions, portable packages, optimization
