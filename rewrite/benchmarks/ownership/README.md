@@ -1562,3 +1562,59 @@ counter schema and lifetime balances. The existing explicit-ownership test
 now expects 15 i64, 3 generic-array, 5 dictionary and 39 string retains for
 conservative source-level returns, matching both versions after direct call
 argument lowering. Exact clone, allocation and ARC assertions remain intact.
+
+
+## String emission and literal decoding (December 4)
+
+The preceding compiler's instrumented call profile counted 900,475
+`s_string_concat` calls, including 494,216 directly in `emit_function`
+and 77,869 directly in `c_bytes`. The latter also made 73,767 calls to
+`s_string_from_i64`: three integer conversions per escaped byte. Call
+counts identify allocation-producing work, not reliable time proportions.
+
+The emitter now packs the three octal digits into one decimal integer,
+using a leading 1 to preserve zero padding, then slices off that digit.
+It preserves the exact fixed-width octal representation, including NUL and
+non-ASCII bytes. The emitter also carries the formatted sequential label
+forward so that a fallthrough's target need not be formatted again at the
+next instruction. Literal decoding skips its array and join when scanning
+finds no escape; otherwise it resumes the existing escape decoder at the
+first backslash. An experiment that placed the quotation marks inside the
+escape array increased array growth by 2,486 on its matched workload and
+was reverted. No new runtime or MIR operations are needed.
+
+Matched compiler self-compilation (same updated source graph and runtime,
+Clang 17 `-O2 -DSIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 6,894,897 | 6,742,773 |
+| Reallocation requests | 454,479 | 452,679 |
+| String allocations / frees | 4,579,646 | 4,431,122 |
+| String releases | 12,488,310 | 12,339,786 |
+| Generic-array allocations / frees | 61,078 | 59,278 |
+| Generic-array growth | 98,794 | 96,994 |
+| Total retains | 41,039,438 | 41,039,438 |
+| Total CoW clones | 594,446 | 594,446 |
+
+152,124 fewer allocations (2.21%) correspond to 148,524 fewer temporary
+strings and 1,800 fewer temporary generic arrays. No retain, clone or
+copied-element counters change; all ownership balances pass. Both versions
+emit identical C for the updated source graph. The native fixed point is
+3,634,630 bytes (SHA-256
+`f994e588c3f3c2ae7c3b42f48867260ec6e21976b88a4e95781a8dde17bcd830`).
+
+The new `test_rewrite_string_emission.py` compares emitted byte escapes
+against an independent octal oracle and exercises ASCII, UTF-8, embedded
+NULs, empty and ordinary literals, invalid escapes, interpolated strings,
+loop backedges and non-fallthrough instructions, with ARC audit in all four
+emission modes. It also passes against the preceding compiler. Reproduce
+matched profiling with the commands in the preceding section. The 48
+existing fixture comparisons (12 fixtures, four modes) are byte-identical.
+
+Five interleaved runs per profiled compiler, with the selected regression
+suite completed first, had median wall times of 1.709 s before and 1.760 s
+after (ranges 1.669–1.914 s and 1.725–1.831 s). These overlapping ranges
+establish neither a reliable speedup nor a reliable slowdown; the measured
+benefit is the allocation reduction. The native generated C for the updated
+compiler is 2,911 bytes larger than the preceding fixed point.

@@ -65,7 +65,10 @@ def c_bytes(value: string) -> string
 	var parts = Array[string]()
 	for i in 0..len(value)
 		let byte = value.byte_at(i) or 0
-		parts = parts.append("\\" + str(byte / OCTAL_HIGH_PLACE) + str((byte / OCTAL_RADIX) % OCTAL_RADIX) + str(byte % OCTAL_RADIX))
+		# Pack the octal digits into one decimal integer. The leading 1
+		# preserves zero padding when str() formats the three digits.
+		let digits = str(1000 + (byte / OCTAL_HIGH_PLACE) * 100 + ((byte / OCTAL_RADIX) % OCTAL_RADIX) * 10 + byte % OCTAL_RADIX)
+		parts = parts.append("\\" + digits.slice(1, 4))
 	return "\"" + "".join(parts) + "\""
 
 def c_type(type: i64, table: IR.TypeTable) -> string
@@ -755,9 +758,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	for i in 0..len(function.parameters)
 		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
 	lines = lines.append("goto L0;\n")
+	var label = "0"
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
-		lines = lines.append("L" + str(index) + ":;\n")
+		lines = lines.append("L" + label + ":;\n")
 		var fallthrough = true
 		let initialize = sparse and write_index < len(plan.initial_writes) and plan.initial_writes[!write_index] == index
 		if initialize
@@ -1278,8 +1282,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(cleanup)
 				lines = lines.append("return result; }\n")
 				fallthrough = false
+		if fallthrough or index + 1 < len(program.instructions)
+			label = str(index + 1)
 		if fallthrough
-			lines = lines.append("goto L" + str(index + 1) + ";\n")
+			lines = lines.append("goto L" + label + ";\n")
 	lines = lines.append("}\n")
 	return "".join(lines)
 

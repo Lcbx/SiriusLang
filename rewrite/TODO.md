@@ -118,7 +118,13 @@ parenthesized numbers are the milestones below, which hold the details.
    Done: avoid fixed-operand and successor array literals in MIR analysis;
    matched self-compilation removes 1,313,332 allocations without changing
    retains, clones or copied elements. [Measurements](benchmarks/ownership/README.md#scalar-mir-analysis-iteration-december-4).
-   Next: profile string construction and remaining decode/verification costs.
+   Done: reuse formatted fallthrough labels, format each octal byte escape
+   once, and bypass join construction when a literal has no escapes.
+   Matched self-compilation eliminates 152,124 allocations with unchanged
+   retains and CoW. [Measurements](benchmarks/ownership/README.md#string-emission-and-literal-decoding-december-4).
+   Next: profile decoder operand/type-list construction and repeated storage
+   checks; investigate reusable concat-chain fusion rather than manually
+   converting long C-emitter expressions to joins.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
@@ -892,8 +898,10 @@ Open:
   non-branching fixed-arity pairs. Done: direct managed call argument lowering.
   Done: scalar iteration of fixed operands and CFG successors removes
   transient arrays in decoding, verification, liveness and borrow facts.
-  Next: profile string construction and repeated decode/verification costs;
-  preserve independent checks at transformed-MIR boundaries.
+  Done: reduce literal decoding and C-emission string allocation costs.
+  Next: profile operand/type-list allocation and repeated decode/verification
+  costs; preserve independent checks at transformed-MIR boundaries. Consider
+  concat-chain fusion separately, preserving evaluation and ownership semantics.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

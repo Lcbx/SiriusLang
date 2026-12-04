@@ -14,9 +14,14 @@ rec ExportedType(name: string, type: i64)
 rec ExportedConstructor(name: string, constructor: Semantic.Constructor)
 
 def decode(source: string, begin: i64, end: i64, interpolated: bool) -> Decoded
+	var i = begin
+	while i < end and (source.byte_at(i) or 0) != Lex.ASCII_BACKSLASH
+		i += 1
+	# A literal without escapes is already the required byte slice.
+	if i == end
+		return Decoded(source.slice(begin, end), "")
 	var parts = Array[string]()
 	var start = begin
-	var i = start
 	while i < end
 		if (source.byte_at(i) or 0) != Lex.ASCII_BACKSLASH
 			i += 1
