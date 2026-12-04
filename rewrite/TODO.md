@@ -150,9 +150,19 @@ parenthesized numbers are the milestones below, which hold the details.
    Matched self-compilation eliminates 7,233,834 retain/release pairs and
    375,526 allocations; the wider unpacked alternative was rejected after
    timing and RSS measurements. [Measurements](benchmarks/ownership/README.md#inline-decoded-operands-december-4).
-   Next: profile the remaining large dependency vectors, CoW copies of flow
-   arrays and unused logical slots; reuse decoded facts only where verifier
-   boundaries remain explicit.
+   Done: profile generic-array clone sites in emitted C, including logical
+   bytes copied. Whole-flow copies account for only about 7 MB of the
+   preceding compiler's 5.77 GB of copied generic-array element data; the
+   node arena dominates. Extract parser node IDs before threading the
+   owned state through expressions, match arms, loops and interpolation,
+   exploiting existing last-use aggregate extraction. Matched compiler
+   copying falls to 1.94 GB (66.4% less), median profiled wall time 1.56 s
+   to 0.67 s. [Measurements](benchmarks/ownership/README.md#parser-state-threading-december-4).
+   Next: profile remaining parser/semantic arena updates and avoid holding
+   obsolete state snapshots for scalar metadata. Inspect existing last-use
+   lowering, borrow propagation and field extraction before changing MIR.
+   Reuse decoded flows across passes only when profiling justifies it and
+   verifier boundaries remain explicit.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
@@ -160,8 +170,9 @@ parenthesized numbers are the milestones below, which hold the details.
    argument transfers (`Call` with transfer positions, default last-use pass). Matched
    self-compilation: generic array clones 60,937 -> 21,416, copied elements
    251.9M -> 74.7M; a focused state-accumulation fixture retains only its
-   intentional snapshot clone. Next: isolate remaining parser-state aliases,
-   measure parser scaling and broaden read-only loan coverage. Multi-
+   intentional snapshot clone. Continue isolating the remaining parser-state
+   aliases after the measured state-threading improvement above; measure
+   parser scaling and broaden read-only loan coverage. Multi-
    argument transfer now eliminates all unnecessary clones in a two-buffer
    accumulation fixture and reduces compiler-workload dictionary clones from
    10,283 to 2,318 (matched updated sources); generic array copies remain

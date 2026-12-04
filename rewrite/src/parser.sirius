@@ -195,32 +195,34 @@ def interpolated(p: State) -> Parsed
 	let token_id = p.index
 	let token = current(p)
 	let resume = p.index + 1
+	let source = p.source
 	var state = p
 	var start = token.start + 2 # f and quote
 	var pos = start
 	var result = -1
 	while pos < token.end - 1
-		let byte = p.source.byte_at(pos) or 0
+		let byte = source.byte_at(pos) or 0
 		if byte == Lex.ASCII_BACKSLASH # escaped characters, including \${
 			pos += 2
 			continue
-		if byte != Lex.ASCII_DOLLAR or (p.source.byte_at(pos + 1) or 0) != Lex.ASCII_OPEN_BRACE
+		if byte != Lex.ASCII_DOLLAR or (source.byte_at(pos + 1) or 0) != Lex.ASCII_OPEN_BRACE
 			pos += 1
 			continue
 		let literal = node(state, StringPart(), start, pos, token_id)
+		let literal_id = literal.node
 		state = literal.state
 		if result < 0
-			result = literal.node
+			result = literal_id
 		else
-			let joined = node(state, Add(), result, literal.node, token_id)
-			state = joined.state
+			let joined = node(state, Add(), result, literal_id, token_id)
 			result = joined.node
-		let end = Lex.interpolation_end(p.source, pos + 2)
+			state = joined.state
+		let end = Lex.interpolation_end(source, pos + 2)
 		if end < 0
 			return Parsed(fail(state, "unclosed interpolation"), -1)
 		# Reuse the ordinary expression parser in the same arena and scope.
 		# Parentheses suppress indentation; remap tokens to original byte offsets.
-		let embedded = Lex.tokenize("(" + p.source.slice(pos + 2, end) + ")")
+		let embedded = Lex.tokenize("(" + source.slice(pos + 2, end) + ")")
 		let first = len(state.tokens)
 		for i in 1..len(embedded)
 			let part = embedded[!i]
@@ -231,8 +233,9 @@ def interpolated(p: State) -> Parsed
 		state.index = first
 		let value = expression(state, PREC_OR)
 		# The wrapper's final ')' maps to the source interpolation's '}'.
+		let value_id = value.node
 		state = expect(value.state, "}")
-		let formatted = node(state, StringConvert(), value.node, -1, token_id)
+		let formatted = node(state, StringConvert(), value_id, -1, token_id)
 		let joined = node(formatted.state, Add(), result, formatted.node, token_id)
 		state = joined.state
 		if state.error != ""
@@ -241,11 +244,12 @@ def interpolated(p: State) -> Parsed
 		pos = end + 1
 		start = pos
 	let last = node(state, StringPart(), start, token.end - 1, token_id)
+	let last_id = last.node
 	state = last.state
 	if result < 0
-		result = last.node
+		result = last_id
 	else
-		let joined = node(state, Add(), result, last.node, token_id)
+		let joined = node(state, Add(), result, last_id, token_id)
 		state = joined.state
 		result = joined.node
 	state.index = resume
@@ -453,6 +457,9 @@ def expression(p: State, minimum: i64) -> Parsed
 		return Parsed(fail(next, "expected integer expression"), -1)
 	while result.state.error == ""
 		let op = text(result.state)
+		# Extract the scalar before threading the state through recursive parsing.
+		# Keeping the previous Parsed value live would retain its entire arena.
+		let left = result.node
 		if op == "["
 			var after = result.state
 			let token = after.index
@@ -465,13 +472,13 @@ def expression(p: State, minimum: i64) -> Parsed
 			else
 				after = expect(after, "!")
 			let index = expression(after, PREC_OR)
-			result = node(expect(index.state, "]"), kind, result.node, index.node, token)
+			result = node(expect(index.state, "]"), kind, left, index.node, token)
 			continue
 		if op == "!"
 			var after = result.state
 			let unwrap_token = after.index
 			after.index += 1
-			result = node(after, OptionalUnwrap(), result.node, -1, unwrap_token)
+			result = node(after, OptionalUnwrap(), left, -1, unwrap_token)
 			continue
 		if op == "."
 			var after = result.state
@@ -480,35 +487,37 @@ def expression(p: State, minimum: i64) -> Parsed
 			let method = text(after)
 			after = expect_kind(after, Lex.TokenKind.index(Lex.Name), "field name")
 			if text(after) != "("
-				result = node(after, FieldRead(), result.node, -1, method_token)
+				result = node(after, FieldRead(), left, -1, method_token)
 				continue
 			if method == "get"
 				after = expect(after, "(")
 				let key = expression(after, PREC_OR)
-				result = node(expect(key.state, ")"), DictGet(), result.node, key.node, method_token)
+				result = node(expect(key.state, ")"), DictGet(), left, key.node, method_token)
 				continue
 			if method == "insert"
 				after = expect(after, "(")
 				let key = expression(after, PREC_OR)
+				let key_id = key.node
 				after = expect(key.state, ",")
 				let value = expression(after, PREC_OR)
-				let pair = node(expect(value.state, ")"), DictPair(), key.node, value.node, method_token)
-				result = node(pair.state, DictInsert(), result.node, pair.node, method_token)
+				let pair = node(expect(value.state, ")"), DictPair(), key_id, value.node, method_token)
+				result = node(pair.state, DictInsert(), left, pair.node, method_token)
 				continue
 			if method == "append"
 				after = expect(after, "(")
 				let value = expression(after, PREC_OR)
-				result = node(expect(value.state, ")"), ArrayAppend(), result.node, value.node, method_token)
+				result = node(expect(value.state, ")"), ArrayAppend(), left, value.node, method_token)
 				continue
 			if method != "slice" and method != "starts_with" and method != "ends_with" and method != "byte_at" and method != "find" and method != "join"
 				return Parsed(fail(after, "unsupported string method"), -1)
 			after = expect(after, "(")
 			let first = expression(after, PREC_OR)
 			if method == "slice"
+				let first_id = first.node
 				after = expect(first.state, ",")
 				let last = expression(after, PREC_OR)
-				let bounds = node(expect(last.state, ")"), SliceBounds(), first.node, last.node, method_token)
-				result = node(bounds.state, StringSlice(), result.node, bounds.node, method_token)
+				let bounds = node(expect(last.state, ")"), SliceBounds(), first_id, last.node, method_token)
+				result = node(bounds.state, StringSlice(), left, bounds.node, method_token)
 			else
 				var kind: NodeKind = StringStarts()
 				if method == "ends_with"
@@ -523,7 +532,7 @@ def expression(p: State, minimum: i64) -> Parsed
 				elif method == "join"
 					let selected_kind: NodeKind = StringJoin()
 					kind = selected_kind
-				result = node(expect(first.state, ")"), kind, result.node, first.node, method_token)
+				result = node(expect(first.state, ")"), kind, left, first.node, method_token)
 			continue
 		let priority = precedence(op)
 		if priority < minimum
@@ -536,14 +545,15 @@ def expression(p: State, minimum: i64) -> Parsed
 			if op == "or"
 				let selected_kind: NodeKind = OrStart()
 				kind = selected_kind
-			let start = node(after, kind, result.node, -1, operator_token)
+			let start = node(after, kind, left, -1, operator_token)
+			let start_id = start.node
 			let rhs = expression(start.state, priority + 1)
-			let end = node(rhs.state, LogicalEnd(), start.node, rhs.node, operator_token)
+			let end = node(rhs.state, LogicalEnd(), start_id, rhs.node, operator_token)
 			var state = end.state
 			if state.error != ""
 				return Parsed(state, -1)
-			state.nodes[!start.node].right = len(state.nodes)
-			result = Parsed(state, start.node)
+			state.nodes[!start_id].right = len(state.nodes)
+			result = Parsed(state, start_id)
 			continue
 		let rhs = expression(after, priority + 1)
 		var kind: NodeKind = Add()
@@ -574,7 +584,7 @@ def expression(p: State, minimum: i64) -> Parsed
 		elif op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
 			let selected_kind: NodeKind = Compare()
 			kind = selected_kind
-		result = node(rhs.state, kind, result.node, rhs.node, operator_token)
+		result = node(rhs.state, kind, left, rhs.node, operator_token)
 	return result
 
 def is_assignment(p: State) -> bool
@@ -649,6 +659,7 @@ def block(initial: State, loop_start: i64) -> State
 			p = enter_scope(p)
 			p.index += 1
 			let subject = expression(p, PREC_OR)
+			let subject_id = subject.node
 			p = expect_kind(subject.state, Lex.TokenKind.index(Lex.Newline), "newline")
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Indent), "indented match arms")
 			var exits = Array[i64]()
@@ -707,24 +718,28 @@ def block(initial: State, loop_start: i64) -> State
 						arity = len(binders)
 				let first = len(p.nodes)
 				for j in 0..len(labels)
-					let candidate = node(p, MatchCase(), subject.node, arity, labels[!j])
+					let candidate = node(p, MatchCase(), subject_id, arity, labels[!j])
+					let candidate_id = candidate.node
 					p = candidate.state
 					if qualifiers[!j] >= 0
-						p.match_qualifiers = p.match_qualifiers.insert(candidate.node, qualifiers[!j])
+						p.match_qualifiers = p.match_qualifiers.insert(candidate_id, qualifiers[!j])
 					if modules[!j] >= 0
-						p.qualified_calls = p.qualified_calls.insert(candidate.node, modules[!j])
+						p.qualified_calls = p.qualified_calls.insert(candidate_id, modules[!j])
 				let group = node(p, MatchGroup(), first, len(p.nodes) - 1, labels[!0])
-				let branch = node(group.state, If(), group.node, -1, labels[!0])
+				let group_id = group.node
+				let branch = node(group.state, If(), group_id, -1, labels[!0])
+				let branch_id = branch.node
 				p = enter_scope(branch.state)
 				for i in 0..len(binders)
-					p = node(p, MatchBind(), i, group.node, binders[!i]).state
+					p = node(p, MatchBind(), i, group_id, binders[!i]).state
 				p = leave_scope(block(p, loop_start))
 				if p.error != ""
 					return p
 				let exit = node(p, Else(), -1, -1, labels[!0])
+				let exit_id = exit.node
 				p = exit.state
-				p.nodes[!branch.node].right = exit.node + 1
-				exits = exits.append(exit.node)
+				p.nodes[!branch_id].right = exit_id + 1
+				exits = exits.append(exit_id)
 				arms += 1
 			if arms == 0
 				return fail(p, "match requires at least one arm")
@@ -737,7 +752,7 @@ def block(initial: State, loop_start: i64) -> State
 				p.nodes[!exit].right = end
 			for i in 0..arms
 				p = node(p, EndIf(), -1, -1, token).state
-			p = node(p, MatchEnd(), subject.node, -1, token).state
+			p = node(p, MatchEnd(), subject_id, -1, token).state
 			p = leave_scope(p)
 			continue
 		if text(p) == "for"
@@ -747,34 +762,46 @@ def block(initial: State, loop_start: i64) -> State
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "loop binding")
 			p = expect(p, "in")
 			let lower = expression(p, PREC_OR)
-			var binding = Parsed(lower.state, -1)
-			var upper = Parsed(lower.state, -1)
+			let lower_id = lower.node
+			p = lower.state
+			var binding_id = -1
+			var upper_id = -1
 			var element_source = -1
-			if text(lower.state) == ".."
-				p = expect(lower.state, "..")
-				upper = expression(p, PREC_OR)
-				binding = node(upper.state, RangeBinding(), lower.node, upper.node, name)
+			if text(p) == ".."
+				p = expect(p, "..")
+				let upper = expression(p, PREC_OR)
+				upper_id = upper.node
+				let binding = node(upper.state, RangeBinding(), lower_id, upper_id, name)
+				binding_id = binding.node
+				p = binding.state
 			else
-				element_source = lower.node
-				let zero = node(lower.state, Zero(), -1, -1, token)
-				upper = node(zero.state, Length(), lower.node, -1, token)
-				binding = node(upper.state, ArrayIndex(), zero.node, upper.node, name)
-			let one = node(binding.state, One(), -1, -1, token)
-			let compare = node(one.state, RangeCompare(), binding.node, upper.node, token)
-			let branch = node(compare.state, RangeCondition(), compare.node, -1, token)
+				element_source = lower_id
+				let zero = node(p, Zero(), -1, -1, token)
+				let zero_id = zero.node
+				let upper = node(zero.state, Length(), lower_id, -1, token)
+				upper_id = upper.node
+				let binding = node(upper.state, ArrayIndex(), zero_id, upper_id, name)
+				binding_id = binding.node
+				p = binding.state
+			let one = node(p, One(), -1, -1, token)
+			let one_id = one.node
+			let compare = node(one.state, RangeCompare(), binding_id, upper_id, token)
+			let compare_id = compare.node
+			let branch = node(compare.state, RangeCondition(), compare_id, -1, token)
+			let branch_id = branch.node
 			var body = enter_scope(branch.state)
 			if element_source >= 0
-				body = node(body, ArrayElement(), element_source, binding.node, name).state
-			p = leave_scope(block(body, compare.node))
+				body = node(body, ArrayElement(), element_source, binding_id, name).state
+			p = leave_scope(block(body, compare_id))
 			if p.error != ""
 				return p
 			let step = len(p.nodes)
-			p = node(p, RangeStep(), binding.node, one.node, token).state
-			p = node(p, EndWhile(), compare.node, -1, token).state
+			p = node(p, RangeStep(), binding_id, one_id, token).state
+			p = node(p, EndWhile(), compare_id, -1, token).state
 			let end = len(p.nodes)
-			p.nodes[!branch.node].right = end
-			for i in compare.node..step
-				if p.nodes[!i].left == compare.node
+			p.nodes[!branch_id].right = end
+			for i in compare_id..step
+				if p.nodes[!i].left == compare_id
 					if kind_is(p.nodes[!i].kind, Break())
 						p.nodes[!i].right = end
 					elif kind_is(p.nodes[!i].kind, Continue())
@@ -794,6 +821,7 @@ def block(initial: State, loop_start: i64) -> State
 				let selected_kind: NodeKind = While()
 				kind = selected_kind
 			let branch = node(condition.state, kind, condition.node, -1, token)
+			let branch_id = branch.node
 			var body_loop = loop_start
 			if loop
 				body_loop = start
@@ -802,7 +830,7 @@ def block(initial: State, loop_start: i64) -> State
 				return p
 			# An elif is an if in the preceding else scope. Parse chains
 			# iteratively; only genuinely nested source blocks recurse.
-			var current_branch = branch.node
+			var current_branch = branch_id
 			var exits = Array[i64]()
 			var levels = 1
 			var has_else = false
@@ -817,8 +845,8 @@ def block(initial: State, loop_start: i64) -> State
 				if not has_else
 					let condition = expression(p, PREC_OR)
 					let next_branch = node(condition.state, If(), condition.node, -1, alternate_token)
-					p = next_branch.state
 					current_branch = next_branch.node
+					p = next_branch.state
 					levels += 1
 				p = leave_scope(block(enter_scope(p), loop_start))
 				if p.error != ""
@@ -828,7 +856,7 @@ def block(initial: State, loop_start: i64) -> State
 			let end = len(p.nodes)
 			if loop
 				p = node(p, EndWhile(), start, -1, token).state
-				p.nodes[!branch.node].right = end + 1
+				p.nodes[!branch_id].right = end + 1
 				for i in start..end
 					if kind_is(p.nodes[!i].kind, Break()) and p.nodes[!i].left == start
 						p.nodes[!i].right = end + 1
@@ -899,8 +927,8 @@ def block(initial: State, loop_start: i64) -> State
 				# Keep the mutable root as a binding reference. Each intermediate
 				# read owns a value; write modified values back from leaf to root.
 				let root = node(p, FieldTarget(), -1, -1, token)
-				p = root.state
 				var base = root.node
+				p = root.state
 				var steps = Array[i64]()
 				var final_field = -1
 				var final_index = -1
@@ -929,9 +957,9 @@ def block(initial: State, loop_start: i64) -> State
 						read = node(p, FieldRead(), base, -1, field_token)
 					else
 						read = node(p, ArrayRead(), base, index_node, token)
-					p = read.state
 					base = read.node
-					steps = steps.append(read.node)
+					p = read.state
+					steps = steps.append(base)
 				let op = text(p)
 				let operator_token = p.index
 				var old = -1
@@ -957,12 +985,13 @@ def block(initial: State, loop_start: i64) -> State
 						let selected_kind: NodeKind = Divide()
 						kind = selected_kind
 					value = node(value.state, kind, old, value.node, operator_token)
+				let value_id = value.node
 				p = value.state
 				if final_is_field
-					p = node(p, ArrayFieldUpdate(), base, value.node, final_field).state
+					p = node(p, ArrayFieldUpdate(), base, value_id, final_field).state
 				else
 					let target = node(p, ArrayTarget(), base, final_index, token)
-					p = node(target.state, ArraySet(), target.node, value.node, token).state
+					p = node(target.state, ArraySet(), target.node, value_id, token).state
 				# The intermediate read nodes are mutable local value slots.
 				# Only their immediate parent must be updated at each step.
 				var child = base
@@ -1008,9 +1037,11 @@ def block(initial: State, loop_start: i64) -> State
 			# A guard is an if on the negated condition with one exit statement.
 			p = enter_scope(p)
 			let condition = expression(p, PREC_OR)
+			let condition_id = condition.node
 			p = expect(condition.state, "else")
-			let negated = node(p, Not(), condition.node, -1, token)
+			let negated = node(p, Not(), condition_id, -1, token)
 			let branch = node(negated.state, If(), negated.node, -1, token)
+			let branch_id = branch.node
 			p = branch.state
 			if text(p) == "return"
 				let exit_token = p.index

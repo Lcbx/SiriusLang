@@ -1,0 +1,26 @@
+import parser alias Parser
+
+def main() -> i64
+	let args = arguments()
+	if len(args) != 2
+		return 2
+	let source = read_text(args[!1]) else return 2
+	let parsed = Parser.parse(source)
+	if parsed.error != ""
+		eprint(str(parsed.error_line) + ": " + parsed.error)
+		return 1
+	# Check the arena, including patched forward/back edges, and lexical scopes.
+	var digest = 0
+	for item in parsed.nodes
+		digest = digest * 31 + Parser.NodeKind.index(item.kind)
+		digest = digest * 31 + item.left
+		digest = digest * 31 + item.right
+		digest = digest * 31 + item.token
+		digest = digest * 31 + item.scope
+	for scope in parsed.scopes
+		digest = digest * 31 + scope.parent
+		digest = digest * 31 + scope.end
+	print(len(parsed.nodes))
+	print(len(parsed.scopes))
+	print(digest)
+	return 0
