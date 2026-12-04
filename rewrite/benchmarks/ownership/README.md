@@ -1137,3 +1137,45 @@ All other ownership counters match. Both executables produce the same final
 compiler C. Native R3/R4 reach a byte-identical fixed point (3,774,690 bytes,
 SHA-256 `929b6edc2d182c825837e2ff9de4f0cfb6c39919866e3ebbce9639dd1ab932d6`).
 No timing improvement is claimed.
+
+## Consuming structural rewraps (December 4)
+
+`RewrapValueTake` consumes a distinct last-use owned source, using the existing
+verifier and borrow-aware liveness facts. Inline record injection and optional
+rewrapping transfer payload ownership. For arrays and dictionaries the generated
+helper builds destination storage as before; each source buffer can move its
+entries only if uniquely owned. Otherwise it copies and releases only the
+consumed receiver credit. Dictionary keys move with unique entries. Once every
+entry has moved, the old unique storage is freed without invoking child drops.
+The operation is private to the helper; no partially moved value is visible
+at a MIR instruction boundary. Both consuming and non-consuming conversions
+use taking append/insert for the newly owned converted elements.
+
+`test_rewrite_rewrap_take.py` covers explicit MIR consumption, live and borrowed
+operands, invalid types, missing slots, uses after consumption and live loans.
+The source fixture exercises unique and shared arrays/dictionaries, repeated
+nested buffers, borrowed projections, managed dictionary keys, present and absent
+optionals and empty collections. Conservative, default, reused-slot and lexical
+scope-drop emission pass ARC auditing.
+
+Matched source fixture, preceding default vs updated default, with the same
+runtime and Clang C11 `-O0` ownership profiling:
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| String retains / releases | 40 / 76 | 21 / 57 |
+| i64 retains / releases | 37 / 49 | 20 / 32 |
+| Generic array retains / releases | 8 / 24 | 5 / 21 |
+| Dictionary retains / releases | 1 / 8 | 1 / 8 |
+| Total retains | 86 | 47 |
+| Allocation requests | 93 | 93 |
+| CoW clones | 0 | 0 |
+
+All 36 strings, 12 i64 arrays, 16 generic arrays and seven dictionaries are
+freed. Default and reused-slot profiles are identical. The 39 eliminated
+retain/release pairs represent 45.3% of fixture retains.
+
+The previous and updated native compilers emit identical C on the updated
+compiler graph (3,788,116 bytes, with no generated structural rewrap helpers).
+There is consequently no direct code-emission improvement on self-compilation;
+no execution-time improvement is claimed.

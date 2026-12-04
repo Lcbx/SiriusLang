@@ -80,8 +80,12 @@ transfers a managed payload on the present edge of a lazy optional default
 and consumes the source on both edges. If the absent edge still needs the
 source, the private fallthrough path reconstructs a known-empty optional,
 provided that restoration cannot invalidate a loan. A source live on the
-present edge or borrowed still uses `OptionalDefault`. Structural rewraps
-are not consumed by this pass.
+present edge or borrowed still uses `OptionalDefault`. `RewrapValueTake`
+consumes a dead owned source of a structural conversion. Inline payloads
+move recursively; unique source collections transfer every stored credit
+and free the old storage without dropping moved entries. Shared sources
+copy their children before releasing the receiver credit. Both rewrap forms
+transfer freshly converted values into the destination without a second retain.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
@@ -416,16 +420,20 @@ def main() -> i64
 ```
 
 For a changed array/dictionary element type, conversion allocates a **new**
-collection and recursively copies its elements; it is not a constant-time CoW
-pointer cast. Optionals recursively copy their present payload and preserve
-absence. The source remains unchanged, including its managed-reference and
-CoW state. Nested arrays, dictionaries, and optionals may be rewrapped, but
+collection and recursively converts its elements; it is not a constant-time
+CoW pointer cast. Optionals recursively convert their present payload and
+preserve absence. Live or borrowed sources are copied; last-use owned sources
+may move children without changing any observable snapshot. Nested arrays, dictionaries, and optionals may be rewrapped, but
 structurally ambiguous stored records and already-tagged unions cannot be
 relabeled. Distinct dictionary key types cannot be coerced. The typed
-`RewrapValue` IR instruction is checked before code emission and uses generated
-C helpers with owned results. `tests/test_rewrite_aggregate_rewrap.py` and
-`tests/drivers/rewrap_ir_test_driver.sirius` cover these operations with ARC
-and invalid-program checks.
+`RewrapValue` and `RewrapValueTake` IR instructions are checked before code
+emission and use generated C helpers with owned results. The latter requires
+a distinct, managed, owned source with no surviving uses or loans. The runtime
+uniqueness check applies at each nested collection; the private whole-buffer
+release helpers require all stored credits to have moved and are never used on
+shared storage. `tests/test_rewrite_aggregate_rewrap.py` and
+`tests/test_rewrite_rewrap_take.py` cover these operations with ARC and
+invalid-program checks.
 `==` and `!=` compare records, optionals, enums and unions structurally:
 records compare corresponding canonical fields, unions compare both their
 label and payload, and optionals distinguish absent from present values.

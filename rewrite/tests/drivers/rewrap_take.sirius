@@ -1,0 +1,69 @@
+rec Number(n: i64)
+rec Word(text: string, values: Array[i64])
+let U = Number | Word
+rec Holder(words: Array[Word])
+
+def check(value: U, text: string, n: i64) -> bool
+	match value
+		Number(x)
+			return false
+		Word(s, values)
+			return s == text and values[!0] == n
+
+# Read-only projection from borrowed parameter must copy.
+def borrow(h: Holder) -> Array[U]
+	return h.words
+
+def main() -> i64
+	let optional = Word?(Word("optional", [1]))
+	let wrapped: Optional[U] = optional
+	if not check(wrapped!, "optional", 1)
+		return 1
+	let absent = Word?()
+	let absent_wrapped: Optional[U] = absent
+	if U.index(absent_wrapped or U.Number(Number(0))) != 0
+		return 2
+	let raw = [Word("one", [2]), Word("two", [3])]
+	let converted: Array[U] = raw
+	if not check(converted[!0], "one", 2) or not check(converted[!1], "two", 3)
+		return 3
+	let raw_dict = Dict[string, Word]().insert("a", Word("three", [4])).insert("b", Word("four", [5]))
+	let dict: Dict[string, U] = raw_dict
+	if not check(dict[!"a"], "three", 4) or not check(dict[!"b"], "four", 5)
+		return 4
+	# A live independent snapshot forces the runtime shared-buffer fallback.
+	var shared = [Word("shared", [6])]
+	let snapshot = shared
+	let tags: Array[U] = shared
+	shared = [Word("new", [7])]
+	if not check(tags[!0], "shared", 6) or snapshot[!0].text != "shared" or shared[!0].values[!0] != 7
+		return 5
+	var map = Dict[string, Word]().insert("key", Word("shared map", [8]))
+	let map_snapshot = map
+	let map_tags: Dict[string, U] = map
+	map = Dict[string, Word]().insert("key", Word("new map", [9]))
+	if not check(map_tags[!"key"], "shared map", 8) or map_snapshot[!"key"].text != "shared map" or map[!"key"].values[!0] != 9
+		return 6
+	# Shared nested child, and a second independent reference to it.
+	let child = [Word("nested", [10])]
+	let nested = [child, child, [Word("unique child", [11])]]
+	let outer: Array[Array[U]] = nested
+	if not check(outer[!0][!0], "nested", 10) or not check(outer[!1][!0], "nested", 10) or not check(outer[!2][!0], "unique child", 11)
+		return 7
+	let holder = Holder([Word("borrowed", [12])])
+	let b = borrow(holder)
+	if not check(b[!0], "borrowed", 12) or holder.words[!0].text != "borrowed"
+		return 8
+	let inner = Word?()
+	let twice: Optional[Optional[Word]] = Optional[Word]?(inner)
+	let twice_tagged: Optional[Optional[U]] = twice
+	if U.index(twice_tagged! or U.Number(Number(0))) != 0
+		return 9
+	let e = Array[Word]()
+	let et: Array[U] = e
+	let d = Dict[string,Word]()
+	let dt: Dict[string,U] = d
+	if len(et) != 0 or len(dt) != 0
+		return 10
+	print("PASS rewrap takes")
+	return 0

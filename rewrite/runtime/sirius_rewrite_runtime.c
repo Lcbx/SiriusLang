@@ -630,6 +630,12 @@ void s_array_release(S_Array *a) {
     if (a->refcount) return;
     s_array_destroy(a, NULL);
 }
+bool s_array_is_unique(const S_Array *owned) { return owned && owned->refcount == 1; }
+void s_array_release_moved(S_Array *owned) {
+    if (!s_array_is_unique(owned)) s_panic("release of non-unique moved array");
+    owned->drop = NULL;
+    s_array_release(owned);
+}
 size_t s_array_length(const S_Array *a) { return a ? a->length : 0; }
 const void *s_array_at(const S_Array *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return NULL;
@@ -940,6 +946,12 @@ bool s_dict_get_take(S_Dict *owned, const void *key, void *out) {
         s_dict_release(owned);
     }
     return true;
+}
+bool s_dict_is_unique(const S_Dict *owned) { return owned && owned->refcount == 1; }
+void s_dict_release_moved(S_Dict *owned) {
+    if (!s_dict_is_unique(owned)) s_panic("release of non-unique moved dict");
+    owned->kdrop = NULL; owned->vdrop = NULL;
+    s_dict_release(owned);
 }
 size_t s_dict_length(const S_Dict *d) { return d ? d->length : 0; }
 int64_t s_dict_next_slot(const S_Dict *d, int64_t after) {

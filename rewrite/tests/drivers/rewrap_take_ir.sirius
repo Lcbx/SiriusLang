@@ -1,0 +1,63 @@
+import ir alias IR
+import emit_c alias Emit
+
+def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.Module([f], 0, table, "", 0)
+
+def count(m: IR.Module, tag: i64) -> i64
+	var n = 0
+	for instruction in m.functions[!0].body.instructions
+		if IR.Instruction.index(instruction) == tag
+			n += 1
+	return n
+
+def main() -> i64
+	let s = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let numeric = IR.intern_record(IR.runtime_types(), [IR.RecordField("n", i)])
+	let textual = IR.intern_record(numeric.table, [IR.RecordField("text", s)])
+	let u = IR.intern_union(textual.table, [IR.RecordField("Number", numeric.id), IR.RecordField("Word", textual.id)])
+	let h = IR.intern_record(u.table, [IR.RecordField("child", textual.id)])
+	let types = [s, textual.id, u.id, i, s, u.id, textual.id, h.id]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "text"), IR.MakeRecord(1, textual.id, [0]), IR.Constant(3, 0)]
+	let raw = module(prefix.append(IR.RewrapValue(2, 1)).append(IR.UnionField(4, 2, 1, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.RewrapValue(5, 1)).append(IR.UnionField(4, 5, 1, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3)), types, h.table)
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(optimized) != "" or count(optimized, IR.Instruction.index(IR.RewrapValue)) != 1 or count(optimized, IR.Instruction.index(IR.RewrapValueTake)) != 1
+		print(IR.verify_module(optimized))
+		return 1
+	let consumed = prefix.append(IR.RewrapValueTake(2, 1))
+	if IR.verify_module(module(consumed.append(IR.Return(3)), types, h.table)) != ""
+		return 2
+	if IR.verify_module(module(consumed.append(IR.ReadField(4, 1, 0)).append(IR.Return(3)), types, h.table)) != "main: undefined input slot"
+		return 3
+	if IR.verify_module(module(prefix.append(IR.RewrapValueTake(2, 99)).append(IR.Return(3)), types, h.table)) != "main: invalid rewrap slots"
+		return 4
+	if IR.verify_module(module(prefix.append(IR.RewrapValueTake(1, 1)).append(IR.Return(3)), types, h.table)) != "main: invalid value rewrap"
+		return 5
+	let trivial = module([IR.Constant(0, 0), IR.MakeRecord(1, numeric.id, [0]), IR.RewrapValueTake(2, 1), IR.Return(0)], [i, numeric.id, u.id], h.table)
+	if IR.verify_module(trivial) != "main: invalid aggregate transfer source"
+		return 6
+	let borrowed_prefix = prefix.append(IR.MakeRecord(7, h.id, [1])).append(IR.BorrowField(6, 7, 0))
+	let cleanup = [0, 1, 2, 4, 5, 7]
+	let borrowed = IR.Function("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValueTake(2, 6)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 7, -1])
+	if IR.verify_module(IR.Module([borrowed], 0, h.table, "", 0)) != "main: consume of borrowed slot"
+		return 7
+	let copy = IR.Function("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, borrowed.borrows)
+	let copy_module = IR.Module([copy], 0, h.table, "", 0)
+	let copy_optimized = IR.drop_dead_values(copy_module)
+	if IR.verify_module(copy_optimized) != "" or count(copy_optimized, IR.Instruction.index(IR.RewrapValueTake)) != 0
+		print(IR.verify_module(copy_optimized))
+		return 8
+	let live_code = prefix.append(IR.BorrowCopy(6, 1)).append(IR.RewrapValueTake(2, 1)).append(IR.ReadField(4, 6, 0)).append(IR.ReturnTake(3, cleanup))
+	let live = IR.Function("main", IR.plain_program(live_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 1, -1])
+	if IR.verify_module(IR.Module([live], 0, h.table, "", 0)) != "main: undefined input slot"
+		return 9
+	let emitted = Emit.emit(raw)
+	let reused = Emit.emit_reuse(raw)
+	if emitted.error != "" or reused.error != "" or not write_text(arguments()[!1], emitted.code) or not write_text(arguments()[!2], reused.code)
+		print(emitted.error)
+		print(reused.error)
+		return 10
+	print("PASS rewrap MIR takes")
+	return 0

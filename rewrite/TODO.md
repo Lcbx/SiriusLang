@@ -98,7 +98,11 @@ parenthesized numbers are the milestones below, which hold the details.
    Done: ordinary record-field replacement via `SetFieldTake`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
    Done: consuming lazy optional defaults, including absent-edge restoration
    without extending the verifier's ownership-state model; [measurements](benchmarks/ownership/README.md#consuming-optional-defaults-december-4).
-   Next: structural rewraps.
+   Done: consuming structural rewraps of inline aggregates and unique collection
+   storage; shared conversions transfer their newly built elements into the
+   destination without another retain. [Measurements](benchmarks/ownership/README.md#consuming-structural-rewraps-december-4).
+   Next: evaluate remaining repeated-operand credits and string construction;
+   prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -817,8 +821,9 @@ Open:
   Done: append and dictionary insertion, array literal construction, indexed
   replacement and inline field-path collection updates with selective transfer
   of managed operands. Done: consuming checked and optional indexed extraction
-  of managed children, copying only on shared storage. Next: ordinary record-field
-  replacement, string construction, copies feeding returns and other nested updates.
+  of managed children, copying only on shared storage. Done: ordinary record-field
+  replacement, optional defaults and structural rewraps. Next: measure repeated
+  operand transfers, string construction and other remaining opportunities.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

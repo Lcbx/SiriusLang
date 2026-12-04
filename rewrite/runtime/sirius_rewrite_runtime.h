@@ -134,6 +134,10 @@ S_Array *s_array_make(size_t n, const void *data, size_t size, S_CopyElem copy, 
 S_Array *s_array_make_take(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
+/* For a private consuming rewrap: test once, transfer every stored credit,
+   then free the original storage without invoking element drop callbacks. */
+bool s_array_is_unique(const S_Array *owned);
+void s_array_release_moved(S_Array *owned);
 size_t s_array_length(const S_Array *a);
 const void *s_array_at(const S_Array *a, int64_t i);
 /* Consume receiver on hit or miss. On hit initialize independent output;
@@ -149,6 +153,10 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
                    S_CopyElem vcopy, S_DropElem vdrop, S_HashKey hash, S_EqualKey eq);
 S_Dict *s_dict_retain(S_Dict *d);
 void s_dict_release(S_Dict *d);
+/* For a private consuming rewrap: test once, transfer every stored credit,
+   then free the original storage without invoking element drop callbacks. */
+bool s_dict_is_unique(const S_Dict *owned);
+void s_dict_release_moved(S_Dict *owned);
 S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value);
 /* Each true flag transfers one credit, including on equal-key overwrite.
    Non-taking operands retain the usual borrowed contract. */

@@ -122,6 +122,34 @@ def main() -> i64
     print(U.index(holder.maybe!))
     return 0
 ''', b'1\n0\n0\n1\n'),
+    ('consuming nested dictionaries with repeated children and aliased keys', '''
+rec N(value: i64)
+rec Word(value: string)
+let U = N | Word
+def main() -> i64
+    let key = "same"
+    let child = Dict[string,Word]().insert(key, Word(key))
+    let raw = [child, child, Dict[string,Word]().insert("other", Word("second"))]
+    let wrapped: Array[Dict[string,U]] = raw
+    print(wrapped[!0][!"same"] == U.Word(Word("same")))
+    print(wrapped[!1][!"same"] == U.Word(Word("same")))
+    print(wrapped[!2][!"other"] == U.Word(Word("second")))
+    return 0
+''', b'true\ntrue\ntrue\n'),
+    ('consuming optional collection and nested dictionary payloads', '''
+rec N(value: i64)
+rec Word(value: string)
+let U = N | Word
+def main() -> i64
+    let once = Array[Word]?([Word("yes")])
+    let wrapped: Optional[Array[U]] = once
+    print(wrapped![!0] == U.Word(Word("yes")))
+    let raw = Dict[string,Optional[Word]]().insert("yes", Word?(Word("present"))).insert("no", Word?())
+    let tagged: Dict[string,Optional[U]] = raw
+    print(tagged[!"yes"]! == U.Word(Word("present")))
+    print((tagged[!"no"] or U.N(N(0))) == U.N(N(0)))
+    return 0
+''', b'true\ntrue\ntrue\n'),
     ('empty arrays, missing optional, and empty dictionary', '''
 rec N(value: i64)
 rec Word(value: string)
