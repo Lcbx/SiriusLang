@@ -330,6 +330,27 @@ S_String *s_string_concat(const S_String *a, const S_String *b) {
     s->data[n] = '\0';
     return s;
 }
+S_String *s_string_concat_many(size_t count, const S_String *const *parts) {
+    size_t total = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (parts[i]->length > SIZE_MAX - sizeof(S_String) - 1 - total)
+            s_panic("string too large");
+        total += parts[i]->length;
+    }
+    OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
+    S_String *out = malloc(sizeof(*out) + total + 1);
+    if (!out) s_panic("out of memory");
+    out->refcount = 1;
+    s_arc_audit_new(out, out->refcount);
+    out->length = total;
+    size_t offset = 0;
+    for (size_t i = 0; i < count; ++i) {
+        memcpy(out->data + offset, parts[i]->data, parts[i]->length);
+        offset += parts[i]->length;
+    }
+    out->data[total] = '\0';
+    return out;
+}
 S_String *s_string_concat_take(S_String *a, S_String *b) {
     S_String *result = s_string_concat(a, b);
     s_string_release(a);

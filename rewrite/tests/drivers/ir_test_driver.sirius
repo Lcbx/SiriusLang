@@ -178,4 +178,15 @@ def main() -> i64
 	let optional_text = IR.plain_program([IR.StringConstant(0, "x"), IR.StringFind(1, 0, 0), IR.StringFormat(2, 1, IR.OptionalInteger()), IR.StringLength(3, 2), IR.Return(3)], 4, "", 0)
 	if IR.verify(optional_text) != ""
 		return 74
+	# Variadic concat validates each operand, including repeated slots.
+	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 0, 0]), IR.StringLength(1, 0), IR.Return(1)], 2, "")
+		return 100
+	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 0]), IR.StringLength(1, 0), IR.Return(1)], 2, "concat requires at least three parts")
+		return 101
+	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 0, -1]), IR.StringLength(1, 0), IR.Return(1)], 2, "undefined input slot")
+		return 102
+	if not check([IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringConcatMany(0, [0, 1, 0]), IR.Return(1)], 2, "slot type mismatch")
+		return 103
+	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 1, 0]), IR.StringLength(2, 0), IR.Return(2)], 3, "undefined input slot")
+		return 104
 	return 0

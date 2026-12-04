@@ -122,9 +122,12 @@ parenthesized numbers are the milestones below, which hold the details.
    once, and bypass join construction when a literal has no escapes.
    Matched self-compilation eliminates 152,124 allocations with unchanged
    retains and CoW. [Measurements](benchmarks/ownership/README.md#string-emission-and-literal-decoding-december-4).
+   Done: fuse typed string addition trees (including interpolation) into
+   one variadic MIR operation, retaining left-to-right leaf evaluation.
+   Matched self-compilation removes 531,381 allocations net.
+   [Measurements](benchmarks/ownership/README.md#string-concatenation-fusion-december-4).
    Next: profile decoder operand/type-list construction and repeated storage
-   checks; investigate reusable concat-chain fusion rather than manually
-   converting long C-emitter expressions to joins.
+   checks.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
@@ -898,10 +901,10 @@ Open:
   non-branching fixed-arity pairs. Done: direct managed call argument lowering.
   Done: scalar iteration of fixed operands and CFG successors removes
   transient arrays in decoding, verification, liveness and borrow facts.
-  Done: reduce literal decoding and C-emission string allocation costs.
+  Done: reduce literal decoding and C-emission string allocation costs;
+  fuse string concat trees with a single allocation and no heap operand array.
   Next: profile operand/type-list allocation and repeated decode/verification
-  costs; preserve independent checks at transformed-MIR boundaries. Consider
-  concat-chain fusion separately, preserving evaluation and ownership semantics.
+  costs; preserve independent checks at transformed-MIR boundaries.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

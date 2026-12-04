@@ -65,6 +65,8 @@ S_String *s_string_from_bytes(const char *bytes, size_t n);
 S_String *s_string_retain(S_String *str);
 void s_string_release(S_String *str);
 S_String *s_string_concat(const S_String *a, const S_String *b);
+/* Borrow all parts, including repeated pointers; return one owned buffer. */
+S_String *s_string_concat_many(size_t count, const S_String *const *parts);
 void s_print_string(const S_String *str);
 S_String *s_string_concat_take(S_String *a, S_String *b);
 int s_string_compare_take(S_String *a, S_String *b);

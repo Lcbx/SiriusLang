@@ -1618,3 +1618,72 @@ after (ranges 1.669–1.914 s and 1.725–1.831 s). These overlapping ranges
 establish neither a reliable speedup nor a reliable slowdown; the measured
 benefit is the allocation reduction. The native generated C for the updated
 compiler is 2,911 bytes larger than the preceding fixed point.
+
+
+## String concatenation fusion (December 4)
+
+Typed lowering marks nested, unconverted string addition children in the
+same lexical scope and flattens each maximal tree in left-to-right order.
+An explicit traversal stack avoids recursive compiler calls. Only the root
+allocates the result (`StringConcatMany(dst, parts)`); absorbed children keep
+NOP control-flow/source coordinates but no longer produce strings. Logical
+and optional-default expressions are opaque leaves, preserving lazy branches.
+The variadic MIR instruction requires at least three string slots, borrows
+all input occurrences, and uses the existing liveness, verifier, borrow and
+slot-remapping mechanisms. The existing binary instruction remains for two
+operands. C emission uses a local compound literal of string pointers, and
+the runtime checks the total length (including its header and terminator),
+allocates once, and copies each operand's bytes once. Neither literal
+construction nor leaf calls are reordered. Only intermediate concat allocation
+and its failure timing change; this is not a cross-statement string builder.
+
+The new source regression includes left/right-associated additions, interpolation,
+repeated record fields, lazy present/absent fallbacks, loop-carried assignments,
+embedded NULs, UTF-8, ordinary binary concat and 130 operands. It checks all four
+emission modes, balanced ARC, and explicit staged vs fused four-operand chains
+(7 vs 5 total string allocations including the four input literals). The full
+fixture has 63 vs 47 string allocations and identical retain counts in a matched
+comparison with the preceding compiler. Raw MIR verifier cases cover arity,
+bounds, initialization, types and repeated destination/input aliasing.
+
+Matched compiler translation of the same updated source graph with the
+preceding compiler and the new native fixed-point compiler (Clang 17 `-O2`,
+`SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 6,790,711 | 6,259,330 |
+| Reallocation requests | 455,832 | 443,984 |
+| String allocations / frees | 4,461,758 | 3,936,512 |
+| i64 array allocations / frees | 2,020,441 | 2,010,872 |
+| Generic array allocations / frees | 59,721 | 60,046 |
+| Dictionary allocations / frees | 4,287 | 4,737 |
+| Total retains | 41,476,975 | 41,448,462 |
+| i64 array CoW clones | 567,659 | 562,251 |
+| i64 array copied elements | 17,102,577 | 16,863,808 |
+| Generic array / dictionary clones | 27,863 / 2,610 | 27,863 / 2,610 |
+
+Net allocation reduction: 531,381 (7.83%); all lifetime balances pass.
+Generic array and dictionary growth also rise by 456 and 110 respectively.
+The preceding compiler cannot emit fused concat, so its output is different.
+To isolate the benefit of fusion, build the updated source once with the
+preceding compiler (stage 1), then with stage 1 (stage 2). Profile stage 1
+and stage 2 translating the same updated source graph. They emit identical
+C. Stage 1 allocates 6,756,696 buffers including 4,433,878 strings; stage 2
+allocates 6,259,330 including 3,936,512 strings. The 497,366 eliminated
+string allocations and releases account for every counter difference in this
+isolated comparison; all retain, clone, growth and copied-element counts
+are identical.
+
+The native fixed point is 3,591,445 bytes (SHA-256
+`bc89edc3a0a89473fef48604aa50dbb946fe1117130b4fbfa0690d34ca99c78d`).
+The optimization can extend the lifetime of early operands until the final
+concat, and the pointer array requires local storage proportional to the
+chain length. Peak bytes and effects on unusually large expressions have not
+been measured. It does not fuse separate bindings or across loop iterations.
+
+Five interleaved timing pairs of the stage 1 and stage 2 profiled compilers
+had median wall times 1.808 s and 1.795 s (ranges 1.696–1.847 s and
+1.693–2.077 s), with concurrent regression/seed builds. Median process CPU
+times were 1.790 s and 1.794 s. The overlapping timings establish neither
+a reliable speedup nor a slowdown; the allocation reduction is established.

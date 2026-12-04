@@ -718,6 +718,12 @@ Nested interpolation, quoted strings and ordinary expressions work inside `${}`;
 Expressions retain the surrounding scope and original source positions. Strings
 remain single-line, without inline format specifiers. Interpolation lowers to
 formatting and ordinary string concatenation, with the same ownership rules.
+The typed lowering pass fuses nested string additions within a single expression
+(including interpolation) into `StringConcatMany` with at least three operands.
+Leaf expressions still run left to right, and optional defaults remain lazy.
+The runtime borrows the evaluated strings and allocates one result byte buffer;
+no managed operand array is allocated. Two-operand additions retain their
+binary implementation, and separate statements are not fused.
 Direct optional printing remains unsupported.
 `str(Optional[T])` is currently available only for `T = i64`. The general
 recursive formatting contract in §9 is a target, not implemented yet.

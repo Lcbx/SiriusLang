@@ -1,0 +1,27 @@
+rec Box(text: string)
+
+def leaf(text: string) -> string
+	print(text)
+	return text
+
+def chain(a: string, b: string, c: string, d: string) -> string
+	return a + (b + c) + d
+
+def main() -> i64
+	print(leaf("a") + leaf("b") + leaf("c"))
+	print(leaf("d") + (leaf("e") + leaf("f")))
+	print(f"${leaf("g")}:${leaf("h")}:${7}")
+	print(chain("", "é", "\0", "z"))
+	let box = Box("s")
+	print(box.text + box.text + box.text)
+	print(box.text)
+	var s = "x"
+	let snapshot = s
+	for i in 0..3
+		s += "a" + str(i)
+	print(s)
+	print(snapshot)
+	print("<" + (string?("yes") or (leaf("wrong") + "!" + "?")) + ">")
+	print("<" + (string?() or (leaf("no") + "!" + "?")) + ">")
+	print("a" + "b")
+	return 0
