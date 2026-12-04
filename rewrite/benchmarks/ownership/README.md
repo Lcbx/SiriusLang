@@ -1408,3 +1408,46 @@ paths, not execution-time performance. Both compilers emit identical C on
 the matched graph. Native self-compilation reaches a byte-identical fixed
 point of 3,685,158 bytes (SHA-256
 `e6f7d830b4eb43fc8f484dec154e60855b1372efe6f2ef67fb3aca442456b465`).
+
+
+## Fixed-arity ownership consolidation (December 4)
+
+`MakeOptional`, `MakeUnion`, `RewrapValue`, `SetField` now carry `take_input`;
+`ArraySet` carries `take_item`. Five copy/take pairs are merged, reducing the
+instruction set from 90 to 85. The decoder, last-use promotion, borrow-read
+canonicalization, slot remapping and C emitter share the same operation.
+A consuming replacement preserves its mutation receiver. An absent optional
+uses the non-consuming form, including optional-default edge restoration.
+`OptionalDefaultTake` remains distinct; no runtime changes.
+
+The collection update MIR driver checks relocation of all five flag-bearing
+instructions in both modes, including the absent optional sentinel. Ten
+source fixtures produce byte-identical C in four emission modes. The aggregate
+construction, rewrap, field replacement and collection update tests preserve
+previous ARC and CoW counter assertions.
+
+Matched compiler self-compilation (same updated source graph, Clang C11
+`-O0`, `SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,286,890 | 8,286,890 |
+| Reallocation requests | 464,442 | 464,442 |
+| i64 array retains | 15,562,242 | 15,562,242 |
+| Generic array retains | 17,389,793 | 17,389,793 |
+| Dictionary retains | 760,244 | 760,244 |
+| String retains | 8,041,020 | 8,041,020 |
+| Total retains | 41,753,299 | 41,753,299 |
+| i64 array clones | 583,611 | 583,611 |
+| Generic array clones | 27,618 | 27,618 |
+| Dictionary clones | 2,586 | 2,586 |
+
+All 27 profile counters match, including copied elements and deallocation
+counts. Both compilers emit identical C on the updated graph. The native
+fixed point is 3,673,937 bytes (SHA-256
+`abe8267cede41ad46e1eb477f00df47afb6103855988f65c08611c548e00c08a`).
+This is a representation refactor, not a measured runtime speedup.
+
+The trivial-array callback regression also recognizes `s_array_make_take`
+(the preceding compiler already uses it). Both compiler versions pass the
+corrected test in all three emission modes.

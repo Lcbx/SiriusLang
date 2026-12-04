@@ -105,7 +105,9 @@ def main():
             for flags in (['--conservative-ownership'], [], ['--scope-drops']):
                 execute([str(compiler), *flags, str(source), str(generated)])
                 c = generated.read_text(encoding='utf-8')
-                makes = [line for line in c.splitlines() if 's_array_make(' in line]
+                # Both ordinary and consuming construction must use the correct callbacks.
+                makes = [line for line in c.splitlines()
+                         if 's_array_make(' in line or 's_array_make_take(' in line]
                 assert makes, (i, flags)
                 for line in makes:
                     assert ('copy_item_' in line) == managed, (i, line)

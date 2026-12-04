@@ -25,14 +25,14 @@ def main() -> i64
 		return 5
 	if IR.intern_union(text.table, [alternatives[!0]]).id != IR.NO_TYPE or IR.intern_union(text.table, [alternatives[!0], alternatives[!0]]).id != IR.NO_TYPE
 		return 6
-	let code: Array[IR.Instruction] = [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.CopyUnion(3, 2), IR.UnionIndex(4, 3), IR.Return(4)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.CopyUnion(3, 2), IR.UnionIndex(4, 3), IR.Return(4)]
 	let valid = entry(union.table, code, [IR.TYPE_I64, integer.id, union.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(valid) != "" or Emit.emit(valid).error != ""
 		return 7
-	let bad_tag = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 9), IR.UnionIndex(3, 2), IR.Return(3)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
+	let bad_tag = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 9, false), IR.UnionIndex(3, 2), IR.Return(3)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(bad_tag) != "main: invalid union construction"
 		return 8
-	let wrong_payload = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1), IR.UnionIndex(3, 2), IR.Return(3)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
+	let wrong_payload = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.UnionIndex(3, 2), IR.Return(3)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(wrong_payload) != "main: slot type mismatch"
 		return 9
 	let bad_copy = entry(union.table, [IR.Constant(0, 1), IR.CopyUnion(1, 0), IR.Return(0)], [IR.TYPE_I64, IR.TYPE_I64])
@@ -46,41 +46,41 @@ def main() -> i64
 	bad_label.entries[!union.id].fields[!1].name = "Meters"
 	if IR.verify_types(bad_label) != "duplicate union label"
 		return 12
-	let matched = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.TagTest(3, 2, 0), IR.Branch(3, 7), IR.UnionField(4, 2, 0, 0, false), IR.Return(4), IR.Trap()], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL, IR.TYPE_I64])
+	let matched = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagTest(3, 2, 0), IR.Branch(3, 7), IR.UnionField(4, 2, 0, 0, false), IR.Return(4), IR.Trap()], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL, IR.TYPE_I64])
 	if IR.verify_module(matched) != "" or Emit.emit(matched).error != ""
 		return 13
-	let wrong_match_tag = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.TagTest(3, 2, 3), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
+	let wrong_match_tag = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagTest(3, 2, 3), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
 	if IR.verify_module(wrong_match_tag) != "main: invalid match tag test"
 		return 14
-	let wrong_field = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.UnionField(3, 2, 0, 1, false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
+	let wrong_field = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 0, 1, false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(wrong_field) != "main: invalid union payload field"
 		return 15
-	let wrong_field_type = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.UnionField(3, 2, 1, 0, false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
+	let wrong_field_type = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 1, 0, false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(wrong_field_type) != "main: slot type mismatch"
 		return 16
 	let bad_source = entry(union.table, [IR.Constant(0, 1), IR.TagTest(1, 0, 0), IR.Return(0)], [IR.TYPE_I64, IR.TYPE_BOOL])
 	if IR.verify_module(bad_source) != "main: invalid match tag test"
 		return 17
-	let grouped = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], false), IR.Return(0), IR.Trap()], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL, IR.TYPE_I64])
+	let grouped = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], false), IR.Return(0), IR.Trap()], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL, IR.TYPE_I64])
 	if IR.verify_module(grouped) != "main: grouped match payload type mismatch"
 		return 18
-	let grouped_tag = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.TagAny(3, 2, [0, 1]), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
+	let grouped_tag = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 1]), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
 	if IR.verify_module(grouped_tag) != "" or Emit.emit(grouped_tag).error != ""
 		return 19
-	let duplicate_group = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.TagAny(3, 2, [0, 0]), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
+	let duplicate_group = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 0]), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
 	if IR.verify_module(duplicate_group) != "main: duplicate grouped match tag"
 		return 20
-	let bad_group_tag = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.TagAny(3, 2, [0, 2]), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
+	let bad_group_tag = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 2]), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_BOOL])
 	if IR.verify_module(bad_group_tag) != "main: invalid grouped match tag"
 		return 21
-	let bad_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.UnionFields(3, 2, [0, 1], [0, 1], false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
+	let bad_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0, 1], false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(bad_group_field) != "main: invalid grouped match payload field"
 		return 22
-	let missing_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0), IR.UnionFields(3, 2, [0, 1], [0], false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
+	let missing_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0], false), IR.Return(0)], [IR.TYPE_I64, integer.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(missing_group_field) != "main: invalid grouped match payload read"
 		return 23
 	let both_integer = IR.intern_union(union.table, [IR.RecordField("First", integer.id), IR.RecordField("Second", integer.id)])
-	let good_group = entry(both_integer.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], false), IR.Return(4), IR.Trap()], [IR.TYPE_I64, integer.id, both_integer.id, IR.TYPE_BOOL, IR.TYPE_I64])
+	let good_group = entry(both_integer.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], false), IR.Return(4), IR.Trap()], [IR.TYPE_I64, integer.id, both_integer.id, IR.TYPE_BOOL, IR.TYPE_I64])
 	if IR.verify_module(good_group) != "" or Emit.emit(good_group).error != ""
 		return 24
 	return 0

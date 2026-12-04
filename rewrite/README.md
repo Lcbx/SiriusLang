@@ -56,7 +56,8 @@ source is cleared. Live slots and slots also passed to borrowed parameters
 are not transferred. The verifier checks consumption and definite availability,
 including loop backedges.
 Dead owned operands can also transfer directly into inline records, present
-optionals and tagged unions (`MakeRecord` with transfer positions, `MakeOptionalTake`, `MakeUnionTake`).
+optionals and tagged unions (`MakeRecord` with transfer positions;
+`MakeOptional` and `MakeUnion` with `take_input = true`).
 Record construction can mix taken and retained fields; adjacent explicit drops
 of fresh constructor arguments are absorbed only within the same basic block.
 `ReadField`, `OptionalUnwrap`, `UnionField` and `UnionFields` with
@@ -71,8 +72,8 @@ repeated key/value slot can be transferred once (prefer the value position).
 Equal-key overwrites dispose of an unused taken key; shared containers still
 clone their existing contents.
 `MakeArray` transfers selected element positions into an array literal;
-`ArraySetItemTake` transfers the replacement element while preserving receiver
-ownership. `FieldUpdateTake` optionally transfers appended elements or selected
+`ArraySet` with `take_item = true` transfers the replacement element while
+preserving receiver ownership. `FieldUpdateTake` optionally transfers appended elements or selected
 dictionary entries in an inline record-field path using the same position
 metadata as `DictInsertTake`. Its receiver remains owned. These use the same CoW
 fallback and exclude live or borrowed credits and duplicate consumption.
@@ -83,18 +84,19 @@ false; last-use promotion sets the flag after verification. Unique buffers
 transfer the selected value and release the remaining elements; shared buffers
 retain the result and release only the receiver credit. Optional misses consume
 the receiver without creating a payload. Keys remain borrowed during lookup.
-`SetFieldTake` transfers a dead owned replacement into an inline record field,
-releasing the old field and clearing the source while keeping the receiver
-owned. Live or borrowed replacements use `SetField`. `OptionalDefaultTake`
+`SetField` with `take_input = true` transfers a dead owned replacement into an
+inline record field, releasing the old field and clearing the source while
+keeping the receiver owned. Live or borrowed replacements use
+`take_input = false`. `OptionalDefaultTake`
 transfers a managed payload on the present edge of a lazy optional default
 and consumes the source on both edges. If the absent edge still needs the
 source, the private fallthrough path reconstructs a known-empty optional,
 provided that restoration cannot invalidate a loan. A source live on the
-present edge or borrowed still uses `OptionalDefault`. `RewrapValueTake`
-consumes a dead owned source of a structural conversion. Inline payloads
+present edge or borrowed still uses `OptionalDefault`. `RewrapValue` with
+`take_input = true` consumes a dead owned source of a structural conversion. Inline payloads
 move recursively; unique source collections transfer every stored credit
 and free the old storage without dropping moved entries. Shared sources
-copy their children before releasing the receiver credit. Both rewrap forms
+copy their children before releasing the receiver credit. Both ownership modes
 transfer freshly converted values into the destination without a second retain.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 The transfer families share the same unique-operand and last-use eligibility
@@ -169,9 +171,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,685,158 bytes after inline aggregate extraction consolidation,
+fixed point (3,673,937 bytes after fixed-arity ownership consolidation,
 strict Clang C11, December 4), SHA-256
-`e6f7d830b4eb43fc8f484dec154e60855b1372efe6f2ef67fb3aca442456b465`.
+`abe8267cede41ad46e1eb477f00df47afb6103855988f65c08611c548e00c08a`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:
@@ -444,8 +446,8 @@ preserve absence. Live or borrowed sources are copied; last-use owned sources
 may move children without changing any observable snapshot. Nested arrays, dictionaries, and optionals may be rewrapped, but
 structurally ambiguous stored records and already-tagged unions cannot be
 relabeled. Distinct dictionary key types cannot be coerced. The typed
-`RewrapValue` and `RewrapValueTake` IR instructions are checked before code
-emission and use generated C helpers with owned results. The latter requires
+`RewrapValue` IR instruction is checked before code emission and uses
+generated C helpers with owned results. Setting `take_input = true` requires
 a distinct, managed, owned source with no surviving uses or loans. The runtime
 uniqueness check applies at each nested collection; the private whole-buffer
 release helpers require all stored credits to have moved and are never used on

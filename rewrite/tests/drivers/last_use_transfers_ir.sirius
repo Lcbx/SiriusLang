@@ -23,7 +23,7 @@ def main() -> i64
 	let head = len(code)
 	code = code.append(IR.StringCopy(10, 9)).append(IR.Output(10, IR.Text(), false)).append(IR.Add(17, 17, 18)).append(IR.Compare(2, 17, 19, "<")).append(IR.Branch(2, len(code) + 6)).append(IR.Jump(head))
 	code = code.append(IR.StringConstant(7, "explicit")).append(IR.StringCopy(8, 7)).append(IR.Drop(7)).append(IR.Output(8, IR.Text(), false))
-	code = code.append(IR.StringConstant(7, "aggregate")).append(IR.MakeRecord(11, record.id, [7], IR.NoTransfer())).append(IR.CopyRecord(12, 11)).append(IR.MakeUnion(13, 12, 1)).append(IR.CopyUnion(14, 13)).append(IR.MakeOptional(15, 14)).append(IR.OptionalCopy(16, 15)).append(IR.OptionalUnwrap(13, 16, false)).append(IR.UnionField(7, 13, 1, 0, false)).append(IR.Output(7, IR.Text(), false))
+	code = code.append(IR.StringConstant(7, "aggregate")).append(IR.MakeRecord(11, record.id, [7], IR.NoTransfer())).append(IR.CopyRecord(12, 11)).append(IR.MakeUnion(13, 12, 1, false)).append(IR.CopyUnion(14, 13)).append(IR.MakeOptional(15, 14, false)).append(IR.OptionalCopy(16, 15)).append(IR.OptionalUnwrap(13, 16, false)).append(IR.UnionField(7, 13, 1, 0, false)).append(IR.Output(7, IR.Text(), false))
 	# Both destination and source dead: transfer then drop only the destination.
 	code = code.append(IR.StringConstant(7, "unused")).append(IR.StringCopy(8, 7)).append(IR.Return(0))
 	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], i, types)

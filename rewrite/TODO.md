@@ -95,7 +95,7 @@ parenthesized numbers are the milestones below, which hold the details.
    transfers with distinct ownership credits. [Matched measurements](benchmarks/ownership/README.md#collection-construction-and-update-transfers-december-4).
    Done: checked/optional indexed extraction of managed elements with runtime
    uniqueness fallback; [measurements](benchmarks/ownership/README.md#consuming-indexed-extraction-december-4).
-   Done: ordinary record-field replacement via `SetFieldTake`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
+   Done: ordinary record-field replacement via `SetField` with `take_input = true`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
    Done: consuming lazy optional defaults, including absent-edge restoration
    without extending the verifier's ownership-state model; [measurements](benchmarks/ownership/README.md#consuming-optional-defaults-december-4).
    Done: consuming structural rewraps of inline aggregates and unique collection
@@ -110,8 +110,9 @@ parenthesized numbers are the milestones below, which hold the details.
    operands. [Measurements](benchmarks/ownership/README.md#operand-position-transfers-december-4).
    Done: consolidate receiver/element updates and repeated dictionary operands;
    consolidate indexed and inline aggregate extraction with `take_input`.
-   Next: unify optional/union constructors, rewraps and field replacement;
-   evaluate owned call temporaries and string construction. Prioritize measured compiler
+   Done: unify optional/union constructors, rewraps, field and indexed replacement.
+   [Measurements](benchmarks/ownership/README.md#fixed-arity-ownership-consolidation-december-4).
+   Next: evaluate owned call temporaries and string construction. Prioritize measured compiler
    hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
@@ -349,10 +350,10 @@ number of ways that an operand's ownership is represented.
    `UnionField` and `UnionFields` use the same `take_input` flag. Only
    non-consuming field reads are eligible for inferred borrowing.
    [Measurements](benchmarks/ownership/README.md#inline-aggregate-extraction-consolidation-december-4).
-   Next: unify optional/union constructors, field replacement and rewrap pairs
-   when worthwhile. Keep runtime unique/shared paths explicit;
-   retain the optional-default edge restoration and `ReturnTake` cleanup
-   contracts. Do not model partially owned aggregates or infer ownership
+   Done: `MakeOptional`, `MakeUnion`, `RewrapValue`, `SetField` use `take_input`;
+   `ArraySet` uses `take_item`. Keep runtime unique/shared paths explicit;
+   the branch-specific optional-default edge restoration and `ReturnTake` cleanup
+   contracts stay distinct. Do not model partially owned aggregates or infer ownership
    from C emission. `DupInit`, `MoveInit`, `Drop` and `Clear` remain explicit.
 
 Do not add an unconditional wrapper or heap-backed operand vector to every
@@ -412,8 +413,8 @@ justifies replacing it.
   arbitrary acyclic depth, with recursive element ownership.
 - [x] **Updates.** Direct field updates on mutable bindings (`p.index += 1`,
   `p.text = new_text`) use typed `SetField`, which retains new managed values
-  and releases overwritten ones; `SetFieldTake` moves eligible dead owned
-  replacements instead. The source `FieldTarget` references the actual
+  and releases overwritten ones; `SetField` with `take_input = true` moves
+  eligible dead owned replacements instead. The source `FieldTarget` references the actual
   binding, avoiding a redundant full-record copy. Indexed and nested paths
   (`tokens[!i].text = value`, `outer.inner.data[!i]`, `rows[!i].inner.name`,
   `p.nodes[!id].right`) read each intermediate value into an owned slot, update
@@ -880,8 +881,8 @@ Open:
   of managed children, copying only on shared storage. Done: ordinary record-field
   replacement, optional defaults and structural rewraps. Done: repeated
   constructor and direct-call operands, repeated dictionary key/value operands,
-  and indexed/inline aggregate extraction consolidation. Next: unify remaining
-  fixed-arity pairs and measure owned call temporaries and string construction.
+  and indexed/inline aggregate extraction consolidation. Done: unify remaining
+  non-branching fixed-arity pairs. Next: measure owned call temporaries and string construction.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

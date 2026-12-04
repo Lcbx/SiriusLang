@@ -627,9 +627,9 @@ def rewrap_definitions(module: IR.Module) -> string
 	for function in module.functions
 		for instruction in function.body.instructions
 			match instruction
-				(IR.RewrapValue | IR.RewrapValueTake)(dst, input)
+				IR.RewrapValue(dst, input, take_input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ArraySetItemTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -949,18 +949,19 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
 				return ""
-			IR.ArraySet(input, index, item)
-				let element = IR.array_element(table, function.types[!input])
-				if managed_array(table, function.types[!input])
-					if element == IR.TYPE_BOOL
-						lines = lines.append("{ bool array_item = " + names[!item] + " != 0; s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &array_item); }\n")
-					else
-						lines = lines.append("s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
+			IR.ArraySet(input, index, item, take_item)
+				if take_item
+					lines = lines.append("s_array_set_item_take(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
+					lines = lines.append(names[!item] + " = (" + c_type(function.types[!item], table) + "){0};\n")
 				else
-					lines = lines.append("s_array_i64_set(&" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), signed_value(" + names[!item] + "));\n")
-			IR.ArraySetItemTake(input, index, item)
-				lines = lines.append("s_array_set_item_take(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
-				lines = lines.append(names[!item] + " = (" + c_type(function.types[!item], table) + "){0};\n")
+					let element = IR.array_element(table, function.types[!input])
+					if managed_array(table, function.types[!input])
+						if element == IR.TYPE_BOOL
+							lines = lines.append("{ bool array_item = " + names[!item] + " != 0; s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &array_item); }\n")
+						else
+							lines = lines.append("s_array_set(&" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &" + names[!item] + ");\n")
+					else
+						lines = lines.append("s_array_i64_set(&" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), signed_value(" + names[!item] + "));\n")
 			IR.MakeRecord(dst, type, inputs, takes)
 				if not IR.has_transfers(takes)
 					var fields = Array[string]()
@@ -994,17 +995,18 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
 			IR.FieldUpdateTake(record, path, key, value, takes)
 				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, IR.taken_positions(takes)))
-			IR.SetFieldTake(record, field, input)
-				let type = function.types[!input]
-				let target = names[!record] + ".f" + str(field)
-				lines = lines.append(store_value(table, type, target, names[!input], false))
-				lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
-			IR.SetField(record, field, input)
-				let record_type = function.types[!record]
-				let field_type = table.entries[!record_type].fields[!field].type
-				let target = names[!record] + ".f" + str(field)
-				let value = names[!input]
-				lines = lines.append(store_value(table, field_type, target, retain_value(table, field_type, value), false))
+			IR.SetField(record, field, input, take_input)
+				if take_input
+					let type = function.types[!input]
+					let target = names[!record] + ".f" + str(field)
+					lines = lines.append(store_value(table, type, target, names[!input], false))
+					lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
+				else
+					let record_type = function.types[!record]
+					let field_type = table.entries[!record_type].fields[!field].type
+					let target = names[!record] + ".f" + str(field)
+					let value = names[!input]
+					lines = lines.append(store_value(table, field_type, target, retain_value(table, field_type, value), false))
 			IR.Call(dst, target, arguments, takes)
 				var inputs = Array[string]()
 				let taking = IR.has_transfers(takes)
@@ -1038,22 +1040,22 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call, initialize))
 				if taking
 					lines = lines.append("}\n")
-			IR.MakeOptional(dst, input)
+			IR.MakeOptional(dst, input, take_input)
 				let type = function.types[!dst]
-				let target = names[!dst]
-				if input < 0
-					lines = lines.append(store_value(table, type, target, "(O" + str(type) + "){0}", initialize))
+				if take_input
+					lines = lines.append("{ O" + str(type) + " constructed = {0}; constructed.has_value = true; constructed.value = " + names[!input] + ";\n")
+					lines = lines.append(names[!input] + " = (" + c_type(function.types[!input], table) + "){0};\n")
+					lines = lines.append(store_value(table, type, names[!dst], "constructed", initialize) + "}\n")
 				else
-					let payload = IR.optional_payload(table, type)
-					let value = retain_value(table, payload, names[!input])
-					lines = lines.append("{ O" + str(type) + " constructed = {0}; constructed.has_value = true; constructed.value = " + value + ";\n")
-					lines = lines.append(store_value(table, type, target, "constructed", initialize))
-					lines = lines.append("}\n")
-			IR.MakeOptionalTake(dst, input)
-				let type = function.types[!dst]
-				lines = lines.append("{ O" + str(type) + " constructed = {0}; constructed.has_value = true; constructed.value = " + names[!input] + ";\n")
-				lines = lines.append(names[!input] + " = (" + c_type(function.types[!input], table) + "){0};\n")
-				lines = lines.append(store_value(table, type, names[!dst], "constructed", initialize) + "}\n")
+					let target = names[!dst]
+					if input < 0
+						lines = lines.append(store_value(table, type, target, "(O" + str(type) + "){0}", initialize))
+					else
+						let payload = IR.optional_payload(table, type)
+						let value = retain_value(table, payload, names[!input])
+						lines = lines.append("{ O" + str(type) + " constructed = {0}; constructed.has_value = true; constructed.value = " + value + ";\n")
+						lines = lines.append(store_value(table, type, target, "constructed", initialize))
+						lines = lines.append("}\n")
 			IR.OptionalUnwrap(dst, input, take_input)
 				if take_input
 					let source = names[!input]
@@ -1150,27 +1152,26 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				fallthrough = false
 			IR.Nop
 				fallthrough = true
-			IR.MakeUnion(dst, input, tag)
+			IR.MakeUnion(dst, input, tag, take_input)
 				let type = function.types[!dst]
-				let payload = IR.union_payload(table, type, tag)
-				lines = lines.append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + retain_value(table, payload, names[!input]) + ";\n")
-				lines = lines.append(store_value(table, type, names[!dst], "value", initialize))
-				lines = lines.append("}\n")
-			IR.MakeUnionTake(dst, input, tag)
-				let type = function.types[!dst]
-				lines = lines.append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + names[!input] + ";\n")
-				lines = lines.append(names[!input] + " = (" + c_type(function.types[!input], table) + "){0};\n")
-				lines = lines.append(store_value(table, type, names[!dst], "value", initialize) + "}\n")
-			IR.RewrapValue(dst, input)
+				if take_input
+					lines = lines.append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + names[!input] + ";\n")
+					lines = lines.append(names[!input] + " = (" + c_type(function.types[!input], table) + "){0};\n")
+					lines = lines.append(store_value(table, type, names[!dst], "value", initialize) + "}\n")
+				else
+					let payload = IR.union_payload(table, type, tag)
+					lines = lines.append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + retain_value(table, payload, names[!input]) + ";\n")
+					lines = lines.append(store_value(table, type, names[!dst], "value", initialize))
+					lines = lines.append("}\n")
+			IR.RewrapValue(dst, input, take_input)
 				let from_type = function.types[!input]
 				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, names[!dst], rewrap_expr(table, from_type, type, names[!input], "false"), initialize))
-			IR.RewrapValueTake(dst, input)
-				let from_type = function.types[!input]
-				let type = function.types[!dst]
-				lines = lines.append("{ " + c_type(type, table) + "taken = " + rewrap_expr(table, from_type, type, names[!input], "true") + ";\n")
-				lines = lines.append(names[!input] + " = (" + c_type(from_type, table) + "){0};\n")
-				lines = lines.append(store_value(table, type, names[!dst], "taken", initialize) + "}\n")
+				if take_input
+					lines = lines.append("{ " + c_type(type, table) + "taken = " + rewrap_expr(table, from_type, type, names[!input], "true") + ";\n")
+					lines = lines.append(names[!input] + " = (" + c_type(from_type, table) + "){0};\n")
+					lines = lines.append(store_value(table, type, names[!dst], "taken", initialize) + "}\n")
+				else
+					lines = lines.append(store_value(table, type, names[!dst], rewrap_expr(table, from_type, type, names[!input], "false"), initialize))
 			IR.UnionIndex(dst, input)
 				lines = lines.append(names[!dst] + " = " + names[!input] + ".tag;\n")
 			IR.TagTest(dst, input, tag)
