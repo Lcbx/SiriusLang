@@ -7,7 +7,7 @@ def main() -> i64
 	let i = IR.TYPE_I64
 	let array = IR.intern_array(IR.runtime_types(), i)
 	let a = array.id
-	let helper_code: Array[IR.Instruction] = [IR.Constant(2, 10), IR.ArrayAppendTake(0, 0, 2), IR.Constant(2, 20), IR.ArrayAppendTake(1, 1, 2), IR.Constant(2, 1), IR.ArrayRead(3, 0, 2), IR.ArrayRead(4, 1, 2), IR.Add(5, 3, 4), IR.Return(5)]
+	let helper_code: Array[IR.Instruction] = [IR.Constant(2, 10), IR.ArrayAppendTake(0, 0, 2, false), IR.Constant(2, 20), IR.ArrayAppendTake(1, 1, 2, false), IR.Constant(2, 1), IR.ArrayRead(3, 0, 2), IR.ArrayRead(4, 1, 2), IR.Add(5, 3, 4), IR.Return(5)]
 	let helper = IR.owned_function("advance", IR.plain_program(helper_code, 6, "", 0), [a, a], i, [a, a, i, i, i, i])
 	let code: Array[IR.Instruction] = [IR.Constant(1, 5), IR.MakeArray(0, [1], IR.NoTransfer()), IR.Call(2, 0, [0, 0], IR.NoTransfer()), IR.Output(2, IR.Integer(), false), IR.Constant(1, 6), IR.MakeArray(0, [1], IR.NoTransfer()), IR.Call(2, 0, [0, 0], IR.NoTransfer()), IR.Output(2, IR.Integer(), false), IR.Constant(1, 0), IR.ArrayRead(3, 0, 1), IR.Output(3, IR.Integer(), false), IR.Return(1)]
 	let types = [a, i, i, i]

@@ -13,7 +13,7 @@ def main() -> i64
 	let o = IR.intern_optional(d.table, t)
 	let table = o.table
 	let types = [t, t, a.id, d.id, i, t, o.id, a.id]
-	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.MakeDict(3), IR.DictInsertTake(3, 3, 0, 1), IR.Constant(4, 0)]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.MakeDict(3), IR.DictInsertTake(3, 3, 0, 1, IR.NoTransfer()), IR.Constant(4, 0)]
 	let takes: Array[IR.Instruction] = [IR.ArrayReadTake(5, 2, 4), IR.ArrayGetTake(6, 2, 4), IR.DictReadTake(5, 3, 0), IR.DictGetTake(6, 3, 0)]
 	for n in 0..len(takes)
 		let instruction = takes[!n]

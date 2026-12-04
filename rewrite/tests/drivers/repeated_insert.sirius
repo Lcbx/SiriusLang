@@ -1,0 +1,21 @@
+rec State(entries: Dict[string, string])
+
+def main() -> i64
+	var dictionary = Dict[string, string]()
+	let key = "direct"
+	dictionary = dictionary.insert(key, key)
+	if dictionary[!"direct"] != "direct"
+		return 1
+	var state = State(Dict[string, string]())
+	state.entries = state.entries.insert("nested", "before")
+	let snapshot = state
+	let repeated = "nested"
+	state.entries = state.entries.insert(repeated, repeated)
+	if snapshot.entries[!"nested"] != "before" or state.entries[!"nested"] != "nested"
+		return 2
+	let live = "live"
+	state.entries = state.entries.insert(live, live)
+	if live != "live" or state.entries[!"live"] != "live"
+		return 3
+	print("PASS repeated insertions")
+	return 0

@@ -16,15 +16,15 @@ def main() -> i64
 	let table = dict.table
 	let types = [t, t, t, a, d, i, a, d, IR.TYPE_BOOL]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.StringConstant(2, "other"), IR.MakeArray(3, [], IR.NoTransfer()), IR.MakeDict(4), IR.Constant(5, 0), IR.Constant(8, 1)]
-	let valid = prefix.append(IR.ArrayAppendItemTake(6, 3, 2)).append(IR.DictInsertEntriesTake(4, 4, 0, 1, [0, 1])).append(IR.Return(5))
+	let valid = prefix.append(IR.ArrayAppendTake(6, 3, 2, true)).append(IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([1, 2]))).append(IR.Return(5))
 	if IR.verify_module(module(valid, types, table)) != ""
 		return 1
-	let invalid: Array[IR.Instruction] = [IR.DictInsertEntriesTake(4, 4, 0, 1, []), IR.DictInsertEntriesTake(4, 4, 0, 1, [0, 0]), IR.DictInsertEntriesTake(4, 4, 0, 1, [2]), IR.DictInsertEntriesTake(4, 4, 0, 1, [4]), IR.DictInsertEntriesTake(4, 4, 0, 1, [5]), IR.DictInsertEntriesTake(4, 4, 0, 0, [0]), IR.ArrayAppendItemTake(3, 3, 5)]
+	let invalid: Array[IR.Instruction] = [IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([])), IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([1, 1])), IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([99])), IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([0])), IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([-1])), IR.DictInsertTake(4, 4, 0, 0, IR.TransferPositions([1, 2])), IR.ArrayAppendTake(3, 3, 5, true)]
 	for instruction in invalid
 		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(5)), types, table)) == ""
 			return 2
-	let after_array = prefix.append(IR.ArrayAppendItemTake(3, 3, 2)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(5))
-	let after_dict = prefix.append(IR.DictInsertEntriesTake(4, 4, 0, 1, [0, 1])).append(IR.Output(1, IR.Text(), false)).append(IR.Return(5))
+	let after_array = prefix.append(IR.ArrayAppendTake(3, 3, 2, true)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(5))
+	let after_dict = prefix.append(IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([1, 2]))).append(IR.Output(1, IR.Text(), false)).append(IR.Return(5))
 	for code in [after_array, after_dict]
 		if IR.verify_module(module(code, types, table)) == ""
 			return 3
@@ -32,15 +32,15 @@ def main() -> i64
 	# owner (used as the value) is forbidden, even on the final use.
 	let loan_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.BorrowCopy(1, 0), IR.StringConstant(2, "y"), IR.MakeArray(3, [], IR.NoTransfer()), IR.MakeDict(4), IR.Constant(5, 0)]
 	let borrows = [-1, 0, -1, -1, -1, -1, -1, -1, -1]
-	let bad_loans: Array[IR.Instruction] = [IR.ArrayAppendItemTake(3, 3, 1), IR.DictInsertEntriesTake(4, 4, 1, 0, [0]), IR.DictInsertEntriesTake(4, 4, 1, 2, [1])]
+	let bad_loans: Array[IR.Instruction] = [IR.ArrayAppendTake(3, 3, 1, true), IR.DictInsertTake(4, 4, 1, 0, IR.TransferPositions([2])), IR.DictInsertTake(4, 4, 1, 2, IR.TransferPositions([1]))]
 	for instruction in bad_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ReturnTake(5, [0, 2, 3, 4, 6, 7])), len(types), "", 0)
 		let f = IR.Function("main", body, [], i, types, borrows)
 		if IR.verify_module(IR.Module([f], 0, table, "", 0)) == ""
 			return 4
-	# A repeated operand stays borrowed in the optimizer; independent
+	# A live repeated operand stays borrowed in the optimizer; independent
 	# dead operands are taken even when the receiver is overwritten in place.
-	let raw = module(prefix.append(IR.ArrayAppendTake(3, 3, 2)).append(IR.DictInsertTake(4, 4, 0, 0)).append(IR.DictInsertTake(4, 4, 0, 1)).append(IR.Return(5)), types, table)
+	let raw = module(prefix.append(IR.ArrayAppendTake(3, 3, 2, false)).append(IR.DictInsertTake(4, 4, 0, 0, IR.NoTransfer())).append(IR.DictInsertTake(4, 4, 0, 1, IR.NoTransfer())).append(IR.Return(5)), types, table)
 	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
 	if IR.verify_module(optimized) != ""
 		print(IR.verify_module(optimized))
@@ -49,11 +49,11 @@ def main() -> i64
 	var repeated = false
 	var dict_take = false
 	for instruction in optimized.functions[!0].body.instructions
-		if instruction == IR.Instruction.ArrayAppendItemTake(IR.ArrayAppendItemTake(3, 3, 2))
+		if instruction == IR.Instruction.ArrayAppendTake(IR.ArrayAppendTake(3, 3, 2, true))
 			array_take = true
-		if instruction == IR.Instruction.DictInsertTake(IR.DictInsertTake(4, 4, 0, 0))
+		if instruction == IR.Instruction.DictInsertTake(IR.DictInsertTake(4, 4, 0, 0, IR.NoTransfer()))
 			repeated = true
-		if instruction == IR.Instruction.DictInsertEntriesTake(IR.DictInsertEntriesTake(4, 4, 0, 1, [0, 1]))
+		if instruction == IR.Instruction.DictInsertTake(IR.DictInsertTake(4, 4, 0, 1, IR.TransferPositions([1, 2])))
 			dict_take = true
 	if not array_take or not repeated or not dict_take
 		return 6

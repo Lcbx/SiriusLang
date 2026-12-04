@@ -1266,3 +1266,59 @@ graph. Native self-compilation reaches a byte-identical fixed point of
 3,714,779 bytes. One concurrent timing run per version took 9.40 seconds;
 no timing improvement is claimed. Historical measurements above retain the
 instruction names used at the time.
+
+
+## Collection update consolidation and repeated insertion (December 4)
+
+`ArrayAppendTake` now has a boolean element-transfer flag; `DictInsertTake`
+and `FieldUpdateTake` use `OperandOwnership`. Position zero is reserved for
+the receiver, positions one and two identify dictionary key and value
+(position one identifies the field append item). The verifier maps positions
+to distinct consumed slots; remapping leaves positions unchanged. Raw
+borrowed-receiver append/insert operations remain separate until ownership
+elaboration. No runtime ABI change is needed. The pass chooses the last
+eligible occurrence of a repeated dead slot, which favors the dictionary
+value on equal-key overwrites. Live/borrowed operands stay copies.
+
+`test_rewrite_repeated_insert.py` covers direct and nested dictionary updates,
+unique/shared new entries and overwrites, snapshots and both explicit
+transfer positions. All variants pass ARC checks, and optimized dense and
+reused layouts have identical counters. Eight repeated insertions (direct
+MIR, conservative emission; only the selected entry transfer differs):
+
+| Counter | No entry transfer | Transfer key | Transfer value |
+|---|---:|---:|---:|
+| String retains | 46 | 40 | 38 |
+| String releases | 72 | 66 | 64 |
+| Allocation requests | 54 | 54 | 54 |
+| Dictionary clones | 4 | 4 | 4 |
+| Dictionary copied entries | 8 | 8 | 8 |
+
+The full last-use pass further reduces string retains to 31, including
+unrelated transfers. On the source-level repeated insertion fixture the
+preceding and updated defaults use 11 and 9 string retains, respectively,
+with 26 allocation requests and one dictionary clone in each mode.
+
+Matched compiler self-compilation (same updated source graph, Clang C11
+`-O0`, `SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,336,976 | 8,337,086 |
+| Reallocation requests | 465,279 | 465,340 |
+| i64 array retains | 15,624,193 | 15,624,302 |
+| Generic array retains | 18,400,410 | 18,400,376 |
+| Dictionary retains | 763,357 | 763,357 |
+| String retains | 8,721,224 | 8,721,224 |
+| Total retains | 43,509,184 | 43,509,259 |
+| i64 array clones | 584,192 | 584,210 |
+| i64 copied elements | 17,305,940 | 17,305,940 |
+
+All tracked buffers are freed. Generic array/dictionary clone and copied
+counts are unchanged. The refactor introduces a small compiler-side overhead
+(110 allocation requests and 75 retains) and is retained for simplification
+and the measured repeated-insertion benefit. A single concurrent timing
+sample per version (7.04 s, 7.10 s) establishes no reliable time difference.
+Both compiler implementations emit identical C on this graph. Native and
+legacy-seed builds reproduce a fixed point of 3,697,758 bytes (SHA-256
+`35120340cc0e6c7a3889f6a9a618a0b0c6e4cd520ed6ee54d71b12b178e77b6a`).

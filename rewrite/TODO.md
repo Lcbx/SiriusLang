@@ -325,17 +325,19 @@ number of ways that an operand's ownership is represented.
    direct operand positions. Decode to distinct consumed slots in `Flow`.
    Position metadata needs no slot renumbering. Verify bounds, duplicate
    credits, destination conflicts and implicit loan-owner dependencies.
-2. Done for constructors and direct calls: transfer a dead repeated owned
-   slot once, retaining its other owning occurrences before clearing it.
-   Conservatively exclude a slot also passed to a borrowed parameter.
-   Source lowering may already produce distinct call temporaries. Repeated
-   dictionary key/value transfer remains deferred to update consolidation.
-3. Consolidate receiver-only and receiver-plus-element update variants next.
-   Preserve the difference between borrowed raw receivers and consumed
-   elaborated receivers, and between in-place record/array mutations (which
-   keep the receiver owned) and result-producing operations. Use a boolean
-   for single eligible inputs where appropriate rather than allocating lists
-   for every fixed-arity instruction.
+2. Done for constructors, direct calls and dictionary insertion (including
+   nested field updates): transfer a dead repeated owned slot once, keeping
+   other occurrences valid until all reads complete. Conservatively exclude
+   a slot also passed to a borrowed parameter. Source lowering may already
+   produce distinct call temporaries. Prefer the value position in dictionary
+   insertion, which saves a retain even on unique equal-key overwrites.
+3. Done: unify receiver-only and receiver-plus-element update variants as
+   `ArrayAppendTake` (boolean), `DictInsertTake` and `FieldUpdateTake`
+   (`OperandOwnership`, with position zero reserved for the receiver).
+   Borrowed raw `ArrayAppend`/`DictInsert` remain distinct until elaboration;
+   nested field updates keep the record owned. The runtime ABI is unchanged.
+   The same credit verification and slot remapping serve construction, calls
+   and dictionary updates. [Measurements](benchmarks/ownership/README.md#collection-update-consolidation-and-repeated-insertion-december-4).
 4. Merge copy/take decoding and emission for projection/extraction and
    rewrap pairs when worthwhile. Keep runtime unique/shared paths explicit;
    retain the optional-default edge restoration and `ReturnTake` cleanup

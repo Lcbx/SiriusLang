@@ -23,17 +23,15 @@ def dump(module: IR.Module) -> i64
 						op = "dup"
 					if IR.is_array(module.type_table, function.types[!dst]) or IR.is_dict(module.type_table, function.types[!dst])
 						print(prefix + op + " " + str(dst) + " <- " + str(input))
-				(IR.ArrayAppend | IR.ArrayAppendTake)(dst, input, item)
-					var op = "append"
-					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.ArrayAppendTake)
-						op = "append_take"
-					print(prefix + op + " " + str(dst) + " <- " + str(input) + " item=" + str(item))
-				(IR.DictInsert | IR.DictInsertTake)(dst, input, key, value)
-					var op = "insert"
-					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.DictInsertTake)
-						op = "insert_take"
-					print(prefix + op + " " + str(dst) + " <- " + str(input) + " key=" + str(key) + " value=" + str(value))
-				IR.FieldUpdateTake(record, path, key, value)
+				IR.ArrayAppend(dst, input, item)
+					print(prefix + "append " + str(dst) + " <- " + str(input) + " item=" + str(item))
+				IR.ArrayAppendTake(dst, input, item, take_item)
+					print(prefix + "append_take " + str(dst) + " <- " + str(input) + " item=" + str(item))
+				IR.DictInsert(dst, input, key, value)
+					print(prefix + "insert " + str(dst) + " <- " + str(input) + " key=" + str(key) + " value=" + str(value))
+				IR.DictInsertTake(dst, input, key, value, takes)
+					print(prefix + "insert_take " + str(dst) + " <- " + str(input) + " key=" + str(key) + " value=" + str(value))
+				IR.FieldUpdateTake(record, path, key, value, takes)
 					print(prefix + "field_update_take " + str(record) + " depth=" + str(len(path)) + " key=" + str(key) + " value=" + str(value))
 				(IR.ArrayLength | IR.DictLength)(dst, input)
 					print(prefix + "length " + str(dst) + " <- " + str(input))
@@ -41,7 +39,7 @@ def dump(module: IR.Module) -> i64
 					print(prefix + "read " + str(dst) + " <- " + str(input) + " index=" + str(index))
 				(IR.DictRead | IR.DictGet)(dst, input, key)
 					print(prefix + "read " + str(dst) + " <- " + str(input) + " key=" + str(key))
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.DictNext | IR.DictKey | IR.MakeArray | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Drop | IR.Clear | IR.ReturnTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.DictNext | IR.DictKey | IR.MakeArray | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Drop | IR.Clear | IR.ReturnTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
 					pc += 0
 			pc += 1
 	return 0

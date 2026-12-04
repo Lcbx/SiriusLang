@@ -629,7 +629,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				(IR.RewrapValue | IR.RewrapValueTake)(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -689,9 +689,9 @@ def dict_insert_call(types: Array[i64], names: Array[string], key: i64, value: i
 		return "s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ")"
 	var take_key = "false"
 	var take_value = "false"
-	if IR.contains_slot(takes, key)
+	if IR.contains_slot(takes, 1)
 		take_key = "true"
-	if IR.contains_slot(takes, value)
+	if IR.contains_slot(takes, 2)
 		take_value = "true"
 	return "s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ")"
 
@@ -715,7 +715,10 @@ def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[s
 			lines = lines.append(target + " = s_array_append(receiver, &" + names[!value] + ");\n")
 	else
 		lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
-	for take in takes
+	for position in takes
+		var take = value
+		if key >= 0 and position == 1
+			take = key
 		lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
 	lines = lines.append("}\n")
 	return "".join(lines)
@@ -829,15 +832,19 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(store_value(table, type, names[!input], "(" + c_type(type, table) + "){0}", false))
 			IR.DictLength(dst, input)
 				lines = lines.append(names[!dst] + " = (uint64_t)s_dict_length(" + names[!input] + ");\n")
-			IR.DictInsertTake(dst, input, key, value)
+			IR.DictInsertTake(dst, input, key, value, takes)
 				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-				lines = lines.append(store_named("store_dict", names[!dst], dict_insert_call(function.types, names, key, value, []), initialize) + "}\n")
-			IR.DictInsertEntriesTake(dst, input, key, value, takes)
-				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-				lines = lines.append("S_Dict *updated = " + dict_insert_call(function.types, names, key, value, takes) + ";\n")
-				for take in takes
-					lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
-				lines = lines.append(store_named("store_dict", names[!dst], "updated", initialize) + "}\n")
+				if IR.has_transfers(takes)
+					let positions = IR.taken_positions(takes)
+					lines = lines.append("S_Dict *updated = " + dict_insert_call(function.types, names, key, value, positions) + ";\n")
+					for position in positions
+						var take = value
+						if position == 1
+							take = key
+						lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
+					lines = lines.append(store_named("store_dict", names[!dst], "updated", initialize) + "}\n")
+				else
+					lines = lines.append(store_named("store_dict", names[!dst], dict_insert_call(function.types, names, key, value, []), initialize) + "}\n")
 			IR.DictRead(dst, input, key)
 				let value_type = function.types[!dst]
 				let c = c_type(value_type, table)
@@ -909,24 +916,25 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						lines = lines.append(store_named("store_array", names[!dst], read, initialize))
 				else
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")));\n")
-			IR.ArrayAppendTake(dst, input, item)
-				let type = function.types[!input]
-				let element = IR.array_element(table, type)
-				lines = lines.append("{ " + c_type(type, table) + "receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-				if managed_array(table, type)
-					if element == IR.TYPE_BOOL
-						lines = lines.append("bool array_item = " + names[!item] + " != 0; " + store_named("store_managed_array", names[!dst], "s_array_append(receiver, &array_item)", initialize))
-					else
-						lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_append(receiver, &" + names[!item] + ")", initialize))
+			IR.ArrayAppendTake(dst, input, item, take_item)
+				if take_item
+					let type = function.types[!item]
+					lines = lines.append("{ S_Array *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
+					lines = lines.append("S_Array *updated = s_array_append_item_take(receiver, &" + names[!item] + ");\n")
+					lines = lines.append(names[!item] + " = (" + c_type(type, table) + "){0};\n")
+					lines = lines.append(store_named("store_managed_array", names[!dst], "updated", initialize) + "}\n")
 				else
-					lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_append_take(receiver, signed_value(" + names[!item] + "))", initialize))
-				lines = lines.append("}\n")
-			IR.ArrayAppendItemTake(dst, input, item)
-				let type = function.types[!item]
-				lines = lines.append("{ S_Array *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-				lines = lines.append("S_Array *updated = s_array_append_item_take(receiver, &" + names[!item] + ");\n")
-				lines = lines.append(names[!item] + " = (" + c_type(type, table) + "){0};\n")
-				lines = lines.append(store_named("store_managed_array", names[!dst], "updated", initialize) + "}\n")
+					let type = function.types[!input]
+					let element = IR.array_element(table, type)
+					lines = lines.append("{ " + c_type(type, table) + "receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
+					if managed_array(table, type)
+						if element == IR.TYPE_BOOL
+							lines = lines.append("bool array_item = " + names[!item] + " != 0; " + store_named("store_managed_array", names[!dst], "s_array_append(receiver, &array_item)", initialize))
+						else
+							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_append(receiver, &" + names[!item] + ")", initialize))
+					else
+						lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_append_take(receiver, signed_value(" + names[!item] + "))", initialize))
+					lines = lines.append("}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
 				return ""
@@ -972,10 +980,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				let value = names[!input] + ".f" + str(field)
 				let type = function.types[!dst]
 				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
-			IR.FieldUpdateTake(record, path, key, value)
-				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, []))
-			IR.FieldUpdateEntriesTake(record, path, key, value, takes)
-				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, takes))
+			IR.FieldUpdateTake(record, path, key, value, takes)
+				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, IR.taken_positions(takes)))
 			IR.SetFieldTake(record, field, input)
 				let type = function.types[!input]
 				let target = names[!record] + ".f" + str(field)

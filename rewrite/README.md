@@ -64,15 +64,18 @@ consume a dead aggregate and transfer a managed child, releasing its remaining
 managed siblings. Borrowed slots, live snapshots and implicit
 loan-owner dependencies cannot be taken. Other slot-based transfer variants
 remain conservative about repeated inputs. Presence and tag checks are unchanged.
-`ArrayAppendItemTake` moves the appended element as well as the receiver;
-`DictInsertEntriesTake` independently moves an owned key and/or value. Live or
-borrowed operands still use copy callbacks. Equal-key overwrites dispose of an
-unused taken key; shared containers still clone their existing contents.
+`ArrayAppendTake` consumes the receiver and optionally moves the appended element;
+`DictInsertTake` consumes the receiver and identifies any taken key/value by
+operand position. Live or borrowed operands still use copy callbacks. A dead
+repeated key/value slot can be transferred once (prefer the value position).
+Equal-key overwrites dispose of an unused taken key; shared containers still
+clone their existing contents.
 `MakeArray` transfers selected element positions into an array literal;
 `ArraySetItemTake` transfers the replacement element while preserving receiver
-ownership. `FieldUpdateEntriesTake` transfers appended elements or selected
-dictionary entries in an inline record-field path. These use the same CoW
-fallback and exclude live, repeated or borrowed ownership credits.
+ownership. `FieldUpdateTake` optionally transfers appended elements or selected
+dictionary entries in an inline record-field path using the same position
+metadata as `DictInsertTake`. Its receiver remains owned. These use the same CoW
+fallback and exclude live or borrowed credits and duplicate consumption.
 `ArrayReadTake`, `ArrayGetTake`, `DictReadTake` and `DictGetTake` consume a
 dead owned receiver when the result contains managed children. Unique buffers
 transfer the selected value and release the remaining elements; shared buffers

@@ -160,7 +160,7 @@ def main() -> i64
 	# result only if source and destination coincide. A different, occupied
 	# destination still needs its previous credit released.
 	let a = IR.find_array(table, i)
-	let takes: Array[IR.Instruction] = [IR.Constant(2, 1), IR.MakeArray(0, [2], IR.NoTransfer()), IR.ArrayAppendTake(0, 0, 2), IR.MakeArray(1, [2], IR.NoTransfer()), IR.ArrayAppendTake(1, 0, 2), IR.ReturnTake(2, [0, 1])]
+	let takes: Array[IR.Instruction] = [IR.Constant(2, 1), IR.MakeArray(0, [2], IR.NoTransfer()), IR.ArrayAppendTake(0, 0, 2, false), IR.MakeArray(1, [2], IR.NoTransfer()), IR.ArrayAppendTake(1, 0, 2, false), IR.ReturnTake(2, [0, 1])]
 	if not exact_slots(plan(takes, [a, a, i], table).initial_writes, [1, 2, 3])
 		return 25
 	# The high bit is an owning destination, not a scalar or borrowed slot.
