@@ -1179,3 +1179,41 @@ The previous and updated native compilers emit identical C on the updated
 compiler graph (3,788,116 bytes, with no generated structural rewrap helpers).
 There is consequently no direct code-emission improvement on self-compilation;
 no execution-time improvement is claimed.
+
+
+## Ownership transfer consolidation (December 4)
+
+The existing transfer optimizations now share unique-operand detection,
+last-use transfer eligibility, slot-list remapping, aggregate construction
+expressions and dictionary insertion emission. Fallthrough drop collection
+reuses the edge-drop owned-slot mask and visits the destination separately;
+it no longer appends to a shared `Flow.inputs` array. The instruction set,
+transfer policy, runtime and source semantics are unchanged. The nonzero-base
+remapping regression in `collection_update_take_ir.sirius` covers repeated
+inputs, moved slots, field paths, type/function IDs and branch targets.
+
+Matched compiler self-compilation on the final updated source graph with
+Clang C11 `-O0` and `SIRIUS_OWNERSHIP_PROFILE`:
+
+| Counter | Previous | Consolidated |
+|---|---:|---:|
+| Allocation requests | 8,417,556 | 8,384,726 |
+| i64 retains | 15,605,776 | 15,719,677 |
+| Generic array retains | 19,010,550 | 18,760,752 |
+| Dictionary retains | 768,521 | 768,521 |
+| String retains | 8,966,370 | 8,958,930 |
+| Total retains | 44,351,217 | 44,207,880 |
+| i64 array clones | 615,993 | 582,979 |
+| i64 copied elements | 17,524,469 | 17,483,808 |
+| Generic array clones | 28,212 | 28,212 |
+| Generic array copied elements | 147,651,093 | 147,651,093 |
+| Dictionary clones | 2,686 | 2,686 |
+| Dictionary copied entries | 163,867 | 163,867 |
+
+All tracked buffers are freed. The refactor removes 33,014 i64 array clones
+and 143,337 retain/release pairs overall, despite increasing i64 retains.
+Both compiler implementations emit identical C on this graph. Native
+self-compilation reaches a byte-identical fixed point (3,729,734 bytes,
+SHA-256 `07efb6f64deadc687e620c2f0354200d006f1a6f9271dd23e732ea7d2ad02035`).
+The two compiler modules are 149 source lines shorter. No timing improvement
+is claimed.

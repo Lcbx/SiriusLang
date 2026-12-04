@@ -101,8 +101,14 @@ parenthesized numbers are the milestones below, which hold the details.
    Done: consuming structural rewraps of inline aggregates and unique collection
    storage; shared conversions transfer their newly built elements into the
    destination without another retain. [Measurements](benchmarks/ownership/README.md#consuming-structural-rewraps-december-4).
-   Next: evaluate remaining repeated-operand credits and string construction;
-   prioritize measured compiler hot spots over additional opcodes.
+   Done: share last-use transfer eligibility, operand occurrence checks,
+   slot-list remapping and typed construction/update emission. Last-use drops
+   now reuse the edge-drop owned-slot mask without copying the input list.
+   [Matched measurements](benchmarks/ownership/README.md#ownership-transfer-consolidation-december-4).
+   Next: consolidate variable-arity construction/call transfers around
+   **operand positions**, not slot IDs (see the consolidation plan below),
+   then evaluate repeated-operand credits and string construction. Prioritize
+   measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -304,6 +310,46 @@ if the decision were closed, and promote or revise them in the design first.
   methods (`arguments()` is now supported).
 - **Scope.** The audit was not a full regression run or an end-to-end
   performance benchmark.
+
+## Ownership transfer consolidation
+
+The existing `Flow` model already unifies verification, borrow-aware liveness,
+consumption and physical-slot lifetime analysis. Retain the operation-specific
+semantics (including unique-storage checks and CFG effects), but reduce the
+number of ways that an operand's ownership is represented.
+
+1. Start with `MakeRecord`/`MakeRecordTake`, `MakeArray`/`MakeArrayTake` and
+   `Call`/`CallTake`: one operation per family with an explicit list of taken
+   **direct operand positions**; an empty list means no transfer. Decode the
+   selected positions to distinct consumed slots in `Flow`. Keep the existing
+   verifier and explicit initialization/cleanup rules. Position metadata does
+   not need register renumbering, but the resolved slots must be revalidated
+   after alias canonicalization. Initially retain the unique-occurrence rule
+   so this representation change is independently testable.
+2. Evaluate one-credit transfer from repeated operands after that migration.
+   Retain each other owning occurrence before clearing the taken source;
+   disallow duplicate transfer of the same slot and any live transitive loan.
+   A repeated borrowed callee parameter may need an additional lifetime
+   guard across the call; conservatively exclude it until proved safe. For
+   dictionary insertion, positions distinguish equal key/value operands and
+   preserve the runtime's equal-key overwrite and shared-buffer contracts.
+3. Consolidate receiver-only and receiver-plus-element update variants next.
+   Preserve the difference between borrowed raw receivers and consumed
+   elaborated receivers, and between in-place record/array mutations (which
+   keep the receiver owned) and result-producing operations. Use a boolean
+   for single eligible inputs where appropriate rather than allocating lists
+   for every fixed-arity instruction.
+4. Merge copy/take decoding and emission for projection/extraction and
+   rewrap pairs when worthwhile. Keep runtime unique/shared paths explicit;
+   retain the optional-default edge restoration and `ReturnTake` cleanup
+   contracts. Do not model partially owned aggregates or infer ownership
+   from C emission. `DupInit`, `MoveInit`, `Drop` and `Clear` remain explicit.
+
+Do not add an unconditional wrapper or heap-backed operand vector to every
+MIR instruction without measuring its effect on the compiler's own storage
+and copy costs. Migrate one family at a time; compare generated C, verifier
+rejections, ARC/CoW counters and the self-hosted fixed point. Only then change
+the optimization policy for repeated operands.
 
 ## Ordered milestones
 

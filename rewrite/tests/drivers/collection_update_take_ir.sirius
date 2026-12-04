@@ -53,5 +53,14 @@ def main() -> i64
 			field = true
 	if not made or not updated or not field
 		return 6
+	# Remap operand and transfer lists together without remapping field paths,
+	# type IDs, callee IDs or branch labels as if they were slots.
+	let slots = [7, 4, 9, 2, 6, 8]
+	let targets = [3, 5, 1, 0, 4, 2]
+	let mapped: Array[IR.Instruction] = [IR.MakeArrayTake(15, [10, 11, 10], [11]), IR.MakeRecordTake(15, 42, [12, 10], [12, 10]), IR.DictInsertEntriesTake(15, 13, 10, 12, [12]), IR.FieldUpdateEntriesTake(13, [1, 0], -1, 12, [12]), IR.CallTake(15, 42, [10, 11], [10]), IR.ReturnTake(15, [10, 12]), IR.OptionalDefaultTake(15, 13, 12)]
+	let expected: Array[IR.Instruction] = [IR.MakeArrayTake(8, [7, 4, 7], [4]), IR.MakeRecordTake(8, 42, [9, 7], [9, 7]), IR.DictInsertEntriesTake(8, 2, 7, 9, [9]), IR.FieldUpdateEntriesTake(2, [1, 0], -1, 9, [9]), IR.CallTake(8, 42, [7, 4], [7]), IR.ReturnTake(8, [7, 9]), IR.OptionalDefaultTake(8, 2, 1)]
+	for index in 0..len(mapped)
+		if IR.remap_instruction(mapped[!index], slots, targets, 10) != expected[!index]
+			return 7
 	print("PASS collection update MIR takes")
 	return 0

@@ -87,6 +87,14 @@ and free the old storage without dropping moved entries. Shared sources
 copy their children before releasing the receiver credit. Both rewrap forms
 transfer freshly converted values into the destination without a second retain.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
+The transfer families share the same unique-operand and last-use eligibility
+checks, including transitive owner reads. Last-use and edge drops share an
+owned-slot mask; collecting fallthrough drops visits the existing inputs and
+then the destination without copying their operand array. Slot-list remapping,
+construction values and dictionary insertion emission also share helpers.
+The current explicit `Take` variants and slot-ID lists remain unchanged;
+see the [consolidation plan](TODO.md#ownership-transfer-consolidation) for a
+staged migration to per-operand transfer metadata.
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
 Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit

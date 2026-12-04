@@ -598,6 +598,18 @@ export def contains_slot(slots: Array[i64], slot: i64) -> bool
 			return true
 	return false
 
+# Return the sole occurrence, not just the first one. Decoded inputs include
+# transitive loan owners after the direct operand prefix; a second occurrence
+# (even an implicit owner read) prevents taking the original credit.
+def unique_operand(inputs: Array[i64], slot: i64) -> i64
+	var found = -1
+	for i in 0..len(inputs)
+		if inputs[!i] == slot
+			if found >= 0
+				return -1
+			found = i
+	return found
+
 rec Flow(dst: i64, inputs: Array[i64], types: Array[i64], next: i64, other: i64, type: i64, consumed: Array[i64], requires_empty: bool, direct_inputs: i64)
 
 def storage(table: TypeTable, type: i64) -> StorageKind
@@ -1113,15 +1125,11 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					for previous in 0..index
 						if takes[!previous] == take
 							return DecodedFlow([], false, false, "duplicate consumed call argument")
-					var occurrences = 0
-					for input in arguments
-						if input == take
-							occurrences += 1
-					if occurrences != 1
+					let arg = unique_operand(arguments, take)
+					if arg < 0
 						return DecodedFlow([], false, false, "consumed call argument must occur once")
-					for arg in 0..len(arguments)
-						if arguments[!arg] == take and borrow_owner(callee.borrows, arg) >= 0
-							return DecodedFlow([], false, false, "cannot transfer to borrowed parameter")
+					if borrow_owner(callee.borrows, arg) >= 0
+						return DecodedFlow([], false, false, "cannot transfer to borrowed parameter")
 					consumed = takes
 			StringFormat(target, input, type)
 				dst = target
@@ -1570,18 +1578,11 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		if aggregate_take
 			for index in aggregate_start..len(consumed)
 				let take = consumed[!index]
-				var occurrences = 0
-				for input in inputs
-					if input == take
-						occurrences += 1
-				if occurrences != 1
+				let operand = unique_operand(inputs, take)
+				if operand < 0
 					return DecodedFlow([], false, false, "aggregate transfer source must occur once")
 				# An implicit owner is never a direct operand.
-				var direct = false
-				for operand in 0..direct_inputs
-					if inputs[!operand] == take
-						direct = true
-				if not direct
+				if operand >= direct_inputs
 					return DecodedFlow([], false, false, "aggregate transfer requires direct operand")
 		flows = flows.append(Flow(dst, inputs, input_types, next, other, output_type, consumed, requires_empty, direct_inputs))
 	if not returned
@@ -2637,22 +2638,18 @@ export def infer_borrows(module: Module) -> Module
 # verifier proves these inputs available; the instruction creates its result.
 # Consumed inputs already lost their credit. Deduplicate repeated operands.
 # Edge-specific deaths are handled separately at branching terminals.
-def last_use_drops(flow: Flow, live: Array[i64], types: Array[i64], table: TypeTable, borrows: Array[i64]) -> Array[i64]
+def last_use_drops(flow: Flow, live: Array[i64], managed: Array[i64]) -> Array[i64]
 	var result = Array[i64]()
-	var candidates = flow.inputs
-	if flow.dst >= 0
-		candidates = candidates.append(flow.dst)
-	for slot in candidates
-		if contains_slot(flow.consumed, slot) and slot != flow.dst
+	# Reuse the owned-slot mask also used by edge_drops. Visit the original
+	# inputs without appending to their shared array (which would cause CoW).
+	for slot in flow.inputs
+		if slot != flow.dst and contains_slot(flow.consumed, slot)
 			continue
-		if borrow_owner(borrows, slot) >= 0 or not ownership_type(table, types[!slot]) or initialized(live, slot)
-			continue
-		var duplicate = false
-		for previous in result
-			if previous == slot
-				duplicate = true
-		if not duplicate
+		if initialized(managed, slot) and not initialized(live, slot) and not contains_slot(result, slot)
 			result = result.append(slot)
+	let dst = flow.dst
+	if dst >= 0 and initialized(managed, dst) and not initialized(live, dst) and not contains_slot(result, dst)
+		result = result.append(dst)
 	return result
 
 # Any live-out value has a path to a read without an intervening definition
@@ -2677,6 +2674,14 @@ def edge_drops(flow: Flow, after: Array[i64], successor: Array[i64], managed: Ar
 				if (dead & (1 << bit)) != 0
 					result = result.append(word * INTEGER_BITS + bit)
 	return result
+
+# The candidate must contribute an independent credit to this instruction.
+# Deadness is established separately (last-use drop or absorbed strict drop).
+# Keep mutation receivers, pre-existing consumed inputs, and result cells out
+# of the new transfer list. Inline trivial ownership does not save ARC traffic.
+def transferable_operand(flow: Flow, operand: i64, receiver: i64, types: Array[i64], table: TypeTable) -> bool
+	let slot = flow.inputs[!operand]
+	return slot != flow.dst and slot != receiver and not contains_slot(flow.consumed, slot) and has_managed_children(table, types[!slot]) and unique_operand(flow.inputs, slot) == operand
 
 def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable, functions: Array[Function]) -> Function
 	let body = function.body
@@ -2706,7 +2711,7 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 			let i = block.end - 1 - offset
 			let flow = flows[!i]
 			if flow.next == i + 1 and flow.other < 0 and Instruction.index(body.instructions[!i]) != Instruction.index(Jump)
-				let candidates = last_use_drops(flow, live, function.types, table, function.borrows)
+				let candidates = last_use_drops(flow, live, managed)
 				# Only DupInit has an empty destination and no consumed input.
 				if flow.requires_empty and len(flow.consumed) == 0 and flow.dst != flow.inputs[!0]
 					let input = flow.inputs[!0]
@@ -2719,38 +2724,19 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 					Call(dst, target, arguments)
 						for arg in 0..len(arguments)
 							let slot = arguments[!arg]
-							if slot == dst or borrow_owner(functions[!target].borrows, arg) >= 0 or not contains_slot(candidates, slot) or not has_managed_children(table, function.types[!slot])
-								continue
-							var occurrences = 0
-							# Includes implicit borrow-owner dependencies: do not take
-							# a root also needed by a borrowed argument.
-							for input in flow.inputs
-								if input == slot
-									occurrences += 1
-							if occurrences == 1
+							if contains_slot(candidates, slot) and borrow_owner(functions[!target].borrows, arg) < 0 and transferable_operand(flow, arg, -1, function.types, table)
 								transfers[!i] = transfers[!i].append(slot)
 					ArrayRead | ArrayGet | DictRead | DictGet
 						# Only the receiver can move. A managed lookup key remains borrowed.
 						let input = flow.inputs[!0]
-						if input != flow.dst and has_managed_children(table, function.types[!flow.dst]) and contains_slot(candidates, input)
-							var occurrences = 0
-							for slot in flow.inputs
-								if slot == input
-									occurrences += 1
-							if occurrences == 1
-								transfers[!i] = [input]
+						if has_managed_children(table, function.types[!flow.dst]) and contains_slot(candidates, input) and transferable_operand(flow, 0, -1, function.types, table)
+							transfers[!i] = [input]
 					MakeRecord | MakeOptional | MakeUnion | ReadField | OptionalUnwrap | UnionField | UnionFields | ArrayAppendTake | DictInsertTake | MakeArray | ArraySet | FieldUpdateTake | SetField | RewrapValue
 						let receiver = mutation_slot(body.instructions[!i])
 						if receiver >= 0 or has_managed_children(table, function.types[!flow.dst])
 							for operand in 0..flow.direct_inputs
 								let slot = flow.inputs[!operand]
-								if slot == flow.dst or slot == receiver or contains_slot(flow.consumed, slot) or not contains_slot(candidates, slot) or not has_managed_children(table, function.types[!slot])
-									continue
-								var occurrences = 0
-								for input in flow.inputs
-									if input == slot
-										occurrences += 1
-								if occurrences == 1
+								if contains_slot(candidates, slot) and transferable_operand(flow, operand, receiver, function.types, table)
 									transfers[!i] = transfers[!i].append(slot)
 							# Lowering explicitly drops fresh record arguments. Fold only
 							# consecutive strict drops within this same basic block.
@@ -2758,17 +2744,10 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 								var following = i + 1
 								while following < block.end and Instruction.index(body.instructions[!following]) == Instruction.index(Drop)
 									let slot = flows[!following].consumed[!0]
-									if slot != flow.dst and borrow_owner(function.borrows, slot) < 0 and has_managed_children(table, function.types[!slot])
-										var occurrences = 0
-										var direct = false
-										for operand in 0..len(flow.inputs)
-											if flow.inputs[!operand] == slot
-												occurrences += 1
-												if operand < flow.direct_inputs
-													direct = true
-										if direct and occurrences == 1
-											transfers[!i] = transfers[!i].append(slot)
-											absorbed[!following] = true
+									let operand = unique_operand(flow.inputs, slot)
+									if operand >= 0 and operand < flow.direct_inputs and slot != flow.dst and borrow_owner(function.borrows, slot) < 0 and has_managed_children(table, function.types[!slot])
+										transfers[!i] = transfers[!i].append(slot)
+										absorbed[!following] = true
 									following += 1
 					EnumConstant | EnumIndex | CopyUnion | RewrapValueTake | UnionIndex | TagTest | TagAny | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictNext | DictKey | CopyArray | ArrayLength | ArrayAppend | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetFieldTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalDefault | OptionalDefaultTake | Dup | Move | Drop | Clear | DupInit | MoveInit | ReturnTake | CallTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake | ArrayReadTake | ArrayGetTake | DictReadTake | DictGetTake
 						let unused = 0
@@ -2844,129 +2823,74 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 		let begin = len(code)
 		let instruction = body.instructions[!i]
 		let moved = transfers[!i]
-		match instruction
-			DupInit(dst, input)
-				# Replace the duplicate and its last-use drop by one transfer.
-				if len(moved) != 0
+		# Ordinary unchanged instructions need no opcode dispatch. Branches
+		# still need target relocation, even when no credit moves.
+		if len(moved) == 0 and flows[!i].other < 0 and Instruction.index(instruction) != Instruction.index(Jump)
+			code = code.append(instruction)
+		else
+			match instruction
+				DupInit(dst, input)
+					# Replace the duplicate and its last-use drop by one transfer.
 					code = code.append(MoveInit(dst, input))
-				else
-					code = code.append(instruction)
-			Call(dst, target, arguments)
-				if len(moved) != 0
+				Call(dst, target, arguments)
 					code = code.append(CallTake(dst, target, arguments, moved))
-				else
-					code = code.append(instruction)
-			ArrayAppendTake(dst, input, item)
-				if len(moved) != 0
+				ArrayAppendTake(dst, input, item)
 					code = code.append(ArrayAppendItemTake(dst, input, item))
-				else
-					code = code.append(instruction)
-			DictInsertTake(dst, input, key, value)
-				if len(moved) != 0
+				DictInsertTake(dst, input, key, value)
 					code = code.append(DictInsertEntriesTake(dst, input, key, value, moved))
-				else
-					code = code.append(instruction)
-			ArrayRead(dst, input, arg)
-				if len(moved) != 0
+				ArrayRead(dst, input, arg)
 					code = code.append(ArrayReadTake(dst, input, arg))
-				else
-					code = code.append(instruction)
-			ArrayGet(dst, input, arg)
-				if len(moved) != 0
+				ArrayGet(dst, input, arg)
 					code = code.append(ArrayGetTake(dst, input, arg))
-				else
-					code = code.append(instruction)
-			DictRead(dst, input, arg)
-				if len(moved) != 0
+				DictRead(dst, input, arg)
 					code = code.append(DictReadTake(dst, input, arg))
-				else
-					code = code.append(instruction)
-			DictGet(dst, input, arg)
-				if len(moved) != 0
+				DictGet(dst, input, arg)
 					code = code.append(DictGetTake(dst, input, arg))
-				else
-					code = code.append(instruction)
-			MakeArray(dst, inputs)
-				if len(moved) != 0
+				MakeArray(dst, inputs)
 					code = code.append(MakeArrayTake(dst, inputs, moved))
-				else
-					code = code.append(instruction)
-			ArraySet(input, index, item)
-				if len(moved) != 0
+				ArraySet(input, index, item)
 					code = code.append(ArraySetItemTake(input, index, item))
-				else
-					code = code.append(instruction)
-			SetField(record, index, input)
-				if len(moved) != 0
+				SetField(record, index, input)
 					code = code.append(SetFieldTake(record, index, input))
-				else
-					code = code.append(instruction)
-			FieldUpdateTake(record, path, key, value)
-				if len(moved) != 0
+				FieldUpdateTake(record, path, key, value)
 					code = code.append(FieldUpdateEntriesTake(record, path, key, value, moved))
-				else
-					code = code.append(instruction)
-			MakeRecord(dst, type, inputs)
-				if len(moved) != 0
+				MakeRecord(dst, type, inputs)
 					code = code.append(MakeRecordTake(dst, type, inputs, moved))
-				else
-					code = code.append(instruction)
-			MakeOptional(dst, input)
-				if len(moved) != 0
+				MakeOptional(dst, input)
 					code = code.append(MakeOptionalTake(dst, input))
-				else
-					code = code.append(instruction)
-			MakeUnion(dst, input, tag)
-				if len(moved) != 0
+				MakeUnion(dst, input, tag)
 					code = code.append(MakeUnionTake(dst, input, tag))
-				else
-					code = code.append(instruction)
-			ReadField(dst, input, field)
-				if len(moved) != 0
+				ReadField(dst, input, field)
 					code = code.append(ReadFieldTake(dst, input, field))
-				else
-					code = code.append(instruction)
-			OptionalUnwrap(dst, input)
-				if len(moved) != 0
+				OptionalUnwrap(dst, input)
 					code = code.append(OptionalUnwrapTake(dst, input))
-				else
-					code = code.append(instruction)
-			UnionField(dst, input, tag, field)
-				if len(moved) != 0
+				UnionField(dst, input, tag, field)
 					code = code.append(UnionFieldTake(dst, input, tag, field))
-				else
-					code = code.append(instruction)
-			UnionFields(dst, input, tags, fields)
-				if len(moved) != 0
+				UnionFields(dst, input, tags, fields)
 					code = code.append(UnionFieldsTake(dst, input, tags, fields))
-				else
-					code = code.append(instruction)
-			Branch(input, target)
-				code = code.append(Branch(input, taken[!i]))
-			Jump(target)
-				for slot in drops[!i]
-					code = code.append(cleanup_instruction(slot, conditional))
-				code = code.append(Jump(starts[!target]))
-			ShortCircuit(dst, input, target, when_true)
-				code = code.append(ShortCircuit(dst, input, taken[!i], when_true))
-			OptionalDefault(dst, input, target)
-				if len(moved) != 0
+				Branch(input, target)
+					code = code.append(Branch(input, taken[!i]))
+				Jump(target)
+					for slot in drops[!i]
+						code = code.append(cleanup_instruction(slot, conditional))
+					code = code.append(Jump(starts[!target]))
+				ShortCircuit(dst, input, target, when_true)
+					code = code.append(ShortCircuit(dst, input, taken[!i], when_true))
+				OptionalDefault(dst, input, target)
+					if len(moved) != 0
+						code = code.append(OptionalDefaultTake(dst, input, taken[!i]))
+						# The absent edge may still need the original optional. Its
+						# value is known empty, so reinitialize without a retain.
+						if not contains_slot(drops[!i], input)
+							code = code.append(MakeOptional(input, -1))
+					else
+						code = code.append(OptionalDefault(dst, input, taken[!i]))
+				OptionalDefaultTake(dst, input, target)
 					code = code.append(OptionalDefaultTake(dst, input, taken[!i]))
-					# The absent edge may still need the original optional. Its
-					# value is known empty, so reinitialize without a retain.
-					if not contains_slot(drops[!i], input)
-						code = code.append(MakeOptional(input, -1))
-				else
-					code = code.append(OptionalDefault(dst, input, taken[!i]))
-			OptionalDefaultTake(dst, input, target)
-				code = code.append(OptionalDefaultTake(dst, input, taken[!i]))
-			RewrapValue(dst, input)
-				if len(moved) != 0
+				RewrapValue(dst, input)
 					code = code.append(RewrapValueTake(dst, input))
-				else
+				EnumConstant | EnumIndex | RewrapValueTake | UnionIndex | TagTest | TagAny | Trap | MakeDict | Drop | Clear | MoveInit | DictLength | DictNext | DictKey | ArrayLength | BorrowCopy | BorrowField | BorrowPath | SetFieldTake | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake | ArrayReadTake | ArrayGetTake | DictReadTake | DictGetTake
 					code = code.append(instruction)
-			EnumConstant | EnumIndex | RewrapValueTake | UnionIndex | TagTest | TagAny | Trap | MakeDict | Drop | Clear | MoveInit | DictLength | DictNext | DictKey | ArrayLength | BorrowCopy | BorrowField | BorrowPath | SetFieldTake | CallTake | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | StringConstant | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | CopyUnion | CopyArray | CopyDict | CopyRecord | OptionalCopy | StringCopy | Dup | Move | ArrayAppend | DictInsert | Return | ReturnTake | MakeRecordTake | MakeOptionalTake | MakeUnionTake | ReadFieldTake | OptionalUnwrapTake | UnionFieldTake | UnionFieldsTake | ArrayAppendItemTake | DictInsertEntriesTake | MakeArrayTake | ArraySetItemTake | FieldUpdateEntriesTake | ArrayReadTake | ArrayGetTake | DictReadTake | DictGetTake
-				code = code.append(instruction)
 		if Instruction.index(instruction) != Instruction.index(Jump)
 			for slot in drops[!i]
 				if not contains_slot(moved, slot)
@@ -3118,14 +3042,10 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 		DictKey(dst, input, cursor)
 			return DictKey(dst, aliases[!input], aliases[!cursor])
 		MakeArray(dst, inputs)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(aliases[!input])
+			let fields = remap_slots(inputs, aliases, 0)
 			return MakeArray(dst, fields)
 		MakeArrayTake(dst, inputs, takes)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(aliases[!input])
+			let fields = remap_slots(inputs, aliases, 0)
 			return MakeArrayTake(dst, fields, takes)
 		CopyArray(dst, input)
 			return CopyArray(dst, aliases[!input])
@@ -3146,14 +3066,10 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 		ArraySetItemTake(input, index, item)
 			return ArraySetItemTake(input, aliases[!index], item)
 		MakeRecord(dst, type, inputs)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(aliases[!input])
+			let fields = remap_slots(inputs, aliases, 0)
 			return MakeRecord(dst, type, fields)
 		MakeRecordTake(dst, type, inputs, takes)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(aliases[!input])
+			let fields = remap_slots(inputs, aliases, 0)
 			return MakeRecordTake(dst, type, fields, takes)
 		CopyRecord(dst, input)
 			return CopyRecord(dst, aliases[!input])
@@ -3178,14 +3094,10 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 		SetFieldTake(record, index, input)
 			return instruction
 		Call(dst, function, arguments)
-			var inputs = Array[i64]()
-			for input in arguments
-				inputs = inputs.append(aliases[!input])
+			let inputs = remap_slots(arguments, aliases, 0)
 			return Call(dst, function, inputs)
 		CallTake(dst, function, arguments, takes)
-			var inputs = Array[i64]()
-			for input in arguments
-				inputs = inputs.append(aliases[!input])
+			let inputs = remap_slots(arguments, aliases, 0)
 			return CallTake(dst, function, inputs, takes)
 		Negate(dst, input)
 			return Negate(dst, aliases[!input])
@@ -3474,15 +3386,17 @@ export def drop_dead_values(module: Module) -> Module
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field
 # indices, tags, type IDs, function IDs and literal values are not slots.
+def remap_slots(inputs: Array[i64], slots: Array[i64], base: i64) -> Array[i64]
+	var result = Array[i64]()
+	for input in inputs
+		result = result.append(slots[!input - base])
+	return result
+
 export def remap_instruction(instruction: Instruction, slots: Array[i64], targets: Array[i64], base: i64) -> Instruction
 	match instruction
 		MakeRecordTake(dst, type, inputs, takes)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(slots[!input - base])
-			var moved = Array[i64]()
-			for take in takes
-				moved = moved.append(slots[!take - base])
+			let fields = remap_slots(inputs, slots, base)
+			let moved = remap_slots(takes, slots, base)
 			return MakeRecordTake(slots[!dst - base], type, fields, moved)
 		MakeOptionalTake(dst, input)
 			return MakeOptionalTake(slots[!dst - base], slots[!input - base])
@@ -3546,9 +3460,7 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 		ArrayAppendItemTake(dst, input, item)
 			return ArrayAppendItemTake(slots[!dst - base], slots[!input - base], slots[!item - base])
 		DictInsertEntriesTake(dst, input, key, value, takes)
-			var moved = Array[i64]()
-			for take in takes
-				moved = moved.append(slots[!take - base])
+			let moved = remap_slots(takes, slots, base)
 			return DictInsertEntriesTake(slots[!dst - base], slots[!input - base], slots[!key - base], slots[!value - base], moved)
 		CopyDict(dst, input)
 			return CopyDict(slots[!dst - base], slots[!input - base])
@@ -3569,17 +3481,11 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 		DictKey(dst, input, cursor)
 			return DictKey(slots[!dst - base], slots[!input - base], slots[!cursor - base])
 		MakeArray(dst, inputs)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(slots[!input - base])
+			let fields = remap_slots(inputs, slots, base)
 			return MakeArray(slots[!dst - base], fields)
 		MakeArrayTake(dst, inputs, takes)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(slots[!input - base])
-			var moved = Array[i64]()
-			for take in takes
-				moved = moved.append(slots[!take - base])
+			let fields = remap_slots(inputs, slots, base)
+			let moved = remap_slots(takes, slots, base)
 			return MakeArrayTake(slots[!dst - base], fields, moved)
 		CopyArray(dst, input)
 			return CopyArray(slots[!dst - base], slots[!input - base])
@@ -3600,9 +3506,7 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 		ArraySetItemTake(input, index, item)
 			return ArraySetItemTake(slots[!input - base], slots[!index - base], slots[!item - base])
 		MakeRecord(dst, type, inputs)
-			var fields = Array[i64]()
-			for input in inputs
-				fields = fields.append(slots[!input - base])
+			let fields = remap_slots(inputs, slots, base)
 			return MakeRecord(slots[!dst - base], type, fields)
 		CopyRecord(dst, input)
 			return CopyRecord(slots[!dst - base], slots[!input - base])
@@ -3623,26 +3527,18 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 			var local_key = -1
 			if key >= 0
 				local_key = slots[!key - base]
-			var moved = Array[i64]()
-			for take in takes
-				moved = moved.append(slots[!take - base])
+			let moved = remap_slots(takes, slots, base)
 			return FieldUpdateEntriesTake(slots[!record - base], path, local_key, slots[!value - base], moved)
 		SetField(record, index, input)
 			return SetField(slots[!record - base], index, slots[!input - base])
 		SetFieldTake(record, index, input)
 			return SetFieldTake(slots[!record - base], index, slots[!input - base])
 		Call(dst, function, arguments)
-			var inputs = Array[i64]()
-			for input in arguments
-				inputs = inputs.append(slots[!input - base])
+			let inputs = remap_slots(arguments, slots, base)
 			return Call(slots[!dst - base], function, inputs)
 		CallTake(dst, function, arguments, takes)
-			var inputs = Array[i64]()
-			for input in arguments
-				inputs = inputs.append(slots[!input - base])
-			var moved = Array[i64]()
-			for take in takes
-				moved = moved.append(slots[!take - base])
+			let inputs = remap_slots(arguments, slots, base)
+			let moved = remap_slots(takes, slots, base)
 			return CallTake(slots[!dst - base], function, inputs, moved)
 		Constant(dst, value)
 			return Constant(slots[!dst - base], value)
@@ -3713,9 +3609,7 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 		Return(input)
 			return Return(slots[!input - base])
 		ReturnTake(input, cleanup)
-			var cleaned = Array[i64]()
-			for slot in cleanup
-				cleaned = cleaned.append(slots[!slot - base])
+			let cleaned = remap_slots(cleanup, slots, base)
 			return ReturnTake(slots[!input - base], cleaned)
 		Branch(input, target)
 			return Branch(slots[!input - base], targets[!target - base])

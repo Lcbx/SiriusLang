@@ -666,6 +666,34 @@ def extract_field_take(table: IR.TypeTable, root_type: i64, root: string, record
 	lines = lines.append(store_value(table, type, target, "taken", initialize) + "}\n")
 	return "".join(lines)
 
+# An inline aggregate or an array literal installs one ownership credit per
+# element. Only non-transferred inputs need a retain. The caller must stage
+# the complete value before clearing its source cells or replacing the result.
+def construction_values(table: IR.TypeTable, types: Array[i64], names: Array[string], inputs: Array[i64], takes: Array[i64]) -> Array[string]
+	var values = Array[string]()
+	for input in inputs
+		var value = names[!input]
+		if not IR.contains_slot(takes, input)
+			value = retain_value(table, types[!input], value)
+		values = values.append(value)
+	return values
+
+# Direct and field-path updates share the same receiver-consuming runtime
+# contract. The location of the receiver affects only how it is staged/stored.
+def dict_insert_call(types: Array[i64], names: Array[string], key: i64, value: i64, takes: Array[i64]) -> string
+	var value_expr = "&" + names[!value]
+	if types[!value] == IR.TYPE_BOOL
+		value_expr = "&(bool){" + names[!value] + " != 0}"
+	if len(takes) == 0
+		return "s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ")"
+	var take_key = "false"
+	var take_value = "false"
+	if IR.contains_slot(takes, key)
+		take_key = "true"
+	if IR.contains_slot(takes, value)
+		take_value = "true"
+	return "s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ")"
+
 def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[string], record: i64, path: Array[i64], key: i64, value: i64, takes: Array[i64]) -> string
 	var lines = Array[string]()
 	let type = IR.field_path_type(table, function.types[!record], path)
@@ -676,19 +704,7 @@ def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[s
 	# the result in the same MIR instruction, without retaining.
 	lines = lines.append("{ " + c_type(type, table) + "receiver = " + target + "; " + target + " = NULL;\n")
 	if key >= 0
-		var value_expr = "&" + names[!value]
-		if function.types[!value] == IR.TYPE_BOOL
-			value_expr = "&(bool){" + names[!value] + " != 0}"
-		if len(takes) == 0
-			lines = lines.append(target + " = s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ");\n")
-		else
-			var take_key = "false"
-			var take_value = "false"
-			if IR.contains_slot(takes, key)
-				take_key = "true"
-			if IR.contains_slot(takes, value)
-				take_value = "true"
-			lines = lines.append(target + " = s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ");\n")
+		lines = lines.append(target + " = " + dict_insert_call(function.types, names, key, value, takes) + ";\n")
 	elif managed_array(table, type)
 		if len(takes) != 0
 			lines = lines.append(target + " = s_array_append_item_take(receiver, &" + names[!value] + ");\n")
@@ -813,24 +829,11 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.DictLength(dst, input)
 				lines = lines.append(names[!dst] + " = (uint64_t)s_dict_length(" + names[!input] + ");\n")
 			IR.DictInsertTake(dst, input, key, value)
-				let value_type = function.types[!value]
-				var value_expr = "&" + names[!value]
-				if value_type == IR.TYPE_BOOL
-					value_expr = "&(bool){" + names[!value] + " != 0}"
 				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-				lines = lines.append(store_named("store_dict", names[!dst], "s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ")", initialize) + "}\n")
+				lines = lines.append(store_named("store_dict", names[!dst], dict_insert_call(function.types, names, key, value, []), initialize) + "}\n")
 			IR.DictInsertEntriesTake(dst, input, key, value, takes)
-				var value_expr = "&" + names[!value]
-				if function.types[!value] == IR.TYPE_BOOL
-					value_expr = "&(bool){" + names[!value] + " != 0}"
-				var take_key = "false"
-				var take_value = "false"
-				if IR.contains_slot(takes, key)
-					take_key = "true"
-				if IR.contains_slot(takes, value)
-					take_value = "true"
 				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-				lines = lines.append("S_Dict *updated = s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ");\n")
+				lines = lines.append("S_Dict *updated = " + dict_insert_call(function.types, names, key, value, takes) + ";\n")
 				for take in takes
 					lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
 				lines = lines.append(store_named("store_dict", names[!dst], "updated", initialize) + "}\n")
@@ -840,19 +843,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				let expr = "* (" + c + "const *)dict_value"
 				let target = names[!dst]
 				lines = lines.append("{ const void *dict_value = s_dict_get(" + names[!input] + ", &" + names[!key] + "); if (!dict_value) s_panic(\"missing dictionary key\");\n")
-				if value_type == IR.TYPE_STRING
-					lines = lines.append(store_named("store_string", target, "s_string_retain(" + expr + ")", initialize))
-				elif IR.is_dict(table, value_type)
-					lines = lines.append(store_named("store_dict", target, "s_dict_retain(" + expr + ")", initialize))
-				elif IR.is_array(table, value_type)
-					var store = "store_array"
-					if managed_array(table, value_type)
-						store = "store_managed_array"
-					lines = lines.append(store_named(store, target, retain_value(table, value_type, expr), initialize))
-				elif IR.is_record(table, value_type) or IR.is_optional(table, value_type) or IR.is_union(table, value_type)
-					lines = lines.append(store_value(table, value_type, target, retain_value(table, value_type, expr), initialize))
-				else
-					lines = lines.append(target + " = " + expr + ";\n")
+				lines = lines.append(store_value(table, value_type, target, retain_value(table, value_type, expr), initialize))
 				lines = lines.append("}\n")
 			IR.MakeArray(dst, inputs)
 				let element = IR.array_element(table, function.types[!dst])
@@ -874,12 +865,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_make(" + str(len(items)) + ", " + data + ")", initialize))
 			IR.MakeArrayTake(dst, inputs, takes)
 				let element = IR.array_element(table, function.types[!dst])
-				var items = Array[string]()
-				for input in inputs
-					var value = names[!input]
-					if not IR.contains_slot(takes, input)
-						value = retain_value(table, element, value)
-					items = items.append(value)
+				let items = construction_values(table, function.types, names, inputs, takes)
 				let data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
 				lines = lines.append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ");\n")
 				for take in takes
@@ -958,12 +944,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					fields = fields.append(names[!input])
 				lines = lines.append(store_named("store_R" + str(type), names[!dst], "retain_R" + str(type) + "(" + record_literal(type, fields) + ")", initialize))
 			IR.MakeRecordTake(dst, type, inputs, takes)
-				var fields = Array[string]()
-				for input in inputs
-					var value = names[!input]
-					if not IR.contains_slot(takes, input)
-						value = retain_value(table, function.types[!input], value)
-					fields = fields.append(value)
+				let fields = construction_values(table, function.types, names, inputs, takes)
 				lines = lines.append("{ " + c_type(type, table) + "constructed = " + record_literal(type, fields) + ";\n")
 				for take in takes
 					lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
@@ -983,19 +964,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.ReadField(dst, input, field)
 				let value = names[!input] + ".f" + str(field)
 				let type = function.types[!dst]
-				if type == IR.TYPE_STRING
-					lines = lines.append(store_named("store_string", names[!dst], "s_string_retain(" + value + ")", initialize))
-				elif IR.is_array(table, type)
-					if managed_array(table, type)
-						lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_retain(" + value + ")", initialize))
-					else
-						lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_retain(" + value + ")", initialize))
-				elif IR.is_dict(table, type)
-					lines = lines.append(store_named("store_dict", names[!dst], "s_dict_retain(" + value + ")", initialize))
-				elif IR.is_record(table, type) or IR.is_optional(table, type) or IR.is_union(table, type)
-					lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
-				else
-					lines = lines.append(names[!dst] + " = " + value + ";\n")
+				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
 			IR.FieldUpdateTake(record, path, key, value)
 				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, []))
 			IR.FieldUpdateEntriesTake(record, path, key, value, takes)
@@ -1010,19 +979,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				let field_type = table.entries[!record_type].fields[!field].type
 				let target = names[!record] + ".f" + str(field)
 				let value = names[!input]
-				if field_type == IR.TYPE_STRING
-					lines = lines.append("store_string(&" + target + ", s_string_retain(" + value + "));\n")
-				elif IR.is_dict(table, field_type)
-					lines = lines.append("store_dict(&" + target + ", s_dict_retain(" + value + "));\n")
-				elif IR.is_array(table, field_type)
-					if managed_array(table, field_type)
-						lines = lines.append("store_managed_array(&" + target + ", s_array_retain(" + value + "));\n")
-					else
-						lines = lines.append("store_array(&" + target + ", s_array_i64_retain(" + value + "));\n")
-				elif IR.is_record(table, field_type) or IR.is_optional(table, field_type) or IR.is_union(table, field_type)
-					lines = lines.append(store_value(table, field_type, target, retain_value(table, field_type, value), false))
-				else
-					lines = lines.append(target + " = " + value + ";\n")
+				lines = lines.append(store_value(table, field_type, target, retain_value(table, field_type, value), false))
 			IR.Call(dst, target, arguments)
 				var inputs = Array[string]()
 				for arg in 0..len(arguments)
