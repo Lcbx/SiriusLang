@@ -51,6 +51,17 @@ A direct call can also transfer dead managed arguments to consuming parameters (
 from the result and occurring once) via `CallTake`, eliminating their caller
 credits and planned drops. Live/repeated arguments are retained. The verifier
 checks consumption and definite availability, including loop backedges.
+Dead owned operands can also transfer directly into inline records, present
+optionals and tagged unions (`MakeRecordTake`, `MakeOptionalTake`, `MakeUnionTake`).
+Record construction can mix taken and retained fields; adjacent explicit drops
+of fresh constructor arguments are absorbed only within the same basic block.
+`ReadFieldTake`, `OptionalUnwrapTake`, `UnionFieldTake` and `UnionFieldsTake`
+consume a dead aggregate and transfer a managed child, releasing its remaining
+managed siblings. Borrowed slots, repeated inputs, live snapshots and implicit
+loan-owner dependencies cannot be taken. Presence and tag checks are unchanged.
+Indexed buffer elements, optional default edges and structural rewraps are not
+consumed by this pass. No partial-ownership state or aggregate wrapper count is
+needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
 Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
@@ -115,10 +126,10 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (4,242,209 bytes with canonical field paths, strict Clang C11, 8 MiB stack), SHA-256
-`be057f90fb1b15ec4cd8ffb0039ee944afb793fdeb1d9a1b5a914b8da08b9667`.
-The legacy C seed builds the updated rewrite and its emitted R2/R3 C matches
-the native fixed point. Windows validation remains to be checked. See
+fixed point (3,587,010 bytes with inline aggregate transfers, strict Clang C11,
+December 4), SHA-256
+`ee4ab21af4f6e57d690587ef8003aa539f3b44d924071c9227c3755e925d54dc`.
+The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:
 
@@ -767,8 +778,8 @@ that temporary before revisiting its definition. Constructors, calls, other
 result operations and parameter initialization still use the old store contract.
 Source lowering recognizes a narrow set of direct transfers before elaboration:
 fresh array/dictionary literals and fresh record constructor results move into
-bindings; fresh managed constructor arguments are dropped after the parent
-record retains them. Ordinary length, index and get operations borrow their
+bindings; fresh managed constructor arguments are explicitly dropped after construction
+(conservative mode retains them first; last-use mode can absorb the drops). Ordinary length, index and get operations borrow their
 variable receiver directly. A plain whole-binding assignment `v = v.append(x)`
 or `v = v.insert(k, x)` evaluates its arguments and then emits a same-slot
 `ArrayAppendTake`/`DictInsertTake`. Identical inline record paths, e.g.
@@ -784,8 +795,9 @@ before the update, and other genuine or temporary aliases still trigger the
 runtime uniqueness check. All five unshared benchmark fixtures have zero
 clones and copied elements at all three sizes. The four plain-container cases
 also have zero receiver-buffer retains; aggregate field reads remain owned.
-Both shared cases retain their original clone/copied counts. General last-use
-moves, earlier drops and indexed path transfers are not yet synthesized.
+Both shared cases retain their original clone/copied counts. The default pass
+adds general last-use moves, aggregate transfers and earlier drops; indexed
+path transfers are still not synthesized.
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Before borrow inference all managed
 slots own their values; afterward the explicit borrow map excludes non-owning

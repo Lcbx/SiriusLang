@@ -850,3 +850,45 @@ same graph, not direct measurements of the isolated pass. All tracked buffers
 were freed in both runs. The profiled translations also emitted identical C.
 The updated native compiler reaches a 4,251,300-byte fixed point (SHA-256
 `6cf71ef54820e281c1d9a48ffe729d96d0c1f5254ee10fdf4e1d10e23063a7ee`).
+
+
+## Inline aggregate transfers (December 4)
+
+`test_rewrite_aggregate_take.py` checks all seven consuming aggregate MIR
+instructions, mixed/repeated operands, invalid ownership credits, grouped
+union extraction, and explicit fresh-constructor drops (including a negative
+case with another predecessor). Both ordinary and reuse C layouts pass ARC
+auditing. In the typed MIR workload, conservative versus last-use emission
+reduces string retains from 29 to 4 and releases from 40 to 15, with 11
+allocations and frees in each mode. A source workload constructing a nested
+record from fresh scalar/generic arrays and a dictionary reduces each of
+those three buffer retain counts from 9 (conservative), or 2 (previous default),
+to 0 (new default); one allocation/free each and zero clones in all cases.
+The earlier last-use regression's string retain count falls from 7 to 2
+(previous default versus new default).
+
+Matched compiler workload: the previous and new default compilers emit the
+**same updated compiler source graph**. Compile the two emitted C files with
+Clang C11 `-O0` and `SIRIUS_OWNERSHIP_PROFILE`, then use each resulting
+executable to compile that same graph. Their output is byte-identical.
+
+| Metric | Previous emission | Aggregate transfers |
+|---|---:|---:|
+| i64 retains | 17,837,423 | 16,929,871 |
+| Generic array retains | 17,773,811 | 17,126,904 |
+| Dictionary retains | 1,036,910 | 742,460 |
+| String retains | 8,378,036 | 8,199,301 |
+| Allocation calls | 8,146,779 | 8,146,779 |
+| i64 clones | 601,552 | 601,552 |
+| Generic array clones | 27,480 | 27,480 |
+| Dictionary clones | 2,608 | 2,608 |
+| C bytes | 3,609,827 | 3,587,010 |
+
+All copied-element, allocation and free counters match, and each reduction in
+retains is matched by a reduction in releases. This measures emitted-code
+ownership traffic, not the translation cost of adding the pass to the old
+compiler sources. No timing improvement is claimed. Native self-compilation
+reaches a byte-identical fixed point (3,587,010 bytes; SHA-256
+`ee4ab21af4f6e57d690587ef8003aa539f3b44d924071c9227c3755e925d54dc`).
+Accumulation tests preserve zero clones for unshared buffers and exact
+clone/copied counts for intentional snapshots.

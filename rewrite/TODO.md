@@ -797,6 +797,12 @@ Open:
   array and dictionary retains each fall from two to one and string retains
   from 13 to nine, without changing clone counts or snapshots. See
   [last-use transfer measurements](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3).
+  Done: mixed record-field transfers, optional/union construction, and dead
+  inline record/optional/union extraction (including grouped match fields).
+  Absorb same-block explicit fresh-constructor drops; preserve repeated inputs,
+  live aliases and loan dependencies. Verify consumption and release only the
+  unselected managed siblings when extracting. Native fixed point and ARC
+  regressions pass; [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
   Next: extend verified last-use facts to further consuming operations: `a = a.append(x)`,
   dictionary insertion, string construction, copies feeding returns and nested
   updates.

@@ -1,0 +1,109 @@
+import ir alias IR
+import emit_c alias Emit
+
+# The raw constructor/extractor chain exercises each taking opcode. Mixed
+# and repeated fields must retain only the credits that cannot be moved.
+def make_module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.Module([function], 0, table, "", 0)
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", t), IR.RecordField("b", t), IR.RecordField("c", t)])
+	let r = record.id
+	let union = IR.intern_union(record.table, [IR.RecordField("A", r), IR.RecordField("B", r)])
+	let u = union.id
+	let optional = IR.intern_optional(union.table, u)
+	let o = optional.id
+	let table = optional.table
+	let types = [t, t, t, r, t, i, u, o, u]
+	var code: Array[IR.Instruction] = [IR.StringConstant(0, "live"), IR.StringConstant(1, "moved"), IR.StringConstant(2, "sibling"), IR.MakeRecord(3, r, [0, 1, 2]), IR.Output(0, IR.Text(), false), IR.ReadField(4, 3, 1), IR.Output(4, IR.Text(), false)]
+	code = code.append(IR.StringConstant(0, "repeat")).append(IR.StringConstant(1, "other")).append(IR.MakeRecord(3, r, [0, 0, 1])).append(IR.ReadField(4, 3, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.ReadField(4, 3, 2)).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "a")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "union")).append(IR.MakeRecord(3, r, [0, 1, 2])).append(IR.MakeUnion(6, 3, 1)).append(IR.MakeOptional(7, 6)).append(IR.OptionalUnwrap(8, 7)).append(IR.UnionField(4, 8, 1, 2)).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "group")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "c")).append(IR.MakeRecord(3, r, [0, 1, 2])).append(IR.MakeUnion(6, 3, 0)).append(IR.UnionFields(4, 6, [0, 1], [0, 2])).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(5, 0)).append(IR.Return(5))
+	let raw = make_module(code, types, table)
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(optimized) != ""
+		print(IR.verify_module(optimized))
+		return 1
+	let instructions = optimized.functions[!0].body.instructions
+	var mixed = false
+	var repeated = false
+	var moves = 0
+	var plain_reads = 0
+	for instruction in instructions
+		if instruction == IR.Instruction.MakeRecordTake(IR.MakeRecordTake(3, r, [0, 1, 2], [1, 2]))
+			mixed = true
+		if instruction == IR.Instruction.MakeRecordTake(IR.MakeRecordTake(3, r, [0, 0, 1], [1]))
+			repeated = true
+		let tag = IR.Instruction.index(instruction)
+		if tag == IR.Instruction.index(IR.ReadField)
+			plain_reads += 1
+		if tag == IR.Instruction.index(IR.MakeRecordTake) or tag == IR.Instruction.index(IR.MakeOptionalTake) or tag == IR.Instruction.index(IR.MakeUnionTake) or tag == IR.Instruction.index(IR.ReadFieldTake) or tag == IR.Instruction.index(IR.OptionalUnwrapTake) or tag == IR.Instruction.index(IR.UnionFieldTake) or tag == IR.Instruction.index(IR.UnionFieldsTake)
+			moves += 1
+	if not mixed or not repeated or moves != 12 or plain_reads != 1
+		print(moves)
+		print(plain_reads)
+		return 2
+	# Reject absent, duplicate, repeated and already-consumed credits.
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.StringConstant(2, "z"), IR.Constant(5, 0)]
+	# Explicit fresh-child drops are folded only within the constructor block.
+	let fresh = prefix.append(IR.MakeRecord(3, r, [0, 1, 2])).append(IR.Drop(0)).append(IR.Drop(1)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(5))
+	let folded = IR.drop_dead_values(IR.elaborate_ownership(make_module(fresh, types, table)))
+	if IR.verify_module(folded) != ""
+		return 9
+	var found = false
+	for instruction in folded.functions[!0].body.instructions
+		if instruction == IR.Instruction.MakeRecordTake(IR.MakeRecordTake(3, r, [0, 1, 2], [0, 1]))
+			found = true
+		if instruction == IR.Instruction.Drop(IR.Drop(0)) or instruction == IR.Instruction.Drop(IR.Drop(1))
+			return 10
+	if not found
+		return 11
+	# Another predecessor can reach the explicit drop without constructing.
+	let branching = prefix.append(IR.Constant(9, 1)).append(IR.Branch(9, 7)).append(IR.MakeRecord(3, r, [0, 1, 2])).append(IR.Drop(0)).append(IR.Return(5))
+	let split = IR.drop_dead_values(IR.elaborate_ownership(make_module(branching, types.append(IR.TYPE_BOOL), table)))
+	if IR.verify_module(split) != ""
+		return 12
+	for instruction in split.functions[!0].body.instructions
+		match instruction
+			IR.MakeRecordTake(dst, type, inputs, takes)
+				for slot in takes
+					if slot == 0
+						return 13
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.CallTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake
+				let unused = 0
+	let invalid: Array[IR.Instruction] = [IR.MakeRecordTake(3, r, [0, 1, 2], []), IR.MakeRecordTake(3, r, [0, 1, 2], [1, 1]), IR.MakeRecordTake(3, r, [0, 0, 1], [0]), IR.MakeRecordTake(3, r, [0, 0, 1], [2]), IR.MakeRecordTake(3, r, [0, 1, 2], [5]), IR.MakeOptionalTake(7, -1)]
+	for instruction in invalid
+		if IR.verify_module(make_module(prefix.append(instruction).append(IR.Return(5)), types, table)) == ""
+			return 3
+	let use_after = prefix.append(IR.MakeRecordTake(3, r, [0, 1, 2], [1, 2])).append(IR.Output(2, IR.Text(), false)).append(IR.Return(5))
+	if IR.verify_module(make_module(use_after, types, table)) != "main: undefined input slot"
+		return 4
+	let parent_after = prefix.append(IR.MakeRecord(3, r, [0, 1, 2])).append(IR.ReadFieldTake(4, 3, 1)).append(IR.ReadField(4, 3, 2)).append(IR.Return(5))
+	if IR.verify_module(make_module(parent_after, types, table)) != "main: undefined input slot"
+		return 5
+	# A borrowed operand cannot be moved, nor can its owner be taken at
+	# the same instruction (even if no subsequent use of the loan exists).
+	let borrowed_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.BorrowCopy(1, 0), IR.StringConstant(2, "z"), IR.Constant(5, 0)]
+	for take in [0, 1]
+		let body = IR.plain_program(borrowed_prefix.append(IR.MakeRecordTake(3, r, [0, 1, 2], [take])).append(IR.ReturnTake(5, [0, 2, 3, 4, 6, 7, 8])), len(types), "", 0)
+		let function = IR.Function("main", body, [], i, types, [-1, 0, -1, -1, -1, -1, -1, -1, -1])
+		if IR.verify_module(IR.Module([function], 0, table, "", 0)) == ""
+			return 6
+	# Exercise all emit paths, including interval reuse. Explicit taking IR
+	# keeps projection transfers visible even if inferred borrowing could
+	# otherwise make a read-only projection a loan.
+	let args = arguments()
+	let baseline = Emit.emit_conservative(raw)
+	let taken = Emit.emit_conservative(optimized)
+	let reuse = Emit.emit_reuse(optimized)
+	if baseline.error != "" or taken.error != "" or reuse.error != ""
+		print(baseline.error)
+		print(taken.error)
+		print(reuse.error)
+		return 7
+	if not write_text(args[!1], baseline.code) or not write_text(args[!2], taken.code) or not write_text(args[!3], reuse.code)
+		return 8
+	return 0
