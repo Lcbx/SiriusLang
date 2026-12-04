@@ -419,3 +419,54 @@ changing the legacy compiler. The seed-built R1 and its native R2 emit
 byte-identical 4,242,209-byte C, also matching the native fixed point.
 The full compiler shadow-root audit, complete regression suite and Windows
 validation remain open.
+
+## Logical MIR compaction
+
+Matched translation of the preceding 206-function selective-loan-facts
+compiler graph, Linux x86-64, Clang 17 `-O0`, three alternating runs per
+experiment. Retained: compact typed nodes and conversions during lowering,
+combining arena-slot and parser-target remapping in the existing instruction
+rewrite. Lexical ranges remain source-relative; sparse explicit MIR and loan
+holes after canonicalization are unchanged.
+
+| Stage | Slots before | Slots after | Holes before | Holes after |
+| --- | ---: | ---: | ---: | ---: |
+| Raw | 55,502 | 49,045 | 6,457 | 0 |
+| Inferred | 55,528 | 49,071 | 6,457 | 0 |
+| Final | 55,528 | 49,071 | 11,377 | 4,920 |
+
+Final packed state width summed across functions (64 slots per word):
+982 -> 878 words; maximum logical function: 6,499 -> 5,725 slots.
+Final instructions and Nops remain 71,658 and 23,991. Matched C size:
+4,251,300 -> 4,251,052 bytes. The native fixed point is 4,270,239 bytes.
+
+| Experiment | Baseline median | Candidate median | Decision |
+| --- | ---: | ---: | --- |
+| Separate late slot rewrite | 6.514 s | 6.807 s | Discard (+4.5%) |
+| Lowering-time slot mapping | 6.254 s | 6.315 s | Retain (smaller metadata; +1.0%, no proven speedup) |
+| Lowering + lexical-safe Nop coalescing | 6.372 s | 6.570 s | Discard (+3.1%) |
+| Same with Nop decoder/drop fast paths | 6.247 s | 6.506 s | Discard (+4.1%) |
+
+The discarded Nop variant preserves Nops at lexical boundaries and the
+terminal fallthrough sentinel, remaps jump targets and omits only Nops with
+no edge cleanup. It reduced final instructions to 65,807, Nops to 18,140
+and matched C to 4,140,407 bytes. Its extra analysis overhead outweighed
+these gains in the measured workload. Do not retain it as a default pass.
+
+Raw timings (seconds, in paired run order; before/after):
+late 6.054/6.681, 6.514/7.188, 6.616/6.807;
+lowering 6.348/6.615, 6.233/6.286, 6.254/6.315;
+Nop 6.309/6.317, 6.372/6.602, 6.553/6.570;
+fast Nop 6.247/6.804, 6.087/6.506, 6.396/6.416.
+These are small timing samples, not isolated pass costs or memory measurements.
+Matched C SHA-256 before/retained:
+`6cf71ef54820e281c1d9a48ffe729d96d0c1f5254ee10fdf4e1d10e23063a7ee` /
+`2f3d77c6da343ded19cfc41b8fb50ddc244c6cec8f89d2606e7acea66d8c40a5`.
+
+Reproduce the MIR counts using `slot_compaction_stats.sirius`: copy the
+revision's `rewrite/src/*.sirius` to a scratch module root, copy the driver
+there as `Stats.sirius`, compile with `--compile-modules <root> Stats stats.c`,
+link with the rewrite runtime using the normal strict C11 flags, and run
+`stats <matched-source-root>`. The driver verifies each of the raw, inferred
+and final modules before counting slots and instructions. Use the same
+selective-loan-facts source root for both revisions.

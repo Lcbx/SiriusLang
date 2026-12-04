@@ -1,0 +1,40 @@
+import ir alias IR
+import lower alias Lower
+import modules alias Modules
+
+def stats(name: string, module: IR.Module) -> i64
+	let error = IR.verify_module(module)
+	if error != ""
+		print(error)
+		return 1
+	var slots = 0
+	var holes = 0
+	var instructions = 0
+	var nops = 0
+	var words = 0
+	var max_slots = 0
+	for f in module.functions
+		slots += f.body.slots
+		words += (f.body.slots + 63) / 64
+		if f.body.slots > max_slots
+			max_slots = f.body.slots
+		instructions += len(f.body.instructions)
+		for type in f.types
+			if type == IR.NO_TYPE
+				holes += 1
+		for instruction in f.body.instructions
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Nop)
+				nops += 1
+	print(name + " functions=" + str(len(module.functions)) + " slots=" + str(slots) + " holes=" + str(holes) + " instructions=" + str(instructions) + " nops=" + str(nops) + " words=" + str(words) + " max_slots=" + str(max_slots))
+	return 0
+
+def main() -> i64
+	let args = arguments()
+	let raw = Lower.lower_graph(Modules.load(args[!1], "main"))
+	if stats("raw", raw) != 0
+		return 1
+	let inferred = IR.infer_borrows(IR.elaborate_ownership(raw))
+	if stats("inferred", inferred) != 0
+		return 2
+	let final = IR.drop_dead_values(inferred)
+	return stats("final", final)

@@ -1,6 +1,7 @@
 import ir alias IR
 import lower alias Lower
 import parser alias Parser
+import semantic alias Semantic
 import emit_c alias Emit
 
 def same_ranges(a: Array[IR.Lifetime], b: Array[IR.Lifetime]) -> bool
@@ -92,11 +93,31 @@ def main() -> i64
 	if outer < 0 or shadow < 0 or inner < 0 or item < 0 or step < 0 or index < 0 or loop_end < 0 or next < 0
 		return 6
 	let lexical = f.body.lexical
-	if lexical.ranges[!0] != IR.Lifetime(0, syntax.end) or lexical.ranges[!outer].end != syntax.end
+	# Logical slot IDs now omit untyped syntax nodes, but every typed
+	# node retains its original source-relative lifetime.
+	let checked = Semantic.check(parsed)
+	var source_slots = Array[i64]()
+	var expected_ranges = Array[IR.Lifetime]()
+	var expected_types = Array[i64]()
+	for id in syntax.start..syntax.end
+		let type = checked.types[!id]
+		if type == IR.NO_TYPE
+			source_slots = source_slots.append(-1)
+		else
+			source_slots = source_slots.append(len(expected_types))
+			expected_types = expected_types.append(type)
+			let node = parsed.nodes[!id]
+			var start = id - syntax.start
+			if Parser.kind_is(node.kind, Parser.Parameter())
+				start = 0
+			expected_ranges = expected_ranges.append(IR.Lifetime(start, parsed.scopes[!node.scope].end - syntax.start))
+	if len(expected_types) >= syntax.end - syntax.start or len(expected_types) != f.body.slots or not same_points(f.types, expected_types) or not same_ranges(lexical.ranges, expected_ranges)
+		return 13
+	if lexical.ranges[!0] != IR.Lifetime(0, syntax.end) or lexical.ranges[!source_slots[!outer - syntax.start]].end != syntax.end
 		return 7
-	if lexical.ranges[!shadow].end != step or lexical.ranges[!item].end != step or lexical.ranges[!index].end != loop_end + 1
+	if lexical.ranges[!source_slots[!shadow - syntax.start]].end != step or lexical.ranges[!source_slots[!item - syntax.start]].end != step or lexical.ranges[!source_slots[!index - syntax.start]].end != loop_end + 1
 		return 8
-	if not IR.lexical_exit(lexical.ranges[!inner], next, step) or not IR.lexical_exit(lexical.ranges[!shadow], next, step) or IR.lexical_exit(lexical.ranges[!outer], next, step)
+	if not IR.lexical_exit(lexical.ranges[!source_slots[!inner - syntax.start]], next, step) or not IR.lexical_exit(lexical.ranges[!source_slots[!shadow - syntax.start]], next, step) or IR.lexical_exit(lexical.ranges[!source_slots[!outer - syntax.start]], next, step)
 		return 9
 	let owned = IR.elaborate_ownership(lowered)
 	let early = IR.drop_dead_values(owned)

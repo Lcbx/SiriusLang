@@ -84,7 +84,10 @@ repeating the prologue on backedges. These are value-liveness proofs, not lexica
 Lexical lifetime metadata is now preserved independently of last-use liveness.
 Each logical slot has a function-relative half-open source-node interval; each
 MIR instruction retains its source point through pruning, elaboration and edge
-splitting. `--scope-drops input.sirius output.c` (or
+splitting. Lowering maps only typed arena nodes and conversion slots to logical
+MIR IDs, retaining original source-relative lexical ranges and instruction
+points.
+`--scope-drops input.sirius output.c` (or
 `--compile-modules-scope-drops source-root Entry output.c`) inserts conditional
 `Clear` operations when an edge leaves a managed slot's interval, including
 loop backedges and break/continue. Return still transfers its result and
@@ -685,7 +688,8 @@ analysis and lowering. IR instructions are labeled unions with exhaustive
 matches in C emission.
 C emission normally assigns one dense physical cell per typed, non-borrowed
 logical slot, grouped by scalar/pointer storage family or exact inline aggregate
-type. Untyped arena holes allocate no C storage. `--reuse-slots` and
+type. Source lowering omits untyped arena holes; eliminated loan slots and
+sparse hand-written MIR still allocate no C storage. `--reuse-slots` and
 `--compile-modules-reuse-slots` enable experimental lifetime-based reuse after
 borrow inference and last-use drops/transfers. Backward CFG liveness (including
 owner dependencies) and forward may-ownership at block boundaries extend

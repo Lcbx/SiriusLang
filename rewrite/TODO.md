@@ -104,6 +104,11 @@ parenthesized numbers are the milestones below, which hold the details.
    verification. Single-definition loans now extend across CFG edges and loop
    backedges when owner stability and lexical lifetimes hold on every path
    to a use. Borrowed cells need neither zero initialization nor cleanup.
+   Done: omit untyped parser-arena slots during lowering. Late full logical-slot
+   compaction and lifetime-preserving Nop coalescing were measured and discarded
+   due to translation overhead. Loan holes remain; revisit only with evidence
+   of a cheaper integration.
+   See [matched MIR measurements](benchmarks/frames/README.md#logical-mir-compaction).
    Experimental physical slot reuse now combines those dependencies with
    forward may-ownership (8A). Keep it opt-in pending lower analysis overhead;
    reuse the explicit owner dependencies for the parallel-region check (item 9).
