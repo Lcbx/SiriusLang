@@ -37,7 +37,9 @@ or one reference credit. These are source-level visits, not hardware store or
 release counts. The report now counts explicit non-owning `borrowed_cells`
 separately. They are defined by the verified MIR before use, not zeroed or
 released, and are excluded from entry/return visits. Experimental physical
-slot reuse preserves this distinction and visits each owning cell once.
+slot reuse preserves this distinction. Only owning groups with an explicit
+entry initializer contribute zeroing visits; uninitialized owning groups
+remain included in physical layout counts and return-cleanup bounds.
 
 The separate profile samples the first invocation and every 256th thereafter
 per function (configurable). C11 `timespec_get` measures entry declarations,
@@ -592,3 +594,86 @@ checks rather than changing actual credits or clone behavior on this graph.
 The fresh legacy-seed-built rewrite emits exactly the native R3/R4 fixed
 point. Full regression suite, Windows and whole-compiler shadow-root ARC
 audit were not performed.
+
+
+## Selective function-entry zero initialization
+
+Reuse final verification's converged must/may facts. A remaining whole-slot
+replacement, conditional Clear or return release can read old storage even
+when the slot is not definitely initialized. Mark its logical slot and retain
+entry zeroing for the entire compatible owning storage group. Definitely
+initialized operands, direct initialization, omitted empty clears and explicit
+consumes need no initial zero representation; the consumes reset their cells.
+Reused cells are protected by the existing possible-ownership intervals.
+No change to the MIR contract, physical frame layout, runtime, or full-zero
+conservative and lexical scope-drop modes. The frame profiler counts only
+explicitly initialized groups, rather than assuming all owning cells are zeroed.
+
+Matched preceding overwrite-elision source graph, Linux/Clang 17 `-O0`,
+three alternating runs for each layout:
+
+| Metric | Baseline | Selective entry zeroing |
+| --- | ---: | ---: |
+| Dense translation median | 4.869 s | 4.560 s |
+| Reused translation median | 5.563 s | 5.607 s |
+| Dense emitted bytes | 3,491,215 | 3,485,305 |
+| Reused emitted bytes | 3,367,167 | 3,361,257 |
+| Dense static zeroed cells | 17,543 | 0 |
+| Reused static zeroed cells | 9,436 | 0 |
+| Static zeroed groups (either layout) | 985 | 0 |
+| Static replacement-helper calls (either layout) | 9,106 | 9,106 |
+
+Raw paired times (seconds): dense 4.986/4.556, 4.869/4.560,
+4.723/4.820; reused 5.563/5.607, 5.421/5.869, 5.566/5.411.
+Each compiler/layout's three outputs are identical. Dense matched SHA-256
+before/after:
+`082af7d66bb621adcbfaf8c1771081d0a02381aebe95b1fd24185ae6d24fa809` /
+`862912d93e474b163f6122fd6f86a6ecd45032940426e7981483d874dba3aaf1`.
+The 5,910-byte reduction is exactly the removal of 985 ` = {0}` suffixes.
+
+For an isolated generated-code comparison, compile each matched C output
+with identical flags and runtime, then run each on the preceding source
+graph. All four generated compilers implement the same preceding compiler
+logic and produce identical 3,491,215-byte dense output.
+
+| Metric | Full entry zeroing | Selective entry zeroing |
+| --- | ---: | ---: |
+| Dense isolated median | 4.587 s | 4.567 s |
+| Reused isolated median | 4.363 s | 4.280 s |
+| Dense median peak RSS (KiB) | 35,384 | 35,404 |
+| Reused median peak RSS (KiB) | 34,792 | 34,756 |
+| Dense dynamic function calls | 38,949,195 | 38,949,195 |
+| Dense dynamic entry cell visits | 206,803,022 | 0 |
+| Dense peak tracked live buffers | 162,391 | 162,391 |
+
+Raw isolated paired times: dense 4.553/4.488, 4.587/4.721,
+4.604/4.567; reused 4.417/4.320, 4.282/4.196, 4.363/4.280.
+Frame visits were measured in separately instrumented dense runs (sample
+interval 256). All ordinary ARC, allocation and CoW counters match exactly
+in separate dense profile runs; tracked allocations and frees balance.
+These are logical source-level cell visits, not hardware writes or bytes.
+The isolated speed differences are small; there is no established large
+runtime speedup or peak-memory reduction. Retain the simple group-level
+proof rather than adding a finer physical dataflow pass.
+
+All sixteen selected regression suites pass (slots, frames, borrows,
+early-drops, lexical, call-take, ownership-IR, ownership-profile, contextual
+unions, nested updates, optionals, managed arrays, dictionaries, aggregate
+rewrap, equality and I/O). Exact plan tests cover possible-only ownership
+at Clear, overwrite and return, loop backedges, borrowed roots, and bits
+63/64. Native layout tests check the removal of entry initialization and
+conservative full-zero mode. A scratch diagnostic emitter with the last-use
+pass disabled also retained the string group's zero initializer while
+leaving an independent array group uninitialized, for a raw MIR function
+with conditional overwrite, Clear and return ownership. Both branch paths
+printed the expected results under the native ARC audit, in both layouts.
+This scratch emitter is not shipped. The two matched selective generated
+compilers also completed the full graph translation under Clang
+MemorySanitizer (`-O0 -g -fsanitize=memory -fPIE -pie`) without reported
+uninitialized reads and emitted exactly the expected preceding C.
+
+Native R3/R4 and a fresh legacy-seed-built rewrite emit identical
+3,492,154-byte C (SHA-256
+`1c404644eba7c1f0429b5b4c2689c4627793c18c0765d5737d71a213e2e1e471`).
+Full regression suite, Windows, optimized C builds and the whole-compiler
+shadow-root ARC audit remain untested.

@@ -706,9 +706,14 @@ possibly occupied slots at each return, excluding the transferred result.
 Whole-slot result writes that are definitely empty (including consumed
 receivers reset before result storage) bypass overwrite-release helpers.
 Possible ownership at a join or backedge still requires replacement cleanup;
-field replacements and explicit drops are unchanged.
+field replacements and explicit drops are unchanged. The verifier also
+marks possibly owned but not definitely initialized slots at conditional
+releases or replacements. Only storage groups containing such a slot need
+entry zeroing; all other cells are written before any read of their contents.
+Reuse keeps owning and borrowed cells separate and excludes overlapping
+possibly owned intervals; consuming operations reset their old cells.
 Logical MIR cleanup lists remain complete and verified. Conservative and
-scope-drop emission retain full-frame cleanup. Final verification shares
+scope-drop emission retain full-frame zeroing and cleanup. Final verification shares
 decoded flow information with interval construction; only interval envelopes
 and sparse emission plans survive verification. Boundary extrema are computed
 with packed-bitset sweeps and the first-fit search is grouped by compatible
@@ -790,8 +795,8 @@ clears its cell, and releases the listed slots (including independent aliases).
 The verifier requires the canonical ascending list of all owned managed
 slots, including the emptied result cell for managed results, and definite
 availability of the return operand. This covers partially initialized and
-already consumed slots: empty cells contain zero/null values and release
-helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
+already consumed slots: the conservative emitter uses zero/null representations
+for empty cells so release helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
 and stable-owner proofs cannot establish a loan. Inline records/optionals/unions have no runtime
 ownership flags or reference counts. The conservative emitter maps the verified full cleanup list onto physical
 owning cells. The last-use emitter instead consumes a sparse cleanup plan
@@ -801,9 +806,12 @@ in straight-line code). A possibly owned slot is never omitted merely because
 it is dead to value liveness. Physical reuse retains the same conservative
 intervals, including explicit clears; roots remaining at a return cannot
 share a physical cell. The same plan provides ordered instruction indices
-for whole-slot initialization without an overwrite release. The MIR
-verifier and conservative emission keep their existing contracts; the
-optimization does not alter entry zero initialization.
+for whole-slot initialization without an overwrite release. The plan also
+identifies possible-only ownership at a remaining release site: the emitter
+zeros that slot's entire compatible storage group on entry. Other groups
+need no entry writes. Unwritten storage is distinct from a written empty
+representation and is never read by the specialized emission. The MIR
+verifier and conservative emission keep their existing contracts.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

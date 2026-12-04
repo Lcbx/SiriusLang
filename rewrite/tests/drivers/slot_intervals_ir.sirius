@@ -15,7 +15,7 @@ def plan(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) ->
 	let verified = IR.verify_module_layout(IR.Module([f], 0, table, "", 0), true)
 	if verified.error != ""
 		print(verified.error)
-		return IR.CleanupPlan([-1], [], [])
+		return IR.CleanupPlan([-1], [], [], [])
 	return verified.cleanups[!0]
 
 def exact_slots(actual: Array[i64], expected: Array[i64]) -> bool
@@ -166,4 +166,20 @@ def main() -> i64
 	# The high bit is an owning destination, not a scalar or borrowed slot.
 	if not exact_slots(high_plan.initial_writes, [0]) or not exact_slots(borrowed_plan.initial_writes, [0, 1, 4])
 		return 26
+	# Conditional releases need valid empty physical storage on paths that
+	# may never have written the slot. Unconditional reads and first writes
+	# don't, even for a slot that was reset earlier.
+	if not exact_slots(conditional.entry_zeros, [0]) or not exact_slots(join_plan.entry_zeros, [0])
+		return 27
+	if not exact_slots(plan(join_write, [t, b, i], table).entry_zeros, [0]) or not exact_slots(plan(loop_write, [t, b, i], table).entry_zeros, [0])
+		return 28
+	if len(clear_plan.entry_zeros) != 0 or len(back_plan.entry_zeros) != 0 or len(wide_plan.entry_zeros) != 0 or len(initial_plan.entry_zeros) != 0 or len(borrowed_plan.entry_zeros) != 0
+		return 29
+	# Possible-only ownership at bit 63 and 64 (including the signed high bit).
+	var wide_branch_types = wide_types
+	# Branch needs a bool distinct from the scalar return slot.
+	wide_branch_types = wide_branch_types.append(b)
+	let conditional_wide: Array[IR.Instruction] = [IR.Constant(66, 1), IR.Branch(66, 4), IR.StringConstant(63, "left"), IR.StringConstant(64, "right"), IR.Constant(65, 0), IR.ReturnTake(65, [63, 64])]
+	if not exact_slots(plan(conditional_wide, wide_branch_types, table).entry_zeros, [63, 64])
+		return 30
 	return 0

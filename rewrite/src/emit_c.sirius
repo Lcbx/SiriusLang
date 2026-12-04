@@ -142,7 +142,7 @@ def slot_group(function: IR.Function, table: IR.TypeTable, slot: i64, owning_gro
 		return owning_groups + group
 	return group
 
-def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.SlotInterval], reuse: bool) -> SlotLayout
+def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.SlotInterval], reuse: bool, plan: IR.CleanupPlan, sparse: bool) -> SlotLayout
 	let owning_groups = SLOT_AGGREGATE_BASE + len(table.entries)
 	var counts = Array[i64]()
 	for i in 0..owning_groups
@@ -258,6 +258,15 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 			if cell.group != slot_group(function, table, slot, owning_groups) or ends[!color] >= interval.first
 				return SlotLayout([], "", [])
 			ends[!color] = interval.last
+	# A possibly unwritten cell may be read by a conditional release. Keep
+	# its entire compatible owning group zeroed, also covering reused cells.
+	# Other reads are definite inputs or read storage reset by a consume.
+	var zero_groups = Array[i64]()
+	if sparse
+		for slot in plan.entry_zeros
+			let group = slot_group(function, table, slot, owning_groups)
+			if not IR.contains_slot(zero_groups, group)
+				zero_groups = zero_groups.append(group)
 	for group in 0..owning_groups
 		let count = counts[!group]
 		if count == 0
@@ -276,7 +285,7 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 			let type = group - SLOT_AGGREGATE_BASE
 			c = c_type(type, table)
 		var initial = ""
-		if group != SLOT_SCALAR
+		if group != SLOT_SCALAR and (not sparse or IR.contains_slot(zero_groups, group))
 			initial = " = {0}"
 		declarations = declarations.append(c + prefix + "[" + str(count) + "]" + initial + "; (void)" + prefix + ";\n")
 	return SlotLayout(names, "".join(declarations), counts)
@@ -1192,12 +1201,12 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 		var intervals = Array[IR.SlotInterval]()
 		if reuse
 			intervals = verified.intervals[!id]
-		let layout = slot_layout(function, module.type_table, intervals, reuse)
-		if len(layout.names) != len(function.types)
-			return Result("", function.name + ": invalid physical slot layout", module.line)
-		var plan = IR.CleanupPlan([], [], [])
+		var plan = IR.CleanupPlan([], [], [], [])
 		if early_drops
 			plan = verified.cleanups[!id]
+		let layout = slot_layout(function, module.type_table, intervals, reuse, plan, early_drops)
+		if len(layout.names) != len(function.types)
+			return Result("", function.name + ": invalid physical slot layout", module.line)
 		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)

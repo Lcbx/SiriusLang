@@ -65,7 +65,7 @@ def main():
             assert recursive['cleanup_visits'] == 3 * sum(recursive['return_cells'])
             assert entry['cleanup_visits'] == sum(entry['return_cells'])
             assert scalar['cleanup_visits'] == 0
-            assert recursive['zero_cells'] > 0 and entry['zero_cells'] > 0
+            assert recursive['zero_cells'] == 0 and entry['zero_cells'] == 0
             assert recursive['return_cells'] == [0, 0] and entry['return_cells'] == [0]
             try:
                 parse_counts(result.stderr.splitlines()[0] + b'\n', rows, sample_every)

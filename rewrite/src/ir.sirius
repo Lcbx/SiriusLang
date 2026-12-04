@@ -1434,11 +1434,11 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 # Final verification can also collect sparse emission cleanup. Raw MIR keeps
 # its complete cleanup lists; the optional plan is derived only from verified
 # may-initialization facts, never from ordinary value liveness.
-export rec CleanupPlan(empty_clears: Array[i64], returns: Array[Array[i64]], initial_writes: Array[i64])
+export rec CleanupPlan(empty_clears: Array[i64], returns: Array[Array[i64]], initial_writes: Array[i64], entry_zeros: Array[i64])
 rec CheckedBody(error: string, cleanup: CleanupPlan)
 
 def invalid_body(error: string) -> CheckedBody
-	return CheckedBody(error, CleanupPlan([], [], []))
+	return CheckedBody(error, CleanupPlan([], [], [], []))
 
 # The tracked may bits contain all owning slots when collecting a plan.
 # ReturnTake transfers exactly its one input; raw Return transfers none.
@@ -1534,6 +1534,7 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 	var empty_clears = Array[i64]()
 	var initial_writes = Array[i64]()
 	var returns = Array[Array[i64]]()
+	var entry_zeros = Array[i64]()
 	# The optional second half tracks possible initialization (union at joins).
 	var fact_words = words
 	if checks_empty
@@ -1582,7 +1583,7 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				if checks_empty and (may_mask[!word] & (1 << (flow.dst % INTEGER_BITS))) != 0
 					blank[!(words + word)] = blank[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
 			finished = flow.next < 0
-		return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes))
+		return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes, entry_zeros))
 	var incoming = Array[Array[i64]]()
 	var reached = Array[bool]()
 	for i in 0..count
@@ -1646,15 +1647,24 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
 				if not initialized(incoming[!i], words * INTEGER_BITS + flow.dst) or contains_slot(flow.consumed, flow.dst)
 					initial_writes = initial_writes.append(i)
+				elif not initialized(incoming[!i], flow.dst)
+					# Replacement reads old storage on paths that may never have written it.
+					entry_zeros = entry_zeros.append(flow.dst)
 			if len(flow.inputs) == 0 and len(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
 				if not checks_empty or not initialized(incoming[!i], words * INTEGER_BITS + flow.consumed[!0])
 					empty_clears = empty_clears.append(i)
+				elif not initialized(incoming[!i], flow.consumed[!0])
+					entry_zeros = entry_zeros.append(flow.consumed[!0])
 			if flow.next < 0 and len(flow.inputs) != 0
 				var transferred = -1
 				if len(flow.consumed) != 0
 					transferred = flow.consumed[!0]
-				returns = returns.append(return_owners(incoming[!i], words, transferred, checks_empty))
-	return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes))
+				let owners = return_owners(incoming[!i], words, transferred, checks_empty)
+				for slot in owners
+					if not initialized(incoming[!i], slot)
+						entry_zeros = entry_zeros.append(slot)
+				returns = returns.append(owners)
+	return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes, entry_zeros))
 
 # Remove unreachable structural markers after early exits, remapping targets.
 export def prune(program: Program) -> Program

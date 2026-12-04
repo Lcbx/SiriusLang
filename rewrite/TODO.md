@@ -86,8 +86,9 @@ parenthesized numbers are the milestones below, which hold the details.
    a separate opt-in scope-drop pass uses conditional clears on exiting edges.
    Done: reuse final verifier may-initialization facts to omit proven-empty
    clears and exit cleanup in both last-use layouts. Done: use empty-destination
-   facts to separate initialization from overwrite release. Next: prove entry
-   zeroing unnecessary where safe; broaden last-use transfers.
+   facts to separate initialization from overwrite release. Done: omit entry
+   zeroing for groups without possible-only release operands. Next: broaden
+   last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -720,11 +721,17 @@ Open:
   last-use layouts consume the same sorted instruction-index plan. Matched
   C removes 7,950 replacement-helper calls; dense median translation time
   5.042 -> 4.631 s. See [measurements](benchmarks/frames/README.md).
-- [ ] **Selective entry zeroing.** Prove which physical cells need entry zero
-  initialization under conditional definitions, loop revisits and reuse.
-  Consider conditional releases at joins where a slot may own a value on one
-  path but has never been initialized on another. Preserve a zero-safe fallback
-  and measure frame/ARC/CoW/fixed-point effects.
+- [x] **Selective entry zeroing.** Collect possible-only ownership at
+  conditional clears, replacements and returns using the final verifier's
+  converged must/may state. Preserve entry zeroing for the entire compatible
+  storage group containing any such slot, in both last-use layouts; the
+  conservative and scope-drop modes retain full zeroing. Matched compiler
+  graph: 17,543 dense / 9,436 reused static entry-zeroed cells -> 0;
+  206,803,022 dense dynamic logical visits -> 0. Isolated timings are nearly
+  unchanged (4.587 -> 4.567 s dense; 4.363 -> 4.280 s reused). Matched
+  ARC/CoW counters, MSan in both layouts, seed and fixed point pass.
+  See [measurements](benchmarks/frames/README.md). Defer per-cell selection
+  until a workload demonstrates that group-level fallback is costly.
 - [ ] **Control-flow ownership verification.** Valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and
   returns, and no double drops or use after transfer. Account for borrowed

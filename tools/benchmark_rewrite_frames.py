@@ -98,6 +98,7 @@ def instrument(code, sample_every):
         body = code[match.end():end]
         offset = 0
         groups = {}
+        zero_cells = 0
         borrowed = set()
         while loan := BORROW_DECL.match(body, offset):
             if loan[2] in borrowed:
@@ -106,15 +107,16 @@ def instrument(code, sample_every):
             offset = loan.end()
         while decl := DECL.match(body, offset):
             name, count, zero = decl[2], int(decl[3]), decl[4]
-            if name in groups or count <= 0 or bool(zero) != (name != 'v'):
+            if name in groups or count <= 0 or (zero and name == 'v'):
                 raise ValueError(f'f{number}: unexpected slot declaration')
             groups[name] = count
+            if zero:
+                zero_cells += count
             offset = decl.end()
         if DECL.search(body, offset) or BORROW_DECL.search(body, offset):
             raise ValueError(f'f{number}: noncontiguous slot declarations')
         if not re.search(r'^goto L0;$', body[offset:], re.M):
             raise ValueError(f'f{number}: missing entry jump')
-        managed = {k: v for k, v in groups.items() if k != 'v'}
         cursor = offset
         rewritten = []
         visits = []
@@ -128,7 +130,7 @@ def instrument(code, sample_every):
             visits.append(cells)
         rewritten.append(body[cursor:])
         rows.append({'id': number, 'signature': match[0].strip()[:-2],
-                     'groups': groups, 'borrowed_cells': len(borrowed), 'zero_cells': sum(managed.values()),
+                     'groups': groups, 'borrowed_cells': len(borrowed), 'zero_cells': zero_cells,
                      'return_sites': len(visits), 'return_cells': visits})
         parts.extend([match[0],
                       f'int frame_sample = ((++frame_stats[{number}].calls - 1) % {sample_every}) == 0;\n',

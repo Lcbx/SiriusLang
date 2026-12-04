@@ -77,8 +77,8 @@ def main():
             assert all(after['groups'][k] <= n for k, n in before['groups'].items())
             assert before['return_cells'] == [0] * before['return_sites']
             assert after['return_cells'] == [0] * after['return_sites']
-        assert reused_rows[1]['zero_cells'] < dense_rows[1]['zero_cells'], (dense_rows, reused_rows)
-        assert sum(reused_rows[1]['return_cells']) < reused_rows[1]['zero_cells'], reused_rows
+        assert all(row['zero_cells'] == 0 for row in dense_rows + reused_rows), (dense_rows, reused_rows)
+        assert sum(reused_rows[1]['groups'].values()) < sum(dense_rows[1]['groups'].values())
         for path in (generated, reused):
             # First definitions must bypass the implicit replacement helper
             # in every owning storage family, in either layout.
