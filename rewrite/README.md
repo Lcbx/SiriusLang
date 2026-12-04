@@ -699,13 +699,17 @@ logical MIR IDs. It includes conditional `Clear` writes even when their logical
 slot may be empty, and keeps possibly occupied roots until they are cleared or
 transferred. Borrowed slots reuse compatible non-owning cells in a disjoint
 storage group range, using the same verified intervals and owner dependencies.
-They are never initialized or cleaned as owning roots. Return cleanup
-walks each physical owning cell once; logical cleanup remains verified and
-unchanged. Final verification shares decoded flow information with interval
-construction; only interval envelopes survive verification. Boundary extrema
-are computed with packed-bitset sweeps and the first-fit search is grouped by
-compatible storage. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
-sizes and cleanup visits but adds compilation time; see the
+They are never initialized or cleaned as owning roots. In both last-use
+layouts the final verifier tracks all possibly owned slots and supplies a
+sparse cleanup plan. C omits `Clear` for a proven-empty slot and releases only
+possibly occupied slots at each return, excluding the transferred result.
+Logical MIR cleanup lists remain complete and verified. Conservative and
+scope-drop emission retain full-frame cleanup. Final verification shares
+decoded flow information with interval construction; only interval envelopes
+and sparse emission plans survive verification. Boundary extrema are computed
+with packed-bitset sweeps and the first-fit search is grouped by compatible
+storage. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
+sizes but adds compilation time; see the
 [frame measurements](benchmarks/frames/README.md).
 `tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,
 multiple returns, joins, backedges, conditional clears and borrow dependencies,
@@ -785,11 +789,14 @@ availability of the return operand. This covers partially initialized and
 already consumed slots: empty cells contain zero/null values and release
 helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
 and stable-owner proofs cannot establish a loan. Inline records/optionals/unions have no runtime
-ownership flags or reference counts. The emitter maps the verified full cleanup
-list onto physical owning cells; with reuse each cell is released once even
-when it represents several logical slots. The optional layout pass tracks all
-possibly occupied roots, independently of value liveness. Per-return selective
-cleanup beyond the existing last-use analysis remains future work.
+ownership flags or reference counts. The conservative emitter maps the verified full cleanup list onto physical
+owning cells. The last-use emitter instead consumes a sparse cleanup plan
+from the final verifier, whose may-initialization mask covers every owning
+slot. The verifier collects the plan only after CFG convergence (or directly
+in straight-line code). A possibly owned slot is never omitted merely because
+it is dead to value liveness. Physical reuse retains the same conservative
+intervals, including explicit clears; roots remaining at a return cannot
+share a physical cell. Entry zero initialization is unchanged.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

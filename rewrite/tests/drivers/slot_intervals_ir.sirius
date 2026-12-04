@@ -10,6 +10,25 @@ def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) 
 		return []
 	return verified.intervals[!0]
 
+def plan(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.CleanupPlan
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	let verified = IR.verify_module_layout(IR.Module([f], 0, table, "", 0), true)
+	if verified.error != ""
+		print(verified.error)
+		return IR.CleanupPlan([-1], [])
+	return verified.cleanups[!0]
+
+def exact_slots(actual: Array[i64], expected: Array[i64]) -> bool
+	if len(actual) != len(expected)
+		return false
+	for i in 0..len(expected)
+		if actual[!i] != expected[!i]
+			return false
+	return true
+
+def one_return(plan: IR.CleanupPlan, expected: Array[i64]) -> bool
+	return len(plan.returns) == 1 and exact_slots(plan.returns[!0], expected)
+
 def main() -> i64
 	let table = IR.runtime_types()
 	let t = IR.TYPE_STRING
@@ -58,14 +77,21 @@ def main() -> i64
 	let l = verified.intervals[!0]
 	if len(l) != 6 or l[!2].last != 6 or l[!1].last != 7 or l[!4].first != 5
 		return 8
+	# Borrowed cells are never included in the return cleanup plan.
+	let borrowed_plan = verified.cleanups[!0]
+	let dense_plan = IR.verify_emission_layout(IR.Module([f], 0, record.table, "", 0), false, true)
+	if dense_plan.error != "" or len(dense_plan.intervals) != 0 or not one_return(dense_plan.cleanups[!0], [0, 4])
+		return 20
+	if not one_return(borrowed_plan, [0, 4]) or len(borrowed_plan.empty_clears) != 0
+		return 12
 	# The shared verification path must never return partial layout data.
 	let bad = IR.owned_function("bad", IR.plain_program([IR.Return(0)], 1, "", 0), [], i, [i])
 	let invalid = IR.Module([f, bad], 0, record.table, "", 0)
 	let rejected = IR.verify_module_layout(invalid, true)
-	if rejected.error == "" or rejected.error != IR.verify_module(invalid) or len(rejected.intervals) != 0
+	if rejected.error == "" or rejected.error != IR.verify_module(invalid) or len(rejected.intervals) != 0 or len(rejected.cleanups) != 0
 		return 9
 	let dense = IR.verify_module_layout(IR.Module([f], 0, record.table, "", 0), false)
-	if dense.error != "" or len(dense.intervals) != 0
+	if dense.error != "" or len(dense.intervals) != 0 or len(dense.cleanups) != 0
 		return 10
 	# Word-boundary slots, including the signed top bit of word zero.
 	# Both roots flow backwards to an earlier textual block and are live
@@ -80,4 +106,40 @@ def main() -> i64
 	let wide = bounds(wide_code, wide_types, table)
 	if len(wide) != 66 or wide[!63].first != 2 or wide[!63].last != 7 or wide[!64].first != 2 or wide[!64].last != 7 or wide[!62].first != 0 or wide[!62].last != 0
 		return 11
+	# Empty clears are distinguished from possible ownership across joins and
+	# backedges. Return lists include non-read roots and exclude consumed ones.
+	let clear_plan = plan(clear, [t, t, i], table)
+	if not exact_slots(clear_plan.empty_clears, [3]) or not one_return(clear_plan, [1])
+		return 13
+	let join_plan = plan(join, [t, b, t, i], table)
+	if not one_return(join_plan, [0, 2])
+		return 14
+	let back_plan = plan(back, [t, t, i], table)
+	if len(back_plan.empty_clears) != 0 or not one_return(back_plan, [1])
+		return 15
+	let wide_plan = plan(wide_code, wide_types, table)
+	if len(wide_plan.empty_clears) != 0 or not one_return(wide_plan, [64])
+		return 16
+	let initial: Array[IR.Instruction] = [IR.Clear(0), IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.ReturnTake(1, [0])]
+	let initial_plan = plan(initial, [t, i], table)
+	if not exact_slots(initial_plan.empty_clears, [0]) or not one_return(initial_plan, [0])
+		return 17
+	# A managed return transfers its own credit but leaves another owner.
+	let returned: Array[IR.Instruction] = [IR.StringConstant(0, "return"), IR.StringConstant(1, "other"), IR.ReturnTake(0, [0, 1])]
+	let helper = IR.owned_function("helper", IR.plain_program(returned, 2, "", 0), [], t, [t, t])
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], i, [i])
+	let exit_plan = IR.verify_module_layout(IR.Module([helper, entry], 1, table, "", 0), true)
+	if exit_plan.error != "" or not one_return(exit_plan.cleanups[!0], [1])
+		return 18
+	# Slot 63 remains set on return, exercising the signed high bit.
+	let high: Array[IR.Instruction] = [IR.StringConstant(63, "left"), IR.Constant(65, 0), IR.ReturnTake(65, [63, 64])]
+	let high_plan = plan(high, wide_types, table)
+	if not one_return(high_plan, [63])
+		return 19
+	# Slot 0 is owned on just one incoming edge. Neither the Clear nor
+	# its earlier owning predecessor may be treated as definitely empty.
+	let maybe_clear: Array[IR.Instruction] = [IR.Constant(1, 1), IR.Branch(1, 4), IR.StringConstant(0, "x"), IR.Jump(5), IR.Nop(), IR.Clear(0), IR.Clear(0), IR.Constant(2, 0), IR.ReturnTake(2, [0])]
+	let conditional = plan(maybe_clear, [t, b, i], table)
+	if not exact_slots(conditional.empty_clears, [6]) or not one_return(conditional, [])
+		return 21
 	return 0

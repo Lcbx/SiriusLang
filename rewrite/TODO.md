@@ -84,8 +84,10 @@ parenthesized numbers are the milestones below, which hold the details.
    pairs with `MoveInit`; split branch edges and release unused parameters on
    entry. Lexical ranges and source points now survive lowering and MIR rewriting;
    a separate opt-in scope-drop pass uses conditional clears on exiting edges.
-   Next: reduce metadata/analysis overhead, prove maybe-owned states to omit
-   redundant clears, and broaden last-use transfers.
+   Done: reuse final verifier may-initialization facts to omit proven-empty
+   clears and exit cleanup in both last-use layouts. Next: use empty-destination
+   facts to separate initialization from overwrite release, then prove entry
+   zeroing unnecessary where safe; broaden last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -643,8 +645,9 @@ Done:
   Tests cover occupied destinations, branch joins, loop backedges, parameters,
   self-move, invalid reads after clearing and ARC-audited native execution.
   All 27 accumulation counters are unchanged in all 21 configurations.
-  The pass deliberately retains conservative clears for ordinary copy/move
-  destinations until empty-slot facts are reused by elaboration.
+  MIR retains conservative clears for ordinary copy/move destinations;
+  the final verifier's sparse emission plan now omits proven-empty clears
+  in last-use mode.
 
 - [x] **Direct container reads and `v = take(v, ...)`.** Lower ordinary
   array/dictionary length, index and get receiver reads directly from a binding
@@ -685,9 +688,10 @@ Open:
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
-  Extend the possible-initialization facts to remove redundant clears and
-  derive selective and earlier drops instead of full-frame exit lists, and
-  account for partially moved values and broader loans. Direct terminal
+  The final verifier now derives sparse clear/exit emission from possible
+  initialization in last-use mode. Next: use empty-destination facts for
+  other result operations and account for partially moved values and broader
+  loans. Direct terminal
   return transfer now verifies that its result is owned, including with
   borrowed parameters and projections.
 - [x] **Measure the cost of the zero representation.** The
@@ -699,22 +703,21 @@ Open:
   clock overhead) are 0.49 s for entry and 2.36 s for cleanup. Three plain
   runs have a 7.940 s median. Counts reproduce across two runs; all output
   matches the fixed point. This does not measure avoidable visits or speedup.
-- [ ] **Selective return cleanup and entry zeroing.** Derive per-return
-  possibly-owned sets from MIR facts and verify the smaller cleanup lists
-  independently of emission. Start with return cleanup (including early
-  returns), then separately prove which cells need entry zero initialization
-  under implicit overwrites, conditional definitions and loop revisits. Retain
-  zero-safe fallback. Re-run the frame, ARC, CoW and fixed-point benchmarks;
-  require measured improvement before removing the conservative policy.
-  December 3 experiment: instruction-level may facts, block-level may facts,
-  sparse backward-edge bounds and conservative slot prefixes were tried and
-  reverted. The same-source prefix comparison cut 31.4% of return-cell visits
-  (183,647,282 → 126,000,660), but the two-run plain median did not improve
-  (8.461 → 8.777 s). All final variants reached a native fixed point; full
-  experimental ARC/CoW/Windows validation was not done. The frame profiler
-  now counts each return site separately and supports same-source comparisons.
-  Keep the full-frame policy for now; revisit after cheaper shared dataflow or
-  scope-exit drops. See [measurements](benchmarks/frames/README.md).
+- [x] **Selective return cleanup and redundant clears.** In last-use mode
+  extend the final verifier's may-initialization mask to all owning slots.
+  After convergence, omit only definitely empty clears and collect possible
+  ownership roots at each return (excluding the transferred result). Keep
+  full canonical MIR cleanup lists; specialize emission, not the verifier
+  contract. Both dense and reused layouts benefit. On the matched 206-function
+  graph all 959 return sites have empty residual ownership sets; dense C
+  shrinks by 16.7%, and median translation time falls 6.695 -> 4.978 s.
+  Conservative and scope-drop modes retain full cleanup. Earlier December 3
+  experiments were reverted; see [measurements](benchmarks/frames/README.md).
+- [ ] **Selective entry zeroing and result initialization.** First use
+  verified empty-destination facts to replace implicit overwrite release
+  with initialization. Separately prove which physical cells need entry zero
+  initialization under conditional definitions, loop revisits and reuse.
+  Preserve a zero-safe fallback and measure frame/ARC/CoW/fixed-point effects.
 - [ ] **Control-flow ownership verification.** Valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and
   returns, and no double drops or use after transfer. Account for borrowed
@@ -969,8 +972,8 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   operands and definitions, consumed and conditionally cleared slots, CFG
   live-in/out (including borrow owners) and forward may-owned roots at block
   boundaries. All parameter stores interfere at the prologue. A deterministic
-  interval coloring and replay check preserve logical MIR IDs, and full return
-  cleanup visits each physical owning cell exactly once. Non-owning cells also
+  interval coloring and replay check preserve logical MIR IDs. Sparse return
+  cleanup releases only possibly occupied physical owning cells. Non-owning cells also
   reuse storage within disjoint compatible groups; they require no new analysis
   or cleanup. Native fixed points, direct interval fixtures and matching
   ARC/CoW counts pass. The first experiment reduces static owning cells and

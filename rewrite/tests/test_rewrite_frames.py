@@ -66,15 +66,27 @@ def main():
             assert entry['cleanup_visits'] == sum(entry['return_cells'])
             assert scalar['cleanup_visits'] == 0
             assert recursive['zero_cells'] > 0 and entry['zero_cells'] > 0
+            assert recursive['return_cells'] == [0, 0] and entry['return_cells'] == [0]
             try:
                 parse_counts(result.stderr.splitlines()[0] + b'\n', rows, sample_every)
             except ValueError:
                 pass
             else:
                 raise AssertionError('truncated profile accepted')
-        # Independently exercise a sparse cleanup layout even when the emitter
-        # uses full-frame loops. The transferred result is already zero, so it
-        # is safe to omit precisely that cell on the first recursive return.
+        # The conservative mode still emits full-frame loops. Independently
+        # exercise partial sparse ranges in the profiler by omitting the
+        # already-reset result cell on the first recursive return.
+        subprocess.run([str(compiler), '--conservative-ownership', str(source), str(generated)], check=True, timeout=240)
+        code = generated.read_text(encoding='utf-8')
+        profile, full_rows = instrument(code, 2)
+        path.write_text(profile, encoding='utf-8')
+        compile_rewrite_c(cache.cc, path, binary, audited)
+        result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+        assert normalize_newlines(result.stdout) == b'saved\nsaved\nsaved\n', result
+        parse_counts(result.stderr, full_rows, 2)
+        for row in full_rows:
+            assert row['return_cells'] == [row['zero_cells']] * row['return_sites']
+        recursive = full_rows[0]
         first = RESULT.search(code)
         reset = RESET.match(code, first.end())
         assert reset and reset.groups() == first.groups()

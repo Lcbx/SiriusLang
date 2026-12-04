@@ -281,8 +281,8 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 		declarations = declarations.append(c + prefix + "[" + str(count) + "]" + initial + "; (void)" + prefix + ";\n")
 	return SlotLayout(names, "".join(declarations), counts)
 
-# ReturnTake's verified full logical cleanup maps to all physical owning
-# cells exactly once, including zero cells and the reset result cell.
+# Conservative emission maps ReturnTake's verified full logical list to all
+# physical owning cells, including zero cells and the reset result cell.
 def exit_cleanup(table: IR.TypeTable, counts: Array[i64]) -> string
 	var cleanup = Array[string]()
 	# The upper half of a reused layout contains only non-owning cells.
@@ -636,12 +636,14 @@ def declaration(function: IR.Function, id: i64, table: IR.TypeTable) -> string
 		arguments = "void"
 	return "static inline " + c_type(function.result, table) + "f" + str(id) + "(" + arguments + ")"
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout) -> string
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool) -> string
 	let program = function.body
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
 	var cleanup = ""
 	var cleanup_known = false
+	var clear_index = 0
+	var return_index = 0
 	# Parameters use the inferred convention; borrowed cells are not cleaned.
 	for i in 0..len(function.parameters)
 		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
@@ -712,8 +714,11 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
 				lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
 			(IR.Drop | IR.Clear)(input)
-				let type = function.types[!input]
-				lines = lines.append(store_value(table, type, names[!input], "(" + c_type(type, table) + "){0}"))
+				if sparse and clear_index < len(plan.empty_clears) and plan.empty_clears[!clear_index] == index
+					clear_index += 1
+				else
+					let type = function.types[!input]
+					lines = lines.append(store_value(table, type, names[!input], "(" + c_type(type, table) + "){0}"))
 			IR.DictLength(dst, input)
 				lines = lines.append(names[!dst] + " = (uint64_t)s_dict_length(" + names[!input] + ");\n")
 			IR.DictInsertTake(dst, input, key, value)
@@ -1103,10 +1108,17 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				lines = lines.append("{ " + c_type(type, table) + "result = " + names[!input] + ";\n")
 				if IR.ownership_type(table, type)
 					lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
-				if not cleanup_known
-					cleanup = exit_cleanup(table, layout.counts)
-					cleanup_known = true
-				lines = lines.append(cleanup)
+				if sparse
+					# May-owned intervals all overlap this return, so distinct
+					# roots cannot name the same physical cell.
+					for slot in plan.returns[!return_index]
+						lines = lines.append(release_value(table, function.types[!slot], names[!slot]) + ";\n")
+					return_index += 1
+				else
+					if not cleanup_known
+						cleanup = exit_cleanup(table, layout.counts)
+						cleanup_known = true
+					lines = lines.append(cleanup)
 				lines = lines.append("return result; }\n")
 				fallthrough = false
 		if fallthrough
@@ -1128,7 +1140,7 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 		module = IR.drop_lexical_values(module)
 		if module.error != ""
 			return Result("", "ownership elaboration: " + module.error, module.line)
-	let verified = IR.verify_module_layout(module, reuse)
+	let verified = IR.verify_emission_layout(module, reuse, early_drops)
 	if verified.error != ""
 		var phase = "ownership elaboration: "
 		if early_drops
@@ -1170,7 +1182,10 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 		let layout = slot_layout(function, module.type_table, intervals, reuse)
 		if len(layout.names) != len(function.types)
 			return Result("", function.name + ": invalid physical slot layout", module.line)
-		let code = emit_function(function, id, module.type_table, module.functions, layout)
+		var plan = IR.CleanupPlan([], [])
+		if early_drops
+			plan = verified.cleanups[!id]
+		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)

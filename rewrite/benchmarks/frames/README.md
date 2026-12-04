@@ -470,3 +470,51 @@ link with the rewrite runtime using the normal strict C11 flags, and run
 `stats <matched-source-root>`. The driver verifies each of the raw, inferred
 and final modules before counting slots and instructions. Use the same
 selective-loan-facts source root for both revisions.
+
+
+## Sparse cleanup emission
+
+Matched translation of the preceding 206-function logical-compaction graph,
+Linux x86-64, Clang 17 `-O0`, three alternating runs. The final verifier
+collects definitely-empty clears and potentially occupied return roots from
+its existing may-initialization fixed point. Full logical cleanup lists
+remain mandatory; default last-use emission uses the sparse proof in both
+physical layouts. Conservative and lexical scope-drop modes retain full
+cleanup. Frame layout and entry zero-initialization are unchanged.
+
+| Metric | Baseline | Sparse |
+| --- | ---: | ---: |
+| Dense translation median | 6.695 s | 4.978 s |
+| Reused translation median | 7.502 s | 5.839 s |
+| Dense emitted bytes | 4,270,239 | 3,557,505 |
+| Reused emitted bytes | 4,145,180 | 3,435,487 |
+| Dense physical return cleanup visits (static) | 341,281 | 0 |
+| Reused physical return cleanup visits (static) | 202,070 | 0 |
+| Zero-store statements (either layout) | 11,177 | 9,060 |
+
+All 959 return sites have empty residual ownership after transferring the
+result. These static counts do not measure executed cleanup operations.
+Raw paired timings (seconds): dense 7.074/5.128, 6.695/4.978,
+6.585/4.974; reused 7.501/5.697, 7.548/5.839, 7.502/5.903.
+
+The discarded first implementation replayed block may-ownership facts in
+reused-slot emission; its translation median increased from 7.453 to
+7.719 s. For an isolated generated-code comparison, compile the matched
+reused C outputs of the preceding graph with identical Clang/runtime flags,
+then run both compilers on that same graph in default dense mode. Both
+produce identical 4,270,239-byte C. Full/sparse cleanup timings were
+5.903/4.852, 6.299/4.850, 6.294/4.950 s (medians 6.294/4.852 s).
+The retained verifier implementation produces the same reused C as this
+experiment, without an extra CFG analysis. End-to-end timings include
+both the analysis change and the compiled compiler's reduced cleanup.
+These are small samples, not isolated final-pass costs or memory measures.
+
+The ten focused suites (slots, frames, borrows, early-drops, lexical,
+call-take, ownership-IR, ownership-profile, contextual unions and nested
+updates) pass. Exact cleanup-plan fixtures cover possible vs definite
+emptiness, joins, backedges, word boundaries, borrowed roots, result
+transfers and error rejection. Native R3/R4 and a fresh legacy-seed-built
+rewrite emit identical 3,591,806-byte C (SHA-256
+`c1be2d52337c14e6336a65d02174d3872c124814a22bf4cb05eae2c925b4bd78`).
+Full regression suite, Windows, whole-compiler shadow-root audit and peak
+memory measurements remain untested.

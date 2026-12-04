@@ -34,8 +34,7 @@ def check_layout(body, expected, returns):
     for name, count in counts.items():
         indices = {int(i) for i in re.findall(rf'\b{name}\[(\d+)\]', instructions)}
         assert indices == set(range(count)), (name, count, indices)
-        cleanup = re.findall(rf'for \(size_t i = 0; i < (\d+); \+\+i\) [^\n]*\({name}\[i\]\);', instructions)
-        assert cleanup == ([str(count)] * returns if name != 'v' else []), (name, cleanup)
+    assert body.count('return result; }') == returns
 
 
 def main():
@@ -70,14 +69,16 @@ def main():
         _, dense_rows = instrument(code, 1)
         _, reused_rows = instrument(reused.read_text(), 1)
         assert len(dense_rows) == len(reused_rows)
-        # Return cleanup must visit each physical owning cell once (not each
-        # logical root), and reuse must not inflate any storage class.
+        # Both last-use layouts omit proven-empty cells; the profiler checks
+        # every emitted cleanup range for overlap and bounds.
         for before, after in zip(dense_rows, reused_rows):
             assert after['borrowed_cells'] <= before['borrowed_cells']
             assert before['groups'].keys() == after['groups'].keys()
             assert all(after['groups'][k] <= n for k, n in before['groups'].items())
-            assert after['return_cells'] == [after['zero_cells']] * after['return_sites']
+            assert before['return_cells'] == [0] * before['return_sites']
+            assert after['return_cells'] == [0] * after['return_sites']
         assert reused_rows[1]['zero_cells'] < dense_rows[1]['zero_cells'], (dense_rows, reused_rows)
+        assert sum(reused_rows[1]['return_cells']) < reused_rows[1]['zero_cells'], reused_rows
         for path in (generated, reused):
             compile_rewrite_c(cache.cc, path, program, audited)
             result = run([program])
@@ -112,7 +113,8 @@ def main():
             assert len(before) == len(after)
             for d, r in zip(before, after):
                 assert r['borrowed_cells'] <= d['borrowed_cells']
-                assert r['return_cells'] == [r['zero_cells']] * r['return_sites']
+                assert d['return_cells'] == [0] * d['return_sites']
+                assert r['return_cells'] == [0] * r['return_sites']
             if name == 'borrowed_slots':
                 # Sequential nested projections reuse cells; overlapping loans
                 # through a loop cannot. Mixed string/array/record cells remain
