@@ -1,0 +1,70 @@
+import ir alias IR
+
+def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.Module([f], 0, table, "", 0)
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let r = IR.intern_record(IR.runtime_types(), [IR.RecordField("n", i), IR.RecordField("text", t)])
+	let types = [t, r.id, t, i, t, r.id]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(3, 0), IR.MakeRecord(1, r.id, [3, 0]), IR.StringConstant(2, "replacement")]
+	let valid = prefix.append(IR.SetFieldTake(1, 1, 2)).append(IR.ReadField(4, 1, 1)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3))
+	if IR.verify_module(module(valid, types, r.table)) != ""
+		return 1
+	let invalid: Array[IR.Instruction] = [IR.SetFieldTake(1, 0, 3), IR.SetFieldTake(1, 1, 3), IR.SetFieldTake(1, 1, 4), IR.SetFieldTake(1, 2, 2), IR.SetFieldTake(1, 1, 1), IR.SetFieldTake(0, 0, 2)]
+	for instruction in invalid
+		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(3)), types, r.table)) == ""
+			return 2
+	if IR.verify_module(module(prefix.append(IR.SetFieldTake(1, 1, 2)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(3)), types, r.table)) == ""
+		return 3
+	# Borrowed RHS and borrowed receiver are invalid, as are live loans of
+	# either the replacement or the receiver across the update.
+	let codes: Array[Array[IR.Instruction]] = [prefix.append(IR.BorrowCopy(4, 2)).append(IR.SetFieldTake(1, 1, 4)), prefix.append(IR.BorrowCopy(5, 1)).append(IR.SetFieldTake(5, 1, 2)), prefix.append(IR.BorrowCopy(4, 2)).append(IR.SetFieldTake(1, 1, 2)).append(IR.Output(4, IR.Text(), false)), prefix.append(IR.BorrowField(4, 1, 1)).append(IR.SetFieldTake(1, 1, 2)).append(IR.Output(4, IR.Text(), false))]
+	let loans: Array[Array[i64]] = [[-1, -1, -1, -1, 2, -1], [-1, -1, -1, -1, -1, 1], [-1, -1, -1, -1, 2, -1], [-1, -1, -1, -1, 1, -1]]
+	let cleanups: Array[Array[i64]] = [[0, 1, 2, 5], [0, 1, 2, 4], [0, 1, 2, 5], [0, 1, 2, 5]]
+	let errors = ["main: consume of borrowed slot", "main: mutation of borrowed slot", "main: undefined input slot", "main: borrow outlives stable owner or lexical lifetime"]
+	for n in 0..len(codes)
+		let f = IR.Function("main", IR.plain_program(codes[!n].append(IR.ReturnTake(3, cleanups[!n])), len(types), "", 0), [], i, types, loans[!n])
+		let error = IR.verify_module(IR.Module([f], 0, r.table, "", 0))
+		if error != errors[!n]
+			print(error)
+			return 4
+	let loan_ends = prefix.append(IR.BorrowCopy(4, 2)).append(IR.Output(4, IR.Text(), false)).append(IR.SetFieldTake(1, 1, 2)).append(IR.ReturnTake(3, cleanups[!0]))
+	let good_loan = IR.Function("main", IR.plain_program(loan_ends, len(types), "", 0), [], i, types, loans[!0])
+	if IR.verify_module(IR.Module([good_loan], 0, r.table, "", 0)) != ""
+		return 7
+	# A borrowed replacement is still a copy. A live loan of an owned RHS
+	# must keep that credit alive past the store, not turn it into a take.
+	let copies: Array[Array[IR.Instruction]] = [prefix.append(IR.MakeRecord(5, r.id, [3, 2])).append(IR.BorrowField(4, 5, 1)).append(IR.SetField(1, 1, 4)), prefix.append(IR.BorrowCopy(4, 2)).append(IR.SetField(1, 1, 2)).append(IR.Output(4, IR.Text(), false))]
+	let copy_loans: Array[Array[i64]] = [[-1, -1, -1, -1, 5, -1], loans[!0]]
+	for n in 0..len(copies)
+		let f = IR.Function("main", IR.plain_program(copies[!n].append(IR.ReturnTake(3, cleanups[!0])), len(types), "", 0), [], i, types, copy_loans[!n])
+		let original = IR.Module([f], 0, r.table, "", 0)
+		if IR.verify_module(original) != ""
+			return 8
+		let lowered = IR.drop_dead_values(original)
+		if IR.verify_module(lowered) != ""
+			return 9
+		for instruction in lowered.functions[!0].body.instructions
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.SetFieldTake)
+				return 10
+	# Live RHS keeps its credit; the second replacement takes it even if
+	# the receiver is now dead. The receiver's cleanup must still run.
+	let raw = module(prefix.append(IR.SetField(1, 1, 2)).append(IR.Output(2, IR.Text(), false)).append(IR.SetField(1, 1, 2)).append(IR.Return(3)), types, r.table)
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(optimized) != ""
+		print(IR.verify_module(optimized))
+		return 5
+	var plain = 0
+	var take = 0
+	for instruction in optimized.functions[!0].body.instructions
+		if instruction == IR.Instruction.SetField(IR.SetField(1, 1, 2))
+			plain += 1
+		if instruction == IR.Instruction.SetFieldTake(IR.SetFieldTake(1, 1, 2))
+			take += 1
+	if plain != 1 or take != 1
+		return 6
+	print("PASS field replacement MIR takes")
+	return 0

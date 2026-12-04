@@ -1040,3 +1040,49 @@ release path remains unchanged; only final destruction considers the skipped
 value. Timing was not controlled (concurrent seed builds); no execution-time
 improvement is claimed. Native R3/R4 emit byte-identical C (3,741,956 bytes,
 SHA-256 `b8d04c5b305eb9cd11a7e29a82933b5089e54a9d11afb53d8b196756c1575cc9`).
+
+## Consuming record-field replacement (December 4)
+
+`test_rewrite_field_take.py` checks `SetFieldTake` legality in typed MIR and
+native execution in conservative, default and slot-reuse modes. The receiver
+remains owned; the replacement's existing credit moves into the field. The
+ordinary typed store helpers release the overwritten field before assignment;
+the emitter clears the source. No runtime change is needed. Tests cover live
+and borrowed RHS values, receiver and RHS loans, self-assignment, nested record
+and indexed updates, optionals, unions, dictionaries, and loop-carried records.
+
+Matched source fixture, preceding default vs updated default, with the same
+runtime and strict Clang C11 `-O0` ownership profiling:
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| String retains / releases | 43 / 80 | 31 / 68 |
+| i64 retains / releases | 22 / 33 | 14 / 25 |
+| Dictionary retains / releases | 8 / 10 | 7 / 9 |
+| Generic array retains / releases | 1 / 3 | 1 / 3 |
+| Total retains | 74 | 53 |
+| Allocation requests | 58 | 58 |
+| Generic array clone / copied elements | 1 / 2 | 1 / 2 |
+
+All buffer new/free counts match (37 strings, 11 i64 arrays, 2 generic
+arrays, 2 dictionaries). Default and slot reuse have identical counters.
+
+Matched self-compilation on the updated source graph:
+
+| Counter | Previous emission | Updated emission |
+|---|---:|---:|
+| i64 retains | 15,692,237 | 15,692,237 |
+| Generic array retains | 18,964,461 | 18,954,424 |
+| Dictionary retains | 771,707 | 771,707 |
+| String retains | 8,900,161 | 8,900,161 |
+| Total retains | 44,328,566 | 44,318,529 |
+| Allocation requests | 8,458,882 | 8,458,882 |
+| Generated compiler executable C bytes | 3,751,487 | 3,749,916 |
+
+The 10,037 eliminated generic-array retain/release pairs represent 0.023%
+of total retain traffic. All other ownership counters match. Both executables
+emit the same final compiler C; native R3/R4 reach the byte-identical fixed
+point (3,749,916 bytes, SHA-256
+`9ebaa7b9bddbdd2f3c0ae037ccc479840b9eeabfd3be6671a5cd9406b66ae205`).
+Single profiled translations under concurrent regression/seed builds took
+7.52 s and 7.06 s; no timing improvement is claimed.

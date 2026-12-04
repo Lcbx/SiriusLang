@@ -1,0 +1,54 @@
+rec Item(text: string, values: Array[i64])
+rec Number(value: i64)
+rec Word(value: string)
+let Choice = Number | Word
+rec State(item: Item, note: Optional[string], choice: Choice, entries: Dict[string, Item], label: string)
+
+def from_borrowed(state: State, item: Item) -> State
+	var result = state
+	result.item = item
+	return result
+
+def main() -> i64
+	var state = State(Item("old", [1]), string?("old note"), Choice.Word(Word("old word")), Dict[string, Item]().insert("old", Item("entry", [2])), "old label")
+	let snapshot = state
+	state.item = Item("fresh", [3])
+	state.note = string?("new note")
+	state.choice = Choice.Number(Number(7))
+	state.entries = Dict[string, Item]().insert("new", Item("new entry", [4]))
+	state.label = "new label"
+	if state.item.text != "fresh" or state.item.values[!0] != 3 or (state.note or "none") != "new note" or Choice.index(state.choice) != 0 or state.entries[!"new"].values[!0] != 4 or state.label != "new label"
+		return 1
+	if snapshot.item.text != "old" or (snapshot.note or "none") != "old note" or Choice.index(snapshot.choice) != 1 or snapshot.entries[!"old"].values[!0] != 2 or snapshot.label != "old label"
+		return 2
+	let live = Item("live", [5])
+	state.item = live
+	if live.values[!0] != 5 or state.item.text != "live"
+		return 3
+	let other = from_borrowed(state, live)
+	if other.item.values[!0] != 5 or live.text != "live"
+		return 4
+	# An owned replacement may share the same child buffers as the old field.
+	state.item = state.item
+	state.item.text = "nested"
+	state.item.values = [6, 7]
+	if state.item.text != "nested" or state.item.values[!1] != 7 or other.item.text != "live" or other.item.values[!0] != 5
+		return 5
+	# Replacing a record inside an array must still preserve shared snapshots.
+	var rows = [state, other]
+	let before = rows
+	rows[!0].item = Item("indexed", [8])
+	if rows[!0].item.text != "indexed" or before[!0].item.text != "nested"
+		return 6
+	state.note = string?()
+	state.choice = Choice.Word(Word("new word"))
+	if (state.note or "absent") != "absent" or Choice.index(state.choice) != 1
+		return 7
+	# Both operands dead after the last update, including on loop exit.
+	var final = Item("start", [0])
+	for n in 0..3
+		final.text = "loop"
+		final.values = [n]
+	final.text = "done"
+	print("PASS field replacement takes")
+	return 0

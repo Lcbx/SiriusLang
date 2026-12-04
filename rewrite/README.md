@@ -73,8 +73,10 @@ dead owned receiver when the result contains managed children. Unique buffers
 transfer the selected value and release the remaining elements; shared buffers
 retain the result and release only the receiver credit. Optional misses consume
 the receiver without creating a payload. Keys remain borrowed during lookup.
-Ordinary record-field replacement, optional default edges and structural rewraps
-are not consumed by this pass.
+`SetFieldTake` transfers a dead owned replacement into an inline record field,
+releasing the old field and clearing the source while keeping the receiver
+owned. Live or borrowed replacements use `SetField`. Optional default edges
+and structural rewraps are not consumed by this pass.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
@@ -140,9 +142,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,741,956 bytes with inline aggregate and collection transfers,
+fixed point (3,749,916 bytes with inline aggregate and collection transfers,
 strict Clang C11, December 4), SHA-256
-`b8d04c5b305eb9cd11a7e29a82933b5089e54a9d11afb53d8b196756c1575cc9`.
+`9ebaa7b9bddbdd2f3c0ae037ccc479840b9eeabfd3be6671a5cd9406b66ae205`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:

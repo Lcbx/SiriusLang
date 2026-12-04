@@ -95,8 +95,8 @@ parenthesized numbers are the milestones below, which hold the details.
    transfers with distinct ownership credits. [Matched measurements](benchmarks/ownership/README.md#collection-construction-and-update-transfers-december-4).
    Done: checked/optional indexed extraction of managed elements with runtime
    uniqueness fallback; [measurements](benchmarks/ownership/README.md#consuming-indexed-extraction-december-4).
-   Next: ordinary record-field replacement, then optional default edges and
-   structural rewraps.
+   Done: ordinary record-field replacement via `SetFieldTake`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
+   Next: optional default edges and structural rewraps.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -349,8 +349,9 @@ justifies replacing it.
   (`i64`, `bool`, `string` fields), nested arrays, and records and arrays of
   arbitrary acyclic depth, with recursive element ownership.
 - [x] **Updates.** Direct field updates on mutable bindings (`p.index += 1`,
-  `p.text = new_text`) use typed `SetField`, which retains new strings and
-  releases overwritten ones; the source `FieldTarget` references the actual
+  `p.text = new_text`) use typed `SetField`, which retains new managed values
+  and releases overwritten ones; `SetFieldTake` moves eligible dead owned
+  replacements instead. The source `FieldTarget` references the actual
   binding, avoiding a redundant full-record copy. Indexed and nested paths
   (`tokens[!i].text = value`, `outer.inner.data[!i]`, `rows[!i].inner.name`,
   `p.nodes[!id].right`) read each intermediate value into an owned slot, update
