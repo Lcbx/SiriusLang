@@ -2,7 +2,7 @@ import ir alias IR
 import emit_c alias Emit
 
 # Direct repeated logical operands exercise the call ABI independently of
-# source lowering, which can create separate owned temporaries for arguments.
+# source lowering, which now reuses slots for bare unconverted managed names.
 def main() -> i64
 	let i = IR.TYPE_I64
 	let array = IR.intern_array(IR.runtime_types(), i)

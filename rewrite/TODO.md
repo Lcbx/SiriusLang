@@ -112,8 +112,11 @@ parenthesized numbers are the milestones below, which hold the details.
    consolidate indexed and inline aggregate extraction with `take_input`.
    Done: unify optional/union constructors, rewraps, field and indexed replacement.
    [Measurements](benchmarks/ownership/README.md#fixed-arity-ownership-consolidation-december-4).
-   Next: evaluate owned call temporaries and string construction. Prioritize measured compiler
-   hot spots over additional opcodes.
+   Done: bare unconverted managed call arguments use the binding slot directly,
+   including repeated names. Last-use transfer and borrow conventions remain
+   MIR decisions. [Measurements](benchmarks/ownership/README.md#direct-call-argument-lowering-december-4).
+   Next: profile string construction and repeated MIR decoding/analysis.
+   Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
@@ -331,8 +334,9 @@ number of ways that an operand's ownership is represented.
 2. Done for constructors, direct calls and dictionary insertion (including
    nested field updates): transfer a dead repeated owned slot once, keeping
    other occurrences valid until all reads complete. Conservatively exclude
-   a slot also passed to a borrowed parameter. Source lowering may already
-   produce distinct call temporaries. Prefer the value position in dictionary
+   a slot also passed to a borrowed parameter. Bare unconverted managed call
+   arguments now use their binding slots directly; conversions and computed
+   arguments still use typed temporaries. Prefer the value position in dictionary
    insertion, which saves a retain even on unique equal-key overwrites.
 3. Done: unify receiver-only and receiver-plus-element update variants as
    `ArrayAppendTake` (boolean), `DictInsertTake` and `FieldUpdateTake`
@@ -882,7 +886,8 @@ Open:
   replacement, optional defaults and structural rewraps. Done: repeated
   constructor and direct-call operands, repeated dictionary key/value operands,
   and indexed/inline aggregate extraction consolidation. Done: unify remaining
-  non-branching fixed-arity pairs. Next: measure owned call temporaries and string construction.
+  non-branching fixed-arity pairs. Done: direct managed call argument lowering.
+  Next: profile string construction and repeated MIR decoding/analysis.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

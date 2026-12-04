@@ -1,0 +1,49 @@
+import ir alias IR
+import lower alias Lower
+
+# Inspect the actual source-lowered calls, not just hand-constructed MIR.
+def main() -> i64
+	let args = arguments()
+	let source = read_text(args[!1]) else return 1
+	let raw = Lower.lower(source)
+	if IR.verify_module(raw) != ""
+		print(IR.verify_module(raw))
+		return 2
+	let optimized = IR.drop_dead_values(IR.infer_borrows(IR.elaborate_ownership(raw)))
+	if IR.verify_module(optimized) != ""
+		print(IR.verify_module(optimized))
+		return 3
+	var direct = 0
+	var transferred = 0
+	var retained = 0
+	var converted = 0
+	for mode in 0..2
+		var module = raw
+		if mode == 1
+			module = optimized
+		for f in module.functions
+			for instruction in f.body.instructions
+				match instruction
+					IR.Call(dst, target, arguments, takes)
+						if mode == 0
+							if f.name == "forward" or f.name == "keep" or f.name == "shared"
+								if len(arguments) != 2 or arguments[!0] != 0 or arguments[!1] != 0 or IR.has_transfers(takes)
+									return 4
+								direct += 1
+							elif f.name == "converted"
+								if len(arguments) != 1 or arguments[!0] == 0 or not IR.is_union(raw.type_table, f.types[!arguments[!0]])
+									return 5
+								converted += 1
+						elif f.name == "forward"
+							if len(arguments) != 2 or not IR.has_transfers(takes) or len(IR.taken_positions(takes)) != 1 or IR.taken_positions(takes)[!0] != 1 or arguments[!0] != 0 or arguments[!1] != 0
+								return 6
+							transferred += 1
+						elif f.name == "keep" or f.name == "shared"
+							if len(arguments) != 2 or arguments[!0] != 0 or arguments[!1] != 0 or IR.has_transfers(takes)
+								return 7
+							retained += 1
+					IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
+						let unused = 0
+	if direct != 3 or transferred != 1 or retained != 2 or converted != 1
+		return 8
+	return 0

@@ -1,0 +1,57 @@
+rec Word(text: string)
+rec Number(n: i64)
+let Value = Word | Number
+
+def advance(a: Array[i64], b: Array[i64]) -> i64
+	var left = a
+	var right = b
+	left = left.append(10)
+	right = right.append(20)
+	return left[!len(left) - 1] + right[!len(right) - 1]
+
+def mixed(a: Array[i64], b: Array[i64]) -> i64
+	var left = a
+	left = left.append(10)
+	return left[!len(left) - 1] + len(b)
+
+def forward(x: Array[i64]) -> i64
+	return advance(x, x)
+
+def keep(x: Array[i64]) -> i64
+	return advance(x, x) + len(x)
+
+def shared(x: Array[i64]) -> i64
+	return mixed(x, x)
+
+def inspect(x: Value) -> i64
+	match x
+		Word(s)
+			return len(s)
+		Number(n)
+			return n
+
+def converted(x: Word) -> i64
+	return inspect(x)
+
+def logged(x: Array[i64], marker: i64) -> Array[i64]
+	print(marker)
+	return x.append(marker)
+
+def computed(x: Array[i64]) -> i64
+	return advance(x, logged(x, 7))
+
+def main() -> i64
+	var x = [1]
+	let snapshot = x
+	print(forward(x))
+	print(keep(x))
+	print(shared(x))
+	print(converted(Word("abcd")))
+	print(computed(x))
+	print(advance(logged(x, 8), logged(x, 9)))
+	for i in 0..3
+		let x = [i, i + 1]
+		print(shared(x))
+	if len(snapshot) != 1 or snapshot[!0] != 1 or len(x) != 1 or x[!0] != 1
+		return 1
+	return 0

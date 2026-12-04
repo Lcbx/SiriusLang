@@ -1451,3 +1451,49 @@ This is a representation refactor, not a measured runtime speedup.
 The trivial-array callback regression also recognizes `s_array_make_take`
 (the preceding compiler already uses it). Both compiler versions pass the
 corrected test in all three emission modes.
+
+
+## Direct call argument lowering (December 4)
+
+Bare, unconverted managed variable arguments to ordinary calls refer directly
+to their binding slots in raw MIR. Expressions cannot reassign caller bindings;
+computed arguments still execute in source order. Constructor lowering is
+unchanged. Contextual conversions retain distinct typed slots. Ownership
+inference and last-use promotion remain independent of lowering: a dead
+repeated slot may transfer one occurrence, but a live slot or a slot also
+passed to a borrowed parameter cannot transfer. Existing argument-expression
+slot numbering is retained; unused slots no longer receive owned copies.
+
+The `call_arguments` source fixture and its lowering-level MIR regression
+check repeated calls, live and mixed owned/borrowed arguments, contextual
+union conversion, nested computed calls, side-effect order, shadowing and
+preserved snapshots. Default and reused-slot profiles match; conservative
+and scope-drop profiles match. The previous default pipeline already recovers
+all counter savings in this fixture (14 i64 retains, 12 clones in both
+versions). Conservative/scope-drop emission saves 23 i64 retain/release
+pairs (81 -> 58 retains), with 15 clones unchanged.
+
+Matched compiler self-compilation (same updated source graph,
+`SIRIUS_OWNERSHIP_PROFILE`; allocation/ownership counters, not timings):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,301,568 | 8,198,321 |
+| Reallocation requests | 464,984 | 453,746 |
+| i64 array retains | 15,601,788 | 15,242,474 |
+| Generic array retains | 17,412,801 | 17,087,252 |
+| Dictionary retains | 761,566 | 759,120 |
+| String retains | 8,047,927 | 7,902,143 |
+| Total retains | 41,824,082 | 40,990,989 |
+| i64 array clones | 584,761 | 562,558 |
+| i64 copied elements | 17,235,485 | 16,792,313 |
+| Generic array clones | 27,662 | 27,600 |
+| Dictionary clones | 2,592 | 2,592 |
+
+All profile balances are correct. Generic array allocations increase
+from 59,464 to 61,011, and dictionary growth increases from 981 to 1,055;
+total allocation requests decrease. Generated C on the same updated graph
+shrinks from 3,679,972 to 3,631,780 bytes. Native self-compilation reaches
+a byte-identical fixed point of 3,631,780 bytes (SHA-256
+`e460eba86ddb991133bddb90ae18ace6474650291237b1ce91aeb1b041db76f7`).
+No execution-time improvement is claimed.

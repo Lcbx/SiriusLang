@@ -185,6 +185,18 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				field_updates = field_updates.insert(node.right, update)
 				for skip in update.skipped
 					skipped_fields = skipped_fields.insert(skip, true)
+		elif Parser.kind_is(node.kind, Parser.Call()) and checked.references[!i] >= 0 and (checked.constructor_calls.get(i) or Semantic.Constructor(IR.NO_TYPE, [])).type == IR.NO_TYPE
+			# Arguments are evaluated left to right, but expressions cannot
+			# reassign caller bindings. A bare, unconverted managed name can
+			# therefore be read at the call without creating an owned snapshot.
+			# MIR liveness and the callee convention decide whether to retain,
+			# borrow or transfer its credit (including repeated arguments).
+			var argument = node.left
+			while argument >= 0
+				let item = parsed.nodes[!argument].left
+				if Parser.kind_is(parsed.nodes[!item].kind, Parser.Variable()) and no_conversion(checked, item) and IR.ownership_type(checked.type_table, checked.types[!item])
+					direct_reads = direct_reads.insert(item, checked.references[!item])
+				argument = parsed.nodes[!argument].right
 		elif Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(node.kind, Parser.ArrayRead()) or Parser.kind_is(node.kind, Parser.ArrayGet()) or Parser.kind_is(node.kind, Parser.DictGet())
 			# Synthetic iterable Length follows a Zero, not its receiver.
 			if not Parser.kind_is(node.kind, Parser.Length()) or node.left == i - 1
@@ -351,7 +363,8 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					argument = input.right
 				var arguments = Array[i64]()
 				for index in 0..len(reversed)
-					arguments = arguments.append(input_slot(reversed[!len(reversed) - 1 - index], redirects))
+					let item = reversed[!len(reversed) - 1 - index]
+					arguments = arguments.append(direct_reads.get(item) or input_slot(item, redirects))
 				let constructor = checked.constructor_calls.get(i) or Semantic.Constructor(IR.NO_TYPE, [])
 				if constructor.type != IR.NO_TYPE
 					var fields = Array[i64]()
