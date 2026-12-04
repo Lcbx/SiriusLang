@@ -2011,12 +2011,13 @@ export def prune(program: Program) -> Program
 				result = result.append(instruction)
 	return Program(result, program.slots, "", program.line, Lexical(program.lexical.ranges, points, program.lexical.end))
 
-def verify_module_signatures(module: Module) -> string
+def verify_module_signatures(module: Module, check_types: bool) -> string
 	if module.error != ""
 		return module.error
-	let type_error = verify_types(module.type_table)
-	if type_error != ""
-		return type_error
+	if check_types
+		let type_error = verify_types(module.type_table)
+		if type_error != ""
+			return type_error
 	if not in_bounds(module.entry, len(module.functions))
 		return "invalid entry function"
 	let entry = module.functions[!module.entry]
@@ -2072,7 +2073,10 @@ export def verify_module_layout(module: Module, reuse: bool) -> VerifiedLayout
 	return verify_emission_layout(module, reuse, reuse)
 
 export def verify_emission_layout(module: Module, reuse: bool, sparse: bool) -> VerifiedLayout
-	let signature_error = verify_module_signatures(module)
+	return check_emission_layout(module, reuse, sparse, true)
+
+def check_emission_layout(module: Module, reuse: bool, sparse: bool, check_types: bool) -> VerifiedLayout
+	let signature_error = verify_module_signatures(module, check_types)
 	if signature_error != ""
 		return VerifiedLayout([], [], signature_error)
 	var intervals = Array[Array[SlotInterval]]()
@@ -2690,7 +2694,10 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 	return Function(function.name, Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, function.types, borrows)
 
 export def infer_borrows(module: Module) -> Module
-	let error = verify_module_signatures(module)
+	return infer_borrows_checked(module, true)
+
+def infer_borrows_checked(module: Module, check_types: bool) -> Module
+	let error = verify_module_signatures(module, check_types)
 	if error != ""
 		return Module([], -1, module.type_table, error, module.line)
 	var flows = Array[Array[Flow]]()
@@ -3106,7 +3113,10 @@ def drop_scope_function(function: Function, flows: Array[Flow], table: TypeTable
 
 # Input must be ownership-elaborated; output still requires verification.
 export def drop_lexical_values(module: Module) -> Module
-	let signature_error = verify_module_signatures(module)
+	return drop_lexical_values_checked(module, true)
+
+def drop_lexical_values_checked(module: Module, check_types: bool) -> Module
+	let signature_error = verify_module_signatures(module, check_types)
 	if signature_error != ""
 		return Module([], -1, module.type_table, signature_error, module.line)
 	var functions = Array[Function]()
@@ -3498,7 +3508,10 @@ def canonicalize_field_function(function: Function, flows: Array[Flow]) -> Canon
 # function using its decoded flow, then reuse it for liveness. The emitter
 # verifies the transformed module before generating C.
 export def drop_dead_values(module: Module) -> Module
-	let signature_error = verify_module_signatures(module)
+	return drop_dead_values_checked(module, true)
+
+def drop_dead_values_checked(module: Module, check_types: bool) -> Module
+	let signature_error = verify_module_signatures(module, check_types)
 	if signature_error != ""
 		return Module([], -1, module.type_table, signature_error, module.line)
 	var functions = Array[Function]()
@@ -3514,6 +3527,34 @@ export def drop_dead_values(module: Module) -> Module
 		let fields = canonicalize_field_function(canonical.function, canonical.flows)
 		functions = functions.append(drop_dead_function(fields.function, fields.flows, module.type_table, module.functions))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
+
+# The ownership passes preserve the exact type-table value. Validate it once
+# at the raw MIR boundary, then recheck signatures, bodies and borrow maps at
+# their existing boundaries. The unchecked-type paths are private: callers
+# of individual passes still validate their own (possibly modified) table.
+export rec PreparedEmission(module: Module, layout: VerifiedLayout)
+
+export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, reuse: bool) -> PreparedEmission
+	let error = verify_module(raw)
+	if error != ""
+		return PreparedEmission(raw, VerifiedLayout([], [], error))
+	var module = elaborate_ownership(raw)
+	if early_drops
+		module = infer_borrows_checked(module, false)
+		module = drop_dead_values_checked(module, false)
+	elif scope_drops
+		module = drop_lexical_values_checked(module, false)
+	if module.error != ""
+		return PreparedEmission(module, VerifiedLayout([], [], "ownership elaboration: " + module.error))
+	let verified = check_emission_layout(module, reuse, early_drops, false)
+	if verified.error != ""
+		var phase = "ownership elaboration: "
+		if early_drops
+			phase = "early drops: "
+		elif scope_drops
+			phase = "scope drops: "
+		return PreparedEmission(module, VerifiedLayout([], [], phase + verified.error))
+	return PreparedEmission(module, verified)
 
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field

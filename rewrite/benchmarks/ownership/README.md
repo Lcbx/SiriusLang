@@ -1839,3 +1839,40 @@ managed optionals/records/unions, reference buffers, old table snapshots and
 corrupted facts (including an unused type and a primitive). The native ARC
 and ASan/UBSan checks pass; all 52 comparisons of emitted C across 13 source
 fixtures and four ownership modes remain byte-identical.
+
+
+## Shared type-table validation (December 4)
+
+`prepare_emission` confines the validated-table lifetime to the MIR module's
+ownership pipeline. The type table is unchanged by the transformations, so
+validate it once (rather than four times for default and reused-slot emission,
+three for lexical drops, or two for conservative emission). The private
+helpers skip only table validation, retaining signature, body and borrow
+checks. Standalone public verification/analysis calls still validate the table.
+
+Matched previous and updated compilers (Clang 17 `-O2` with
+`SIRIUS_OWNERSHIP_PROFILE`) compile the same updated `rewrite/src` graph via
+`--compile-modules rewrite/src main output.c`:
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 5,880,510 | 5,873,269 |
+| Reallocation requests | 325,081 | 325,081 |
+| i64 array retains | 11,801,051 | 11,801,051 |
+| Generic array retains | 3,474,731 | 3,379,241 |
+| Dictionary retains | 755,284 | 755,284 |
+| String retains | 1,204,667 | 1,178,408 |
+| Total retains | 17,235,733 | 17,113,984 |
+| i64 array / generic array / dictionary clones | 568,500 / 27,992 / 2,614 | 568,500 / 27,992 / 2,614 |
+
+Net elimination of 121,749 retain/release pairs (0.71%) and 7,241 allocations
+(7,205 strings, 12 generic arrays and 6 dictionaries). All allocated buffers
+are freed; reallocation, growth, clone and copied-element counts are unchanged.
+Both compilers emit identical C on the updated graph, and 52 generated-C
+comparisons across 13 source fixtures and four ownership modes are identical.
+Native fixed point: 3,554,247 bytes, SHA-256
+`be7013ca98bb814d8b8f3c41b9e253463d76806243946a33b40b9220cb9482e1`.
+The canonical-type regression checks preparation in all four modes, then
+mutates a previously validated table snapshot and verifies that preparation
+and the standalone public validation/analysis entry points reject it while
+the original snapshot remains valid. No execution-time improvement is claimed.

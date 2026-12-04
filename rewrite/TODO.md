@@ -138,9 +138,14 @@ parenthesized numbers are the milestones below, which hold the details.
    once. Matched self-compilation eliminates 1,005,157 retain/release pairs
    with unchanged allocation and CoW counts; the shared-type diamond query
    is no longer exponential. [Measurements](benchmarks/ownership/README.md#per-type-ownership-facts-december-4).
-   Next: profile remaining operand-array construction, repeated canonical
-   type-table verification (including interning-cache checks), and reuse
-   decoded facts only where verifier boundaries remain explicit.
+   Done: validate the canonical type table once inside `prepare_emission`;
+   unchanged tables need no revalidation across ownership passes, but signatures,
+   bodies and loans retain their existing checks. Public standalone analysis
+   entry points still validate their input tables. Matched self-compilation
+   eliminates 121,749 retain/release pairs and 7,241 allocations.
+   [Measurements](benchmarks/ownership/README.md#shared-type-table-validation-december-4).
+   Next: profile remaining operand-array construction and reuse decoded facts
+   only where verifier boundaries remain explicit.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer

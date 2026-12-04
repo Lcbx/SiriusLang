@@ -117,7 +117,32 @@ def managed_facts() -> bool
 	corrupt.entries[!IR.TYPE_STRING].managed = false
 	return IR.verify_types(corrupt) == "invalid primitive descriptor" and IR.verify_types(table) == ""
 
+# Preparation validates a type table exactly at the external boundary. A
+# caller may edit its value afterwards; standalone passes must revalidate it.
+def preparation_boundary() -> bool
+	let array = IR.intern_array(IR.initial_types(), IR.TYPE_I64)
+	let raw = entry(array.table)
+	for mode in 0..4
+		let prepared = IR.prepare_emission(raw, mode == 0 or mode == 3, mode == 2, mode == 3)
+		if prepared.layout.error != "" or IR.verify_module(prepared.module) != "" or prepared.module.type_table != raw.type_table
+			return false
+		var corrupt = prepared.module
+		corrupt.type_table.entries[!array.id].managed = false
+		let expected = "invalid managed type fact"
+		if IR.verify_emission_layout(corrupt, true, true).error != expected or IR.infer_borrows(corrupt).error != expected or IR.drop_dead_values(corrupt).error != expected or IR.drop_lexical_values(corrupt).error != expected
+			return false
+		if IR.prepare_emission(corrupt, mode == 0 or mode == 3, mode == 2, mode == 3).layout.error != expected
+			return false
+		if IR.verify_module(prepared.module) != ""
+			return false
+	# Invalid raw bodies must still be rejected before ownership elaboration.
+	let bad = IR.owned_function("main", IR.plain_program([IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let invalid = IR.Module([bad], 0, array.table, "", 7)
+	return IR.prepare_emission(invalid, true, false, false).layout.error == IR.verify_module(invalid) and IR.verify_module(invalid) != ""
+
 def main() -> i64
+	if not preparation_boundary()
+		return 40
 	if not managed_facts()
 		return 39
 	if not decoded_types()

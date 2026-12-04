@@ -20,7 +20,8 @@ def main() -> None:
         for name in re.findall(r"DRIVERS / '([^']+\.sirius)'", script.read_text(encoding='utf-8')):
             assert (DRIVERS / name).is_file(), (script, name)
     assert {p.name for p in BENCHMARKS.glob('*.sirius')} == {
-        'lexer_bench.sirius', 'lexer_reference_bench.sirius'}
+        'lexer_bench.sirius', 'lexer_reference_bench.sirius',
+        'type_facts_diamond.sirius'}
     assert not list(REWRITE.glob('*.sirius')) and not list(REWRITE.glob('test_*.py'))
     discovered = set(select_scripts(ROOT / 'tools', groups=('rewrite',)))
     assert discovered == suites, (suites - discovered, discovered - suites)

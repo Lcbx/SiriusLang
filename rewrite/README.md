@@ -792,7 +792,13 @@ sizes but adds compilation time; see the
 multiple returns, joins, backedges, conditional clears and borrow dependencies,
 including sequential/overlapping borrowed projections and mixed C types.
 The emitter verifies slot bounds, jump targets, initialization on every
-incoming path and return placement before execution or emission. Local names
+incoming path and return placement before execution or emission.
+`IR.prepare_emission` validates the canonical type table at the raw MIR
+boundary, then reuses that unchanged table throughout ownership elaboration,
+borrow inference, last-use or lexical drops and final emission verification.
+Function signatures, bodies and borrow maps are still checked at their
+existing boundaries. Standalone public verifier and analysis entry points
+validate their own input tables; there is no public flag to skip validation. Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist and initialization facts at
 each instruction. Facts are bitsets with one `i64` word per 64 slots; joins

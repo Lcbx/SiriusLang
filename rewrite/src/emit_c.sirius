@@ -1296,27 +1296,11 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	return "".join(lines)
 
 def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool) -> Result
-	let error = IR.verify_module(raw)
-	if error != ""
-		return Result("", error, raw.line)
-	var module = IR.elaborate_ownership(raw)
-	if early_drops
-		module = IR.infer_borrows(module)
-		module = IR.drop_dead_values(module)
-		if module.error != ""
-			return Result("", "ownership elaboration: " + module.error, module.line)
-	elif scope_drops
-		module = IR.drop_lexical_values(module)
-		if module.error != ""
-			return Result("", "ownership elaboration: " + module.error, module.line)
-	let verified = IR.verify_emission_layout(module, reuse, early_drops)
+	let prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
+	let module = prepared.module
+	let verified = prepared.layout
 	if verified.error != ""
-		var phase = "ownership elaboration: "
-		if early_drops
-			phase = "early drops: "
-		elif scope_drops
-			phase = "scope drops: "
-		return Result("", phase + verified.error, module.line)
+		return Result("", verified.error, module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	var has_strings = false
 	for function in module.functions
