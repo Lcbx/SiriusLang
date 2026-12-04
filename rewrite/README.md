@@ -59,8 +59,8 @@ Dead owned operands can also transfer directly into inline records, present
 optionals and tagged unions (`MakeRecord` with transfer positions, `MakeOptionalTake`, `MakeUnionTake`).
 Record construction can mix taken and retained fields; adjacent explicit drops
 of fresh constructor arguments are absorbed only within the same basic block.
-`ReadFieldTake`, `OptionalUnwrapTake`, `UnionFieldTake` and `UnionFieldsTake`
-consume a dead aggregate and transfer a managed child, releasing its remaining
+`ReadField`, `OptionalUnwrap`, `UnionField` and `UnionFields` with
+`take_input = true` consume a dead aggregate and transfer a managed child, releasing its remaining
 managed siblings. Borrowed slots, live snapshots and implicit
 loan-owner dependencies cannot be taken. Other slot-based transfer variants
 remain conservative about repeated inputs. Presence and tag checks are unchanged.
@@ -169,9 +169,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,689,351 bytes after indexed-extraction consolidation,
+fixed point (3,685,158 bytes after inline aggregate extraction consolidation,
 strict Clang C11, December 4), SHA-256
-`d32d29b6ecc34c28f244b5cb1ecb94385f0267d39107566297767c56534ea8e3`.
+`e6f7d830b4eb43fc8f484dec154e60855b1372efe6f2ef67fb3aca442456b465`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:

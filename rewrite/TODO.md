@@ -108,8 +108,10 @@ parenthesized numbers are the milestones below, which hold the details.
    Done: unify variable-arity construction/call transfers around direct
    **operand positions** and enable one-credit transfers from repeated owned
    operands. [Measurements](benchmarks/ownership/README.md#operand-position-transfers-december-4).
-   Next: consolidate fixed-arity collection updates, then evaluate repeated
-   key/value operands and string construction. Prioritize measured compiler
+   Done: consolidate receiver/element updates and repeated dictionary operands;
+   consolidate indexed and inline aggregate extraction with `take_input`.
+   Next: unify optional/union constructors, rewraps and field replacement;
+   evaluate owned call temporaries and string construction. Prioritize measured compiler
    hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
@@ -343,8 +345,12 @@ number of ways that an operand's ownership is represented.
    Preserve the flag across physical slot remapping and remap only borrowed
    reads during identity-loan canonicalization. Share the consuming C emitter.
    [Measurements](benchmarks/ownership/README.md#indexed-extraction-consolidation-december-4).
-   Next: merge copy/take decoding and emission for inline projection/extraction
-   and rewrap pairs when worthwhile. Keep runtime unique/shared paths explicit;
+   Done for inline aggregate extraction: `ReadField`, `OptionalUnwrap`,
+   `UnionField` and `UnionFields` use the same `take_input` flag. Only
+   non-consuming field reads are eligible for inferred borrowing.
+   [Measurements](benchmarks/ownership/README.md#inline-aggregate-extraction-consolidation-december-4).
+   Next: unify optional/union constructors, field replacement and rewrap pairs
+   when worthwhile. Keep runtime unique/shared paths explicit;
    retain the optional-default edge restoration and `ReturnTake` cleanup
    contracts. Do not model partially owned aggregates or infer ownership
    from C emission. `DupInit`, `MoveInit`, `Drop` and `Clear` remain explicit.
@@ -873,8 +879,9 @@ Open:
   of managed operands. Done: consuming checked and optional indexed extraction
   of managed children, copying only on shared storage. Done: ordinary record-field
   replacement, optional defaults and structural rewraps. Done: repeated
-  constructor and direct-call operands. Next: consolidate collection updates,
-  measure repeated key/value transfers and string construction.
+  constructor and direct-call operands, repeated dictionary key/value operands,
+  and indexed/inline aggregate extraction consolidation. Next: unify remaining
+  fixed-arity pairs and measure owned call temporaries and string construction.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero

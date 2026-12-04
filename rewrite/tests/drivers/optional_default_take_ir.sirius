@@ -36,13 +36,13 @@ def main() -> i64
 	if restored != 3
 		return 2
 	# Source live on the present edge: do not take.
-	let live: Array[IR.Instruction] = [IR.StringConstant(0, "live"), IR.MakeOptional(1, 0), IR.OptionalDefault(2, 1, 5), IR.StringConstant(2, "fallback"), IR.Jump(5), IR.OptionalUnwrap(4, 1), IR.Output(2, IR.Text(), false), IR.Output(4, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
+	let live: Array[IR.Instruction] = [IR.StringConstant(0, "live"), IR.MakeOptional(1, 0), IR.OptionalDefault(2, 1, 5), IR.StringConstant(2, "fallback"), IR.Jump(5), IR.OptionalUnwrap(4, 1, false), IR.Output(2, IR.Text(), false), IR.Output(4, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
 	let live_module = IR.drop_dead_values(IR.elaborate_ownership(make_module(live, types, o.table)))
 	if IR.verify_module(live_module) != "" or count(live_module) != 0
 		return 3
 	# Explicit consumption cannot be followed by a read on either edge.
-	let invalid_present: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.OptionalDefaultTake(2, 1, 5), IR.StringConstant(2, "fallback"), IR.Jump(6), IR.OptionalUnwrap(4, 1), IR.Constant(3, 0), IR.Return(3)]
-	let invalid_absent: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.OptionalDefaultTake(2, 1, 5), IR.OptionalUnwrap(4, 1), IR.Jump(5), IR.Constant(3, 0), IR.Return(3)]
+	let invalid_present: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.OptionalDefaultTake(2, 1, 5), IR.StringConstant(2, "fallback"), IR.Jump(6), IR.OptionalUnwrap(4, 1, false), IR.Constant(3, 0), IR.Return(3)]
+	let invalid_absent: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.OptionalDefaultTake(2, 1, 5), IR.OptionalUnwrap(4, 1, false), IR.Jump(5), IR.Constant(3, 0), IR.Return(3)]
 	for invalid in [invalid_present, invalid_absent]
 		if IR.verify_module(make_module(invalid, types, o.table)) != "main: undefined input slot"
 			return 4

@@ -21,7 +21,7 @@ def main() -> i64
 	let h = IR.intern_record(u.table, [IR.RecordField("child", textual.id)])
 	let types = [s, textual.id, u.id, i, s, u.id, textual.id, h.id]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "text"), IR.MakeRecord(1, textual.id, [0], IR.NoTransfer()), IR.Constant(3, 0)]
-	let raw = module(prefix.append(IR.RewrapValue(2, 1)).append(IR.UnionField(4, 2, 1, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.RewrapValue(5, 1)).append(IR.UnionField(4, 5, 1, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3)), types, h.table)
+	let raw = module(prefix.append(IR.RewrapValue(2, 1)).append(IR.UnionField(4, 2, 1, 0, false)).append(IR.Output(4, IR.Text(), false)).append(IR.RewrapValue(5, 1)).append(IR.UnionField(4, 5, 1, 0, false)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3)), types, h.table)
 	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
 	if IR.verify_module(optimized) != "" or count(optimized, IR.Instruction.index(IR.RewrapValue)) != 1 or count(optimized, IR.Instruction.index(IR.RewrapValueTake)) != 1
 		print(IR.verify_module(optimized))
@@ -29,7 +29,7 @@ def main() -> i64
 	let consumed = prefix.append(IR.RewrapValueTake(2, 1))
 	if IR.verify_module(module(consumed.append(IR.Return(3)), types, h.table)) != ""
 		return 2
-	if IR.verify_module(module(consumed.append(IR.ReadField(4, 1, 0)).append(IR.Return(3)), types, h.table)) != "main: undefined input slot"
+	if IR.verify_module(module(consumed.append(IR.ReadField(4, 1, 0, false)).append(IR.Return(3)), types, h.table)) != "main: undefined input slot"
 		return 3
 	if IR.verify_module(module(prefix.append(IR.RewrapValueTake(2, 99)).append(IR.Return(3)), types, h.table)) != "main: invalid rewrap slots"
 		return 4
@@ -49,7 +49,7 @@ def main() -> i64
 	if IR.verify_module(copy_optimized) != "" or count(copy_optimized, IR.Instruction.index(IR.RewrapValueTake)) != 0
 		print(IR.verify_module(copy_optimized))
 		return 8
-	let live_code = prefix.append(IR.BorrowCopy(6, 1)).append(IR.RewrapValueTake(2, 1)).append(IR.ReadField(4, 6, 0)).append(IR.ReturnTake(3, cleanup))
+	let live_code = prefix.append(IR.BorrowCopy(6, 1)).append(IR.RewrapValueTake(2, 1)).append(IR.ReadField(4, 6, 0, false)).append(IR.ReturnTake(3, cleanup))
 	let live = IR.Function("main", IR.plain_program(live_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 1, -1])
 	if IR.verify_module(IR.Module([live], 0, h.table, "", 0)) != "main: undefined input slot"
 		return 9

@@ -629,7 +629,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				(IR.RewrapValue | IR.RewrapValueTake)(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ArraySetItemTake
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -975,9 +975,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						let take = inputs[!position]
 						lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
 					lines = lines.append(store_value(table, type, names[!dst], "constructed", initialize) + "}\n")
-			IR.ReadFieldTake(dst, input, field)
-				let type = function.types[!input]
-				lines = lines.append(extract_field_take(table, type, names[!input], type, names[!input], field, names[!dst], initialize))
 			IR.BorrowCopy(dst, input)
 				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
 			IR.BorrowField(dst, input, field)
@@ -987,10 +984,14 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				for field in path
 					value += ".f" + str(field)
 				lines = lines.append(names[!dst] + " = " + value + ";\n")
-			IR.ReadField(dst, input, field)
-				let value = names[!input] + ".f" + str(field)
-				let type = function.types[!dst]
-				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
+			IR.ReadField(dst, input, field, take_input)
+				if take_input
+					let type = function.types[!input]
+					lines = lines.append(extract_field_take(table, type, names[!input], type, names[!input], field, names[!dst], initialize))
+				else
+					let value = names[!input] + ".f" + str(field)
+					let type = function.types[!dst]
+					lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
 			IR.FieldUpdateTake(record, path, key, value, takes)
 				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, IR.taken_positions(takes)))
 			IR.SetFieldTake(record, field, input)
@@ -1053,17 +1054,18 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				lines = lines.append("{ O" + str(type) + " constructed = {0}; constructed.has_value = true; constructed.value = " + names[!input] + ";\n")
 				lines = lines.append(names[!input] + " = (" + c_type(function.types[!input], table) + "){0};\n")
 				lines = lines.append(store_value(table, type, names[!dst], "constructed", initialize) + "}\n")
-			IR.OptionalUnwrapTake(dst, input)
-				let source = names[!input]
-				let type = function.types[!dst]
-				lines = lines.append("{ if (!" + source + ".has_value) s_panic(\"missing optional value\");\n")
-				lines = lines.append(c_type(type, table) + "taken = " + source + ".value; " + source + " = (" + c_type(function.types[!input], table) + "){0};\n")
-				lines = lines.append(store_value(table, type, names[!dst], "taken", initialize) + "}\n")
-			IR.OptionalUnwrap(dst, input)
-				let value = names[!input]
-				let type = function.types[!dst]
-				lines = lines.append("if (!" + value + ".has_value) s_panic(\"missing optional value\");\n")
-				lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value + ".value"), initialize))
+			IR.OptionalUnwrap(dst, input, take_input)
+				if take_input
+					let source = names[!input]
+					let type = function.types[!dst]
+					lines = lines.append("{ if (!" + source + ".has_value) s_panic(\"missing optional value\");\n")
+					lines = lines.append(c_type(type, table) + "taken = " + source + ".value; " + source + " = (" + c_type(function.types[!input], table) + "){0};\n")
+					lines = lines.append(store_value(table, type, names[!dst], "taken", initialize) + "}\n")
+				else
+					let value = names[!input]
+					let type = function.types[!dst]
+					lines = lines.append("if (!" + value + ".has_value) s_panic(\"missing optional value\");\n")
+					lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value + ".value"), initialize))
 			IR.StringByteAt(dst, left, right)
 				let type = function.types[!dst]
 				lines = lines.append(store_value(table, type, names[!dst], "s_string_byte_at(" + names[!left] + ", signed_value(" + names[!right] + "))", initialize))
@@ -1184,40 +1186,31 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				for tag in tags
 					tests = tests.append(value + " == UINT64_C(" + str(tag) + ")")
 				lines = lines.append(names[!dst] + " = " + " || ".join(tests) + ";\n")
-			IR.UnionField(dst, input, tag, field)
-				let type = function.types[!input]
-				let payload = IR.union_payload(table, type, tag)
-				let field_type = table.entries[!payload].fields[!field].type
-				let source = names[!input]
-				lines = lines.append("if (" + source + ".tag != UINT64_C(" + str(tag) + ")) s_panic(\"union match tag mismatch\");\n")
-				lines = lines.append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
-			IR.UnionFieldTake(dst, input, tag, field)
+			IR.UnionField(dst, input, tag, field, take_input)
 				let type = function.types[!input]
 				let payload = IR.union_payload(table, type, tag)
 				let source = names[!input]
 				lines = lines.append("if (" + source + ".tag != UINT64_C(" + str(tag) + ")) s_panic(\"union match tag mismatch\");\n")
-				lines = lines.append(extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), field, names[!dst], initialize))
-			IR.UnionFieldsTake(dst, input, tags, fields)
-				let type = function.types[!input]
-				let source = names[!input]
-				lines = lines.append("switch (" + source + ".tag) {\n")
-				for j in 0..len(tags)
-					let tag = tags[!j]
-					let payload = IR.union_payload(table, type, tag)
-					lines = lines.append("case " + str(tag) + ":\n" + extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), fields[!j], names[!dst], initialize) + "break;\n")
-				lines = lines.append("default: s_panic(\"union match tag mismatch\"); }\n")
-			IR.UnionFields(dst, input, tags, fields)
-				let type = function.types[!input]
-				let source = names[!input]
-				lines = lines.append("switch (" + source + ".tag) {\n")
-				for j in 0..len(tags)
-					let tag = tags[!j]
-					let payload = IR.union_payload(table, type, tag)
-					let field = fields[!j]
+				if take_input
+					lines = lines.append(extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), field, names[!dst], initialize))
+				else
 					let field_type = table.entries[!payload].fields[!field].type
-					lines = lines.append("case " + str(tag) + ":\n")
 					lines = lines.append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
-					lines = lines.append("break;\n")
+			IR.UnionFields(dst, input, tags, fields, take_input)
+				let type = function.types[!input]
+				let source = names[!input]
+				lines = lines.append("switch (" + source + ".tag) {\n")
+				for j in 0..len(tags)
+					let tag = tags[!j]
+					let payload = IR.union_payload(table, type, tag)
+					if take_input
+						lines = lines.append("case " + str(tag) + ":\n" + extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), fields[!j], names[!dst], initialize) + "break;\n")
+					else
+						let field = fields[!j]
+						let field_type = table.entries[!payload].fields[!field].type
+						lines = lines.append("case " + str(tag) + ":\n")
+						lines = lines.append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
+						lines = lines.append("break;\n")
 				lines = lines.append("default: s_panic(\"union match tag mismatch\"); }\n")
 			IR.Trap
 				lines = lines.append("s_panic(\"invalid match tag\");\n")

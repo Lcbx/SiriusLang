@@ -27,11 +27,11 @@ def main() -> i64
 	let r = record.id
 	let types = [t, r, t, b, i]
 	# A write on the sibling path cannot affect the loan's read.
-	let sibling: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0), IR.Constant(3, 1), IR.Branch(3, 7), IR.StringLength(4, 2), IR.Return(4), IR.SetField(1, 0, 0), IR.StringLength(4, 0), IR.Return(4)]
+	let sibling: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 7), IR.StringLength(4, 2), IR.Return(4), IR.SetField(1, 0, 0), IR.StringLength(4, 0), IR.Return(4)]
 	if not inferred(sibling, types, record.table, 2, 1)
 		return 1
 	# The same write on a path reaching the join requires an owned snapshot.
-	let join: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0), IR.Constant(3, 1), IR.Branch(3, 6), IR.SetField(1, 0, 0), IR.StringLength(4, 2), IR.Return(4)]
+	let join: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 6), IR.SetField(1, 0, 0), IR.StringLength(4, 2), IR.Return(4)]
 	if not inferred(join, types, record.table, 2, -1)
 		return 2
 	var invalid = join
@@ -41,7 +41,7 @@ def main() -> i64
 	if IR.verify_module(IR.Module([bad], 0, record.table, "", 0)) == ""
 		return 3
 	# Reexecuting the definition on the backedge refreshes the loan.
-	var loop: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0), IR.Constant(3, 1), IR.Branch(3, 7), IR.SetField(1, 0, 0), IR.Jump(2), IR.StringLength(4, 2), IR.Return(4)]
+	var loop: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 7), IR.SetField(1, 0, 0), IR.Jump(2), IR.StringLength(4, 2), IR.Return(4)]
 	if not inferred(loop, types, record.table, 2, 1)
 		return 4
 	# Without refresh, a loop-carried read can observe a stale loan.
@@ -49,14 +49,14 @@ def main() -> i64
 	if not inferred(loop, types, record.table, 2, -1)
 		return 5
 	# Textual instruction order is not dominance order.
-	let reordered: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Jump(5), IR.StringLength(4, 2), IR.Return(4), IR.ReadField(2, 1, 0), IR.Jump(3)]
+	let reordered: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Jump(5), IR.StringLength(4, 2), IR.Return(4), IR.ReadField(2, 1, 0, false), IR.Jump(3)]
 	if not inferred(reordered, types, record.table, 2, 1)
 		return 6
 	# Ancestor stability must include uses of a descendant after a branch.
 	let outer = IR.intern_record(record.table, [IR.RecordField("inner", r)])
 	let o = outer.id
 	let nested_types = [t, r, o, r, t, b, i]
-	let nested: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.MakeRecord(2, o, [1], IR.NoTransfer()), IR.ReadField(3, 2, 0), IR.ReadField(4, 3, 0), IR.Constant(5, 1), IR.Branch(5, 8), IR.SetField(2, 0, 1), IR.StringLength(6, 4), IR.Return(6)]
+	let nested: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.MakeRecord(2, o, [1], IR.NoTransfer()), IR.ReadField(3, 2, 0, false), IR.ReadField(4, 3, 0, false), IR.Constant(5, 1), IR.Branch(5, 8), IR.SetField(2, 0, 1), IR.StringLength(6, 4), IR.Return(6)]
 	if not inferred(nested, nested_types, outer.table, 3, -1) or not inferred(nested, nested_types, outer.table, 4, 3)
 		return 7
 	# Lexical lifetime must hold along the path, not just at the read.

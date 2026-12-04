@@ -7,7 +7,7 @@ def main() -> i64
 	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
 	let r = record.id
 	let types = [r, t, i]
-	let reader = IR.owned_function("reader", IR.plain_program([IR.ReadField(1, 0, 0), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0), [r], i, types)
+	let reader = IR.owned_function("reader", IR.plain_program([IR.ReadField(1, 0, 0, false), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0), [r], i, types)
 	let entry = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "value"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Call(2, 1, [1], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [], i, [t, r, i])
 	let raw = IR.Module([entry, reader], 0, record.table, "", 0)
 	let elaborated = IR.elaborate_ownership(raw)

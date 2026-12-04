@@ -1366,3 +1366,45 @@ for fewer opcodes and a single ownership flag, not for a timing improvement.
 Both compiler implementations emit identical C on this graph. Native
 self-compilation reaches a byte-identical fixed point of 3,689,351 bytes
 (SHA-256 `d32d29b6ecc34c28f244b5cb1ecb94385f0267d39107566297767c56534ea8e3`).
+
+
+## Inline aggregate extraction consolidation (December 4)
+
+`ReadField`, `OptionalUnwrap`, `UnionField` and `UnionFields` now carry
+`take_input` rather than separate copy/take opcodes. The four removed variants
+reduce the instruction set from 94 to 90. The decoded flow consumes the input
+only when the flag is true; borrowed field projections remain distinct.
+Inferred borrowing explicitly excludes consuming reads. The ordinary and
+consuming union extractors share tag checks and grouped-match dispatch, while
+optional extraction preserves its presence check. No runtime change.
+
+The aggregate MIR regression checks both flag values, slot relocation, use
+after consumption, rejection of borrowed consumption, identity-loan
+canonicalization and inferred borrowing. Its previous native ARC and exact
+counter assertions are unchanged (29 -> 3 string retains; 40 -> 14 releases).
+Ten source fixtures produce identical C in four emission modes when compiled
+by either compiler.
+
+Matched compiler self-compilation (same updated source graph, Clang C11
+`-O0`, `SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,311,688 | 8,311,688 |
+| Reallocation requests | 465,252 | 465,252 |
+| i64 array retains | 15,598,994 | 15,599,115 |
+| Generic array retains | 17,719,507 | 17,719,507 |
+| Dictionary retains | 762,016 | 762,016 |
+| String retains | 8,274,404 | 8,274,404 |
+| Total retains | 42,354,921 | 42,355,042 |
+| i64 array clones | 584,442 | 584,442 |
+| Generic array clones | 27,766 | 27,766 |
+| Dictionary clones | 2,612 | 2,612 |
+
+The only counter difference is 121 additional i64 retain/release pairs.
+All copied-element, allocation and deallocation counts match. The reason to
+retain this refactor is the smaller MIR instruction set and common emission
+paths, not execution-time performance. Both compilers emit identical C on
+the matched graph. Native self-compilation reaches a byte-identical fixed
+point of 3,685,158 bytes (SHA-256
+`e6f7d830b4eb43fc8f484dec154e60855b1372efe6f2ef67fb3aca442456b465`).

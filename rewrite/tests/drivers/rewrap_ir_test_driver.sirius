@@ -20,7 +20,7 @@ def main() -> i64
 		return 1
 	if IR.can_rewrap(table, union.id, numeric.id) or IR.can_rewrap(table, a_union.id, a_raw.id)
 		return 2
-	let optional = entry(table, [IR.Constant(0, 7), IR.MakeRecord(1, numeric.id, [0], IR.NoTransfer()), IR.MakeOptional(2, 1), IR.RewrapValue(3, 2), IR.OptionalUnwrap(4, 3), IR.UnionIndex(5, 4), IR.Return(5)], [IR.TYPE_I64, numeric.id, o_raw.id, o_union.id, union.id, IR.TYPE_I64])
+	let optional = entry(table, [IR.Constant(0, 7), IR.MakeRecord(1, numeric.id, [0], IR.NoTransfer()), IR.MakeOptional(2, 1), IR.RewrapValue(3, 2), IR.OptionalUnwrap(4, 3, false), IR.UnionIndex(5, 4), IR.Return(5)], [IR.TYPE_I64, numeric.id, o_raw.id, o_union.id, union.id, IR.TYPE_I64])
 	if IR.verify_module(optional) != "" or Emit.emit(optional).error != ""
 		return 3
 	let array = entry(table, [IR.Constant(0, 7), IR.MakeRecord(1, numeric.id, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.RewrapValue(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4, false), IR.UnionIndex(6, 5), IR.Return(6)], [IR.TYPE_I64, numeric.id, a_raw.id, a_union.id, IR.TYPE_I64, union.id, IR.TYPE_I64])
