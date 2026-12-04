@@ -2,17 +2,17 @@
 
 ## Scope and sources of truth
 
-- Active development is the self-hosted compiler rewrite in `rewrite/src/`.
-  `rewrite/LANGUAGE_DESIGN.md` is authoritative for intended language semantics,
+- Active development is the self-hosted compiler in `src/`.
+  `LANGUAGE_DESIGN.md` is authoritative for intended language semantics,
   design goals and open decisions. Its Appendix B describes the original compiler,
-  not rewrite implementation status.
+  not current implementation status.
 - Inspect the active source and tests to establish actual behavior. Use
-  `rewrite/README.md` for the supported subset, `rewrite/TODO.md` for active
-  priorities, and `rewrite/reusable.md` for selective reuse of the original compiler.
-- The original `src/`, `bootstrap/compiler.c`, root `LANGUAGE_DESIGN.md`,
-  `ROADMAP.md`, `docs/`, and `rewrite/FEATURES.md` describe the bootstrap compiler
-  or its historical design. They are references, not competing specifications.
-  Do not pursue old roadmap items unless they serve the rewrite.
+  `README.md` for the supported subset, `TODO.md` for active
+  priorities, and `docs/history/reusable.md` for selective reuse of the original compiler.
+- The original compiler, runtime, interpreter, seed and historical test tools
+  have been removed. Recover their source from the pre-removal revision if
+  needed. `docs/history/` and the old example and standard-library sources are
+  historical porting references, not competing specifications or active tests.
 
 ## Language direction
 
@@ -39,22 +39,19 @@ MIR interpretation is a longer-term design target, not a rewrite prerequisite.
   problem or benefit. Keep changes focused. Respect open decisions rather than
   resolving them accidentally. Report divergences from the design explicitly.
 - Maintain self-hosting: implement compiler logic in Sirius, Python only for
-  tooling. Keep the rewrite buildable by the original compiler until it has its
-  own independently reproducible C seed. Regenerate the relevant committed
-  bootstrap when its generating sources change; rewrite-only changes do not
-  regenerate the original seed. Do not cut over the original bootstrap implicitly.
-  Rewrite-emitted C links only `rewrite/runtime/`; keep that runtime and its ABI
-  independent of the legacy compiler and runtime.
+  tooling. Keep `bootstrap/compiler.c` independently reproducible. Regenerate
+  it with `python tools/generate_bootstrap.py` when compiler sources change.
+  Generated C links `runtime/sirius_rewrite_runtime.c`; the previous ABI is
+  preserved during relocation, and legacy compatibility is not required.
 - Correct first, fast second. Reuse algorithms and runtime code selectively;
   measure optimizations on relevant workloads and revert unsuccessful experiments.
   Do not require optimization analysis for correctness or prohibit legal copies.
 - Test proportionately: valid/invalid programs, native C, managed ARC and CoW
-  snapshots, and fixed-point builds when applicable. Use the original compiler
-  or its interpreter as a reference only for matching semantics. Do not require
-  a rewrite interpreter for the self-compilation milestone.
+  snapshots, and fixed-point builds when applicable. Run `python tools/test_all.py`.
+  Do not require an interpreter for self-compilation.
 - Summarize changes, validation, limitations and regressions without exaggeration.
   Deliver incremental Git patches and project ZIPs without `.git/` or `.build/`
   when modifying the project. Update status docs when capabilities change and
   flag when these directives need revision.
 - “Go on” means continue the active task or select the next worthwhile task from
-  `rewrite/TODO.md`.
+  `TODO.md`.

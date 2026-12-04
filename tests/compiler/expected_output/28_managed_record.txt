@@ -1,4 +1,0 @@
-first
-20
-second
-30

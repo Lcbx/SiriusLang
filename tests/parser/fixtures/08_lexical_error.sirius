@@ -1,3 +1,0 @@
-def main() -> i64
-	let x = @
-	return x

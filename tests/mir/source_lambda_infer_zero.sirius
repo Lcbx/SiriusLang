@@ -1,3 +1,0 @@
-def main() -> i64
-	let f: Fn[i64] = fn() 42
-	return f()

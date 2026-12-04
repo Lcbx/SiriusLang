@@ -1,1 +1,1 @@
-git archive --format=zip --output ../sirius.zip rewrite
+git archive --format=zip --output ../sirius.zip HEAD

@@ -221,7 +221,7 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--timeout', type=float, default=240)
     parser.add_argument('--optimization', choices=['0', '2'], default='0')
-    parser.add_argument('--source', type=Path, default=SOURCE, help='compiler source module root (default: rewrite/src)')
+    parser.add_argument('--source', type=Path, default=SOURCE, help='compiler source module root (default: src)')
     parser.add_argument('--expected', type=Path, help='expected output C (default: input fixed point)')
     parser.add_argument('--json', type=Path, required=True)
     args = parser.parse_args()
@@ -236,7 +236,7 @@ def main():
         generated = args.generated.resolve() if args.generated else root / 'compiler.c'
         mode = '--compile-modules-reuse-slots' if args.reuse_slots else '--compile-modules'
         if not args.generated:
-            r1 = BuildCache(cc).native_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+            r1 = BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
             run([r1, mode, args.source.resolve(), 'main', generated], args.timeout)
         code = generated.read_text(encoding='utf-8')
         profiled, rows = instrument(code, args.sample_every)

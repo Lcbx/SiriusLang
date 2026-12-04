@@ -1,3 +1,1 @@
-*.smir binary
-*.smirl binary
-*.smirg binary
+bootstrap/compiler.c text eol=lf

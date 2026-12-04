@@ -1,11 +1,11 @@
 """Locations and ordered source list for the native-only rewrite compiler.
 
-BuildCache.native_driver stages these modules by basename in its temporary
+BuildCache.rewrite_driver stages these modules by basename in its temporary
 module root, so preserve their source identities while reorganizing folders.
 """
 from project_paths import ROOT
 
-REWRITE = ROOT / 'rewrite'
+REWRITE = ROOT
 SOURCE = REWRITE / 'src'
 DRIVERS = REWRITE / 'tests' / 'drivers'
 BENCHMARKS = REWRITE / 'benchmarks'
@@ -14,8 +14,8 @@ MODULES = tuple(SOURCE / name for name in (
     'lexer.sirius', 'parser.sirius', 'semantic.sirius', 'ir.sirius',
     'lower.sirius', 'emit_c.sirius', 'modules.sirius'))
 
-# R1 and test drivers built by the old seed still use the legacy ABI.
-# Only C emitted by the rewrite uses these paths.
+# The independent seed and all rewrite-built drivers use this runtime.
+BOOTSTRAP = REWRITE / 'bootstrap' / 'compiler.c'
 RUNTIME = REWRITE / 'runtime'
 RUNTIME_C = RUNTIME / 'sirius_rewrite_runtime.c'
 

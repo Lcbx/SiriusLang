@@ -1,3 +1,0 @@
-def main() -> i64
-	let values = [10, 20, 30]
-	return values[!-4]

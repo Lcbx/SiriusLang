@@ -1,924 +1,1254 @@
-# Sirius stage-1 syntax parser, importing the tokenizer as a separate module.
-# The AST is an arena: children are node IDs, never recursively allocated records.
-# Node.token indexes the original token array; identifiers/literals retain source spans.
-import tokenizer alias Lex
+import lexer alias Lex
 
-# Named integer AST kinds; every Node stores a compact i64 kind.
-export let NODE_ARM = 1
-export let NODE_ARRAY = 2
-export let NODE_ASSIGN = 3
-export let NODE_ATTR = 4
-export let NODE_BINARY = 5
-export let NODE_BINDING = 6
-export let NODE_BLOCK = 7
-export let NODE_BOOL = 8
-export let NODE_BREAK = 9
-export let NODE_CALL = 10
-export let NODE_CASE = 11
-export let NODE_CHECKED_INDEX = 12
-export let NODE_CONTINUE = 13
-export let NODE_DEF = 14
-export let NODE_DELETE = 15
-export let NODE_ELSE = 16
-export let NODE_ELSE_RETURN = 17
-export let NODE_EXPR = 18
-export let NODE_FIELD = 19
-export let NODE_FLOAT = 20
-export let NODE_FOR = 21
-export let NODE_IF = 22
-export let NODE_INDEX = 23
-export let NODE_INTEGER = 24
-export let NODE_LAMBDA = 25
-export let NODE_LET = 26
-export let NODE_MATCH = 27
-export let NODE_MODULE = 28
-export let NODE_NAME = 29
-export let NODE_OPTIONAL_INDEX = 30
-export let NODE_PARAM = 31
-export let NODE_PUB = 32
-export let NODE_RECORD = 33
-export let NODE_RECUR = 34
-export let NODE_RETURN = 35
-export let NODE_SPREAD = 36
-export let NODE_STRING = 37
-export let NODE_TYPE = 38
-export let NODE_UNARY = 39
-export let NODE_VAR = 40
-export let NODE_WHILE = 41
-export let NODE_REC = 42
-export let NODE_GUARD = 43
-export let NODE_UNWRAP = 44
-export let NODE_DESTRUCTURE = 45
-export let NODE_EXTERN_DEF = 46
-export let NODE_IMPORT = 47
-export let NODE_EXPORT = 48
-export let NODE_REEXPORT = 49
-export let NODE_ENUM = 50
-export let NODE_CASE_GROUP = 51
-export let NODE_CASE_BIND_GROUP = 52
+let PREC_NONE = 0
+let PREC_OR = 1
+let PREC_AND = 2
+let PREC_BIT_OR = 3
+let PREC_COMPARE = 4
+let PREC_SHIFT = 5
+let PREC_ADD = 6
+let PREC_MULTIPLY = 7
+let PREC_UNARY = 8
 
-export def node_kind_name(kind: i64) -> string
-	if kind == NODE_ARM
-		return "arm"
-	if kind == NODE_ARRAY
-		return "array"
-	if kind == NODE_ASSIGN
-		return "assign"
-	if kind == NODE_ATTR
-		return "attr"
-	if kind == NODE_BINARY
-		return "binary"
-	if kind == NODE_BINDING
-		return "binding"
-	if kind == NODE_BLOCK
-		return "block"
-	if kind == NODE_BOOL
-		return "bool"
-	if kind == NODE_BREAK
-		return "break"
-	if kind == NODE_CALL
-		return "call"
-	if kind == NODE_CASE
-		return "case"
-	if kind == NODE_CASE_GROUP
-		return "case_group"
-	if kind == NODE_CASE_BIND_GROUP
-		return "case_bind_group"
-	if kind == NODE_CHECKED_INDEX
-		return "checked_index"
-	if kind == NODE_CONTINUE
-		return "continue"
-	if kind == NODE_DEF
-		return "def"
-	if kind == NODE_EXTERN_DEF
-		return "extern_def"
-	if kind == NODE_IMPORT
-		return "import"
-	if kind == NODE_EXPORT
-		return "export"
-	if kind == NODE_REEXPORT
-		return "reexport"
-	if kind == NODE_ENUM
-		return "enum"
-	if kind == NODE_DELETE
-		return "delete"
-	if kind == NODE_DESTRUCTURE
-		return "destructure"
-	if kind == NODE_ELSE
-		return "else"
-	if kind == NODE_ELSE_RETURN
-		return "else_return"
-	if kind == NODE_EXPR
-		return "expr"
-	if kind == NODE_FIELD
-		return "field"
-	if kind == NODE_FLOAT
-		return "float"
-	if kind == NODE_FOR
-		return "for"
-	if kind == NODE_IF
-		return "if"
-	if kind == NODE_INDEX
-		return "index"
-	if kind == NODE_INTEGER
-		return "integer"
-	if kind == NODE_LAMBDA
-		return "lambda"
-	if kind == NODE_LET
-		return "let"
-	if kind == NODE_MATCH
-		return "match"
-	if kind == NODE_MODULE
-		return "module"
-	if kind == NODE_NAME
-		return "name"
-	if kind == NODE_OPTIONAL_INDEX
-		return "optional_index"
-	if kind == NODE_PARAM
-		return "param"
-	if kind == NODE_PUB
-		return "pub"
-	if kind == NODE_RECORD
-		return "record"
-	if kind == NODE_REC
-		return "rec"
-	if kind == NODE_GUARD
-		return "guard"
-	if kind == NODE_UNWRAP
-		return "unwrap"
-	if kind == NODE_RECUR
-		return "recur"
-	if kind == NODE_RETURN
-		return "return"
-	if kind == NODE_SPREAD
-		return "spread"
-	if kind == NODE_STRING
-		return "string"
-	if kind == NODE_TYPE
-		return "type"
-	if kind == NODE_UNARY
-		return "unary"
-	if kind == NODE_VAR
-		return "var"
-	if kind == NODE_WHILE
-		return "while"
-	return "unknown"
+# Flat expression arena: logical starts precede their conditional right operand.
+export enum NodeKind
+	IntegerLiteral
+	ConstantInteger
+	QualifiedConstant
+	StringLiteral
+	StringPart
+	Length
+	StringConvert
+	SliceBounds
+	StringSlice
+	StringStarts
+	StringEnds
+	StringByteAt
+	StringFind
+	StringJoin
+	OptionalUnwrap
+	OptionalExit
+	OptionalConstruct
+	EnumConstruct
+	EnumIndex
+	UnionConstruct
+	MatchCase
+	MatchGroup
+	MatchBind
+	MatchFail
+	MatchEnd
+	BooleanLiteral
+	Compare
+	AndStart
+	OrStart
+	LogicalEnd
+	If
+	Else
+	EndIf
+	LoopStart
+	While
+	EndWhile
+	Negate
+	Not
+	Add
+	Subtract
+	Multiply
+	Divide
+	Remainder
+	BitAnd
+	BitOr
+	ShiftLeft
+	ShiftRight
+	Variable
+	Binding
+	MutableBinding
+	Assign
+	FieldAssign
+	Print
+	Eprint
+	Return
+	Break
+	Continue
+	RangeBinding
+	RangeCompare
+	RangeCondition
+	RangeStep
+	One
+	Parameter
+	Argument
+	Call
+	FieldRead
+	FieldTarget
+	ArrayLiteral
+	ArrayRead
+	ArrayGet
+	ArrayAppend
+	DictLiteral
+	DictPair
+	DictInsert
+	DictGet
+	ArrayTarget
+	ArraySet
+	ArrayFieldUpdate
+	Zero
+	ArrayIndex
+	ArrayElement
+	Arguments
+	ReadText
+	WriteText
 
-export rec Node(kind: i64, token: i64, first: i64, count: i64)
+export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
+# Scope ends are exclusive arena positions. The parent is restored when parsing exits.
+export rec Scope(parent: i64, end: i64)
+export rec Function(token: i64, parameters: Array[i64], result: i64, start: i64, end: i64)
+export rec Field(token: i64, annotation: i64)
+export rec Record(token: i64, fields: Array[Field])
+export rec Enum(token: i64, labels: Array[i64])
+export rec UnionAlias(token: i64, labels: Array[i64])
+export rec ConstantDecl(token: i64, value_token: i64, qualifier: i64, negative: bool)
+export rec Import(path: string, alias: string, token: i64)
+export rec State(source: string, tokens: Array[Lex.Token], nodes: Array[Node], functions: Array[Function], records: Array[Record], enums: Array[Enum], unions: Array[UnionAlias], constants: Array[ConstantDecl], constant_values: Dict[string, i64], imports: Array[Import], exports: Dict[string, bool], match_qualifiers: Dict[i64, i64], qualified_calls: Dict[i64, i64], index: i64, error: string, error_line: i64, scopes: Array[Scope], scope: i64)
+export rec Parsed(state: State, node: i64)
 
-export rec ParseState(source: string, tokens: Array[Lex.Token], nodes: Array[Node], edges: Array[i64], index: i64, error: string, error_line: i64)
+export def kind_is(kind: NodeKind, expected: NodeKind) -> bool
+	return kind == expected
 
-export def new_parse_state(source: string, tokens: Array[Lex.Token]) -> ParseState
-	return ParseState(source, tokens, Array[Node](), Array[i64](), 0, "", 0)
-
-export rec ParseResult(state: ParseState, node: i64)
-
-def current(p: ParseState) -> Lex.Token
+def current(p: State) -> Lex.Token
 	return p.tokens[!p.index]
 
-def word(p: ParseState) -> string
-	return Lex.token_text(p.source, current(p))
-
-def is_token(p: ParseState, value: string) -> bool
+def text(p: State) -> string
 	let token = current(p)
-	if token.end - token.start != len(value)
-		return false
-	return Lex.token_text(p.source, token) == value
+	return p.source.slice(token.start, token.end)
 
-def kind_is(p: ParseState, kind: i64) -> bool
-	return current(p).kind == kind
+def next_text(p: State) -> string
+	let token = p.tokens[!p.index + 1]
+	return p.source.slice(token.start, token.end)
 
-def fail(p: ParseState, message: string) -> ParseState
-	var next = p
-	if next.error == ""
-		next.error = message
-		next.error_line = current(p).line
-	return next
+def fail(p: State, message: string) -> State
+	var result = p
+	if result.error == ""
+		result.error = message
+		result.error_line = current(p).line
+	return result
 
-def expect(p: ParseState, value: string) -> ParseState
-	p.error == "" else return p
-	if not is_token(p, value)
-		return fail(p, "expected '" + value + "', found '" + word(p) + "'")
-	var next = p
-	next.index += 1
-	return next
-
-def expect_kind(p: ParseState, kind: i64, description: string) -> ParseState
-	p.error == "" else return p
-	if not kind_is(p, kind)
-		return fail(p, "expected " + description + ", found '" + word(p) + "'")
-	var next = p
-	next.index += 1
-	return next
-
-def is_name(p: ParseState) -> bool
-	return kind_is(p, Lex.TOKEN_NAME)
-
-def append_node(p: ParseState, kind: i64, token: i64, children: Array[i64]) -> ParseResult
+def expect(p: State, expected: string) -> State
 	if p.error != ""
-		return ParseResult(p, -1)
-	var next = p
-	let first = len(next.edges)
-	for child in children
-		next.edges = next.edges.append(child)
-	let index = len(next.nodes)
-	next.nodes = next.nodes.append(Node(kind, token, first, len(children)))
-	return ParseResult(next, index)
+		return p
+	if text(p) != expected
+		return fail(p, "expected '" + expected + "'")
+	var result = p
+	result.index += 1
+	return result
 
-def leaf(p: ParseState, kind: i64, token: i64) -> ParseResult
-	return append_node(p, kind, token, Array[i64]())
+def expect_kind(p: State, kind: i64, expected: string) -> State
+	if p.error != ""
+		return p
+	if current(p).kind != kind
+		return fail(p, "expected " + expected)
+	var result = p
+	result.index += 1
+	return result
 
-def unary_node(p: ParseState, kind: i64, token: i64, a: i64) -> ParseResult
-	var children = Array[i64]()
-	children = children.append(a)
-	return append_node(p, kind, token, children)
+def enter_scope(initial: State) -> State
+	var p = initial
+	let id = len(p.scopes)
+	p.scopes = p.scopes.append(Scope(p.scope, -1))
+	p.scope = id
+	return p
 
-def binary_node(p: ParseState, kind: i64, token: i64, a: i64, b: i64) -> ParseResult
-	var children = Array[i64]()
-	children = children.append(a)
-	children = children.append(b)
-	return append_node(p, kind, token, children)
+def leave_scope(initial: State) -> State
+	if initial.error != ""
+		return initial
+	var p = initial
+	let id = p.scope
+	let end = len(p.nodes)
+	let parent = p.scopes[!id].parent
+	p.scopes[!id] = Scope(parent, end)
+	p.scope = parent
+	return p
+
+def node(p: State, kind: NodeKind, left: i64, right: i64, token: i64) -> Parsed
+	if p.error != ""
+		return Parsed(p, -1)
+	let scope = p.scope
+	var result = p
+	let id = len(result.nodes)
+	result.nodes = result.nodes.append(Node(kind, left, right, token, scope))
+	return Parsed(result, id)
+
+def patch_right(initial: State, id: i64, target: i64) -> State
+	var p = initial
+	p.nodes[!id].right = target
+	return p
+
+def patch_left(initial: State, id: i64, target: i64) -> State
+	var p = initial
+	p.nodes[!id].left = target
+	return p
 
 def precedence(op: string) -> i64
 	if op == "or"
-		return 1
+		return PREC_OR
 	if op == "and"
-		return 2
+		return PREC_AND
 	if op == "|"
-		return 3
-	if op == "&"
-		return 4
-	if op == "<<" or op == ">>"
-		return 5
-	if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
-		return 4
-	if op == ".."
-		return 5
+		return PREC_BIT_OR
+	if op == "&" or op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
+		return PREC_COMPARE
 	if op == "+" or op == "-"
-		return 6
+		return PREC_ADD
 	if op == "*" or op == "/" or op == "%"
-		return 7
-	return -1
+		return PREC_MULTIPLY
+	if op == "<<" or op == ">>"
+		return PREC_SHIFT
+	return PREC_NONE
 
-def parse_type(p: ParseState) -> ParseResult
-	var token = p.index
-	var next = expect_kind(p, Lex.TOKEN_NAME, "type name")
-	if next.error != ""
-		return ParseResult(next, -1)
-	var name = word(p)
-	var qualified = false
-	while next.error == "" and is_token(next, ".")
-		next = expect(next, ".")
-		name += "." + word(next)
-		next = expect_kind(next, Lex.TOKEN_NAME, "qualified type name")
-		qualified = true
-	if qualified and next.error == ""
-		let start = len(next.source)
-		next.source += name
-		token = len(next.tokens)
-		next.tokens = next.tokens.append(Lex.Token(Lex.TOKEN_NAME, start, len(next.source), p.tokens[!p.index].line, 0))
-	var args = Array[i64]()
-	if is_token(next, "[")
-		next = expect(next, "[")
-		while next.error == "" and not is_token(next, "]")
-			var item = ParseResult(next, -1)
-			if kind_is(next, Lex.TOKEN_INT)
-				let index = next.index
-				next.index += 1
-				item = leaf(next, NODE_INTEGER, index)
-			else
-				item = parse_type(next)
-			next = item.state
-			if next.error != ""
-				break
-			args = args.append(item.node)
-			if not is_token(next, ",")
-				break
-			next = expect(next, ",")
-		next = expect(next, "]")
-	return append_node(next, NODE_TYPE, token, args)
+def interpolated(p: State) -> Parsed
+	let token_id = p.index
+	let token = current(p)
+	let resume = p.index + 1
+	var state = p
+	var start = token.start + 2 # f and quote
+	var pos = start
+	var result = -1
+	while pos < token.end - 1
+		let byte = state.source.byte_at(pos) or 0
+		if byte == Lex.ASCII_BACKSLASH # escaped characters, including \${
+			pos += 2
+			continue
+		if byte != Lex.ASCII_DOLLAR or (state.source.byte_at(pos + 1) or 0) != Lex.ASCII_OPEN_BRACE
+			pos += 1
+			continue
+		let literal = node(state, StringPart(), start, pos, token_id)
+		let literal_id = literal.node
+		state = literal.state
+		if result < 0
+			result = literal_id
+		else
+			let joined = node(state, Add(), result, literal_id, token_id)
+			result = joined.node
+			state = joined.state
+		let end = Lex.interpolation_end(state.source, pos + 2)
+		if end < 0
+			return Parsed(fail(state, "unclosed interpolation"), -1)
+		# Reuse the ordinary expression parser in the same arena and scope.
+		# Parentheses suppress indentation; remap tokens to original byte offsets.
+		let embedded = Lex.tokenize("(" + state.source.slice(pos + 2, end) + ")")
+		let first = len(state.tokens)
+		for i in 1..len(embedded)
+			let part = embedded[!i]
+			if part.kind >= Lex.TokenKind.index(Lex.InvalidChar)
+				return Parsed(fail(state, "invalid interpolation expression: " + Lex.label(part.kind)), -1)
+			let offset = pos + 1 + part.start
+			state.tokens = state.tokens.append(Lex.Token(part.kind, offset, pos + 1 + part.end, token.line, token.column + offset - token.start))
+		state.index = first
+		let value = expression(state, PREC_OR)
+		# The wrapper's final ')' maps to the source interpolation's '}'.
+		let value_id = value.node
+		state = expect(value.state, "}")
+		let formatted = node(state, StringConvert(), value_id, -1, token_id)
+		let joined = node(formatted.state, Add(), result, formatted.node, token_id)
+		state = joined.state
+		if state.error != ""
+			return Parsed(state, -1)
+		result = joined.node
+		pos = end + 1
+		start = pos
+	let last = node(state, StringPart(), start, token.end - 1, token_id)
+	let last_id = last.node
+	state = last.state
+	if result < 0
+		result = last_id
+	else
+		let joined = node(state, Add(), result, last_id, token_id)
+		state = joined.state
+		result = joined.node
+	state.index = resume
+	return Parsed(state, result)
 
-def parse_param(p: ParseState) -> ParseResult
-	let token = p.index
-	var next = expect_kind(p, Lex.TOKEN_NAME, "parameter name")
-	var children = Array[i64]()
-	if next.error == "" and is_token(next, ":")
-		next = expect(next, ":")
-		let annotation = parse_type(next)
-		next = annotation.state
-		children = children.append(annotation.node)
-	if next.error == "" and is_token(next, "=")
-		next = expect(next, "=")
-		let value = parse_expr(next, 0)
-		next = value.state
-		children = children.append(value.node)
-	return append_node(next, NODE_PARAM, token, children)
+# Constructor syntax is a type expression followed by ?(...), not a
+# general postfix operator. Annotations consume the nested brackets first,
+# so Array[Optional[T]]?(value) and a[?index] cannot be confused.
+def optional_constructor_start(p: State) -> bool
+	if current(p).kind != Lex.TokenKind.index(Lex.Name)
+		return false
+	if next_text(p) != "?" and next_text(p) != "["
+		return false
+	let after = annotation(p)
+	return after.error == "" and text(after) == "?" and next_text(after) == "("
 
-def parse_expr(p: ParseState, min_bp: i64) -> ParseResult
-	if p.error != ""
-		return ParseResult(p, -1)
-	let token = p.index
-	let t = current(p)
-	let text = word(p)
-	var next = p
+# A recognized two-part call (excluding the built-in postfix methods) cannot
+# be reinterpreted as a field read. Commit to it before recursive parsing so
+# the original state does not keep the node arena shared.
+def named_primary(initial: State, token: i64) -> Parsed
+	var next = initial
 	next.index += 1
-	var lhs = -1
-	if text == "-" or text == "+" or text == "not" or text == "~"
-		let value = parse_expr(next, 8)
-		next = value.state
-		let node = unary_node(next, NODE_UNARY, token, value.node)
-		next = node.state
-		lhs = node.node
-	elif text == "("
-		let inner = parse_expr(next, 0)
-		next = expect(inner.state, ")")
-		lhs = inner.node
-	elif text == "["
-		var items = Array[i64]()
-		while next.error == "" and not is_token(next, "]")
-			let item = parse_expr(next, 0)
-			next = item.state
-			if next.error != ""
-				break
-			items = items.append(item.node)
-			if not is_token(next, ",")
-				break
-			next = expect(next, ",")
-		next = expect(next, "]")
-		let node = append_node(next, NODE_ARRAY, token, items)
-		next = node.state
-		lhs = node.node
-	elif text == "{"
-		var fields = Array[i64]()
-		while next.error == "" and not is_token(next, "}")
-			let name = next.index
-			var item = ParseResult(next, -1)
-			if is_token(next, "del")
-				next = expect(next, "del")
-				let deleted = next.index
-				next = expect_kind(next, Lex.TOKEN_NAME, "deleted field")
-				item = leaf(next, NODE_DELETE, deleted)
-			else
-				next = expect_kind(next, Lex.TOKEN_NAME, "field name")
-				if is_token(next, ".")
-					next = expect(next, ".")
-					next = expect(next, "*")
-					item = leaf(next, NODE_SPREAD, name)
+	if text(next) == "." and next.index + 2 < len(next.tokens) and next_text(next) != ""
+		# Qualified enum constructors and Enum.index are compile-time names.
+		# Ordinary field reads continue through the postfix path below.
+		var qualifier = next
+		qualifier.index += 1
+		let label_token = qualifier.index
+		# Three-part names are reserved for imported enum/union members:
+		# Alias.Type.Label(...), Alias.Type.index(...). Keep local field
+		# access and ordinary two-part imported calls unchanged.
+		var imported_receiver = false
+		let receiver = next.source.slice(next.tokens[!token].start, next.tokens[!token].end)
+		for imported in next.imports
+			if imported.alias == receiver
+				imported_receiver = true
+		if imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == "."
+			var result = Parsed(qualifier, -1)
+			let type_token = label_token
+			qualifier.index += 1
+			qualifier = expect(qualifier, ".")
+			let member_token = qualifier.index
+			let member = text(qualifier)
+			qualifier = expect_kind(qualifier, Lex.TokenKind.index(Lex.Name), "imported type member")
+			qualifier = expect(qualifier, "(")
+			if member == "index"
+				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == ")"
+					let argument_token = qualifier.index
+					qualifier.index += 1
+					result = node(expect(qualifier, ")"), EnumIndex(), -1, argument_token, type_token)
 				else
-					next = expect(next, "=")
-					let value = parse_expr(next, 0)
-					item = unary_node(value.state, NODE_FIELD, name, value.node)
-			next = item.state
-			if next.error != ""
-				break
-			fields = fields.append(item.node)
-			if is_token(next, ",")
-				next = expect(next, ",")
-		next = expect(next, "}")
-		let node = append_node(next, NODE_RECORD, token, fields)
-		next = node.state
-		lhs = node.node
-	elif text == "fn"
-		next = expect(next, "(")
-		var args = Array[i64]()
-		while next.error == "" and not is_token(next, ")")
-			let item = parse_param(next)
-			next = item.state
-			if next.error != ""
-				break
-			args = args.append(item.node)
-			if not is_token(next, ",")
-				break
-			next = expect(next, ",")
-		next = expect(next, ")")
-		let body = parse_expr(next, 0)
-		next = body.state
-		args = args.append(body.node)
-		let node = append_node(next, NODE_LAMBDA, token, args)
-		next = node.state
-		lhs = node.node
-	elif text == "true" or text == "false"
-		let node = leaf(next, NODE_BOOL, token)
-		next = node.state
-		lhs = node.node
-	elif t.kind == Lex.TOKEN_NAME
-		let node = leaf(next, NODE_NAME, token)
-		next = node.state
-		lhs = node.node
-	elif t.kind == Lex.TOKEN_INT
-		let node = leaf(next, NODE_INTEGER, token)
-		next = node.state
-		lhs = node.node
-	elif t.kind == Lex.TOKEN_FLOAT
-		let node = leaf(next, NODE_FLOAT, token)
-		next = node.state
-		lhs = node.node
-	elif t.kind == Lex.TOKEN_STRING
-		let node = leaf(next, NODE_STRING, token)
-		next = node.state
-		lhs = node.node
-	else
-		return ParseResult(fail(p, "unexpected expression '" + text + "'"), -1)
-
-	while next.error == ""
-		let op = word(next)
-		if op == "(" and min_bp <= 10
-			let position = next.index
-			next = expect(next, "(")
-			var args = Array[i64]()
-			args = args.append(lhs)
-			while next.error == "" and not is_token(next, ")")
-				let arg = parse_expr(next, 0)
-				next = arg.state
-				if next.error != ""
-					break
-				args = args.append(arg.node)
-				if not is_token(next, ",")
-					break
-				next = expect(next, ",")
-			next = expect(next, ")")
-			let node = append_node(next, NODE_CALL, position, args)
-			next = node.state
-			lhs = node.node
-			continue
-		if op == "." and min_bp <= 10
-			next = expect(next, ".")
-			let name = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "member name")
-			let node = unary_node(next, NODE_ATTR, name, lhs)
-			next = node.state
-			lhs = node.node
-			continue
-		if op == "[" and min_bp <= 10
-			let position = next.index
-			next = expect(next, "[")
-			var kind = NODE_INDEX
-			if is_token(next, "?")
-				next = expect(next, "?")
-				kind = NODE_OPTIONAL_INDEX
-			elif is_token(next, "!")
-				next = expect(next, "!")
-				kind = NODE_CHECKED_INDEX
-			var args = Array[i64]()
-			args = args.append(lhs)
-			let index = parse_expr(next, 0)
-			next = index.state
-			args = args.append(index.node)
-			while next.error == "" and is_token(next, ",")
-				next = expect(next, ",")
-				let item = parse_expr(next, 0)
-				next = item.state
-				args = args.append(item.node)
-			next = expect(next, "]")
-			let node = append_node(next, kind, position, args)
-			next = node.state
-			lhs = node.node
-			continue
-		if op == "!" and min_bp <= 10
-			let position = next.index
-			next = expect(next, "!")
-			let node = unary_node(next, NODE_UNWRAP, position, lhs)
-			next = node.state
-			lhs = node.node
-			continue
-		let bp = precedence(op)
-		if bp < min_bp or bp < 0
-			break
-		let position = next.index
+					let input = expression(qualifier, PREC_OR)
+					result = node(expect(input.state, ")"), EnumIndex(), input.node, -1, type_token)
+			elif text(qualifier) == ")"
+				result = node(expect(qualifier, ")"), EnumConstruct(), member_token, -1, type_token)
+			else
+				let payload = expression(qualifier, PREC_OR)
+				result = node(expect(payload.state, ")"), UnionConstruct(), payload.node, member_token, type_token)
+			if result.node >= 0
+				result.state.qualified_calls = result.state.qualified_calls.insert(result.node, token)
+				return result
+		elif imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) != "("
+			qualifier.index += 1
+			return node(qualifier, QualifiedConstant(), token, -1, label_token)
+		elif qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == "(" and text(qualifier) != "get" and text(qualifier) != "insert" and text(qualifier) != "append" and text(qualifier) != "slice" and text(qualifier) != "starts_with" and text(qualifier) != "ends_with" and text(qualifier) != "byte_at" and text(qualifier) != "find" and text(qualifier) != "join"
+			let member = text(qualifier)
+			qualifier.index += 1
+			qualifier = expect(qualifier, "(")
+			if imported_receiver
+				var arguments = -1
+				var count = 0
+				while qualifier.error == "" and text(qualifier) != ")"
+					let value = expression(qualifier, PREC_OR)
+					let argument = node(value.state, Argument(), value.node, arguments, token)
+					qualifier = argument.state
+					arguments = argument.node
+					count += 1
+					if text(qualifier) != ","
+						break
+					qualifier.index += 1
+					if text(qualifier) == ")"
+						qualifier = fail(qualifier, "expected argument after comma")
+				var result = node(expect(qualifier, ")"), Call(), arguments, count, label_token)
+				if result.node >= 0
+					result.state.qualified_calls = result.state.qualified_calls.insert(result.node, token)
+				return result
+			if member == "index"
+				# A bare name may denote a label type or a local value.
+				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == ")"
+					let argument_token = qualifier.index
+					qualifier.index += 1
+					return node(expect(qualifier, ")"), EnumIndex(), -1, argument_token, token)
+				let input = expression(qualifier, PREC_OR)
+				return node(expect(input.state, ")"), EnumIndex(), input.node, -1, token)
+			if text(qualifier) == ")"
+				return node(expect(qualifier, ")"), EnumConstruct(), label_token, -1, token)
+			let payload = expression(qualifier, PREC_OR)
+			return node(expect(payload.state, ")"), UnionConstruct(), payload.node, label_token, token)
+	if text(next) == "("
 		next.index += 1
-		let rhs = parse_expr(next, bp + 1)
-		next = rhs.state
-		let node = binary_node(next, NODE_BINARY, position, lhs, rhs.node)
-		next = node.state
-		lhs = node.node
-	return ParseResult(next, lhs)
+		var arguments = -1
+		var count = 0
+		while next.error == "" and text(next) != ")"
+			let value = expression(next, PREC_OR)
+			let argument = node(value.state, Argument(), value.node, arguments, token)
+			next = argument.state
+			arguments = argument.node
+			count += 1
+			if text(next) != ","
+				break
+			next.index += 1
+			if text(next) == ")"
+				next = fail(next, "expected argument after comma")
+		return node(expect(next, ")"), Call(), arguments, count, token)
+	return node(next, Variable(), -1, -1, token)
 
-def parse_block(p: ParseState) -> ParseResult
-	let token = p.index
-	var next = expect_kind(p, Lex.TOKEN_NEWLINE, "newline")
-	if next.error != ""
-		return ParseResult(next, -1)
-	next = expect_kind(next, Lex.TOKEN_INDENT, "indented block")
-	var items = Array[i64]()
-	while next.error == "" and not kind_is(next, Lex.TOKEN_DEDENT) and not kind_is(next, Lex.TOKEN_EOF)
-		let item = parse_statement(next)
-		next = item.state
-		if next.error != ""
-			break
-		items = items.append(item.node)
-	if next.error == "" and kind_is(next, Lex.TOKEN_EOF)
-		next = fail(next, "unterminated block")
-	if next.error == ""
-		next = expect_kind(next, Lex.TOKEN_DEDENT, "dedent")
-	return append_node(next, NODE_BLOCK, token, items)
-
-# A rec implicitly publishes its parameters. Explicit pub declarations replace
-# the corresponding implicit field; other pub declarations add new fields.
-def rec_body(p: ParseState, params: Array[i64]) -> ParseResult
-	var body = ParseResult(p, -1)
-	if kind_is(p, Lex.TOKEN_NEWLINE)
-		var next = expect_kind(p, Lex.TOKEN_NEWLINE, "newline")
-		if kind_is(next, Lex.TOKEN_INDENT)
-			body = parse_block(p)
-		else
-			body = append_node(next, NODE_BLOCK, p.index, Array[i64]())
-	else
-		return ParseResult(fail(p, "expected newline after rec parameters"), -1)
-	if body.state.error != ""
-		return body
-	var next = body.state
-	var statements = Array[i64]()
-	let block = next.nodes[!body.node]
-	for param in params
-		let entry = next.nodes[!param]
-		let name = Lex.token_text(next.source, next.tokens[!entry.token])
-		var explicit = false
-		for i in 0..block.count
-			let child = next.edges[!block.first + i]
-			let published = next.nodes[!child]
-			if published.kind == NODE_PUB and Lex.token_text(next.source, next.tokens[!published.token]) == name
-				explicit = true
-		if not explicit
-			let node = leaf(next, NODE_PUB, entry.token)
-			next = node.state
-			statements = statements.append(node.node)
-	for i in 0..block.count
-		statements = statements.append(next.edges[!block.first + i])
-	return append_node(next, NODE_BLOCK, block.token, statements)
-
-def parse_statement(p: ParseState) -> ParseResult
-	let token = p.index
-	let op = word(p)
+def expression(p: State, minimum: i64) -> Parsed
 	var next = p
-	if op == "import"
+	let token = next.index
+	var result = Parsed(next, -1)
+	if text(next) == "-" or text(next) == "not"
+		let logical = text(next) == "not"
 		next.index += 1
-		var path = Array[i64]()
-		let first = next.index
-		next = expect_kind(next, Lex.TOKEN_NAME, "module path")
-		var node = leaf(next, NODE_NAME, first)
-		next = node.state
-		path = path.append(node.node)
-		while next.error == "" and is_token(next, ".")
-			next = expect(next, ".")
-			let segment = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "module path segment")
-			node = leaf(next, NODE_NAME, segment)
-			next = node.state
-			path = path.append(node.node)
-		if next.error == "" and is_token(next, "alias")
-			next = expect(next, "alias")
-			let alias = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "import alias")
-			node = leaf(next, NODE_BINDING, alias)
-			next = node.state
-			path = path.append(node.node)
-		next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-		return append_node(next, NODE_IMPORT, token, path)
-	if op == "export"
+		let operand = expression(next, PREC_UNARY)
+		var kind: NodeKind = Negate()
+		if logical
+			let selected_kind: NodeKind = Not()
+			kind = selected_kind
+		result = node(operand.state, kind, operand.node, -1, token)
+	elif text(next) == "("
 		next.index += 1
-		if is_name(next) and not is_token(next, "def") and not is_token(next, "let") and not is_token(next, "rec") and not is_token(next, "enum")
-			let owner = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "import alias")
-			next = expect(next, ".")
-			let member = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "exported member")
-			let receiver = leaf(next, NODE_NAME, owner)
-			let attribute = append_node(receiver.state, NODE_REEXPORT, member, [receiver.node])
-			next = attribute.state
-			var children = [attribute.node]
-			if is_token(next, "alias")
-				next = expect(next, "alias")
-				let public_name = next.index
-				next = expect_kind(next, Lex.TOKEN_NAME, "re-export name")
-				let renamed = leaf(next, NODE_BINDING, public_name)
-				next = renamed.state
-				children = children.append(renamed.node)
-			next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-			return append_node(next, NODE_EXPORT, token, children)
-		if not is_token(next, "def") and not is_token(next, "let") and not is_token(next, "rec") and not is_token(next, "enum")
-			return ParseResult(fail(next, "export requires def, rec, let or imported member"), -1)
-		let definition = parse_statement(next)
-		return unary_node(definition.state, NODE_EXPORT, token, definition.node)
-	# Enum is syntactic sugar for empty record constructors and their labeled
-	# union. Each case is kept as a NODE_REC child so HIR reuses constructors.
-	if op == "enum" and p.tokens[!p.index + 1].kind == Lex.TOKEN_NAME
+		let inside = expression(next, PREC_OR)
+		result = Parsed(expect(inside.state, ")"), inside.node)
+	elif text(next) == "true" or text(next) == "false"
 		next.index += 1
-		let name = next.index
-		next = expect_kind(next, Lex.TOKEN_NAME, "enum name")
-		next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-		next = expect_kind(next, Lex.TOKEN_INDENT, "enum alternatives")
-		var cases = Array[i64]()
-		while next.error == "" and not kind_is(next, Lex.TOKEN_DEDENT) and not kind_is(next, Lex.TOKEN_EOF)
-			let label = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "enum alternative")
-			next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline after enum alternative")
-			let body = append_node(next, NODE_BLOCK, label, Array[i64]())
-			next = body.state
-			let constructor = append_node(next, NODE_REC, label, [body.node])
-			next = constructor.state
-			cases = cases.append(constructor.node)
-		next = expect_kind(next, Lex.TOKEN_DEDENT, "dedent")
-		return append_node(next, NODE_ENUM, name, cases)
-	if op == "def" or op == "rec" or op == "extern"
+		result = node(next, BooleanLiteral(), -1, -1, token)
+	elif current(next).kind == Lex.TokenKind.index(Lex.InterpolatedString)
+		result = interpolated(next)
+	elif current(next).kind == Lex.TokenKind.index(Lex.String)
 		next.index += 1
-		if op == "extern"
-			next = expect(next, "def")
-		let name = next.index
-		next = expect_kind(next, Lex.TOKEN_NAME, "function name")
+		result = node(next, StringLiteral(), -1, -1, token)
+	elif optional_constructor_start(next)
+		next = annotation(next)
+		next = expect(next, "?")
 		next = expect(next, "(")
-		var args = Array[i64]()
-		while next.error == "" and not is_token(next, ")")
-			let arg = parse_param(next)
-			next = arg.state
-			if next.error != ""
+		var payload = -1
+		if next.error == "" and text(next) != ")"
+			let argument = expression(next, PREC_OR)
+			next = argument.state
+			payload = argument.node
+		result = node(expect(next, ")"), OptionalConstruct(), payload, -1, token)
+	elif (text(next) == "Array" or text(next) == "Dict") and next_text(next) == "["
+		let dictionary = text(next) == "Dict"
+		next = annotation(next)
+		next = expect(next, "(")
+		var kind: NodeKind = ArrayLiteral()
+		if dictionary
+			let selected_kind: NodeKind = DictLiteral()
+			kind = selected_kind
+		result = node(expect(next, ")"), kind, -1, 0, token)
+	elif text(next) == "["
+		next.index += 1
+		var arguments = -1
+		var count = 0
+		while next.error == "" and text(next) != "]"
+			let value = expression(next, PREC_OR)
+			let argument = node(value.state, Argument(), value.node, arguments, token)
+			next = argument.state
+			arguments = argument.node
+			count += 1
+			if text(next) != ","
 				break
-			args = args.append(arg.node)
-			if not is_token(next, ",")
-				break
-			next = expect(next, ",")
-		next = expect(next, ")")
-		if (op == "def" or op == "extern") and next.error == "" and is_token(next, "->")
-			next = expect(next, "->")
-			let typ = parse_type(next)
-			next = typ.state
-			args = args.append(typ.node)
-		var body = ParseResult(next, -1)
-		if op == "rec"
-			body = rec_body(next, args)
-		elif op == "extern"
-			next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline after extern declaration")
-			body = append_node(next, NODE_BLOCK, name, Array[i64]())
-		else
-			body = parse_block(next)
-		next = body.state
-		args = args.append(body.node)
-		if op == "rec"
-			return append_node(next, NODE_REC, name, args)
-		if op == "extern"
-			return append_node(next, NODE_EXTERN_DEF, name, args)
-		return append_node(next, NODE_DEF, name, args)
-	if op == "if"
-		var arms = Array[i64]()
-		var first_arm = true
-		while next.error == "" and ((first_arm and is_token(next, "if")) or (not first_arm and is_token(next, "elif")))
-			first_arm = false
-			let position = next.index
 			next.index += 1
-			let cond = parse_expr(next, 0)
-			let body = parse_block(cond.state)
-			let arm = binary_node(body.state, NODE_ARM, position, cond.node, body.node)
-			next = arm.state
-			arms = arms.append(arm.node)
-		if next.error == "" and is_token(next, "else")
-			let position = next.index
-			next = expect(next, "else")
-			let body = parse_block(next)
-			let arm = unary_node(body.state, NODE_ELSE, position, body.node)
-			next = arm.state
-			arms = arms.append(arm.node)
-		return append_node(next, NODE_IF, token, arms)
-	if op == "while"
-		next = expect(next, "while")
-		let cond = parse_expr(next, 0)
-		let body = parse_block(cond.state)
-		return binary_node(body.state, NODE_WHILE, token, cond.node, body.node)
-	if op == "for"
-		next = expect(next, "for")
-		let name = next.index
-		next = expect_kind(next, Lex.TOKEN_NAME, "loop variable")
-		var kids = Array[i64]()
-		if next.error == "" and is_token(next, ":")
-			next = expect(next, ":")
-			let annotation = parse_type(next)
-			next = annotation.state
-			kids = kids.append(annotation.node)
-		next = expect(next, "in")
-		let iterable = parse_expr(next, 0)
-		let body = parse_block(iterable.state)
-		kids = kids.append(iterable.node)
-		kids = kids.append(body.node)
-		return append_node(body.state, NODE_FOR, name, kids)
-	if op == "match"
-		next = expect(next, "match")
-		let value = parse_expr(next, 0)
-		next = expect_kind(value.state, Lex.TOKEN_NEWLINE, "newline")
-		next = expect_kind(next, Lex.TOKEN_INDENT, "indented match arms")
-		var arms = Array[i64]()
-		arms = arms.append(value.node)
-		while next.error == "" and not kind_is(next, Lex.TOKEN_DEDENT) and not kind_is(next, Lex.TOKEN_EOF)
-			var positions = Array[i64]()
-			var names = Array[i64]()
-			var grouped = false
-			let parenthesized = is_token(next, "(")
-			if parenthesized
-				next = expect(next, "(")
-				grouped = true
-			while next.error == ""
-				var position = next.index
-				let line = next.tokens[!position].line
-				var variant = word(next)
-				next = expect_kind(next, Lex.TOKEN_NAME, "variant name")
-				if is_token(next, ".")
-					next = expect(next, ".")
-					variant += "." + word(next)
-					next = expect_kind(next, Lex.TOKEN_NAME, "qualified variant name")
-					if next.error == ""
-						let start = len(next.source)
-						next.source += variant
-						position = len(next.tokens)
-						next.tokens = next.tokens.append(Lex.Token(Lex.TOKEN_NAME, start, len(next.source), line, 0))
-				positions = positions.append(position)
-				if not parenthesized and is_token(next, "(")
-					next = expect(next, "(")
-					while next.error == "" and not is_token(next, ")")
-						let name = next.index
-						next = expect_kind(next, Lex.TOKEN_NAME, "bound name")
-						let leaf_result = leaf(next, NODE_BINDING, name)
-						next = leaf_result.state
-						names = names.append(leaf_result.node)
-						if not is_token(next, ",")
-							break
-						next = expect(next, ",")
-					next = expect(next, ")")
-				else
-					grouped = true
-				if is_token(next, "|")
-					grouped = true
-				if not parenthesized and grouped and len(names) != 0
-					return ParseResult(fail(next, "grouped match tags cannot bind payloads"), -1)
-				if not is_token(next, "|")
-					break
-				next = expect(next, "|")
-			var shared = false
-			if parenthesized
-				next = expect(next, ")")
-				if is_token(next, "(")
-					shared = true
-					next = expect(next, "(")
-					while next.error == "" and not is_token(next, ")")
-						let name = next.index
-						next = expect_kind(next, Lex.TOKEN_NAME, "bound name")
-						let binding = leaf(next, NODE_BINDING, name)
-						next = binding.state
-						names = names.append(binding.node)
-						if not is_token(next, ",")
-							break
-						next = expect(next, ",")
-					next = expect(next, ")")
-			let body = parse_block(next)
-			next = body.state
-			var kind = NODE_CASE
-			if grouped
-				kind = NODE_CASE_GROUP
-				if shared
-					kind = NODE_CASE_BIND_GROUP
-				let bindings = names
-				names = Array[i64]()
-				for position in positions
-					let tag = append_node(next, NODE_CASE, position, bindings)
-					next = tag.state
-					names = names.append(tag.node)
-			names = names.append(body.node)
-			let arm = append_node(next, kind, positions[!0], names)
-			next = arm.state
-			arms = arms.append(arm.node)
-		next = expect_kind(next, Lex.TOKEN_DEDENT, "dedent")
-		return append_node(next, NODE_MATCH, token, arms)
-	if op == "let" or op == "var" or op == "pub"
+			if text(next) == "]"
+				next = fail(next, "expected array element after comma")
+		result = node(expect(next, "]"), ArrayLiteral(), arguments, count, token)
+	elif text(next) == "arguments" and next_text(next) == "("
 		next.index += 1
-		if is_token(next, "{")
-			if op != "let"
-				return ParseResult(fail(next, "record destructuring requires let"), -1)
-			next = expect(next, "{")
-			var fields = Array[i64]()
-			while next.error == "" and not is_token(next, "}")
-				let name = next.index
-				next = expect_kind(next, Lex.TOKEN_NAME, "destructured binding")
-				next = expect(next, "=")
-				next = expect(next, ".")
-				let selector = next.index
-				next = expect_kind(next, Lex.TOKEN_NAME, "record field")
-				let field_name = leaf(next, NODE_NAME, selector)
-				let part = unary_node(field_name.state, NODE_FIELD, name, field_name.node)
-				next = part.state
-				fields = fields.append(part.node)
-				if not is_token(next, ",")
-					break
-				next = expect(next, ",")
-			if len(fields) == 0
-				return ParseResult(fail(next, "record destructuring requires at least one field"), -1)
-			next = expect(next, "}")
-			next = expect(next, "=")
-			let value = parse_expr(next, 0)
-			next = expect_kind(value.state, Lex.TOKEN_NEWLINE, "newline")
-			var items = Array[i64]()
-			items = items.append(value.node)
-			for field in fields
-				items = items.append(field)
-			return append_node(next, NODE_DESTRUCTURE, token, items)
-		let name = next.index
-		next = expect_kind(next, Lex.TOKEN_NAME, "binding name")
-		var kids = Array[i64]()
-		if op == "pub" and next.error == "" and is_token(next, ".")
-			next = expect(next, ".")
-			let field = next.index
-			next = expect_kind(next, Lex.TOKEN_NAME, "published field name")
-			let reference = leaf(next, NODE_NAME, name)
-			let attr = unary_node(reference.state, NODE_ATTR, field, reference.node)
-			next = attr.state
-			kids = kids.append(attr.node)
+		next = expect(next, "(")
+		result = node(expect(next, ")"), Arguments(), -1, -1, token)
+	elif (text(next) == "read_text" or text(next) == "write_text") and next_text(next) == "("
+		let writing = text(next) == "write_text"
+		next.index += 1
+		next = expect(next, "(")
+		let path = expression(next, PREC_OR)
+		if writing
+			let value = expression(expect(path.state, ","), PREC_OR)
+			result = node(expect(value.state, ")"), WriteText(), path.node, value.node, token)
 		else
-			if next.error == "" and is_token(next, ":")
-				next = expect(next, ":")
-				let typ = parse_type(next)
-				next = typ.state
-				kids = kids.append(typ.node)
-			if next.error == "" and is_token(next, "=")
-				next = expect(next, "=")
-				let value = parse_expr(next, 0)
-				next = value.state
-				kids = kids.append(value.node)
-				if next.error == "" and is_token(next, "else")
-					next = expect(next, "else")
-					next = expect(next, "return")
-					let fallback = parse_expr(next, 0)
-					next = fallback.state
-					let node = unary_node(next, NODE_ELSE_RETURN, token, fallback.node)
-					next = node.state
-					kids = kids.append(node.node)
-		next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-		if op == "let"
-			return append_node(next, NODE_LET, name, kids)
-		if op == "var"
-			return append_node(next, NODE_VAR, name, kids)
-		return append_node(next, NODE_PUB, name, kids)
-	if op == "return" or op == "recur"
+			result = node(expect(path.state, ")"), ReadText(), path.node, -1, token)
+	elif (text(next) == "len" or text(next) == "str") and next_text(next) == "("
+		var kind: NodeKind = Length()
+		if text(next) == "str"
+			let selected_kind: NodeKind = StringConvert()
+			kind = selected_kind
 		next.index += 1
-		if kind_is(next, Lex.TOKEN_NEWLINE)
-			next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-			if op == "return"
-				return leaf(next, NODE_RETURN, token)
-			return leaf(next, NODE_RECUR, token)
-		let value = parse_expr(next, 0)
-		next = expect_kind(value.state, Lex.TOKEN_NEWLINE, "newline")
-		if op == "return"
-			return unary_node(next, NODE_RETURN, token, value.node)
-		return unary_node(next, NODE_RECUR, token, value.node)
-	if op == "break" or op == "continue"
+		next = expect(next, "(")
+		let value = expression(next, PREC_OR)
+		result = node(expect(value.state, ")"), kind, value.node, -1, token)
+	elif current(next).kind == Lex.TokenKind.index(Lex.Integer)
 		next.index += 1
-		next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-		if op == "break"
-			return leaf(next, NODE_BREAK, token)
-		return leaf(next, NODE_CONTINUE, token)
-	let lhs = parse_expr(next, 0)
-	next = lhs.state
-	if next.error != ""
-		return ParseResult(next, -1)
-	let assign = word(next)
-	if assign == "=" or assign == "+=" or assign == "-=" or assign == "*=" or assign == "/="
-		let position = next.index
-		next.index += 1
-		let rhs = parse_expr(next, 0)
-		next = expect_kind(rhs.state, Lex.TOKEN_NEWLINE, "newline")
-		return binary_node(next, NODE_ASSIGN, position, lhs.node, rhs.node)
-	if next.error == "" and is_token(next, "else")
-		next = expect(next, "else")
-		let exit_token = next.index
-		var exit_node = ParseResult(next, -1)
-		if is_token(next, "return")
-			next = expect(next, "return")
-			if kind_is(next, Lex.TOKEN_NEWLINE)
-				exit_node = leaf(next, NODE_RETURN, exit_token)
+		result = node(next, IntegerLiteral(), -1, -1, token)
+	elif current(next).kind == Lex.TokenKind.index(Lex.Name)
+		result = named_primary(next, token)
+	else
+		return Parsed(fail(next, "expected integer expression"), -1)
+	while result.state.error == ""
+		let op = text(result.state)
+		# Extract the scalar before threading the state through recursive parsing.
+		# Keeping the previous Parsed value live would retain its entire arena.
+		let left = result.node
+		if op == "["
+			var after = result.state
+			let token = after.index
+			after = expect(after, "[")
+			var kind: NodeKind = ArrayRead()
+			if text(after) == "?"
+				let selected_kind: NodeKind = ArrayGet()
+				kind = selected_kind
+				after = expect(after, "?")
 			else
-				let value = parse_expr(next, 0)
-				exit_node = unary_node(value.state, NODE_RETURN, exit_token, value.node)
-		elif is_token(next, "break") or is_token(next, "continue")
-			let is_break = is_token(next, "break")
-			next.index += 1
-			if is_break
-				exit_node = leaf(next, NODE_BREAK, exit_token)
+				after = expect(after, "!")
+			let index = expression(after, PREC_OR)
+			result = node(expect(index.state, "]"), kind, left, index.node, token)
+			continue
+		if op == "!"
+			var after = result.state
+			let unwrap_token = after.index
+			after.index += 1
+			result = node(after, OptionalUnwrap(), left, -1, unwrap_token)
+			continue
+		if op == "."
+			var after = result.state
+			after.index += 1
+			let method_token = after.index
+			let method = text(after)
+			after = expect_kind(after, Lex.TokenKind.index(Lex.Name), "field name")
+			if text(after) != "("
+				result = node(after, FieldRead(), left, -1, method_token)
+				continue
+			if method == "get"
+				after = expect(after, "(")
+				let key = expression(after, PREC_OR)
+				result = node(expect(key.state, ")"), DictGet(), left, key.node, method_token)
+				continue
+			if method == "insert"
+				after = expect(after, "(")
+				let key = expression(after, PREC_OR)
+				let key_id = key.node
+				after = expect(key.state, ",")
+				let value = expression(after, PREC_OR)
+				let pair = node(expect(value.state, ")"), DictPair(), key_id, value.node, method_token)
+				result = node(pair.state, DictInsert(), left, pair.node, method_token)
+				continue
+			if method == "append"
+				after = expect(after, "(")
+				let value = expression(after, PREC_OR)
+				result = node(expect(value.state, ")"), ArrayAppend(), left, value.node, method_token)
+				continue
+			if method != "slice" and method != "starts_with" and method != "ends_with" and method != "byte_at" and method != "find" and method != "join"
+				return Parsed(fail(after, "unsupported string method"), -1)
+			after = expect(after, "(")
+			let first = expression(after, PREC_OR)
+			if method == "slice"
+				let first_id = first.node
+				after = expect(first.state, ",")
+				let last = expression(after, PREC_OR)
+				let bounds = node(expect(last.state, ")"), SliceBounds(), first_id, last.node, method_token)
+				result = node(bounds.state, StringSlice(), left, bounds.node, method_token)
 			else
-				exit_node = leaf(next, NODE_CONTINUE, exit_token)
-		else
-			return ParseResult(fail(next, "guard else requires return, break, or continue"), -1)
-		next = expect_kind(exit_node.state, Lex.TOKEN_NEWLINE, "newline")
-		return binary_node(next, NODE_GUARD, token, lhs.node, exit_node.node)
-	next = expect_kind(next, Lex.TOKEN_NEWLINE, "newline")
-	return unary_node(next, NODE_EXPR, token, lhs.node)
-
-export def parse_module(source: string) -> ParseResult
-	let tokens = Lex.tokenize(source)
-	var p = new_parse_state(source, tokens)
-	for token in tokens
-		if token.kind < 0 and Lex.token_is_error(Lex.token_kind_from_code(token.kind))
-			p.error = Lex.token_kind_name(token.kind)
-			p.error_line = token.line
-			return ParseResult(p, -1)
-	var children = Array[i64]()
-	while p.error == "" and not kind_is(p, Lex.TOKEN_EOF)
-		let item = parse_statement(p)
-		p = item.state
-		if p.error != ""
+				var kind: NodeKind = StringStarts()
+				if method == "ends_with"
+					let selected_kind: NodeKind = StringEnds()
+					kind = selected_kind
+				elif method == "byte_at"
+					let selected_kind: NodeKind = StringByteAt()
+					kind = selected_kind
+				elif method == "find"
+					let selected_kind: NodeKind = StringFind()
+					kind = selected_kind
+				elif method == "join"
+					let selected_kind: NodeKind = StringJoin()
+					kind = selected_kind
+				result = node(expect(first.state, ")"), kind, left, first.node, method_token)
+			continue
+		let priority = precedence(op)
+		if priority < minimum
 			break
-		children = children.append(item.node)
-	return append_node(p, NODE_MODULE, 0, children)
+		let operator_token = result.state.index
+		var after = result.state
+		after.index += 1
+		if op == "and" or op == "or"
+			var kind: NodeKind = AndStart()
+			if op == "or"
+				let selected_kind: NodeKind = OrStart()
+				kind = selected_kind
+			let start = node(after, kind, left, -1, operator_token)
+			let start_id = start.node
+			let rhs = expression(start.state, priority + 1)
+			let end = node(rhs.state, LogicalEnd(), start_id, rhs.node, operator_token)
+			var state = end.state
+			if state.error != ""
+				return Parsed(state, -1)
+			state = patch_right(state, start_id, len(state.nodes))
+			result = Parsed(state, start_id)
+			continue
+		let rhs = expression(after, priority + 1)
+		var kind: NodeKind = Add()
+		if op == "-"
+			let selected_kind: NodeKind = Subtract()
+			kind = selected_kind
+		elif op == "*"
+			let selected_kind: NodeKind = Multiply()
+			kind = selected_kind
+		elif op == "/"
+			let selected_kind: NodeKind = Divide()
+			kind = selected_kind
+		elif op == "%"
+			let selected_kind: NodeKind = Remainder()
+			kind = selected_kind
+		elif op == "&"
+			let selected_kind: NodeKind = BitAnd()
+			kind = selected_kind
+		elif op == "|"
+			let selected_kind: NodeKind = BitOr()
+			kind = selected_kind
+		elif op == "<<"
+			let selected_kind: NodeKind = ShiftLeft()
+			kind = selected_kind
+		elif op == ">>"
+			let selected_kind: NodeKind = ShiftRight()
+			kind = selected_kind
+		elif op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
+			let selected_kind: NodeKind = Compare()
+			kind = selected_kind
+		result = node(rhs.state, kind, left, rhs.node, operator_token)
+	return result
+
+def is_assignment(p: State) -> bool
+	if current(p).kind != Lex.TokenKind.index(Lex.Name)
+		return false
+	var index = p.index + 1
+	while index < len(p.tokens)
+		let mark = p.source.slice(p.tokens[!index].start, p.tokens[!index].end)
+		if mark == "."
+			if index + 1 >= len(p.tokens) or p.tokens[!index + 1].kind != Lex.TokenKind.index(Lex.Name)
+				return false
+			index += 2
+		elif mark == "["
+			var depth = 0
+			while index < len(p.tokens)
+				let bracket = p.source.slice(p.tokens[!index].start, p.tokens[!index].end)
+				if bracket == "["
+					depth += 1
+				elif bracket == "]"
+					depth -= 1
+					if depth == 0
+						index += 1
+						break
+				index += 1
+			if depth != 0
+				return false
+		else
+			break
+	if index >= len(p.tokens)
+		return false
+	let token = p.tokens[!index]
+	let op = p.source.slice(token.start, token.end)
+	return op == "=" or op == "+=" or op == "-=" or op == "*=" or op == "/="
+
+def annotation(p: State) -> State
+	var result = p
+	if text(result) == "Dict"
+		result.index += 1
+		result = expect(result, "[")
+		result = annotation(result)
+		result = expect(result, ",")
+		result = annotation(result)
+		return expect(result, "]")
+	if text(result) == "Array"
+		result.index += 1
+		result = expect(result, "[")
+		result = annotation(result)
+		return expect(result, "]")
+	if text(result) == "Optional"
+		result.index += 1
+		result = expect(result, "[")
+		result = annotation(result)
+		return expect(result, "]")
+	result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "type name")
+	# Preserve module-qualified annotations for source import resolution. The
+	# single-file checker still diagnoses them as unsupported until linking.
+	while result.error == "" and text(result) == "."
+		result.index += 1
+		result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "qualified type member")
+	return result
+
+def block(initial: State, loop_start: i64) -> State
+	var p = initial
+	p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+	p = expect_kind(p, Lex.TokenKind.index(Lex.Indent), "indented body")
+	var returned = false
+	while p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Dedent) and current(p).kind != Lex.TokenKind.index(Lex.Eof)
+		let token = p.index
+		if returned
+			return fail(p, "statement after control-flow exit")
+		if text(p) == "match"
+			p = enter_scope(p)
+			p.index += 1
+			let subject = expression(p, PREC_OR)
+			let subject_id = subject.node
+			p = expect_kind(subject.state, Lex.TokenKind.index(Lex.Newline), "newline")
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Indent), "indented match arms")
+			var exits = Array[i64]()
+			var arms = 0
+			while p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Dedent) and current(p).kind != Lex.TokenKind.index(Lex.Eof)
+				var labels = Array[i64]()
+				var qualifiers = Array[i64]()
+				var modules = Array[i64]()
+				let parenthesized = text(p) == "("
+				if parenthesized
+					p = expect(p, "(")
+				var more = true
+				while p.error == "" and more
+					let first_token = p.index
+					p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "match alternative")
+					var qualifier = -1
+					var module_token = -1
+					var label = first_token
+					if text(p) == "."
+						qualifier = first_token
+						p = expect(p, ".")
+						label = p.index
+						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "match alternative after qualifier")
+						if text(p) == "."
+							module_token = qualifier
+							qualifier = label
+							p = expect(p, ".")
+							label = p.index
+							p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "match alternative after type")
+					labels = labels.append(label)
+					qualifiers = qualifiers.append(qualifier)
+					modules = modules.append(module_token)
+					if text(p) == "|"
+						p = expect(p, "|")
+					else
+						more = false
+				if parenthesized
+					p = expect(p, ")")
+				var binders = Array[i64]()
+				var arity = -1 # Tag-only alternatives ignore payloads.
+				if text(p) == "("
+					p = expect(p, "(")
+					while p.error == "" and text(p) != ")"
+						let binder = p.index
+						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "match field binding")
+						binders = binders.append(binder)
+						if text(p) != ","
+							break
+						p = expect(p, ",")
+					p = expect(p, ")")
+					if not parenthesized and len(labels) > 1
+						p = fail(p, "grouped match bindings require parenthesized alternatives")
+						# Keep tag-only groups unambiguous: A | B, (A | B)(x).
+						arity = -1
+					else
+						arity = len(binders)
+				let first = len(p.nodes)
+				for j in 0..len(labels)
+					let candidate = node(p, MatchCase(), subject_id, arity, labels[!j])
+					let candidate_id = candidate.node
+					p = candidate.state
+					if qualifiers[!j] >= 0
+						p.match_qualifiers = p.match_qualifiers.insert(candidate_id, qualifiers[!j])
+					if modules[!j] >= 0
+						p.qualified_calls = p.qualified_calls.insert(candidate_id, modules[!j])
+				let group = node(p, MatchGroup(), first, len(p.nodes) - 1, labels[!0])
+				let group_id = group.node
+				let branch = node(group.state, If(), group_id, -1, labels[!0])
+				let branch_id = branch.node
+				p = enter_scope(branch.state)
+				for i in 0..len(binders)
+					p = node(p, MatchBind(), i, group_id, binders[!i]).state
+				p = leave_scope(block(p, loop_start))
+				if p.error != ""
+					return p
+				let exit = node(p, Else(), -1, -1, labels[!0])
+				let exit_id = exit.node
+				p = exit.state
+				p = patch_right(p, branch_id, exit_id + 1)
+				exits = exits.append(exit_id)
+				arms += 1
+			if arms == 0
+				return fail(p, "match requires at least one arm")
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Dedent), "dedent")
+			# An exhaustive match has no legal unmatched tag. Make the final
+			# false edge terminate, rather than inventing a missing return.
+			p = node(p, MatchFail(), -1, -1, token).state
+			let end = len(p.nodes)
+			for exit in exits
+				p = patch_right(p, exit, end)
+			for i in 0..arms
+				p = node(p, EndIf(), -1, -1, token).state
+			p = node(p, MatchEnd(), subject_id, -1, token).state
+			p = leave_scope(p)
+			continue
+		if text(p) == "for"
+			p = enter_scope(p)
+			p.index += 1
+			let name = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "loop binding")
+			p = expect(p, "in")
+			let lower = expression(p, PREC_OR)
+			let lower_id = lower.node
+			p = lower.state
+			var binding_id = -1
+			var upper_id = -1
+			var element_source = -1
+			if text(p) == ".."
+				p = expect(p, "..")
+				let upper = expression(p, PREC_OR)
+				upper_id = upper.node
+				let binding = node(upper.state, RangeBinding(), lower_id, upper_id, name)
+				binding_id = binding.node
+				p = binding.state
+			else
+				element_source = lower_id
+				let zero = node(p, Zero(), -1, -1, token)
+				let zero_id = zero.node
+				let upper = node(zero.state, Length(), lower_id, -1, token)
+				upper_id = upper.node
+				let binding = node(upper.state, ArrayIndex(), zero_id, upper_id, name)
+				binding_id = binding.node
+				p = binding.state
+			let one = node(p, One(), -1, -1, token)
+			let one_id = one.node
+			let compare = node(one.state, RangeCompare(), binding_id, upper_id, token)
+			let compare_id = compare.node
+			let branch = node(compare.state, RangeCondition(), compare_id, -1, token)
+			let branch_id = branch.node
+			var body = enter_scope(branch.state)
+			if element_source >= 0
+				body = node(body, ArrayElement(), element_source, binding_id, name).state
+			p = leave_scope(block(body, compare_id))
+			if p.error != ""
+				return p
+			let step = len(p.nodes)
+			p = node(p, RangeStep(), binding_id, one_id, token).state
+			p = node(p, EndWhile(), compare_id, -1, token).state
+			let end = len(p.nodes)
+			p = patch_right(p, branch_id, end)
+			for i in compare_id..step
+				if p.nodes[!i].left == compare_id
+					if kind_is(p.nodes[!i].kind, Break())
+						p = patch_right(p, i, end)
+					elif kind_is(p.nodes[!i].kind, Continue())
+						p = patch_left(p, i, step)
+			p = leave_scope(p)
+			continue
+		if text(p) == "if" or text(p) == "while"
+			let loop = text(p) == "while"
+			p = enter_scope(p)
+			let start = len(p.nodes)
+			if loop
+				p = node(p, LoopStart(), -1, -1, token).state
+			p.index += 1
+			let condition = expression(p, PREC_OR)
+			var kind: NodeKind = If()
+			if loop
+				let selected_kind: NodeKind = While()
+				kind = selected_kind
+			let branch = node(condition.state, kind, condition.node, -1, token)
+			let branch_id = branch.node
+			var body_loop = loop_start
+			if loop
+				body_loop = start
+			p = leave_scope(block(enter_scope(branch.state), body_loop))
+			if p.error != ""
+				return p
+			# An elif is an if in the preceding else scope. Parse chains
+			# iteratively; only genuinely nested source blocks recurse.
+			var current_branch = branch_id
+			var exits = Array[i64]()
+			var levels = 1
+			var has_else = false
+			while not loop and (text(p) == "elif" or text(p) == "else")
+				let alternate_token = p.index
+				has_else = text(p) == "else"
+				let alternate = len(p.nodes)
+				p = node(p, Else(), -1, -1, alternate_token).state
+				p = patch_right(p, current_branch, alternate + 1)
+				exits = exits.append(alternate)
+				p.index += 1
+				if not has_else
+					let condition = expression(p, PREC_OR)
+					let next_branch = node(condition.state, If(), condition.node, -1, alternate_token)
+					current_branch = next_branch.node
+					p = next_branch.state
+					levels += 1
+				p = leave_scope(block(enter_scope(p), loop_start))
+				if p.error != ""
+					return p
+				if has_else
+					break
+			let end = len(p.nodes)
+			if loop
+				p = node(p, EndWhile(), start, -1, token).state
+				p = patch_right(p, branch_id, end + 1)
+				for i in start..end
+					if kind_is(p.nodes[!i].kind, Break()) and p.nodes[!i].left == start
+						p = patch_right(p, i, end + 1)
+			else
+				for level in 0..levels
+					p = node(p, EndIf(), -1, -1, token).state
+				if not has_else
+					p = patch_right(p, current_branch, end)
+				for exit in exits
+					p = patch_right(p, exit, end)
+			p = leave_scope(p)
+			continue
+		elif text(p) == "let" or text(p) == "var"
+			let mutable = text(p) == "var"
+			p.index += 1
+			let name = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "binding name")
+			var type_token = -1
+			if text(p) == ":"
+				p = expect(p, ":")
+				type_token = p.index
+				p = annotation(p)
+			p = expect(p, "=")
+			var value = expression(p, PREC_OR)
+			if value.state.error == "" and text(value.state) == "else"
+				p = expect(value.state, "else")
+				p = expect(p, "return")
+				let start = node(p, OptionalExit(), value.node, -1, token)
+				let start_id = start.node
+				let fallback = expression(start.state, PREC_OR)
+				p = node(fallback.state, Return(), fallback.node, -1, token).state
+				if p.error != ""
+					return p
+				p = patch_right(p, start_id, len(p.nodes))
+				value = Parsed(p, start_id)
+			var kind: NodeKind = Binding()
+			if mutable
+				let selected_kind: NodeKind = MutableBinding()
+				kind = selected_kind
+			p = node(value.state, kind, value.node, type_token, name).state
+		elif (text(p) == "print" or text(p) == "eprint") and next_text(p) == "("
+			var kind: NodeKind = Print()
+			if text(p) == "eprint"
+				let selected_kind: NodeKind = Eprint()
+				kind = selected_kind
+			p.index += 1
+			p = expect(p, "(")
+			let value = expression(p, PREC_OR)
+			p = expect(value.state, ")")
+			p = node(p, kind, value.node, -1, token).state
+		elif text(p) == "return"
+			p = expect(p, "return")
+			let value = expression(p, PREC_OR)
+			p = node(value.state, Return(), value.node, -1, token).state
+			returned = true
+		elif text(p) == "break" or text(p) == "continue"
+			if loop_start < 0
+				return fail(p, "loop exit outside loop")
+			var kind: NodeKind = Break()
+			if text(p) == "continue"
+				let selected_kind: NodeKind = Continue()
+				kind = selected_kind
+			p.index += 1
+			p = node(p, kind, loop_start, -1, token).state
+			returned = true
+		elif is_assignment(p)
+			p.index += 1
+			if text(p) == "." or text(p) == "["
+				# Keep the mutable root as a binding reference. Each intermediate
+				# read owns a value; write modified values back from leaf to root.
+				let root = node(p, FieldTarget(), -1, -1, token)
+				var base = root.node
+				p = root.state
+				var steps = Array[i64]()
+				var final_field = -1
+				var final_index = -1
+				var final_is_field = false
+				while p.error == "" and (text(p) == "." or text(p) == "[")
+					let field = text(p) == "."
+					var field_token = -1
+					var index_node = -1
+					if field
+						p.index += 1
+						field_token = p.index
+						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "field name")
+					else
+						p = expect(p, "[")
+						p = expect(p, "!")
+						let index = expression(p, PREC_OR)
+						p = expect(index.state, "]")
+						index_node = index.node
+					if text(p) != "." and text(p) != "["
+						final_field = field_token
+						final_index = index_node
+						final_is_field = field
+						break
+					var read = Parsed(p, -1)
+					if field
+						read = node(p, FieldRead(), base, -1, field_token)
+					else
+						read = node(p, ArrayRead(), base, index_node, token)
+					base = read.node
+					p = read.state
+					steps = steps.append(base)
+				let op = text(p)
+				let operator_token = p.index
+				var old = -1
+				if op != "="
+					var read = Parsed(p, -1)
+					if final_is_field
+						read = node(p, FieldRead(), base, -1, final_field)
+					else
+						read = node(p, ArrayRead(), base, final_index, token)
+					p = read.state
+					old = read.node
+				p.index += 1
+				var value = expression(p, PREC_OR)
+				if op != "="
+					var kind: NodeKind = Add()
+					if op == "-="
+						let selected_kind: NodeKind = Subtract()
+						kind = selected_kind
+					elif op == "*="
+						let selected_kind: NodeKind = Multiply()
+						kind = selected_kind
+					elif op == "/="
+						let selected_kind: NodeKind = Divide()
+						kind = selected_kind
+					value = node(value.state, kind, old, value.node, operator_token)
+				let value_id = value.node
+				p = value.state
+				if final_is_field
+					p = node(p, ArrayFieldUpdate(), base, value_id, final_field).state
+				else
+					let target = node(p, ArrayTarget(), base, final_index, token)
+					p = node(target.state, ArraySet(), target.node, value_id, token).state
+				# The intermediate read nodes are mutable local value slots.
+				# Only their immediate parent must be updated at each step.
+				var child = base
+				for n in 0..len(steps)
+					let step = p.nodes[!steps[!len(steps) - 1 - n]]
+					if kind_is(step.kind, FieldRead())
+						p = node(p, ArrayFieldUpdate(), step.left, child, step.token).state
+					else
+						let target = node(p, ArrayTarget(), step.left, step.right, token)
+						p = node(target.state, ArraySet(), target.node, child, token).state
+					child = step.left
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+				continue
+			let op = text(p)
+			let operator_token = p.index
+			var left = -1
+			if op != "="
+				let read = node(p, Variable(), -1, -1, token)
+				p = read.state
+				left = read.node
+			p.index += 1
+			# For plain reassignment, retain the first RHS node so checking can
+			# supply the target type before visiting any expression children.
+			let rhs_start = len(p.nodes)
+			var value = expression(p, PREC_OR)
+			if op != "="
+				var kind: NodeKind = Add()
+				if op == "-="
+					let selected_kind: NodeKind = Subtract()
+					kind = selected_kind
+				elif op == "*="
+					let selected_kind: NodeKind = Multiply()
+					kind = selected_kind
+				elif op == "/="
+					let selected_kind: NodeKind = Divide()
+					kind = selected_kind
+				value = node(value.state, kind, left, value.node, operator_token)
+			var context_start = -1
+			if op == "="
+				context_start = rhs_start
+			p = node(value.state, Assign(), value.node, context_start, token).state
+		else
+			# A guard is an if on the negated condition with one exit statement.
+			p = enter_scope(p)
+			let condition = expression(p, PREC_OR)
+			let condition_id = condition.node
+			p = expect(condition.state, "else")
+			let negated = node(p, Not(), condition_id, -1, token)
+			let branch = node(negated.state, If(), negated.node, -1, token)
+			let branch_id = branch.node
+			p = branch.state
+			if text(p) == "return"
+				let exit_token = p.index
+				p.index += 1
+				let value = expression(p, PREC_OR)
+				p = node(value.state, Return(), value.node, -1, exit_token).state
+			elif text(p) == "break" or text(p) == "continue"
+				if loop_start < 0
+					return fail(p, "loop exit outside loop")
+				var kind: NodeKind = Break()
+				if text(p) == "continue"
+					let selected_kind: NodeKind = Continue()
+					kind = selected_kind
+				let exit_token = p.index
+				p.index += 1
+				p = node(p, kind, loop_start, -1, exit_token).state
+			else
+				return fail(p, "guard else requires return, break, or continue")
+			if p.error != ""
+				return p
+			let end = len(p.nodes)
+			p = node(p, EndIf(), -1, -1, token).state
+			p = patch_right(p, branch_id, end)
+			p = leave_scope(p)
+		p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+	if p.error != ""
+		return p
+	return expect_kind(p, Lex.TokenKind.index(Lex.Dedent), "dedent")
+
+def name_text(p: State, token_id: i64) -> string
+	let token = p.tokens[!token_id]
+	return p.source.slice(token.start, token.end)
+
+export def parse(source: string) -> State
+	let tokens = Lex.tokenize(source)
+	var p = State(source, tokens, Array[Node](), Array[Function](), Array[Record](), Array[Enum](), Array[UnionAlias](), Array[ConstantDecl](), Dict[string, i64](), Array[Import](), Dict[string, bool](), Dict[i64, i64](), Dict[i64, i64](), 0, "", 0, Array[Scope](), -1)
+	for token in tokens
+		if token.kind >= Lex.TokenKind.index(Lex.InvalidChar)
+			p.error = Lex.label(token.kind)
+			p.error_line = token.line
+			return p
+	while p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Eof)
+		if text(p) == "import"
+			let declaration = p.index
+			p.index += 1
+			let first = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "imported module")
+			var path = name_text(p, first)
+			while p.error == "" and text(p) == "."
+				p.index += 1
+				let segment = p.index
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "module path segment")
+				if p.error == ""
+					path += "." + name_text(p, segment)
+			p = expect(p, "alias")
+			let alias_token = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "import alias")
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+			if p.error == ""
+				let alias = name_text(p, alias_token)
+				for previous in p.imports
+					if previous.alias == alias
+						p = fail(p, "duplicate import alias: " + alias)
+				p.imports = p.imports.append(Import(path, alias, declaration))
+			continue
+		var exported = false
+		if text(p) == "export"
+			exported = true
+			p.index += 1
+			if text(p) != "enum" and text(p) != "rec" and text(p) != "let" and text(p) != "def"
+				p = fail(p, "export requires a declaration")
+				continue
+		if text(p) == "enum"
+			p.index += 1
+			let enum_name = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "enum name")
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Indent), "enum alternatives")
+			var labels = Array[i64]()
+			while p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Dedent) and current(p).kind != Lex.TokenKind.index(Lex.Eof)
+				let label = p.index
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "enum label")
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline after enum label")
+				labels = labels.append(label)
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Dedent), "dedent")
+			if p.error == ""
+				p.enums = p.enums.append(Enum(enum_name, labels))
+				if exported
+					p.exports = p.exports.insert(name_text(p, enum_name), true)
+			continue
+		if text(p) == "let"
+			p.index += 1
+			let declaration = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "declaration name")
+			p = expect(p, "=")
+			if p.error != ""
+				continue
+			if current(p).kind == Lex.TokenKind.index(Lex.Name) and next_text(p) == "|"
+				var labels = Array[i64]()
+				while p.error == ""
+					let variant = p.index
+					p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "union alternative")
+					labels = labels.append(variant)
+					if text(p) != "|"
+						break
+					p.index += 1
+				p.unions = p.unions.append(UnionAlias(declaration, labels))
+			else
+				# The bootstrap subset admits a signed decimal literal or a
+				# local/qualified name, not general initializer expressions.
+				var negative = false
+				var qualifier = -1
+				if text(p) == "-"
+					negative = true
+					p.index += 1
+				var value_token = p.index
+				if current(p).kind == Lex.TokenKind.index(Lex.Integer)
+					p.index += 1
+				elif not negative and current(p).kind == Lex.TokenKind.index(Lex.Name)
+					p.index += 1
+					if text(p) == "."
+						qualifier = value_token
+						p.index += 1
+						value_token = p.index
+						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "constant name")
+				else
+					p = fail(p, "unsupported module constant initializer (expected i64 literal or constant reference)")
+				if p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Newline)
+					p = fail(p, "unsupported module constant initializer (expected i64 literal or constant reference)")
+				if p.error == ""
+					p.constants = p.constants.append(ConstantDecl(declaration, value_token, qualifier, negative))
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+			if p.error == "" and exported
+				p.exports = p.exports.insert(name_text(p, declaration), true)
+			continue
+		if text(p) == "rec"
+			p.index += 1
+			let record_name = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "record name")
+			p = expect(p, "(")
+			var fields = Array[Field]()
+			while p.error == "" and text(p) != ")"
+				let field_name = p.index
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "field name")
+				p = expect(p, ":")
+				let type_token = p.index
+				p = annotation(p)
+				fields = fields.append(Field(field_name, type_token))
+				if text(p) != ","
+					break
+				p.index += 1
+				if text(p) == ")"
+					p = fail(p, "expected field after comma")
+			p = expect(p, ")")
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+			if p.error == ""
+				p.records = p.records.append(Record(record_name, fields))
+				if exported
+					p.exports = p.exports.insert(name_text(p, record_name), true)
+			continue
+		p = expect(p, "def")
+		let name = p.index
+		p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "function name")
+		p = expect(p, "(")
+		p = enter_scope(p)
+		let start = len(p.nodes)
+		var parameters = Array[i64]()
+		while p.error == "" and text(p) != ")"
+			let parameter_name = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "parameter name")
+			var type_token = -1
+			if text(p) == ":"
+				p.index += 1
+				type_token = p.index
+				p = annotation(p)
+			let parameter = node(p, Parameter(), -1, type_token, parameter_name)
+			p = parameter.state
+			parameters = parameters.append(parameter.node)
+			if text(p) != ","
+				break
+			p.index += 1
+			if text(p) == ")"
+				p = fail(p, "expected parameter after comma")
+		p = expect(p, ")")
+		var result = -1
+		if text(p) == "->"
+			p.index += 1
+			result = p.index
+			p = annotation(p)
+		p = leave_scope(block(p, -1))
+		if p.error == ""
+			p.functions = p.functions.append(Function(name, parameters, result, start, len(p.nodes)))
+			if exported
+				p.exports = p.exports.insert(name_text(p, name), true)
+	return expect_kind(p, Lex.TokenKind.index(Lex.Eof), "end of file")
+
+

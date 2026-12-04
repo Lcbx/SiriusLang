@@ -1,6 +1,0 @@
-def identity(x) -> i64
-	return x
-
-def main() -> i64
-	print(identity(true))
-	return 0

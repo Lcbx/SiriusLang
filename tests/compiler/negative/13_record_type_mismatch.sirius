@@ -1,4 +1,0 @@
-def main() -> i64
-	var p = {x = 2}
-	p.x = true
-	return 0

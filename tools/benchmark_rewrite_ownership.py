@@ -99,7 +99,7 @@ def main():
     flags = tuple(f'-O{args.optimization}' if flag == '-O0' else flag for flag in C_FLAGS)
     if 'clang' in Path(cc).name:
         flags += ('-Wno-unused-function',)
-    compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).native_driver(
+    compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     rss_tool = Path('/usr/bin/time')
     if args.rss and (platform.system() != 'Linux' or not rss_tool.is_file()):

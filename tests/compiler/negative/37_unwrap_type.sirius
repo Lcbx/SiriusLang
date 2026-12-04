@@ -1,4 +1,0 @@
-def main() -> i64
-	let value = 3
-	print(value!)
-	return 0

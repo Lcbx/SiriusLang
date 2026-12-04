@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare compilation of a program in the rewrite's currently supported subset."""
+"""Measure compilation of a program in the current supported subset."""
 import statistics
 import argparse
 import subprocess
@@ -15,11 +15,12 @@ from rewrite_paths import ENTRY, MODULES
 def main() -> None:
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument('--bindings', type=int, default=0, help='benchmark this many distinct bindings instead of assignments')
+	parser.add_argument('--reference', type=Path, help='optional compatible reference compiler executable')
 	args = parser.parse_args()
 	cache = BuildCache(require_cc())
 	modules = MODULES
-	rewrite = cache.native_driver('restart-compiler', ENTRY, extra_modules=modules)
-	reference = cache.native_tool('modular_cli')
+	rewrite = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=modules)
+	reference = args.reference.resolve() if args.reference else None
 	with tempfile.TemporaryDirectory() as directory:
 		root = Path(directory)
 		source = root / 'input.sirius'
@@ -31,14 +32,16 @@ def main() -> None:
 		source.write_text('def main() -> i64\n' + body + '\treturn 0\n', encoding='utf-8')
 		times = [[], []]
 		for iteration in range(6):
-			for index in ((0, 1) if iteration % 2 == 0 else (1, 0)):
+			for index in (((0, 1) if iteration % 2 == 0 else (1, 0)) if reference else (1,)):
 				start = time.perf_counter()
 				result = subprocess.run([str((reference, rewrite)[index]), str(source), str(root / 'out.c')], capture_output=True)
 				elapsed = time.perf_counter() - start
 				assert result.returncode == 0, (result.stdout, result.stderr)
 				if iteration:
 					times[index].append(elapsed)
-		print(f'{label}: existing {statistics.median(times[0]):.3f}s, rewrite {statistics.median(times[1]):.3f}s (median of 5)')
+		print(f'{label}: current {statistics.median(times[1]):.3f}s (median of 5)')
+		if reference:
+			print(f'reference {statistics.median(times[0]):.3f}s (median of 5)')
 
 
 if __name__ == '__main__':

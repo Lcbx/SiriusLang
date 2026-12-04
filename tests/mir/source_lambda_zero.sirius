@@ -1,3 +1,0 @@
-def main() -> i64
-	let callback = fn() 42
-	return callback()

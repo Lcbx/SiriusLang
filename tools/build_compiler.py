@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Build an executable Sirius compiler from committed bootstrap/compiler.c."""
+"""Build the current Sirius compiler using the independent rewrite C seed."""
 import argparse
 from pathlib import Path
 import sys
@@ -13,9 +13,10 @@ def main() -> None:
 		help='output executable path (default: ./sirius or ./sirius.exe)')
 	parser.add_argument('--rebuild', action='store_true', help='clear cached native builds')
 	args = parser.parse_args()
-	compiler = BuildCache(require_cc(), rebuild=args.rebuild).seed()
+	cache = BuildCache(require_cc(), rebuild=args.rebuild)
+	compiler = cache.rewrite_compiler()
 	copy_binary(compiler, args.output)
-	print(f'Built {args.output} from committed bootstrap/compiler.c')
+	print(f'Built {args.output} (current sources)')
 
 
 if __name__ == '__main__':

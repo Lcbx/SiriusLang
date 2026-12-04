@@ -1,3 +1,0 @@
-def main() -> i64
-	let x = ["word", 10]
-	return 0

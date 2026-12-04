@@ -1,4 +1,0 @@
-def main() -> i64
-	var table = Dict[string, string]()
-	table = table.insert("key", 20)
-	return 0

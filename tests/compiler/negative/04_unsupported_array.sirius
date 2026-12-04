@@ -1,3 +1,0 @@
-def main() -> i64
-	let xs = [1.0, 2.0]
-	return 0

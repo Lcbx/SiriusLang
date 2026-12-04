@@ -4,7 +4,7 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from bootstrap_support import check_committed, generate_fixed_point
+from bootstrap_support import check_committed, generate_rewrite_fixed_point
 from build_support import BuildCache, require_cc
 from project_paths import ROOT
 
@@ -17,16 +17,16 @@ def main() -> None:
 	args = parser.parse_args()
 	cache = BuildCache(require_cc(), rebuild=args.rebuild)
 	with tempfile.TemporaryDirectory() as tmp:
-		generated, _ = generate_fixed_point(cache, Path(tmp))
+		generated, _ = generate_rewrite_fixed_point(cache, Path(tmp))
 		committed = ROOT / 'bootstrap/compiler.c'
 		if args.check:
 			check_committed(committed, generated)
 		else:
 			if committed.read_bytes() != generated:
 				committed.write_bytes(generated)
-				print('Updated bootstrap/compiler.c (fixtures not run)')
+				print(f'Updated {committed.relative_to(ROOT)} (fixtures not run)')
 			else:
-				print('bootstrap/compiler.c already current (fixtures not run)')
+				print(f'{committed.relative_to(ROOT)} already current (fixtures not run)')
 
 
 if __name__ == '__main__':
