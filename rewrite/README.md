@@ -703,6 +703,10 @@ They are never initialized or cleaned as owning roots. In both last-use
 layouts the final verifier tracks all possibly owned slots and supplies a
 sparse cleanup plan. C omits `Clear` for a proven-empty slot and releases only
 possibly occupied slots at each return, excluding the transferred result.
+Whole-slot result writes that are definitely empty (including consumed
+receivers reset before result storage) bypass overwrite-release helpers.
+Possible ownership at a join or backedge still requires replacement cleanup;
+field replacements and explicit drops are unchanged.
 Logical MIR cleanup lists remain complete and verified. Conservative and
 scope-drop emission retain full-frame cleanup. Final verification shares
 decoded flow information with interval construction; only interval envelopes
@@ -796,7 +800,10 @@ slot. The verifier collects the plan only after CFG convergence (or directly
 in straight-line code). A possibly owned slot is never omitted merely because
 it is dead to value liveness. Physical reuse retains the same conservative
 intervals, including explicit clears; roots remaining at a return cannot
-share a physical cell. Entry zero initialization is unchanged.
+share a physical cell. The same plan provides ordered instruction indices
+for whole-slot initialization without an overwrite release. The MIR
+verifier and conservative emission keep their existing contracts; the
+optimization does not alter entry zero initialization.
 See `rewrite/tests/test_rewrite_ownership_ir.py` and
 [ownership benchmarks](benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.

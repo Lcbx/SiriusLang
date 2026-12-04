@@ -80,6 +80,17 @@ def main():
         assert reused_rows[1]['zero_cells'] < dense_rows[1]['zero_cells'], (dense_rows, reused_rows)
         assert sum(reused_rows[1]['return_cells']) < reused_rows[1]['zero_cells'], reused_rows
         for path in (generated, reused):
+            # First definitions must bypass the implicit replacement helper
+            # in every owning storage family, in either layout.
+            emitted_code = path.read_text()
+            for pattern in (r'\bs\[\d+\] = s_string_from_bytes\(',
+                            r'\ba\[\d+\] = s_array_i64_make\(',
+                            r'\bb\[\d+\] = s_array_make\(',
+                            r'\bd\[\d+\] = s_dict_new\(',
+                            r'\br\d+\[\d+\] = retain_R\d+\(',
+                            r'\bo\d+\[\d+\] = constructed;',
+                            r'\bu\d+\[\d+\] = value;'):
+                assert re.search(pattern, emitted_code), pattern
             compile_rewrite_c(cache.cc, path, program, audited)
             result = run([program])
             assert normalize_newlines(result.stdout) == b'old\nnew\ntrue\nnew\n', result
@@ -88,7 +99,7 @@ def main():
         run([compiler, '--compile-modules', root, 'Main', driver_c])
         compile_rewrite_c(cache.cc, driver_c, driver, audited)
         run([driver])
-        print('PASS intervals: may-owned roots, conditional Clear, joins, backedges, transfers and nested borrow dependencies')
+        print('PASS intervals and initialization: may-owned roots, conditional Clear, joins, backedges, transfers and nested borrow dependencies')
         # Compare identical ownership pipelines on representative source
         # fixtures, and measure ARC/CoW counts rather than just output.
         profile = root / 'profile.o'

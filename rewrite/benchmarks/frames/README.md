@@ -518,3 +518,77 @@ rewrite emit identical 3,591,806-byte C (SHA-256
 `c1be2d52337c14e6336a65d02174d3872c124814a22bf4cb05eae2c925b4bd78`).
 Full regression suite, Windows, whole-compiler shadow-root audit and peak
 memory measurements remain untested.
+
+
+## Result initialization without overwrite release
+
+Matched translation of the preceding sparse-cleanup compiler graph, Linux
+x86-64, Clang 17 `-O0`, three alternating runs. Reuse final verifier
+may-initialization facts to mark whole-slot result writes that need no old
+value released. This includes consuming receiver updates that reset the
+result cell before storing. Retain the release helper for possibly occupied
+replacements, even on a loop revisit or a partially initialized join. Field
+updates, explicit drops, entry zeroing and the conservative MIR contract
+are unchanged; both last-use layouts use the same emission plan.
+
+| Metric | Baseline | Initialization |
+| --- | ---: | ---: |
+| Dense translation median | 5.042 s | 4.631 s |
+| Reused translation median | 5.978 s | 5.432 s |
+| Dense emitted bytes | 3,591,806 | 3,481,344 |
+| Reused emitted bytes | 3,468,094 | 3,357,632 |
+| Static replacement-helper calls (either layout) | 17,065 | 9,115 |
+
+Static calls count `store_*(&` occurrences (not helper definitions). Removed
+7,950 calls: 4,038 string, 1,887 record, 875 generic array, 517 i64 array,
+362 union, 137 dictionary and 134 optional. They include no-op releases of
+zero-initialized aggregates, not just null pointer releases. Raw paired times
+(seconds): dense 5.042/4.631, 4.913/4.502, 5.164/4.726; reused
+6.060/5.432, 5.978/5.689, 5.871/5.237. Each compiler/layout's three outputs
+are byte-identical. Dense matched SHA-256 before/after:
+`c1be2d52337c14e6336a65d02174d3872c124814a22bf4cb05eae2c925b4bd78` /
+`db2e477ea37950a4780741aef68226459552ccb7773c8b13a158b56bd7c7920e`.
+Native R3/R4 fixed point: 3,491,215 bytes (SHA-256
+`082af7d66bb621adcbfaf8c1771081d0a02381aebe95b1fd24185ae6d24fa809`).
+
+All sixteen selected regression suites pass (slots, frames, borrows,
+early-drops, lexical, call-take, ownership-IR, ownership-profile, contextual
+unions, nested updates, optionals, managed arrays, dictionaries, aggregate
+rewrap, equality and I/O). Exact plan tests cover first writes, true
+replacement, explicit drop, conditional ownership at joins, loop revisits,
+consuming receiver transfers, borrowed cells and packed-state boundaries.
+Native ARC-audited fixtures assert direct initialization for every owning
+storage family in both layouts.
+
+To isolate generated-code effects, compile both matched dense C outputs
+with identical Clang/runtime flags, then run each on the same preceding
+source graph. Both generated compilers implement the same preceding
+compiler logic and emit identical 3,591,806-byte C. Three alternating
+paired times (seconds): 6.063/5.035, 5.517/4.927, 5.248/4.474 (medians
+5.517/4.927 s, 10.7% lower). Median maximum RSS from `/usr/bin/time -f %M`
+was 35,324/35,088 KiB. Timing samples are small and only cover `-O0`.
+
+For a separate profiled run of each matched binary, define
+`SIRIUS_OWNERSHIP_PROFILE` and `SIRIUS_OWNERSHIP_PEAK`; instrument a scratch
+copy of the runtime to count null arguments at entry to each of
+`s_array_i64_release`, `s_string_release`, `s_array_release`, and
+`s_dict_release` (before the existing null guard). Report the four counters
+at normal exit, e.g. with `atexit` in `s_rewrite_init`. The shipped runtime
+is unchanged. These null calls are not counted by ordinary ARC counters.
+
+| Dynamic null-release calls | Baseline | Initialization |
+| --- | ---: | ---: |
+| i64 arrays | 20,329,210 | 1,598 |
+| Strings | 12,372,685 | 0 |
+| Generic arrays | 20,265,486 | 6,477 |
+| Dictionaries | 1,214,938 | 0 |
+| Total | 54,182,319 | 8,075 |
+
+All ordinary ownership counters and peak live buffer counts (161,668)
+match exactly; tracked allocations and frees balance. Both profiled runs
+emit identical C. This confirms the optimization removes empty release
+checks rather than changing actual credits or clone behavior on this graph.
+
+The fresh legacy-seed-built rewrite emits exactly the native R3/R4 fixed
+point. Full regression suite, Windows and whole-compiler shadow-root ARC
+audit were not performed.

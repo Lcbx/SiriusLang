@@ -15,7 +15,7 @@ def plan(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) ->
 	let verified = IR.verify_module_layout(IR.Module([f], 0, table, "", 0), true)
 	if verified.error != ""
 		print(verified.error)
-		return IR.CleanupPlan([-1], [])
+		return IR.CleanupPlan([-1], [], [])
 	return verified.cleanups[!0]
 
 def exact_slots(actual: Array[i64], expected: Array[i64]) -> bool
@@ -142,4 +142,28 @@ def main() -> i64
 	let conditional = plan(maybe_clear, [t, b, i], table)
 	if not exact_slots(conditional.empty_clears, [6]) or not one_return(conditional, [])
 		return 21
+	# First writes, genuine replacement, and an explicit drop before reuse.
+	let writes: Array[IR.Instruction] = [IR.StringConstant(0, "first"), IR.StringConstant(0, "second"), IR.Drop(0), IR.StringConstant(0, "third"), IR.Constant(1, 0), IR.ReturnTake(1, [0])]
+	if not exact_slots(plan(writes, [t, i], table).initial_writes, [0, 3])
+		return 22
+	# The destination may be owned on just one incoming edge. A replacement
+	# must release it, although definite initialization is false at the join.
+	let join_write: Array[IR.Instruction] = [IR.Constant(1, 1), IR.Branch(1, 4), IR.StringConstant(0, "old"), IR.Jump(5), IR.Nop(), IR.StringConstant(0, "new"), IR.Constant(2, 0), IR.ReturnTake(2, [0])]
+	if not exact_slots(plan(join_write, [t, b, i], table).initial_writes, [2])
+		return 23
+	# A single definition may execute repeatedly. On a loop revisit the
+	# destination is occupied even if it is empty on initial entry.
+	let loop_write: Array[IR.Instruction] = [IR.Constant(1, 1), IR.StringConstant(0, "loop"), IR.Branch(1, 1), IR.Constant(2, 0), IR.ReturnTake(2, [0])]
+	if len(plan(loop_write, [t, b, i], table).initial_writes) != 0
+		return 24
+	# A consuming receiver update resets its destination before storing the
+	# result only if source and destination coincide. A different, occupied
+	# destination still needs its previous credit released.
+	let a = IR.find_array(table, i)
+	let takes: Array[IR.Instruction] = [IR.Constant(2, 1), IR.MakeArray(0, [2]), IR.ArrayAppendTake(0, 0, 2), IR.MakeArray(1, [2]), IR.ArrayAppendTake(1, 0, 2), IR.ReturnTake(2, [0, 1])]
+	if not exact_slots(plan(takes, [a, a, i], table).initial_writes, [1, 2, 3])
+		return 25
+	# The high bit is an owning destination, not a scalar or borrowed slot.
+	if not exact_slots(high_plan.initial_writes, [0]) or not exact_slots(borrowed_plan.initial_writes, [0, 1, 4])
+		return 26
 	return 0

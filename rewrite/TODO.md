@@ -85,8 +85,8 @@ parenthesized numbers are the milestones below, which hold the details.
    entry. Lexical ranges and source points now survive lowering and MIR rewriting;
    a separate opt-in scope-drop pass uses conditional clears on exiting edges.
    Done: reuse final verifier may-initialization facts to omit proven-empty
-   clears and exit cleanup in both last-use layouts. Next: use empty-destination
-   facts to separate initialization from overwrite release, then prove entry
+   clears and exit cleanup in both last-use layouts. Done: use empty-destination
+   facts to separate initialization from overwrite release. Next: prove entry
    zeroing unnecessary where safe; broaden last-use transfers.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
@@ -562,8 +562,9 @@ The emitter still inserts retains/releases around managed calls, constructors
 and other container operations. So far, borrowed append/insert receivers and
 typed copies and moves have explicit initialization/overwrite operations, and
 return ownership and exit cleanup are explicit. Other result operations still
-have implicit overwrite cleanup. The verifier checks definite availability,
-possible initialization for init destinations, consumed slots and conservative
+have implicit overwrite cleanup, now omitted for proven initialization sites
+in last-use C emission. The verifier checks definite availability, possible
+initialization for init destinations, consumed slots and conservative
 exit-cleanup coverage, but does not yet establish ownership balance for general
 lifetimes.
 
@@ -689,9 +690,8 @@ Open:
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).
   The final verifier now derives sparse clear/exit emission from possible
-  initialization in last-use mode. Next: use empty-destination facts for
-  other result operations and account for partially moved values and broader
-  loans. Direct terminal
+  initialization in last-use mode, including proven-empty result writes.
+  Next: account for partially moved values and broader loans. Direct terminal
   return transfer now verifies that its result is owned, including with
   borrowed parameters and projections.
 - [x] **Measure the cost of the zero representation.** The
@@ -713,11 +713,18 @@ Open:
   shrinks by 16.7%, and median translation time falls 6.695 -> 4.978 s.
   Conservative and scope-drop modes retain full cleanup. Earlier December 3
   experiments were reverted; see [measurements](benchmarks/frames/README.md).
-- [ ] **Selective entry zeroing and result initialization.** First use
-  verified empty-destination facts to replace implicit overwrite release
-  with initialization. Separately prove which physical cells need entry zero
+- [x] **Result initialization without overwrite release.** Reuse the final
+  verifier's may-initialization facts to identify whole-slot writes that are
+  empty on every incoming path, or whose receiver is consumed before storing.
+  Keep true replacements, field updates and explicit drops unchanged. Both
+  last-use layouts consume the same sorted instruction-index plan. Matched
+  C removes 7,950 replacement-helper calls; dense median translation time
+  5.042 -> 4.631 s. See [measurements](benchmarks/frames/README.md).
+- [ ] **Selective entry zeroing.** Prove which physical cells need entry zero
   initialization under conditional definitions, loop revisits and reuse.
-  Preserve a zero-safe fallback and measure frame/ARC/CoW/fixed-point effects.
+  Consider conditional releases at joins where a slot may own a value on one
+  path but has never been initialized on another. Preserve a zero-safe fallback
+  and measure frame/ARC/CoW/fixed-point effects.
 - [ ] **Control-flow ownership verification.** Valid use of live slots, balanced
   ownership across joins and loops, correct overwrites, early exits and
   returns, and no double drops or use after transfer. Account for borrowed

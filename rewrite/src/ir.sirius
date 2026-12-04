@@ -1434,11 +1434,11 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 # Final verification can also collect sparse emission cleanup. Raw MIR keeps
 # its complete cleanup lists; the optional plan is derived only from verified
 # may-initialization facts, never from ordinary value liveness.
-export rec CleanupPlan(empty_clears: Array[i64], returns: Array[Array[i64]])
+export rec CleanupPlan(empty_clears: Array[i64], returns: Array[Array[i64]], initial_writes: Array[i64])
 rec CheckedBody(error: string, cleanup: CleanupPlan)
 
 def invalid_body(error: string) -> CheckedBody
-	return CheckedBody(error, CleanupPlan([], []))
+	return CheckedBody(error, CleanupPlan([], [], []))
 
 # The tracked may bits contain all owning slots when collecting a plan.
 # ReturnTake transfers exactly its one input; raw Return transfers none.
@@ -1532,6 +1532,7 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			may_mask[!word] = may_mask[!word] | (1 << (slot % INTEGER_BITS))
 		checks_empty = true
 	var empty_clears = Array[i64]()
+	var initial_writes = Array[i64]()
 	var returns = Array[Array[i64]]()
 	# The optional second half tracks possible initialization (union at joins).
 	var fact_words = words
@@ -1557,6 +1558,10 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			if checks_empty and flow.requires_empty and initialized(blank, words * INTEGER_BITS + flow.dst)
 				return invalid_body("initialization requires empty destination")
 			if collect
+				# Only whole-slot writes use this proof; mutation has no dst.
+				if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
+					if not initialized(blank, words * INTEGER_BITS + flow.dst) or contains_slot(flow.consumed, flow.dst)
+						initial_writes = initial_writes.append(i)
 				if len(flow.inputs) == 0 and len(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
 					if not checks_empty or not initialized(blank, words * INTEGER_BITS + flow.consumed[!0])
 						empty_clears = empty_clears.append(i)
@@ -1577,7 +1582,7 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				if checks_empty and (may_mask[!word] & (1 << (flow.dst % INTEGER_BITS))) != 0
 					blank[!(words + word)] = blank[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
 			finished = flow.next < 0
-		return CheckedBody("", CleanupPlan(empty_clears, returns))
+		return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes))
 	var incoming = Array[Array[i64]]()
 	var reached = Array[bool]()
 	for i in 0..count
@@ -1637,6 +1642,10 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			if input >= 0 and not initialized(incoming[!i], input)
 				return invalid_body("undefined input slot")
 		if collect
+			# Only whole-slot writes use this proof; mutation has no dst.
+			if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
+				if not initialized(incoming[!i], words * INTEGER_BITS + flow.dst) or contains_slot(flow.consumed, flow.dst)
+					initial_writes = initial_writes.append(i)
 			if len(flow.inputs) == 0 and len(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
 				if not checks_empty or not initialized(incoming[!i], words * INTEGER_BITS + flow.consumed[!0])
 					empty_clears = empty_clears.append(i)
@@ -1645,7 +1654,7 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				if len(flow.consumed) != 0
 					transferred = flow.consumed[!0]
 				returns = returns.append(return_owners(incoming[!i], words, transferred, checks_empty))
-	return CheckedBody("", CleanupPlan(empty_clears, returns))
+	return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes))
 
 # Remove unreachable structural markers after early exits, remapping targets.
 export def prune(program: Program) -> Program
