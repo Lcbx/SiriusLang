@@ -66,18 +66,18 @@ The milestones below retain detailed requirements and historical evidence.
    be `-1` but no longer selects the operation. Existing `OperandOwnership`,
    field-path verification, last-use eligibility, loan stability, remapping
    and typed emission are shared. The record remains owned; its collection
-   field is moved, updated and restored within one instruction. Add indexed
-   replacement as a third kind in the next step.
-2. Implement direct checked indexed replacement of record-field arrays,
-   including updates of fields within inline array elements (e.g.
-   `p.nodes[!id].right = target`). Preserve evaluation and bounds-check order,
-   parent CoW, managed children, repeated operands and live borrows. Fall back
-   to conservative lowering when the root or path cannot be proven safe.
-   Prefer fused operations with no observable partially moved parent. Cover
-   unique and shared arrays, nested fields, negative/out-of-bounds indices,
-   argument reads of the receiver and malformed MIR. Require zero avoidable
-   clones in unique updates and exact snapshot preservation. Do not introduce
-   user-visible mutation or runtime record tracking.
+   field is moved, updated and restored within one instruction. Indexed
+   replacement addresses the array field directly.
+2. Done: `FieldReplace` supports checked replacement in field-only record
+   paths rooted at mutable bindings, including outer writeback of updated
+   inline array elements and compound assignment. Lowering removes only
+   proven redundant path reads/writebacks and preserves earlier checked reads
+   and RHS evaluation order. The emitter reuses ordinary checked array-set
+   helpers at the field address; the record remains owned. The index is not
+   consumed; the managed value may transfer at position two. Unrecognized
+   paths retain the original lowering. The focused fixture drops from eight
+   clones to two (both real snapshots), with 16 -> 4 copied elements.
+   [Measurements](benchmarks/ownership/README.md#checked-field-replacement-december-4).
 3. Remove manual parser arena detachment where the generalized instruction
    achieves the same or better copy budget. Preserve the semantic checker's
    original syntax snapshot and separate resolved arena unless measurements
@@ -479,9 +479,12 @@ number of ways that an operand's ownership is represented.
 
 5. Done for append/insert (P0): `FieldUpdate` has explicit operation kinds
    and reuses the position-based credit model; the lowering helper is
-   `FieldUpdatePattern`. Next extend fused paths to indexed replacements
-   before considering broader standalone collection update or optional-default
-   consolidation; those are evidence-gated follow-ups.
+   `FieldUpdatePattern`. `FieldReplace` now covers checked array replacements
+   at record-field paths. Four remaining `Take` variants are intentional for
+   now: `ArrayAppendTake`/`DictInsertTake` distinguish elaborated receiver
+   consumption from raw borrowed updates, `OptionalDefaultTake` represents
+   branch-specific restoration, and `ReturnTake` carries verified cleanup.
+   Broader consolidation remains evidence-gated and is not required for P0.
 
 Do not add an unconditional wrapper or heap-backed operand vector to every
 MIR instruction without measuring its effect on the compiler's own storage
@@ -882,19 +885,20 @@ Open:
   `FieldUpdatePattern` replace the previous MIR and lowering names. The
   verifier rejects mismatched operation kinds, paths and key operands. The
   existing append and insert paths share the original ownership contract.
-- [ ] **Indexed aggregate paths (P0).** Extend `FieldUpdateKind` and the fused
-  path to checked array replacement, including fields
-  of inline elements; preserve evaluation and bounds-check order, parent CoW,
-  child ownership and loan dependencies. Verify managed replacement credits and
-  repeated inputs with the existing position-based machinery. Chained updates
-  and nonidentical paths remain conservative unless proven safe. Keep any
-  temporarily detached child internal to one instruction; do not introduce
-  partially moved aggregate states without a separate verified design. Compare
-  native output, exact ARC/CoW counts, invalid MIR and the self-hosted fixed
-  point. Remove manual arena detachment only after reproducing its measured
-  copy benefit. Single-definition field borrows already span CFG edges;
-  multiple-definition loans, indexed projections and additional argument-read
-  aliases remain evidence-gated follow-ups.
+- [x] **Indexed record-field array replacement (P0).** `FieldReplace` uses
+  the existing ownership-position and mutation contracts. Direct array field
+  assignments and reverse writeback of modified inline elements update the
+  owned field cell without a retained intermediate receiver. Earlier checked
+  reads remain in place; nonmatching paths fall back to ordinary lowering.
+  The existing MIR verifier and remapper cover replacement operands, paths,
+  live loans and transfer credits. Native regression tests cover both array
+  layouts, managed children, nested and compound updates, real snapshots and
+  bounds/evaluation order in all four emission modes. The default fixture
+  clones only twice for genuine snapshots. Manual arena detachment remains
+  pending a measured removal experiment (P0 step 3). Single-definition field
+  borrows already span CFG edges; multiple-definition loans, indexed
+  projections and additional argument-read aliases remain evidence-gated
+  follow-ups.
 - [ ] **Remaining instruction ownership.** Distinguish initialization,
   overwrite, borrowed reads and owned results for other instructions, moving
   remaining cleanup policy out of C emission incrementally (§8, §13.1).

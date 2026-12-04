@@ -155,6 +155,60 @@ def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUp
 		return none
 	return FieldUpdatePattern(owner, path, skipped.append(rhs))
 
+# Recognize an indexed writeback into a field-only path rooted at a mutable
+# binding. Preserve earlier reads (including checked index reads and compound
+# assignments), but remove the reverse record writebacks and unused snapshots.
+def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldUpdatePattern
+	let none = FieldUpdatePattern(-1, [], [])
+	let nodes = checked.parsed.nodes
+	let assignment = nodes[!id]
+	let target = nodes[!assignment.left]
+	if not Parser.kind_is(target.kind, Parser.ArrayTarget()) or target.left < 0
+		return none
+	let leaf = target.left
+	var child = leaf
+	var writeback = id + 1
+	var reversed = Array[i64]()
+	var reads = Array[i64]()
+	var skipped = Array[i64]()
+	while Parser.kind_is(nodes[!child].kind, Parser.FieldRead())
+		let read = nodes[!child]
+		if writeback >= end or not no_conversion(checked, child)
+			return none
+		let back = nodes[!writeback]
+		let field = checked.references[!child]
+		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != read.left or back.right != child or checked.references[!writeback] != field
+			return none
+		reversed = reversed.append(field)
+		reads = reads.append(child)
+		skipped = skipped.append(writeback)
+		writeback += 1
+		child = read.left
+	if len(reversed) == 0 or not Parser.kind_is(nodes[!child].kind, Parser.FieldTarget())
+		return none
+	let owner = checked.references[!child]
+	var path = Array[i64]()
+	for j in 0..len(reversed)
+		path = path.append(reversed[!len(reversed) - 1 - j])
+	let type = IR.field_path_type(checked.type_table, checked.types[!owner], path)
+	if not IR.is_array(checked.type_table, type) or type != checked.types[!leaf]
+		return none
+	# Work from leaf to root. A read may be needed to obtain an old element
+	# before the RHS, so only erase a snapshot with no remaining syntax uses.
+	# Node operands sometimes encode other coordinates; treating those as
+	# uses as well is deliberately conservative.
+	for read in reads
+		var used = false
+		for j in read + 1..id
+			if j != assignment.left and not IR.contains_slot(skipped, j)
+				let use = nodes[!j]
+				if use.left == read or use.right == read
+					used = true
+					break
+		if not used
+			skipped = skipped.append(read)
+	return FieldUpdatePattern(owner, path, skipped)
+
 # Fresh literals and record constructors have one syntactic parent. Their
 # owned credits need not survive construction of that parent or its binding.
 def fresh_container_or_record(checked: Semantic.Checked, id: i64) -> bool
@@ -225,6 +279,12 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			if owner >= 0
 				direct_reads = direct_reads.insert(parsed.nodes[!node.left].left, owner)
 				direct_updates = direct_updates.insert(node.left, owner)
+		elif Parser.kind_is(node.kind, Parser.ArraySet())
+			let update = direct_field_replace(checked, i, function.end)
+			if update.owner >= 0
+				field_updates = field_updates.insert(i, update)
+				for skip in update.skipped
+					skipped_fields = skipped_fields.insert(skip, true)
 		elif Parser.kind_is(node.kind, Parser.ArrayFieldUpdate())
 			let update = direct_field_update(checked, i, function.end)
 			if update.owner >= 0
@@ -375,12 +435,16 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.ArraySet
 				let target = parsed.nodes[!node.left]
 				let index = target.right
-				var input = target.left
-				if input < 0
-					input = checked.references[!node.left]
-				elif Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
-					input = checked.references[!input]
-				instructions = instructions.append(IR.ArraySet(input, index, input_slot(node.right, redirects), false))
+				let field_update = field_updates.get(i) or FieldUpdatePattern(-1, [], [])
+				if field_update.owner >= 0
+					instructions = instructions.append(IR.FieldUpdate(field_update.owner, field_update.path, IR.FieldReplace(), index, input_slot(node.right, redirects), IR.NoTransfer()))
+				else
+					var input = target.left
+					if input < 0
+						input = checked.references[!node.left]
+					elif Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
+						input = checked.references[!input]
+					instructions = instructions.append(IR.ArraySet(input, index, input_slot(node.right, redirects), false))
 			Parser.FieldRead
 				var input = node.left
 				if Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())

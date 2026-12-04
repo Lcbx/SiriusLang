@@ -2201,3 +2201,54 @@ and remapping of both append and insertion. Native fixed point: 3,615,406
 bytes, SHA-256
 `def4d5bdd015ff0d290d0333f3abdd4676338eba76af2ef5d07b1b2c956fd69d`.
 No execution-time improvement is claimed.
+
+### Checked field replacement (December 4)
+
+`FieldReplace` extends `FieldUpdateKind` with checked array replacement.
+It shares the `ArraySet` C-emission helper and addresses the record field
+cell directly. The root is a mutable binding and the path prefix contains
+only record fields; the parser's reverse writebacks must match exactly.
+Earlier reads (including checked element reads before the RHS) are preserved
+if used, and unrecognized paths fall back to ordinary lowering. The index
+is an i64 and remains borrowed; an owned managed replacement may transfer
+at operand position two. There are no runtime or MIR opcode additions.
+
+Matched source fixture `tests/drivers/field_replace.sirius`, Clang -O2
+with ownership profiling and the default pipeline:
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 23 | 13 |
+| i64 retains | 12 | 1 |
+| Generic-array retains | 23 | 2 |
+| String retains | 16 | 10 |
+| i64 clones | 3 | 1 |
+| Generic-array clones | 5 | 1 |
+| i64 copied elements | 6 | 2 |
+| Generic-array copied elements | 10 | 2 |
+
+Default and reused-slot profiles agree exactly; both remaining clones
+preserve the live snapshot. Conservative and scope-drop profiles agree
+as well, with i64/generic clones falling from 3/5 to 2/3. Earlier reads
+may still hold snapshots in these modes. All allocations balance.
+`tests/test_rewrite_field_replace.py` checks the direct field C calls,
+both array layouts, nested/compound updates, managed replacements,
+negative indices, exact profiles, ARC and bounds/evaluation order in all
+four modes. Direct MIR credit/type/remapping cases are included in
+`tests/drivers/collection_update_take_ir.sirius`.
+
+Matched compiler self-compilation on the updated source graph:
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 5,620,809 | 5,621,866 |
+| Total retains | 8,691,103 | 8,690,840 |
+| Generic-array clones | 3,764 | 3,764 |
+| Generic-array copied elements | 5,196,298 | 5,196,298 |
+
+The extra lowering analysis costs 1,057 allocations in this workload;
+copy volume and reallocations are unchanged. The compiler source still
+uses the manual arena workaround, so removing that is a separate measured
+step. Native fixed point: 3,639,060 bytes, SHA-256
+`87a1f17c6792e5ae8e3818dc5df64f404d4fac9587dd234a052d3b208fbaded3`.
+No compiler execution-time improvement is claimed.

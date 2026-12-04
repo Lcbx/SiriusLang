@@ -483,8 +483,9 @@ export rec DictInsertTake(dst: i64, input: i64, key: i64, value: i64, takes: Ope
 export enum FieldUpdateKind
 	FieldAppend
 	FieldInsert
+	FieldReplace
 
-# Append has no key operand (key must be -1). Insert requires a key slot.
+# Append has no key operand (key must be -1). Insert uses a key; replace uses an i64 index.
 export rec FieldUpdate(record: i64, path: Array[i64], kind: FieldUpdateKind, key: i64, value: i64, takes: OperandOwnership)
 export rec ArraySet(input: i64, index: i64, item: i64, take_item: bool)
 export rec MakeRecord(dst: i64, type: i64, inputs: Array[i64], takes: OperandOwnership)
@@ -1192,6 +1193,11 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					expected_first = types[!record]
 					expected_second = dict_key(table, leaf)
 					expected_third = dict_value(table, leaf)
+				elif FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace) and in_bounds(key, program.slots) and is_array(table, leaf)
+					inputs = inline_slots(3, record, key, value)
+					expected_first = types[!record]
+					expected_second = integer
+					expected_third = array_element(table, leaf)
 				else
 					return invalid_flow("invalid field update path or key")
 				position_takes = takes
@@ -3346,7 +3352,7 @@ def propagate_borrow_reads(instruction: Instruction, aliases: Array[i64]) -> Ins
 			return BorrowPath(dst, aliases[!input], path)
 		FieldUpdate(record, path, kind, key, value, takes)
 			var local_key = -1
-			if FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldInsert)
+			if FieldUpdateKind.index(kind) != FieldUpdateKind.index(FieldAppend)
 				local_key = aliases[!key]
 			return FieldUpdate(record, path, kind, local_key, aliases[!value], takes)
 		SetField(record, index, input, take_input)
@@ -3838,7 +3844,7 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 			return BorrowPath(slots[!dst - base], slots[!input - base], path)
 		FieldUpdate(record, path, kind, key, value, takes)
 			var local_key = -1
-			if FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldInsert)
+			if FieldUpdateKind.index(kind) != FieldUpdateKind.index(FieldAppend)
 				local_key = slots[!key - base]
 			return FieldUpdate(slots[!record - base], path, kind, local_key, slots[!value - base], takes)
 		SetField(record, index, input, take_input)

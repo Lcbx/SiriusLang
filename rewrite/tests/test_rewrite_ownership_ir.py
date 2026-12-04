@@ -108,8 +108,9 @@ def main():
         # Fresh record moves remove one more i64-buffer and string retain.
         # Direct managed call argument lowering removes two i64, one generic
         # array, one dictionary and five string retains in conservative mode.
+        # Fused indexed field replacement removes two more i64 retains.
         for kind, retained, allocated, clones in (
-                ('i64', 15, 3, 2), ('array', 3, 2, 1), ('dict', 5, 3, 2)):
+                ('i64', 13, 3, 2), ('array', 3, 2, 1), ('dict', 5, 3, 2)):
             assert counts[f'{kind}_retain'] == retained, counts
             assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == allocated, counts
             assert counts[f'{kind}_release'] == retained + allocated, counts

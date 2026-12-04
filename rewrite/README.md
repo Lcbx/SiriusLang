@@ -74,7 +74,7 @@ Equal-key overwrites dispose of an unused taken key; shared containers still
 clone their existing contents.
 `MakeArray` transfers selected element positions into an array literal;
 `ArraySet` with `take_item = true` transfers the replacement element while
-preserving receiver ownership. `FieldUpdate` optionally transfers appended elements or selected
+preserving receiver ownership. `FieldUpdate` optionally transfers appended or replacement elements, or selected
 dictionary entries in an inline record-field path using the same position
 metadata as `DictInsertTake`. Its receiver remains owned. These use the same CoW
 fallback and exclude live or borrowed credits and duplicate consumption.
@@ -145,8 +145,8 @@ Parser branch and scope fixups explicitly detach their array fields before
 indexed updates; semantic resolution updates a separate local arena before
 installing it in the checked state. This avoids redundant CoW from nested
 field writeback while preserving the original parsed snapshot for generic
-specialization and errors. The approach is a compiler-source optimization,
-not general indexed field-update fusion. See the [matched measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
+specialization and errors. These compiler-source workarounds predate `FieldReplace`; removing manual
+parser detachment now requires a matched copy-budget comparison. See the [matched measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
@@ -869,22 +869,29 @@ or `v = v.insert(k, x)` evaluates its arguments and then emits a same-slot
 `ArrayAppendTake`/`DictInsertTake`. Identical inline record paths, e.g.
 `state.child.items = state.child.items.append(x)`, use
 `FieldUpdate(record, path, kind, key, value, takes)`. The explicit
-`FieldUpdateKind` selects `FieldAppend` or `FieldInsert`; append has no key
-operand (`key = -1` is the canonical unused field). It
-consumes and restores the child buffer in one instruction, so the parent is
-always available at MIR boundaries. The verifier checks the record path,
-leaf container and operand types, and definite parent initialization. No
-record reference count or partial-ownership runtime flag is needed. Indexed
-paths, conversions, chained updates, nonself assignments and persistent
-iteration snapshots retain conservative lowering. Argument expressions run
+`FieldUpdateKind` selects `FieldAppend`, `FieldInsert` or `FieldReplace`;
+append has no key operand (`key = -1` is the canonical unused field).
+Append and insert consume and restore the child buffer in one instruction.
+Replacement uses an i64 index and passes the field cell directly to the
+same checked runtime set helpers as `ArraySet`. Lowering recognizes the
+reverse record writebacks of `state.child.items[!i] = value` and outer
+writeback of `state.nodes[!i].field = value`, preserving earlier checked
+reads and compound/RHS evaluation order. The verifier checks the record
+path, leaf container and operand types, and definite parent initialization.
+The parent remains owned. No record reference count or partial-ownership
+runtime flag is needed. Paths not matching the verified field-only prefix,
+conversions of the receiver path, chained append/insert updates, nonself
+append/insert assignments and persistent iteration snapshots retain
+conservative lowering. Argument expressions run
 before the update, and other genuine or temporary aliases still trigger the
 runtime uniqueness check. All five unshared benchmark fixtures have zero
 clones and copied elements at all three sizes. The four plain-container cases
 also have zero receiver-buffer retains; aggregate field reads remain owned.
 Both shared cases retain their original clone/copied counts. The default pass
 adds general last-use moves, aggregate transfers and earlier drops, including
-managed indexed extraction from a dead receiver. In-place indexed path updates
-remain conservative.
+managed indexed extraction from a dead receiver. Field-array replacement
+reuses this analysis to move a dead replacement credit at position two.
+See [matched measurements](benchmarks/ownership/README.md#checked-field-replacement-december-4).
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Before borrow inference all managed
 slots own their values; afterward the explicit borrow map excludes non-owning
