@@ -74,7 +74,7 @@ Equal-key overwrites dispose of an unused taken key; shared containers still
 clone their existing contents.
 `MakeArray` transfers selected element positions into an array literal;
 `ArraySet` with `take_item = true` transfers the replacement element while
-preserving receiver ownership. `FieldUpdateTake` optionally transfers appended elements or selected
+preserving receiver ownership. `FieldUpdate` optionally transfers appended elements or selected
 dictionary entries in an inline record-field path using the same position
 metadata as `DictInsertTake`. Its receiver remains owned. These use the same CoW
 fallback and exclude live or borrowed credits and duplicate consumption.
@@ -868,7 +868,9 @@ variable receiver directly. A plain whole-binding assignment `v = v.append(x)`
 or `v = v.insert(k, x)` evaluates its arguments and then emits a same-slot
 `ArrayAppendTake`/`DictInsertTake`. Identical inline record paths, e.g.
 `state.child.items = state.child.items.append(x)`, use
-`FieldUpdateTake(record, path, key, value)` (`key == -1` for append). It
+`FieldUpdate(record, path, kind, key, value, takes)`. The explicit
+`FieldUpdateKind` selects `FieldAppend` or `FieldInsert`; append has no key
+operand (`key = -1` is the canonical unused field). It
 consumes and restores the child buffer in one instruction, so the parent is
 always available at MIR boundaries. The verifier checks the record path,
 leaf container and operand types, and definite parent initialization. No

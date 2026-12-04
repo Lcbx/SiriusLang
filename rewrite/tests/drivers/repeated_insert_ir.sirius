@@ -35,16 +35,16 @@ def main() -> i64
 	# Same cases through an inline record field. Explicit drops keep the
 	# first two mutations unique in conservative emission too.
 	code = code.append(IR.MakeDict(0)).append(IR.MakeRecord(6, r.id, [0], no)).append(IR.Drop(0))
-	code = code.append(IR.StringConstant(2, "nested")).append(IR.FieldUpdateTake(6, [0], 2, 2, no))
+	code = code.append(IR.StringConstant(2, "nested")).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, no))
 	code = output_value(code.append(IR.ReadField(0, 6, 0, false)), 0, "nested").append(IR.Drop(0))
-	code = code.append(IR.StringConstant(2, "nested")).append(IR.StringConstant(4, "before")).append(IR.FieldUpdateTake(6, [0], 2, 4, no))
-	code = code.append(IR.StringConstant(2, "nested")).append(IR.FieldUpdateTake(6, [0], 2, 2, no))
+	code = code.append(IR.StringConstant(2, "nested")).append(IR.StringConstant(4, "before")).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 4, no))
+	code = code.append(IR.StringConstant(2, "nested")).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, no))
 	code = output_value(code.append(IR.ReadField(0, 6, 0, false)), 0, "nested").append(IR.Drop(0))
-	code = code.append(IR.StringConstant(2, "nested")).append(IR.StringConstant(4, "before")).append(IR.FieldUpdateTake(6, [0], 2, 4, no)).append(IR.CopyRecord(7, 6))
-	code = code.append(IR.StringConstant(2, "nested")).append(IR.FieldUpdateTake(6, [0], 2, 2, no))
+	code = code.append(IR.StringConstant(2, "nested")).append(IR.StringConstant(4, "before")).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 4, no)).append(IR.CopyRecord(7, 6))
+	code = code.append(IR.StringConstant(2, "nested")).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, no))
 	code = output_value(code.append(IR.ReadField(0, 7, 0, false)), 0, "nested").append(IR.Drop(0))
 	code = output_value(code.append(IR.ReadField(0, 6, 0, false)), 0, "nested").append(IR.Drop(0))
-	code = code.append(IR.CopyRecord(7, 6)).append(IR.StringConstant(2, "other")).append(IR.FieldUpdateTake(6, [0], 2, 2, no))
+	code = code.append(IR.CopyRecord(7, 6)).append(IR.StringConstant(2, "other")).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, no))
 	code = output_value(code.append(IR.ReadField(0, 6, 0, false)), 0, "other").append(IR.Drop(0))
 	code = code.append(IR.ReadField(0, 7, 0, false)).append(IR.DictLength(5, 0)).append(IR.Output(5, IR.Integer(), false)).append(IR.Drop(0))
 	code = code.append(IR.ReadField(0, 6, 0, false)).append(IR.DictLength(5, 0)).append(IR.Output(5, IR.Integer(), false)).append(IR.Drop(0))
@@ -59,7 +59,7 @@ def main() -> i64
 	for instruction in optimized.functions[!0].body.instructions
 		if instruction == IR.Instruction.DictInsertTake(IR.DictInsertTake(0, 0, 2, 2, IR.TransferPositions([2])))
 			direct += 1
-		if instruction == IR.Instruction.FieldUpdateTake(IR.FieldUpdateTake(6, [0], 2, 2, IR.TransferPositions([2])))
+		if instruction == IR.Instruction.FieldUpdate(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, IR.TransferPositions([2])))
 			nested += 1
 	if direct != 4 or nested != 4
 		return 2
@@ -82,8 +82,8 @@ def main() -> i64
 		for pc in 0..len(code)
 			if code[!pc] == IR.Instruction.DictInsertTake(IR.DictInsertTake(0, 0, 2, 2, no))
 				explicit[!pc] = IR.DictInsertTake(0, 0, 2, 2, IR.TransferPositions([position]))
-			elif code[!pc] == IR.Instruction.FieldUpdateTake(IR.FieldUpdateTake(6, [0], 2, 2, no))
-				explicit[!pc] = IR.FieldUpdateTake(6, [0], 2, 2, IR.TransferPositions([position]))
+			elif code[!pc] == IR.Instruction.FieldUpdate(IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, no))
+				explicit[!pc] = IR.FieldUpdate(6, [0], IR.FieldInsert(), 2, 2, IR.TransferPositions([position]))
 		let result = Emit.emit_conservative(module(explicit, types, r.table))
 		if result.error != ""
 			print(result.error)

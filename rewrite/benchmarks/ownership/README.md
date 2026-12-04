@@ -2182,3 +2182,22 @@ arena returned after a failed check. At 128 repeated constant rewrites,
 generic-array clones fall from 129 to 1 and copied elements from 115,713 to
 904. Both tests audit ARC balance. The one remaining semantic clone is
 necessary to preserve the caller's retained parse snapshot.
+
+### Explicit field-update kinds (December 4)
+
+`FieldUpdate` replaces `FieldUpdateTake`; the lowering pattern is now
+`FieldUpdatePattern`. `FieldUpdateKind` identifies append and insertion;
+`-1` is only the unused key field for append. Existing operand-position
+transfers, receiver ownership and runtime CoW contracts are unchanged.
+Indexed replacement is the next P0 step, not part of this refactor.
+
+Matched Clang -O2 profiled compilers on the same updated compiler source
+graph emit identical C and all 27 ownership counters agree: 5,575,376
+allocations, 216,959 reallocations, 8,628,502 retains, 3,737 generic-array
+clones and 5,047,798 generic-array elements copied. All allocations balance.
+64 generated-C comparisons across 16 fixtures and four ownership modes
+are byte-identical. Direct MIR tests cover mismatched kinds/key operands
+and remapping of both append and insertion. Native fixed point: 3,615,406
+bytes, SHA-256
+`def4d5bdd015ff0d290d0333f3abdd4676338eba76af2ef5d07b1b2c956fd69d`.
+No execution-time improvement is claimed.

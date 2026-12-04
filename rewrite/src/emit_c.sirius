@@ -632,7 +632,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input, take_input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -698,7 +698,7 @@ def dict_insert_call(types: Array[i64], names: Array[string], key: i64, value: i
 		take_value = "true"
 	return "s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ")"
 
-def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[string], record: i64, path: Array[i64], key: i64, value: i64, takes: Array[i64]) -> string
+def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[string], record: i64, path: Array[i64], kind: IR.FieldUpdateKind, key: i64, value: i64, takes: Array[i64]) -> string
 	var lines = Array[string]()
 	let type = IR.field_path_type(table, function.types[!record], path)
 	var target = names[!record]
@@ -707,7 +707,7 @@ def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[s
 	# The field owns exactly one credit. Move it out and restore
 	# the result in the same MIR instruction, without retaining.
 	lines = lines.append("{ " + c_type(type, table) + "receiver = " + target + "; " + target + " = NULL;\n")
-	if key >= 0
+	if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert)
 		lines = lines.append(target + " = " + dict_insert_call(function.types, names, key, value, takes) + ";\n")
 	elif managed_array(table, type)
 		if len(takes) != 0
@@ -720,7 +720,7 @@ def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[s
 		lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
 	for position in takes
 		var take = value
-		if key >= 0 and position == 1
+		if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert) and position == 1
 			take = key
 		lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
 	lines = lines.append("}\n")
@@ -997,8 +997,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					let value = names[!input] + ".f" + str(field)
 					let type = function.types[!dst]
 					lines = lines.append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
-			IR.FieldUpdateTake(record, path, key, value, takes)
-				lines = lines.append(emit_field_update(table, function, names, record, path, key, value, IR.taken_positions(takes)))
+			IR.FieldUpdate(record, path, kind, key, value, takes)
+				lines = lines.append(emit_field_update(table, function, names, record, path, kind, key, value, IR.taken_positions(takes)))
 			IR.SetField(record, field, input, take_input)
 				if take_input
 					let type = function.types[!input]

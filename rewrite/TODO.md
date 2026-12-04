@@ -60,14 +60,14 @@ The milestones below retain detailed requirements and historical evidence.
 
 ### P0 — Finish nested updates and the measured parser bottleneck (6A)
 
-1. Generalize the existing MIR `FieldUpdateTake` to `FieldUpdate`; rename the
-   lowering-only `FieldUpdate` helper to `FieldUpdatePattern`. Use an explicit
-   operation kind (append, dictionary insert, indexed array replacement)
-   rather than the `key == -1` sentinel. Reuse `OperandOwnership`, field-path
-   verification, last-use eligibility, loan stability, remapping and typed
-   emission. First preserve append/insert output and ownership counters.
-   The record remains owned; its collection field is moved, updated and
-   restored within one instruction.
+1. Done: generalized MIR `FieldUpdateTake` to `FieldUpdate` and renamed the
+   lowering-only helper to `FieldUpdatePattern`. `FieldUpdateKind` explicitly
+   distinguishes append and dictionary insertion; the unused append key must
+   be `-1` but no longer selects the operation. Existing `OperandOwnership`,
+   field-path verification, last-use eligibility, loan stability, remapping
+   and typed emission are shared. The record remains owned; its collection
+   field is moved, updated and restored within one instruction. Add indexed
+   replacement as a third kind in the next step.
 2. Implement direct checked indexed replacement of record-field arrays,
    including updates of fields within inline array elements (e.g.
    `p.nodes[!id].right = target`). Preserve evaluation and bounds-check order,
@@ -477,11 +477,11 @@ number of ways that an operand's ownership is represented.
    contracts stay distinct for now. Do not model partially owned aggregates or infer ownership
    from C emission. `DupInit`, `MoveInit`, `Drop` and `Clear` remain explicit.
 
-5. Next (P0): generalize `FieldUpdateTake` as `FieldUpdate` with explicit
-   append/insert/replace semantics and reuse the current position-based credit
-   model. The lowering helper becomes `FieldUpdatePattern`. Extend fused paths
-   to indexed replacements before considering broader standalone collection
-   update or optional-default consolidation; those are evidence-gated follow-ups.
+5. Done for append/insert (P0): `FieldUpdate` has explicit operation kinds
+   and reuses the position-based credit model; the lowering helper is
+   `FieldUpdatePattern`. Next extend fused paths to indexed replacements
+   before considering broader standalone collection update or optional-default
+   consolidation; those are evidence-gated follow-ups.
 
 Do not add an unconditional wrapper or heap-backed operand vector to every
 MIR instruction without measuring its effect on the compiler's own storage
@@ -878,10 +878,12 @@ Done:
 
 Open:
 
-- [ ] **Generalized field updates and indexed aggregate paths (P0).** Rename
-  `FieldUpdateTake` to `FieldUpdate` and the lowering helper to
-  `FieldUpdatePattern`. Replace the append sentinel with an explicit operation
-  kind. Extend the fused path to checked array replacement, including fields
+- [x] **Explicit field-update operation (P0).** `FieldUpdate` and
+  `FieldUpdatePattern` replace the previous MIR and lowering names. The
+  verifier rejects mismatched operation kinds, paths and key operands. The
+  existing append and insert paths share the original ownership contract.
+- [ ] **Indexed aggregate paths (P0).** Extend `FieldUpdateKind` and the fused
+  path to checked array replacement, including fields
   of inline elements; preserve evaluation and bounds-check order, parent CoW,
   child ownership and loan dependencies. Verify managed replacement credits and
   repeated inputs with the existing position-based machinery. Chained updates

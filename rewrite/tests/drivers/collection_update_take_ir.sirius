@@ -13,22 +13,22 @@ def main() -> i64
 	let table = r.table
 	let types = [t, t, t, a.id, d.id, i, r.id, a.id, t]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.StringConstant(2, "z"), IR.MakeArray(3, [0], IR.NoTransfer()), IR.MakeDict(4), IR.Constant(5, 0), IR.MakeRecord(6, r.id, [4, 3], IR.NoTransfer()), IR.StringConstant(8, "w")]
-	let valid = prefix.append(IR.MakeArray(7, [0, 1, 0], IR.TransferPositions([1]))).append(IR.ArraySet(3, 5, 2, true)).append(IR.FieldUpdateTake(6, [1], -1, 8, IR.TransferPositions([1]))).append(IR.Return(5))
+	let valid = prefix.append(IR.MakeArray(7, [0, 1, 0], IR.TransferPositions([1]))).append(IR.ArraySet(3, 5, 2, true)).append(IR.FieldUpdate(6, [1], IR.FieldAppend(), -1, 8, IR.TransferPositions([1]))).append(IR.Return(5))
 	if IR.verify_module(module(valid, types, table)) != ""
 		print(IR.verify_module(module(valid, types, table)))
 		return 1
-	let invalid: Array[IR.Instruction] = [IR.MakeArray(7, [0], IR.TransferPositions([])), IR.MakeArray(7, [0], IR.TransferPositions([0, 0])), IR.MakeArray(7, [0, 0], IR.TransferPositions([0, 1])), IR.MakeArray(7, [0], IR.TransferPositions([1])), IR.ArraySet(3, 5, 5, true), IR.FieldUpdateTake(6, [0], 0, 1, IR.TransferPositions([])), IR.FieldUpdateTake(6, [0], 0, 1, IR.TransferPositions([0])), IR.FieldUpdateTake(6, [0], 0, 0, IR.TransferPositions([1, 2])), IR.FieldUpdateTake(6, [1], -1, 0, IR.TransferPositions([99])), IR.FieldUpdateTake(6, [0], 0, 1, IR.TransferPositions([1, 1]))]
+	let invalid: Array[IR.Instruction] = [IR.MakeArray(7, [0], IR.TransferPositions([])), IR.MakeArray(7, [0], IR.TransferPositions([0, 0])), IR.MakeArray(7, [0, 0], IR.TransferPositions([0, 1])), IR.MakeArray(7, [0], IR.TransferPositions([1])), IR.ArraySet(3, 5, 5, true), IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 1, IR.TransferPositions([])), IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 1, IR.TransferPositions([0])), IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 0, IR.TransferPositions([1, 2])), IR.FieldUpdate(6, [1], IR.FieldAppend(), -1, 0, IR.TransferPositions([99])), IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 1, IR.TransferPositions([1, 1]))]
 	for instruction in invalid
 		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(5)), types, table)) == ""
 			return 2
-	let takes: Array[IR.Instruction] = [IR.MakeArray(7, [0], IR.TransferPositions([0])), IR.ArraySet(3, 5, 0, true), IR.FieldUpdateTake(6, [1], -1, 0, IR.TransferPositions([1])), IR.FieldUpdateTake(6, [0], 0, 1, IR.TransferPositions([1, 2]))]
+	let takes: Array[IR.Instruction] = [IR.MakeArray(7, [0], IR.TransferPositions([0])), IR.ArraySet(3, 5, 0, true), IR.FieldUpdate(6, [1], IR.FieldAppend(), -1, 0, IR.TransferPositions([1])), IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 1, IR.TransferPositions([1, 2]))]
 	for instruction in takes
 		if IR.verify_module(module(prefix.append(instruction).append(IR.Output(0, IR.Text(), false)).append(IR.Return(5)), types, table)) == ""
 			return 3
 	# Borrowed operands and implicit owner dependencies must not be consumed.
 	let loans = [-1, -1, -1, -1, -1, -1, -1, -1, 0]
 	let loan_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.StringConstant(2, "z"), IR.MakeArray(3, [0], IR.NoTransfer()), IR.MakeDict(4), IR.Constant(5, 0), IR.MakeRecord(6, r.id, [4, 3], IR.NoTransfer()), IR.BorrowCopy(8, 0)]
-	let bad_loans: Array[IR.Instruction] = [IR.MakeArray(7, [8], IR.TransferPositions([0])), IR.MakeArray(7, [0, 8], IR.TransferPositions([0])), IR.ArraySet(3, 5, 8, true), IR.FieldUpdateTake(6, [1], -1, 8, IR.TransferPositions([1])), IR.FieldUpdateTake(6, [0], 8, 0, IR.TransferPositions([2]))]
+	let bad_loans: Array[IR.Instruction] = [IR.MakeArray(7, [8], IR.TransferPositions([0])), IR.MakeArray(7, [0, 8], IR.TransferPositions([0])), IR.ArraySet(3, 5, 8, true), IR.FieldUpdate(6, [1], IR.FieldAppend(), -1, 8, IR.TransferPositions([1])), IR.FieldUpdate(6, [0], IR.FieldInsert(), 8, 0, IR.TransferPositions([2]))]
 	for instruction in bad_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7])), len(types), "", 0)
 		let f = IR.Function("main", body, [], i, types, loans)
@@ -36,7 +36,7 @@ def main() -> i64
 			return 4
 	# The repeated slot is still live for the later dictionary update; other inputs move. Both mutations
 	# may be the last use of their receiver, but must not consume that credit.
-	let raw = module(prefix.append(IR.MakeArray(7, [0, 0, 1], IR.NoTransfer())).append(IR.ArraySet(7, 5, 2, false)).append(IR.FieldUpdateTake(6, [0], 0, 8, IR.NoTransfer())).append(IR.Return(5)), types, table)
+	let raw = module(prefix.append(IR.MakeArray(7, [0, 0, 1], IR.NoTransfer())).append(IR.ArraySet(7, 5, 2, false)).append(IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 8, IR.NoTransfer())).append(IR.Return(5)), types, table)
 	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
 	if IR.verify_module(optimized) != ""
 		print(IR.verify_module(optimized))
@@ -49,7 +49,7 @@ def main() -> i64
 			made = true
 		if instruction == IR.Instruction.ArraySet(IR.ArraySet(7, 5, 2, true))
 			updated = true
-		if instruction == IR.Instruction.FieldUpdateTake(IR.FieldUpdateTake(6, [0], 0, 8, IR.TransferPositions([1, 2])))
+		if instruction == IR.Instruction.FieldUpdate(IR.FieldUpdate(6, [0], IR.FieldInsert(), 0, 8, IR.TransferPositions([1, 2])))
 			field = true
 	if not made or not updated or not field
 		return 6
@@ -58,8 +58,8 @@ def main() -> i64
 	# type IDs, callee IDs or branch labels as if they were slots.
 	let slots = [7, 4, 9, 2, 6, 8]
 	let targets = [3, 5, 1, 0, 4, 2]
-	let mapped: Array[IR.Instruction] = [IR.MakeArray(15, [10, 11, 10], IR.TransferPositions([1])), IR.MakeRecord(15, 42, [12, 10], IR.TransferPositions([0, 1])), IR.DictInsertTake(15, 13, 10, 12, IR.TransferPositions([2])), IR.FieldUpdateTake(13, [1, 0], -1, 12, IR.TransferPositions([1])), IR.Call(15, 42, [10, 11], IR.TransferPositions([0])), IR.ReturnTake(15, [10, 12]), IR.OptionalDefaultTake(15, 13, 12)]
-	let expected: Array[IR.Instruction] = [IR.MakeArray(8, [7, 4, 7], IR.TransferPositions([1])), IR.MakeRecord(8, 42, [9, 7], IR.TransferPositions([0, 1])), IR.DictInsertTake(8, 2, 7, 9, IR.TransferPositions([2])), IR.FieldUpdateTake(2, [1, 0], -1, 9, IR.TransferPositions([1])), IR.Call(8, 42, [7, 4], IR.TransferPositions([0])), IR.ReturnTake(8, [7, 9]), IR.OptionalDefaultTake(8, 2, 1)]
+	let mapped: Array[IR.Instruction] = [IR.MakeArray(15, [10, 11, 10], IR.TransferPositions([1])), IR.MakeRecord(15, 42, [12, 10], IR.TransferPositions([0, 1])), IR.DictInsertTake(15, 13, 10, 12, IR.TransferPositions([2])), IR.FieldUpdate(13, [1, 0], IR.FieldAppend(), -1, 12, IR.TransferPositions([1])), IR.FieldUpdate(13, [0], IR.FieldInsert(), 10, 12, IR.TransferPositions([2])), IR.Call(15, 42, [10, 11], IR.TransferPositions([0])), IR.ReturnTake(15, [10, 12]), IR.OptionalDefaultTake(15, 13, 12)]
+	let expected: Array[IR.Instruction] = [IR.MakeArray(8, [7, 4, 7], IR.TransferPositions([1])), IR.MakeRecord(8, 42, [9, 7], IR.TransferPositions([0, 1])), IR.DictInsertTake(8, 2, 7, 9, IR.TransferPositions([2])), IR.FieldUpdate(2, [1, 0], IR.FieldAppend(), -1, 9, IR.TransferPositions([1])), IR.FieldUpdate(2, [0], IR.FieldInsert(), 7, 9, IR.TransferPositions([2])), IR.Call(8, 42, [7, 4], IR.TransferPositions([0])), IR.ReturnTake(8, [7, 9]), IR.OptionalDefaultTake(8, 2, 1)]
 	for index in 0..len(mapped)
 		if IR.remap_instruction(mapped[!index], slots, targets, 10) != expected[!index]
 			return 7
