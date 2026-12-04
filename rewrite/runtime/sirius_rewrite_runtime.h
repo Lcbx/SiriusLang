@@ -136,6 +136,9 @@ S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
 size_t s_array_length(const S_Array *a);
 const void *s_array_at(const S_Array *a, int64_t i);
+/* Consume receiver on hit or miss. On hit initialize independent output;
+   transfer from unique storage, copy from shared storage. On miss leave it untouched. */
+bool s_array_get_take(S_Array *owned, int64_t i, void *out);
 S_Array *s_array_append(S_Array *owned, const void *item);
 /* Taking operands are independent owned cells, never interior pointers.
    The caller clears the moved cells without dropping them after the call. */
@@ -151,6 +154,8 @@ S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value);
    Non-taking operands retain the usual borrowed contract. */
 S_Dict *s_dict_insert_entries_take(S_Dict *owned, const void *key, const void *value, bool take_key, bool take_value);
 const void *s_dict_get(const S_Dict *d, const void *key);
+/* Same consuming contract; key is borrowed through lookup only. */
+bool s_dict_get_take(S_Dict *owned, const void *key, void *out);
 size_t s_dict_length(const S_Dict *d);
 /* Read-only traversal cursors are stable while the dictionary is unmodified. */
 int64_t s_dict_next_slot(const S_Dict *d, int64_t after);

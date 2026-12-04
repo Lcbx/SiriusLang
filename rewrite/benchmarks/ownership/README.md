@@ -992,3 +992,51 @@ profiled run under concurrent test load measured 6.69 s / 6.90 s and RSS
 No wall-clock or peak-memory improvement is claimed. Native R3/R4 reach
 byte-identical C (3,700,748 bytes, SHA-256
 `ef072212d38c30d73645edfa9596c2e5881d61a5c632e17aa1c508dce7456890`).
+
+
+## Consuming indexed extraction (December 4)
+
+`test_rewrite_collection_extract_take.py` checks `ArrayReadTake`, `ArrayGetTake`,
+`DictReadTake` and `DictGetTake` in MIR and source. It covers checked reads,
+optional hits/misses, negative indices, live and borrowed receivers, loan
+lifetimes, managed keys, shared snapshots, nested optionals and slot reuse.
+Direct runtime tests assert callback counts when several elements (or a key
+and value) share a child pointer. Unique destruction skips only the selected
+value; shared lookup copies it before releasing the receiver credit.
+
+Matched source fixture, preceding default vs updated default, with the same
+updated runtime, strict Clang C11 `-O0` and ownership counters:
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| String retains | 12 | 8 |
+| String releases | 56 | 52 |
+| i64 retains | 12 | 8 |
+| i64 releases | 29 | 25 |
+| Allocation requests | 90 | 90 |
+| Clone / copied-element counts (all containers) | 0 / 0 | 0 / 0 |
+
+All buffer new/free counts match (44 strings, 17 i64 arrays, 6 generic
+arrays, 5 dictionaries). Default and reuse have identical counters. Earlier
+collection insertion and update fixtures now require 25/33 and 28/30 i64/string
+retains respectively, down from 30/38 and 31/33.
+
+Matched compiler self-compilation on the updated graph, same final runtime:
+
+| Counter | Previous emission | Updated emission |
+|---|---:|---:|
+| i64 retains | 15,653,690 | 15,653,690 |
+| Generic array retains | 18,824,139 | 18,824,139 |
+| Dictionary retains | 770,001 | 770,001 |
+| String retains | 8,801,555 | 8,801,555 |
+| Total retains | 44,049,385 | 44,049,385 |
+| Allocation requests | 8,440,080 | 8,440,080 |
+| C bytes | 3,741,771 | 3,741,956 |
+
+All 27 ownership counters and the generated output C agree across both
+profiled executables. The three static taking array reads in the compiler
+produce no saved retains on this workload. The ordinary non-final buffer
+release path remains unchanged; only final destruction considers the skipped
+value. Timing was not controlled (concurrent seed builds); no execution-time
+improvement is claimed. Native R3/R4 emit byte-identical C (3,741,956 bytes,
+SHA-256 `b8d04c5b305eb9cd11a7e29a82933b5089e54a9d11afb53d8b196756c1575cc9`).

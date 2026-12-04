@@ -1,0 +1,55 @@
+rec Item(text: string, values: Array[i64])
+
+# Read-only parameters are borrowed, even when last-used.
+def borrowed(a: Array[Item], d: Dict[string, Item]) -> Item
+	let a_item = a[!0]
+	let d_item = d[!"x"]
+	return Item(a_item.text, d_item.values)
+
+def main() -> i64
+	let a = [Item("first", [1]), Item("last", [2])]
+	let last = a[!-1]
+	if last.text != "last" or last.values[!0] != 2
+		return 1
+	let a2 = [Item("get", [3]), Item("unused", [4])]
+	let found = a2[?0]!
+	if found.text != "get" or found.values[!0] != 3
+		return 2
+	let a3 = [Item("unused", [5])]
+	let missing = a3[?8] or Item("missing", [6])
+	if missing.text != "missing"
+		return 3
+	let d = Dict[string, Item]().insert("x", Item("one", [7])).insert("y", Item("two", [8]))
+	let one = d[!"x"]
+	if one.text != "one" or one.values[!0] != 7
+		return 4
+	let d2 = Dict[string, Item]().insert("x", Item("get dict", [9])).insert("y", Item("unused", [10]))
+	let got = d2.get("x")!
+	if got.text != "get dict" or got.values[!0] != 9
+		return 5
+	let d3 = Dict[string, Item]().insert("x", Item("unused", [11]))
+	let none = d3.get("not present") or Item("absent", [12])
+	if none.text != "absent"
+		return 6
+	var shared = [Item("snapshot", [13]), Item("last", [14])]
+	let snapshot = shared
+	let item = shared[!-1]
+	shared = [Item("changed", [15])]
+	if item.values[!0] != 14 or snapshot[!0].text != "snapshot" or snapshot[!1].text != "last"
+		return 7
+	var map = Dict[string, Item]().insert("x", Item("shared dict", [16]))
+	let map_snapshot = map
+	let entry = map.get("x")!
+	map = Dict[string, Item]().insert("x", Item("changed", [17]))
+	if entry.text != "shared dict" or map_snapshot[!"x"].values[!0] != 16
+		return 8
+	let both = borrowed(snapshot, map_snapshot)
+	if both.text != "snapshot" or both.values[!0] != 16
+		return 9
+	# A nested optional's present-but-empty state must survive the move.
+	let nested = [string?(), string?("present")]
+	let outer = nested[?0]!
+	if (outer or "empty") != "empty"
+		return 10
+	print("PASS collection extract takes")
+	return 0

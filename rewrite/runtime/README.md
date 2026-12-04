@@ -61,6 +61,18 @@ owned. `FieldUpdateEntriesTake` uses the existing append/insert helpers with a
 receiver moved out of and restored to its inline record field in one MIR
 instruction. No interior pointer may be passed as a taken operand.
 
+`s_array_get_take` and `s_dict_get_take` consume one receiver credit on a
+hit or miss. The caller supplies independent, uninitialized result storage.
+On a hit with a unique receiver, the helper copies the selected value bytes
+without retaining children and destroys the container, skipping only that
+value's drop callback (all dictionary keys still drop). With a shared receiver
+it invokes the usual copy callback, then releases the receiver credit. A miss
+leaves result storage untouched and releases the receiver normally. The
+lookup key is borrowed through lookup; it is not consumed. Emitters clear the
+receiver and install the new result only after the call. Checked reads panic
+on a miss; optional reads leave an absent result. No CoW clone or partial
+ownership state is needed.
+
 ## Ownership profiling
 
 `SIRIUS_OWNERSHIP_PROFILE` enables optional whole-process counters for active

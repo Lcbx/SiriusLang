@@ -67,9 +67,14 @@ unused taken key; shared containers still clone their existing contents.
 `ArraySetItemTake` transfers the replacement element while preserving receiver
 ownership. `FieldUpdateEntriesTake` transfers appended elements or selected
 dictionary entries in an inline record-field path. These use the same CoW
-fallback and exclude live, repeated or borrowed ownership credits. Indexed
-extraction, ordinary record-field replacement, optional default edges and
-structural rewraps are not consumed by this pass.
+fallback and exclude live, repeated or borrowed ownership credits.
+`ArrayReadTake`, `ArrayGetTake`, `DictReadTake` and `DictGetTake` consume a
+dead owned receiver when the result contains managed children. Unique buffers
+transfer the selected value and release the remaining elements; shared buffers
+retain the result and release only the receiver credit. Optional misses consume
+the receiver without creating a payload. Keys remain borrowed during lookup.
+Ordinary record-field replacement, optional default edges and structural rewraps
+are not consumed by this pass.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
@@ -135,9 +140,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,700,748 bytes with inline aggregate and collection transfers,
+fixed point (3,741,956 bytes with inline aggregate and collection transfers,
 strict Clang C11, December 4), SHA-256
-`ef072212d38c30d73645edfa9596c2e5881d61a5c632e17aa1c508dce7456890`.
+`b8d04c5b305eb9cd11a7e29a82933b5089e54a9d11afb53d8b196756c1575cc9`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:
@@ -805,8 +810,9 @@ runtime uniqueness check. All five unshared benchmark fixtures have zero
 clones and copied elements at all three sizes. The four plain-container cases
 also have zero receiver-buffer retains; aggregate field reads remain owned.
 Both shared cases retain their original clone/copied counts. The default pass
-adds general last-use moves, aggregate transfers and earlier drops; indexed
-path transfers are still not synthesized.
+adds general last-use moves, aggregate transfers and earlier drops, including
+managed indexed extraction from a dead receiver. In-place indexed path updates
+remain conservative.
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Before borrow inference all managed
 slots own their values; afterward the explicit borrow map excludes non-owning

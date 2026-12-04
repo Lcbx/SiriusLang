@@ -1,0 +1,69 @@
+import ir alias IR
+
+# A taking read consumes only the receiver, even when the key is managed.
+def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.Module([f], 0, table, "", 0)
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let a = IR.intern_array(IR.runtime_types(), t)
+	let d = IR.intern_dict(a.table, t, t)
+	let o = IR.intern_optional(d.table, t)
+	let table = o.table
+	let types = [t, t, a.id, d.id, i, t, o.id, a.id]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.MakeArray(2, [1]), IR.MakeDict(3), IR.DictInsertTake(3, 3, 0, 1), IR.Constant(4, 0)]
+	let takes: Array[IR.Instruction] = [IR.ArrayReadTake(5, 2, 4), IR.ArrayGetTake(6, 2, 4), IR.DictReadTake(5, 3, 0), IR.DictGetTake(6, 3, 0)]
+	for n in 0..len(takes)
+		let instruction = takes[!n]
+		let code = prefix.append(instruction).append(IR.Output(0, IR.Text(), false)).append(IR.Return(4))
+		if IR.verify_module(module(code, types, table)) != ""
+			return 1
+		var after = prefix.append(instruction)
+		if n < 2
+			after = after.append(IR.ArrayLength(4, 2))
+		else
+			after = after.append(IR.DictLength(4, 3))
+		if IR.verify_module(module(after.append(IR.Return(4)), types, table)) == ""
+			return 2
+	# Wrong types, missing inputs and taking a trivial element are rejected.
+	let invalid: Array[IR.Instruction] = [IR.ArrayReadTake(5, 3, 4), IR.DictReadTake(5, 2, 0), IR.ArrayGetTake(5, 2, 4), IR.DictGetTake(5, 3, 0), IR.ArrayReadTake(5, 7, 4), IR.ArrayReadTake(5, 2, 0), IR.DictReadTake(5, 3, 4)]
+	for instruction in invalid
+		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(4)), types, table)) == ""
+			return 3
+	let scalar = IR.intern_array(table, i)
+	let scalar_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0]), IR.ArrayReadTake(2, 1, 0), IR.Return(2)]
+	if IR.verify_module(module(scalar_code, [i, scalar.id, i], scalar.table)) == ""
+		return 4
+	# A borrowed array alias cannot be consumed, and its root cannot be
+	# consumed while the loan still has subsequent reads.
+	let loans = [-1, -1, -1, -1, -1, -1, -1, 2]
+	let loan_prefix = prefix.append(IR.BorrowCopy(7, 2))
+	let bad_borrow = loan_prefix.append(IR.ArrayReadTake(5, 7, 4)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
+	let bad_owner = loan_prefix.append(IR.ArrayReadTake(5, 2, 4)).append(IR.ArrayLength(4, 7)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
+	for code in [bad_borrow, bad_owner]
+		let f = IR.Function("main", IR.plain_program(code, len(types), "", 0), [], i, types, loans)
+		if IR.verify_module(IR.Module([f], 0, table, "", 0)) == ""
+			return 5
+	# Keep the first read ordinary because the array is still needed. The
+	# second read and final dict read may move; the lookup key stays owned.
+	let raw = module(prefix.append(IR.ArrayRead(5, 2, 4)).append(IR.Output(5, IR.Text(), false)).append(IR.ArrayGet(6, 2, 4)).append(IR.DictGet(6, 3, 0)).append(IR.Output(0, IR.Text(), false)).append(IR.Return(4)), types, table)
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(optimized) != ""
+		print(IR.verify_module(optimized))
+		return 6
+	var plain = false
+	var array = false
+	var dict = false
+	for instruction in optimized.functions[!0].body.instructions
+		if instruction == IR.Instruction.ArrayRead(IR.ArrayRead(5, 2, 4))
+			plain = true
+		if instruction == IR.Instruction.ArrayGetTake(IR.ArrayGetTake(6, 2, 4))
+			array = true
+		if instruction == IR.Instruction.DictGetTake(IR.DictGetTake(6, 3, 0))
+			dict = true
+	if not plain or not array or not dict
+		return 7
+	print("PASS collection extraction MIR takes")
+	return 0

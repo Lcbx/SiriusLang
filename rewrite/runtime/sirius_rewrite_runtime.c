@@ -615,19 +615,40 @@ S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy
     return a;
 }
 S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); } return a; }
+static void s_array_destroy(S_Array *a, const void *moved) {
+    OWN(s_ownership.array_free++);
+    if (a->drop) for (size_t i=0; i<a->length; i++) {
+        void *item = (char*)a->data+i*a->size;
+        if (item != moved) a->drop(item);
+    }
+    free(a->data); free(a);
+}
 void s_array_release(S_Array *a) {
     if (!a) return;
     OWN(s_ownership.array_release++);
     --a->refcount; s_arc_audit_release(a, a->refcount);
     if (a->refcount) return;
-    OWN(s_ownership.array_free++);
-    if (a->drop) for (size_t i=0; i<a->length; i++) a->drop((char*)a->data+i*a->size);
-    free(a->data); free(a);
+    s_array_destroy(a, NULL);
 }
 size_t s_array_length(const S_Array *a) { return a ? a->length : 0; }
 const void *s_array_at(const S_Array *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return NULL;
     return (const char*)a->data+(size_t)i*a->size;
+}
+bool s_array_get_take(S_Array *owned, int64_t i, void *out) {
+    const void *item = s_array_at(owned, i);
+    if (!item) { s_array_release(owned); return false; }
+    if (owned->refcount == 1) {
+        memcpy(out, item, owned->size);
+        /* Final credit: destroy the buffer without dropping the moved value. */
+        OWN(s_ownership.array_release++);
+        --owned->refcount; s_arc_audit_release(owned, owned->refcount);
+        s_array_destroy(owned, item);
+    } else {
+        s_elem_copy(owned->copy, out, item, owned->size);
+        s_array_release(owned);
+    }
+    return true;
 }
 static void s_array_unique(S_Array **owned) {
     S_Array *a = *owned;
@@ -786,11 +807,7 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     return d;
 }
 S_Dict *s_dict_retain(S_Dict *d) { if (d) { OWN(s_ownership.dict_retain++); d->refcount++; s_arc_audit_retain(d, d->refcount); } return d; }
-void s_dict_release(S_Dict *d) {
-    if (!d) return;
-    OWN(s_ownership.dict_release++);
-    --d->refcount; s_arc_audit_release(d, d->refcount);
-    if (d->refcount) return;
+static void s_dict_destroy(S_Dict *d, const void *moved) {
     OWN(s_ownership.dict_free++);
     DICT_PROFILE(if (!d->length) s_dict_profile.empty_releases++);
     DICT_PROFILE(if (d->length <= 5) s_dict_profile.size_le5++;
@@ -798,10 +815,17 @@ void s_dict_release(S_Dict *d) {
         else s_dict_profile.size_gt11++);
     for (size_t i=0; i<d->capacity; i++) if (d->entries[i].used) {
         if (d->kdrop) d->kdrop(d->entries[i].key);
-        if (d->vdrop) d->vdrop(d->entries[i].value);
+        if (d->vdrop && d->entries[i].value != moved) d->vdrop(d->entries[i].value);
         free(d->entries[i].key);
     }
     free(d->entries); free(d);
+}
+void s_dict_release(S_Dict *d) {
+    if (!d) return;
+    OWN(s_ownership.dict_release++);
+    --d->refcount; s_arc_audit_release(d, d->refcount);
+    if (d->refcount) return;
+    s_dict_destroy(d, NULL);
 }
 static S_GEntry *s_dict_slot(const S_Dict *d, const void *key, uint64_t hash) {
     size_t slot = (size_t)hash & (d->capacity-1);
@@ -901,6 +925,21 @@ const void *s_dict_get(const S_Dict *d, const void *key) {
     S_GEntry *slot=s_dict_slot(d,key,d->hash(key));
     DICT_PROFILE(if (!slot->used) s_dict_profile.misses++);
     return slot->used ? slot->value : NULL;
+}
+bool s_dict_get_take(S_Dict *owned, const void *key, void *out) {
+    const void *item = s_dict_get(owned, key);
+    if (!item) { s_dict_release(owned); return false; }
+    if (owned->refcount == 1) {
+        memcpy(out, item, owned->vsize);
+        /* Final credit: destroy the buffer without dropping the moved value. */
+        OWN(s_ownership.dict_release++);
+        --owned->refcount; s_arc_audit_release(owned, owned->refcount);
+        s_dict_destroy(owned, item);
+    } else {
+        s_elem_copy(owned->vcopy, out, item, owned->vsize);
+        s_dict_release(owned);
+    }
+    return true;
 }
 size_t s_dict_length(const S_Dict *d) { return d ? d->length : 0; }
 int64_t s_dict_next_slot(const S_Dict *d, int64_t after) {
