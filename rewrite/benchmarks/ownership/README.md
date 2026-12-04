@@ -996,8 +996,10 @@ byte-identical C (3,700,748 bytes, SHA-256
 
 ## Consuming indexed extraction (December 4)
 
-`test_rewrite_collection_extract_take.py` checks `ArrayReadTake`, `ArrayGetTake`,
-`DictReadTake` and `DictGetTake` in MIR and source. It covers checked reads,
+`test_rewrite_collection_extract_take.py` checks consuming array/dictionary
+reads and gets in MIR and source. These were originally separate `*Take`
+opcodes; the current MIR uses a boolean `take_input` on the same instruction
+as the ordinary read/get. It covers checked reads,
 optional hits/misses, negative indices, live and borrowed receivers, loan
 lifetimes, managed keys, shared snapshots, nested optionals and slot reuse.
 Direct runtime tests assert callback counts when several elements (or a key
@@ -1322,3 +1324,45 @@ sample per version (7.04 s, 7.10 s) establishes no reliable time difference.
 Both compiler implementations emit identical C on this graph. Native and
 legacy-seed builds reproduce a fixed point of 3,697,758 bytes (SHA-256
 `35120340cc0e6c7a3889f6a9a618a0b0c6e4cd520ed6ee54d71b12b178e77b6a`).
+
+
+## Indexed extraction consolidation (December 4)
+
+`ArrayRead`, `ArrayGet`, `DictRead` and `DictGet` now use a boolean
+`take_input` instead of separate consuming opcodes. Lowering always emits
+false, and last-use promotion sets true only for the existing verified
+transfer case. `Flow` still identifies the receiver as consumed when the
+flag is true. Borrow propagation remaps only reads, not consumed slots;
+physical slot relocation preserves the flag. All four taking operations
+share the C emitter and the previous runtime uniqueness checks.
+
+The extraction MIR regression checks both flag values, slot relocation,
+ordinary reads followed by receiver reuse, consumption followed by invalid
+reuse, and identity-loan canonicalization of receiver/key operands. Existing
+native ARC, callback-count, checked-miss diagnostic, and profile assertions
+are unchanged. Ten ownership source fixtures emit byte-identical C in each
+of four modes (default, conservative, lexical scope drops, reused slots)
+when compiled by either compiler.
+
+Matched compiler self-compilation (same updated source graph, Clang C11
+`-O0`, `SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,323,306 | 8,323,318 |
+| Reallocation requests | 465,445 | 465,445 |
+| i64 array retains | 15,605,385 | 15,605,385 |
+| Generic array retains | 18,088,119 | 18,088,119 |
+| Dictionary retains | 762,641 | 762,641 |
+| String retains | 8,488,240 | 8,488,240 |
+| Total retains | 42,944,385 | 42,944,385 |
+| i64 array clones | 584,409 | 584,409 |
+| Generic array clones | 27,858 | 27,858 |
+| Dictionary clones | 2,630 | 2,630 |
+
+Only twelve additional string allocations/releases/frees differ; all buffers
+are freed, and copied-element counts are unchanged. The refactor is retained
+for fewer opcodes and a single ownership flag, not for a timing improvement.
+Both compiler implementations emit identical C on this graph. Native
+self-compilation reaches a byte-identical fixed point of 3,689,351 bytes
+(SHA-256 `d32d29b6ecc34c28f244b5cb1ecb94385f0267d39107566297767c56534ea8e3`).

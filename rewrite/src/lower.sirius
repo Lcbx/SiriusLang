@@ -262,13 +262,13 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if IR.is_dict(checked.type_table, checked.types[!node.left])
 					instructions = instructions.append(IR.DictKey(i, node.left, node.right))
 				else
-					instructions = instructions.append(IR.ArrayRead(i, node.left, node.right))
+					instructions = instructions.append(IR.ArrayRead(i, node.left, node.right, false))
 			Parser.DictLiteral
 				instructions = instructions.append(IR.MakeDict(i))
 			Parser.DictPair
 				instructions = instructions.append(IR.Nop())
 			Parser.DictGet
-				instructions = instructions.append(IR.DictGet(i, direct_reads.get(node.left) or node.left, node.right))
+				instructions = instructions.append(IR.DictGet(i, direct_reads.get(node.left) or node.left, node.right, false))
 			Parser.DictInsert
 				let pair = parsed.nodes[!node.right]
 				let owner = direct_updates.get(i) or -1
@@ -296,13 +296,13 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					input = checked.references[!input]
 				if IR.is_dict(checked.type_table, checked.types[!input])
 					if Parser.kind_is(node.kind, Parser.ArrayGet())
-						instructions = instructions.append(IR.DictGet(i, input, node.right))
+						instructions = instructions.append(IR.DictGet(i, input, node.right, false))
 					else
-						instructions = instructions.append(IR.DictRead(i, input, node.right))
+						instructions = instructions.append(IR.DictRead(i, input, node.right, false))
 				elif Parser.kind_is(node.kind, Parser.ArrayGet())
-					instructions = instructions.append(IR.ArrayGet(i, input, node.right))
+					instructions = instructions.append(IR.ArrayGet(i, input, node.right, false))
 				else
-					instructions = instructions.append(IR.ArrayRead(i, input, node.right))
+					instructions = instructions.append(IR.ArrayRead(i, input, node.right, false))
 			Parser.ArrayAppend
 				let owner = direct_updates.get(i) or -1
 				let field_update = field_updates.get(i) or FieldUpdate(-1, [], [])
@@ -797,7 +797,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 						functions = functions.append(empty_template())
 						count += 1
 					instructions = instructions.append(IR.Call(dst, instance, arguments, takes))
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake
 					instructions = instructions.append(instruction)
 		functions[!cursor] = IR.owned_function(function.name, IR.Program(instructions, function.body.slots, function.body.error, function.body.line, function.body.lexical), function.parameters, function.result, function.types)
 		cursor += 1
@@ -820,7 +820,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 					if target < 0 or target >= len(remap) or remap[!target] < 0
 						return IR.Module([], -1, table, "unresolved generic function target", function.body.line)
 					rewritten = rewritten.append(IR.Call(dst, remap[!target], arguments, takes))
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArraySetItemTake
 					rewritten = rewritten.append(instruction)
 		finished = finished.append(IR.owned_function(function.name, IR.Program(rewritten, function.body.slots, function.body.error, function.body.line, function.body.lexical), function.parameters, function.result, function.types))
 	return IR.Module(finished, remap[!entry], table, "", 0)

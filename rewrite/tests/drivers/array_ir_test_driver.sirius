@@ -22,7 +22,7 @@ def main() -> i64
 	let empty_strings = entry(text.table, [IR.MakeArray(0, [], IR.NoTransfer()), IR.Constant(1, 0), IR.Return(1)], [text.id, IR.TYPE_I64])
 	if IR.verify_module(empty_strings) != "" or Emit.emit(empty_strings).error != ""
 		return 15
-	let strings = entry(text.table, [IR.StringConstant(0, "ab"), IR.StringConstant(1, "xyz"), IR.MakeArray(2, [0, 1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4), IR.StringLength(6, 5), IR.Return(6)], [IR.TYPE_STRING, IR.TYPE_STRING, text.id, text.id, IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_I64])
+	let strings = entry(text.table, [IR.StringConstant(0, "ab"), IR.StringConstant(1, "xyz"), IR.MakeArray(2, [0, 1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4, false), IR.StringLength(6, 5), IR.Return(6)], [IR.TYPE_STRING, IR.TYPE_STRING, text.id, text.id, IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_I64])
 	if IR.verify_module(strings) != "" or Emit.emit(strings).error != ""
 		return 6
 	let flags = IR.intern_array(text.table, IR.TYPE_BOOL)
@@ -44,7 +44,7 @@ def main() -> i64
 	invalid.entries[!id].payload = id
 	if IR.verify_types(invalid) != "invalid array element type"
 		return 8
-	let code: Array[IR.Instruction] = [IR.Constant(0, 3), IR.Constant(1, 7), IR.MakeArray(2, [0, 1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(7, 0), IR.ArraySet(2, 7, 1), IR.ArrayRead(4, 3, 7), IR.ArrayLength(5, 2), IR.Add(6, 4, 5), IR.Return(6)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 3), IR.Constant(1, 7), IR.MakeArray(2, [0, 1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(7, 0), IR.ArraySet(2, 7, 1), IR.ArrayRead(4, 3, 7, false), IR.ArrayLength(5, 2), IR.Add(6, 4, 5), IR.Return(6)]
 	let types = [IR.TYPE_I64, IR.TYPE_I64, id, id, IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_I64]
 	let module = entry(initial, code, types)
 	if IR.verify_module(module) != ""
@@ -52,7 +52,7 @@ def main() -> i64
 	let emitted = Emit.emit(module)
 	if emitted.error != ""
 		return 10
-	let wrong = entry(initial, [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ArrayRead(2, 1, 3), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_I64, IR.TYPE_I64])
+	let wrong = entry(initial, [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ArrayRead(2, 1, 3, false), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_I64, IR.TYPE_I64])
 	if IR.verify_module(wrong) != "main: undefined input slot"
 		return 11
 	let mismatched = entry(initial, [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ArraySet(1, 0, 2), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_BOOL])
@@ -63,7 +63,7 @@ def main() -> i64
 	let rec_array = IR.intern_array(rec_type.table, rec_type.id)
 	if rec_array.id == IR.NO_TYPE or IR.verify_types(rec_array.table) != ""
 		return 16
-	let record_code: Array[IR.Instruction] = [IR.StringConstant(0, "xyz"), IR.MakeRecord(1, rec_type.id, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4), IR.ReadField(6, 5, 0), IR.StringLength(7, 6), IR.Return(7)]
+	let record_code: Array[IR.Instruction] = [IR.StringConstant(0, "xyz"), IR.MakeRecord(1, rec_type.id, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4, false), IR.ReadField(6, 5, 0), IR.StringLength(7, 6), IR.Return(7)]
 	let records = entry(rec_array.table, record_code, [IR.TYPE_STRING, rec_type.id, rec_array.id, rec_array.id, IR.TYPE_I64, rec_type.id, IR.TYPE_STRING, IR.TYPE_I64])
 	if IR.verify_module(records) != "" or Emit.emit(records).error != ""
 		return 17
@@ -74,7 +74,7 @@ def main() -> i64
 	let nested = IR.intern_array(initial, id)
 	if nested.id == IR.NO_TYPE or IR.verify_types(nested.table) != "" or not IR.runtime_type(nested.table, nested.id)
 		return 19
-	let nested_code: Array[IR.Instruction] = [IR.Constant(0, 5), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4), IR.ArrayRead(6, 5, 4), IR.Return(6)]
+	let nested_code: Array[IR.Instruction] = [IR.Constant(0, 5), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4, false), IR.ArrayRead(6, 5, 4, false), IR.Return(6)]
 	let nested_module = entry(nested.table, nested_code, [IR.TYPE_I64, id, nested.id, nested.id, IR.TYPE_I64, id, IR.TYPE_I64])
 	if IR.verify_module(nested_module) != "" or Emit.emit(nested_module).error != ""
 		return 20
@@ -85,7 +85,7 @@ def main() -> i64
 	let nested_text = IR.intern_array(text.table, text.id)
 	if nested_text.id == IR.NO_TYPE or IR.verify_types(nested_text.table) != "" or not IR.runtime_type(nested_text.table, nested_text.id)
 		return 22
-	let nested_text_code: Array[IR.Instruction] = [IR.StringConstant(0, "abc"), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4), IR.ArrayRead(6, 5, 4), IR.StringLength(7, 6), IR.Return(7)]
+	let nested_text_code: Array[IR.Instruction] = [IR.StringConstant(0, "abc"), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(4, 0), IR.ArrayRead(5, 3, 4, false), IR.ArrayRead(6, 5, 4, false), IR.StringLength(7, 6), IR.Return(7)]
 	let nested_text_module = entry(nested_text.table, nested_text_code, [IR.TYPE_STRING, text.id, nested_text.id, nested_text.id, IR.TYPE_I64, text.id, IR.TYPE_STRING, IR.TYPE_I64])
 	if IR.verify_module(nested_text_module) != "" or Emit.emit(nested_text_module).error != ""
 		return 23
@@ -103,16 +103,16 @@ def main() -> i64
 		return 27
 	# Optional array reads must have canonical Optional[T] output and i64 indices.
 	let optional_i64 = IR.find_optional(initial, IR.TYPE_I64)
-	let optional_read = entry(initial, [IR.Constant(0, 12), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, -1), IR.ArrayGet(3, 1, 2), IR.OptionalUnwrap(4, 3), IR.Return(4)], [IR.TYPE_I64, id, IR.TYPE_I64, optional_i64, IR.TYPE_I64])
+	let optional_read = entry(initial, [IR.Constant(0, 12), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, -1), IR.ArrayGet(3, 1, 2, false), IR.OptionalUnwrap(4, 3), IR.Return(4)], [IR.TYPE_I64, id, IR.TYPE_I64, optional_i64, IR.TYPE_I64])
 	if IR.verify_module(optional_read) != "" or Emit.emit(optional_read).error != ""
 		return 28
-	let wrong_output = entry(initial, [IR.Constant(0, 12), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 0), IR.ArrayGet(3, 1, 2), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_I64, IR.TYPE_I64])
+	let wrong_output = entry(initial, [IR.Constant(0, 12), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 0), IR.ArrayGet(3, 1, 2, false), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_I64, IR.TYPE_I64])
 	if IR.verify_module(wrong_output) != "main: slot type mismatch"
 		return 29
-	let wrong_index = entry(initial, [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 1), IR.ArrayGet(3, 1, 2), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_BOOL, optional_i64])
+	let wrong_index = entry(initial, [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 1), IR.ArrayGet(3, 1, 2, false), IR.Return(0)], [IR.TYPE_I64, id, IR.TYPE_BOOL, optional_i64])
 	if IR.verify_module(wrong_index) != "main: slot type mismatch"
 		return 30
-	let wrong_source = entry(initial, [IR.StringConstant(0, "hi"), IR.Constant(1, 0), IR.ArrayGet(2, 0, 1), IR.Return(1)], [IR.TYPE_STRING, IR.TYPE_I64, optional_i64])
+	let wrong_source = entry(initial, [IR.StringConstant(0, "hi"), IR.Constant(1, 0), IR.ArrayGet(2, 0, 1, false), IR.Return(1)], [IR.TYPE_STRING, IR.TYPE_I64, optional_i64])
 	if IR.verify_module(wrong_source) != "main: optional array read requires array"
 		return 31
 	print("PASS arrays IR")

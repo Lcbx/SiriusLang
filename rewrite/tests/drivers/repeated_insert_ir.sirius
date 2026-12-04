@@ -9,7 +9,7 @@ def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) 
 	return IR.Module([f], 0, table, "", 0)
 
 def output_value(code: Array[IR.Instruction], dictionary: i64, key: string) -> Array[IR.Instruction]
-	return code.append(IR.StringConstant(3, key)).append(IR.DictRead(4, dictionary, 3)).append(IR.Output(4, IR.Text(), false))
+	return code.append(IR.StringConstant(3, key)).append(IR.DictRead(4, dictionary, 3, false)).append(IR.Output(4, IR.Text(), false))
 
 def main() -> i64
 	let t = IR.TYPE_STRING

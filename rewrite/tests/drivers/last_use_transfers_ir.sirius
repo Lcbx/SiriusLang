@@ -16,7 +16,7 @@ def main() -> i64
 	var code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(2, 1), IR.MakeArray(3, [0], IR.NoTransfer()), IR.ArrayAppend(4, 3, 0), IR.ArrayLength(1, 4), IR.Output(1, IR.Integer(), false), IR.MakeDict(5), IR.DictInsert(6, 5, 0, 0), IR.DictLength(1, 6), IR.Output(1, IR.Integer(), false)]
 	code = code.append(IR.MakeArray(3, [0], IR.NoTransfer())).append(IR.ArrayAppend(4, 3, 0)).append(IR.ArrayLength(1, 3)).append(IR.Output(1, IR.Integer(), false)).append(IR.ArrayLength(1, 4)).append(IR.Output(1, IR.Integer(), false))
 	# Observe the old dictionary entry, not just its length.
-	code = code.append(IR.MakeDict(5)).append(IR.DictInsertTake(5, 5, 0, 0, IR.NoTransfer())).append(IR.DictInsert(6, 5, 0, 1)).append(IR.DictRead(1, 5, 0)).append(IR.Output(1, IR.Integer(), false)).append(IR.DictRead(1, 6, 0)).append(IR.Output(1, IR.Integer(), false))
+	code = code.append(IR.MakeDict(5)).append(IR.DictInsertTake(5, 5, 0, 0, IR.NoTransfer())).append(IR.DictInsert(6, 5, 0, 1)).append(IR.DictRead(1, 5, 0, false)).append(IR.Output(1, IR.Integer(), false)).append(IR.DictRead(1, 6, 0, false)).append(IR.Output(1, IR.Integer(), false))
 	code = code.append(IR.StringConstant(7, "branch")).append(IR.StringCopy(8, 7))
 	code = code.append(IR.Branch(2, len(code) + 2)).append(IR.Output(7, IR.Text(), false)).append(IR.Output(8, IR.Text(), false))
 	code = code.append(IR.StringConstant(9, "loop")).append(IR.Constant(17, 0)).append(IR.Constant(18, 1)).append(IR.Constant(19, 2))

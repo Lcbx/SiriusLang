@@ -76,8 +76,10 @@ ownership. `FieldUpdateTake` optionally transfers appended elements or selected
 dictionary entries in an inline record-field path using the same position
 metadata as `DictInsertTake`. Its receiver remains owned. These use the same CoW
 fallback and exclude live or borrowed credits and duplicate consumption.
-`ArrayReadTake`, `ArrayGetTake`, `DictReadTake` and `DictGetTake` consume a
-dead owned receiver when the result contains managed children. Unique buffers
+`ArrayRead`, `ArrayGet`, `DictRead` and `DictGet` share their copy/consume
+forms through a boolean `take_input` flag. When true, they consume a dead
+owned receiver whose result contains managed children. Ordinary lowering uses
+false; last-use promotion sets the flag after verification. Unique buffers
 transfer the selected value and release the remaining elements; shared buffers
 retain the result and release only the receiver credit. Optional misses consume
 the receiver without creating a payload. Keys remain borrowed during lookup.
@@ -167,9 +169,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,749,916 bytes with inline aggregate and collection transfers,
+fixed point (3,689,351 bytes after indexed-extraction consolidation,
 strict Clang C11, December 4), SHA-256
-`9ebaa7b9bddbdd2f3c0ae037ccc479840b9eeabfd3be6671a5cd9406b66ae205`.
+`d32d29b6ecc34c28f244b5cb1ecb94385f0267d39107566297767c56534ea8e3`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:

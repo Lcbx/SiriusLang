@@ -338,8 +338,13 @@ number of ways that an operand's ownership is represented.
    nested field updates keep the record owned. The runtime ABI is unchanged.
    The same credit verification and slot remapping serve construction, calls
    and dictionary updates. [Measurements](benchmarks/ownership/README.md#collection-update-consolidation-and-repeated-insertion-december-4).
-4. Merge copy/take decoding and emission for projection/extraction and
-   rewrap pairs when worthwhile. Keep runtime unique/shared paths explicit;
+4. Done for indexed extraction: unify `ArrayRead`, `ArrayGet`, `DictRead` and
+   `DictGet` with a boolean `take_input`; ordinary lowering leaves it false.
+   Preserve the flag across physical slot remapping and remap only borrowed
+   reads during identity-loan canonicalization. Share the consuming C emitter.
+   [Measurements](benchmarks/ownership/README.md#indexed-extraction-consolidation-december-4).
+   Next: merge copy/take decoding and emission for inline projection/extraction
+   and rewrap pairs when worthwhile. Keep runtime unique/shared paths explicit;
    retain the optional-default edge restoration and `ReturnTake` cleanup
    contracts. Do not model partially owned aggregates or infer ownership
    from C emission. `DupInit`, `MoveInit`, `Drop` and `Clear` remain explicit.

@@ -14,41 +14,77 @@ def main() -> i64
 	let table = o.table
 	let types = [t, t, a.id, d.id, i, t, o.id, a.id]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.MakeDict(3), IR.DictInsertTake(3, 3, 0, 1, IR.NoTransfer()), IR.Constant(4, 0)]
-	let takes: Array[IR.Instruction] = [IR.ArrayReadTake(5, 2, 4), IR.ArrayGetTake(6, 2, 4), IR.DictReadTake(5, 3, 0), IR.DictGetTake(6, 3, 0)]
+	let takes: Array[IR.Instruction] = [IR.ArrayRead(5, 2, 4, true), IR.ArrayGet(6, 2, 4, true), IR.DictRead(5, 3, 0, true), IR.DictGet(6, 3, 0, true)]
+	let copies: Array[IR.Instruction] = [IR.ArrayRead(5, 2, 4, false), IR.ArrayGet(6, 2, 4, false), IR.DictRead(5, 3, 0, false), IR.DictGet(6, 3, 0, false)]
 	for n in 0..len(takes)
 		let instruction = takes[!n]
 		let code = prefix.append(instruction).append(IR.Output(0, IR.Text(), false)).append(IR.Return(4))
 		if IR.verify_module(module(code, types, table)) != ""
 			return 1
 		var after = prefix.append(instruction)
+		var copied = prefix.append(copies[!n])
 		if n < 2
 			after = after.append(IR.ArrayLength(4, 2))
+			copied = copied.append(IR.ArrayLength(4, 2))
 		else
 			after = after.append(IR.DictLength(4, 3))
+			copied = copied.append(IR.DictLength(4, 3))
 		if IR.verify_module(module(after.append(IR.Return(4)), types, table)) == ""
 			return 2
+		if IR.verify_module(module(copied.append(IR.Return(4)), types, table)) != ""
+			return 8
+	# Physical slot relocation must preserve both flag values. Reverse the
+	# register map so all three operands are renumbered, but not the flag.
+	let slots = [7, 6, 5, 4, 3, 2, 1, 0]
+	let remapped_takes: Array[IR.Instruction] = [IR.ArrayRead(2, 5, 3, true), IR.ArrayGet(1, 5, 3, true), IR.DictRead(2, 4, 7, true), IR.DictGet(1, 4, 7, true)]
+	let remapped_copies: Array[IR.Instruction] = [IR.ArrayRead(2, 5, 3, false), IR.ArrayGet(1, 5, 3, false), IR.DictRead(2, 4, 7, false), IR.DictGet(1, 4, 7, false)]
+	for n in 0..len(takes)
+		if IR.remap_instruction(takes[!n], slots, [], 0) != remapped_takes[!n] or IR.remap_instruction(copies[!n], slots, [], 0) != remapped_copies[!n]
+			return 9
 	# Wrong types, missing inputs and taking a trivial element are rejected.
-	let invalid: Array[IR.Instruction] = [IR.ArrayReadTake(5, 3, 4), IR.DictReadTake(5, 2, 0), IR.ArrayGetTake(5, 2, 4), IR.DictGetTake(5, 3, 0), IR.ArrayReadTake(5, 7, 4), IR.ArrayReadTake(5, 2, 0), IR.DictReadTake(5, 3, 4)]
+	let invalid: Array[IR.Instruction] = [IR.ArrayRead(5, 3, 4, true), IR.DictRead(5, 2, 0, true), IR.ArrayGet(5, 2, 4, true), IR.DictGet(5, 3, 0, true), IR.ArrayRead(5, 7, 4, true), IR.ArrayRead(5, 2, 0, true), IR.DictRead(5, 3, 4, true)]
 	for instruction in invalid
 		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(4)), types, table)) == ""
 			return 3
 	let scalar = IR.intern_array(table, i)
-	let scalar_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ArrayReadTake(2, 1, 0), IR.Return(2)]
+	let scalar_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ArrayRead(2, 1, 0, true), IR.Return(2)]
 	if IR.verify_module(module(scalar_code, [i, scalar.id, i], scalar.table)) == ""
 		return 4
 	# A borrowed array alias cannot be consumed, and its root cannot be
 	# consumed while the loan still has subsequent reads.
 	let loans = [-1, -1, -1, -1, -1, -1, -1, 2]
 	let loan_prefix = prefix.append(IR.BorrowCopy(7, 2))
-	let bad_borrow = loan_prefix.append(IR.ArrayReadTake(5, 7, 4)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
-	let bad_owner = loan_prefix.append(IR.ArrayReadTake(5, 2, 4)).append(IR.ArrayLength(4, 7)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
+	let bad_borrow = loan_prefix.append(IR.ArrayRead(5, 7, 4, true)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
+	let bad_owner = loan_prefix.append(IR.ArrayRead(5, 2, 4, true)).append(IR.ArrayLength(4, 7)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
 	for code in [bad_borrow, bad_owner]
 		let f = IR.Function("main", IR.plain_program(code, len(types), "", 0), [], i, types, loans)
 		if IR.verify_module(IR.Module([f], 0, table, "", 0)) == ""
 			return 5
+	# Identity-loan canonicalization rewrites ordinary receivers and borrowed
+	# lookup keys, but leaves an explicit receiver transfer intact.
+	let copy_code = loan_prefix.append(IR.ArrayRead(5, 7, 4, false)).append(IR.ArrayLength(4, 2)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
+	let copy_function = IR.Function("main", IR.plain_program(copy_code, len(types), "", 0), [], i, types, loans)
+	let key_types = [t, t, a.id, d.id, i, t, o.id, t]
+	let key_loans = [-1, -1, -1, -1, -1, -1, -1, 0]
+	let key_code = prefix.append(IR.BorrowCopy(7, 0)).append(IR.DictGet(6, 3, 7, true)).append(IR.Output(0, IR.Text(), false)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
+	let key_function = IR.Function("main", IR.plain_program(key_code, len(key_types), "", 0), [], i, key_types, key_loans)
+	let expected: Array[IR.Instruction] = [IR.ArrayRead(5, 2, 4, false), IR.DictGet(6, 3, 0, true)]
+	let functions = [copy_function, key_function]
+	for n in 0..len(functions)
+		let canonical = IR.drop_dead_values(IR.Module([functions[!n]], 0, table, "", 0))
+		if IR.verify_module(canonical) != ""
+			return 10
+		if canonical.functions[!0].types[!7] != IR.NO_TYPE
+			return 11
+		var matched = false
+		for instruction in canonical.functions[!0].body.instructions
+			if instruction == expected[!n]
+				matched = true
+		if not matched
+			return 12
 	# Keep the first read ordinary because the array is still needed. The
 	# second read and final dict read may move; the lookup key stays owned.
-	let raw = module(prefix.append(IR.ArrayRead(5, 2, 4)).append(IR.Output(5, IR.Text(), false)).append(IR.ArrayGet(6, 2, 4)).append(IR.DictGet(6, 3, 0)).append(IR.Output(0, IR.Text(), false)).append(IR.Return(4)), types, table)
+	let raw = module(prefix.append(IR.ArrayRead(5, 2, 4, false)).append(IR.Output(5, IR.Text(), false)).append(IR.ArrayGet(6, 2, 4, false)).append(IR.DictGet(6, 3, 0, false)).append(IR.Output(0, IR.Text(), false)).append(IR.Return(4)), types, table)
 	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
 	if IR.verify_module(optimized) != ""
 		print(IR.verify_module(optimized))
@@ -57,11 +93,11 @@ def main() -> i64
 	var array = false
 	var dict = false
 	for instruction in optimized.functions[!0].body.instructions
-		if instruction == IR.Instruction.ArrayRead(IR.ArrayRead(5, 2, 4))
+		if instruction == IR.Instruction.ArrayRead(IR.ArrayRead(5, 2, 4, false))
 			plain = true
-		if instruction == IR.Instruction.ArrayGetTake(IR.ArrayGetTake(6, 2, 4))
+		if instruction == IR.Instruction.ArrayGet(IR.ArrayGet(6, 2, 4, true))
 			array = true
-		if instruction == IR.Instruction.DictGetTake(IR.DictGetTake(6, 3, 0))
+		if instruction == IR.Instruction.DictGet(IR.DictGet(6, 3, 0, true))
 			dict = true
 	if not plain or not array or not dict
 		return 7

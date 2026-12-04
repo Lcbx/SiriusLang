@@ -109,7 +109,7 @@ def main() -> i64
 	if IR.verify_types(state_table) != "" or not IR.runtime_type(state_table, state.id)
 		return 33
 	let state_slots = [integer, node.id, nodes.id, state.id, nodes.id, integer, node.id, integer]
-	let state_module = program([IR.Constant(0, 7), IR.MakeRecord(1, node.id, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.MakeRecord(3, state.id, [2], IR.NoTransfer()), IR.ReadField(4, 3, 0), IR.Constant(5, 0), IR.ArrayRead(6, 4, 5), IR.ReadField(7, 6, 0), IR.Return(7)], state_slots, state_table)
+	let state_module = program([IR.Constant(0, 7), IR.MakeRecord(1, node.id, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.MakeRecord(3, state.id, [2], IR.NoTransfer()), IR.ReadField(4, 3, 0), IR.Constant(5, 0), IR.ArrayRead(6, 4, 5, false), IR.ReadField(7, 6, 0), IR.Return(7)], state_slots, state_table)
 	if IR.verify_module(state_module) != ""
 		return 34
 	let invalid_state = program([IR.Constant(0, 7), IR.MakeRecord(1, state.id, [0], IR.NoTransfer()), IR.Return(0)], [integer, state.id], state_table)
