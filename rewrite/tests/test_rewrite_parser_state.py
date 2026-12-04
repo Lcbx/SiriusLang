@@ -69,21 +69,36 @@ def main():
             result = run([binary, source])
             assert normalize_newlines(result.stdout) == expected, result
             counts = parse_profile(result.stderr)
-            # Direct FieldReplace eliminates the empty-array detachment
-            # workaround. Short source loans in interpolation avoid two
-            # clones per block. One remaining node clone per match subject
-            # still gives quadratic copying; enforce the measured budget
-            # at larger sizes without requiring a future optimization to
-            # preserve the current number of clones.
-            assert counts['array_new'] <= 4 * n + 32, counts
-            assert counts['array_clone'] <= n + 5, counts
-            assert counts['array_copied'] <= 60 * n * n + 500, counts
+            # The unshared parser must no longer clone its arena, including
+            # nested qualified constructors immediately before match subjects.
+            assert counts['array_new'] <= 2 * n + 32, counts
+            assert counts['array_clone'] == 0, counts
+            assert counts['array_copied'] == 0, counts
             assert counts['array_retain'] <= 750 * n + 500, counts
+        # A three-part imported prefix can also start a local field chain.
+        # Preserve its original fallback, including its arena fingerprint.
+        source.write_text('import M alias M\ndef main() -> i64\n\tlet x = M.Type.value\n\treturn 0\n',
+                          encoding='utf-8', newline='\n')
+        result = run([binary, source])
+        assert normalize_newlines(result.stdout) == b'6\n1\n6469702822804540092\n', result
+        parse_profile(result.stderr)
+        # Once a two-part call is recognized, retain the actual syntax error
+        # instead of retrying it as an unsupported postfix method.
+        source.write_text('import M alias M\ndef main() -> i64\n\tlet x = M.func(1,)\n\treturn 0\n',
+                          encoding='utf-8', newline='\n')
+        result = subprocess.run([str(binary), str(source)], capture_output=True, timeout=60)
+        assert result.returncode == 1 and not result.stdout, result
+        lines = normalize_newlines(result.stderr).splitlines()
+        assert lines[0] == b'3: expected argument after comma', result
+        parse_profile(b'\n'.join(lines[1:]) + b'\n')
         for body, diagnostic in (
                 ('let x = (1 + )\n\treturn 0', b'2: expected integer expression'),
                 ('for j in 0..\n\t\treturn 0\n\treturn 0', b'2: expected integer expression'),
                 ('var a = [1]\n\tlet x = a[!0\n\treturn 0', b'5: UNCLOSED_BRACKET'),
                 ('let s = f"${1 + }"\n\treturn 0', b'2: expected integer expression'),
+                ('let x = Choice.Left(1 + )\n\treturn 0', b'2: expected integer expression'),
+                ('let x = Choice.Left(Left(1), Left(2))\n\treturn 0', b"2: expected ')'"),
+                ('let x = Color.index(1, 2)\n\treturn 0', b"2: expected ')'"),
                 ('let x = 1\n\tmatch x\n\t\tLeft | Right(value)\n\t\t\treturn 1\n\treturn 0',
                  b'4: grouped match bindings require parenthesized alternatives')):
             source.write_text('def main() -> i64\n\t' + body + '\n', encoding='utf-8', newline='\n')

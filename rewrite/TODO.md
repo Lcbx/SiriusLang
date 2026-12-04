@@ -87,17 +87,19 @@ The milestones below retain detailed requirements and historical evidence.
    372,197 retain/release pairs disappear. Parser arena/scope fingerprints
    and invalid-input diagnostics are preserved.
    [Measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
-4. Partially done: profile remaining parser node-append aliases with
-   `tools/profile_rewrite_clone_sites.py`. Extended the fixture to 128 and
-   256 repeated blocks. For 32/64/128/256 blocks, copied generic elements
-   fall from 265,488/1,052,192/4,189,248/16,717,952 to
-   59,104/234,944/936,832/3,741,440; clones fall from three per block to one.
-   The two eliminated sites arose from a long-lived source-field loan in
-   interpolation. Temporary caller instrumentation locates the remaining
-   fixture clone at the `Variable` node for `match choice`. Investigate that
-   alias and reprofile the full compiler; quadratic copying remains. Aim for
-   linear or amortized-linear copying for unshared parsing. Defer a larger
-   redesign if needed rather than block the independent seed indefinitely.
+4. Done (bounded P0): the follow-up retain/release trace corrected the earlier
+   attribution to `match choice`: the remaining fixture clone comes from the
+   preceding `Choice.Left(Left(total))` constructor. `named_primary` commits
+   recognized two-part calls instead of retaining a speculative arena snapshot;
+   ambiguous three-part prefixes keep their fallback. The 1–256 block parser
+   regression has zero CoW clones and copied elements, with unchanged arena
+   and scope fingerprints. Malformed committed calls now retain their actual
+   syntax diagnostics. Matched compiler generic-array copy volume falls from
+   205,704,432 to 34,252,512 bytes; the node append site falls from 1,134 to
+   81 clones. This does not prove linear scaling for every grammar path.
+   [Measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing).
+   Defer remaining parser and flow copies until evidence warrants revisiting;
+   proceed to P1 ownership correctness and independent bootstrap work.
 
 Exit: focused ARC/CoW and invalid-MIR tests, parser/semantic regressions,
 matched clone/copy/time/RSS measurements, and a reproducible native fixed point.
@@ -306,7 +308,16 @@ available. The following optimizations build on that foundation:
 
 ## Audit status
 
-- **Direct parser fixups and short source loans (latest).** Native fixed point:
+- **Committed qualified primary parsing (latest).** Native fixed point:
+  3,632,375 bytes, SHA-256
+  `13c6c0f3334b21d346d390d96f346486d1fc928a197dd55e921cdf54bb7a4e61`.
+  Zero CoW copies in the repeated parser fixture; matched compiler generic
+  array copy volume falls by 83.3%. Strict Clang and GCC reproduce the fixed
+  point. The legacy seed blocker, complete compiler-process ARC audit, full
+  regression run and Windows validation remain open.
+  [Measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing).
+
+- **Direct parser fixups and short source loans.** Native fixed point:
   3,637,712 bytes, SHA-256
   `bfd5fb1cbcd69e1af3e7bf89a1445b5f091877ce8bec092bd7119f69c571c717`.
   Matched compiler allocations fall by 19,084 and retains by 372,197; all

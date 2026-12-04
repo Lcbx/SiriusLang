@@ -148,6 +148,13 @@ an earlier arena owner. Expression parsing records the constructor kind
 before advancing. Semantic resolution still updates a separate local arena
 and preserves the original parsed snapshot for specialization and errors.
 See the [matched measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
+Name-based primary parsing now commits recognized two-part qualified calls,
+so recursive argument parsing does not retain the old arena for speculative
+fallback. Ambiguous three-part paths still fall back to ordinary field parsing.
+The repeated parser regression through 256 blocks has zero CoW copies;
+malformed committed calls preserve the specific syntax error instead of
+reporting an unsupported string method.
+See [measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
@@ -187,10 +194,10 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,637,712 bytes after direct parser fixups and state alias
-reduction, Clang and GCC C11, December 4), SHA-256
-`bfd5fb1cbcd69e1af3e7bf89a1445b5f091877ce8bec092bd7119f69c571c717`.
-The [matched measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans)
+fixed point (3,632,375 bytes after committed qualified primary parsing,
+Clang and GCC C11, December 4), SHA-256
+`13c6c0f3334b21d346d390d96f346486d1fc928a197dd55e921cdf54bb7a4e61`.
+The [matched measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing)
 compare the previous and updated compilers on the same source graph.
 The original C seed is unchanged. A fresh legacy-seed build fails on the
 preceding FieldReplace graph (see TODO.md, P3); a verified native rewrite

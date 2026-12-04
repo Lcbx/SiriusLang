@@ -2295,7 +2295,9 @@ Removing manual detachment alone reduces allocations by 12,290 at 256 blocks
 with identical copy counts. Reading through the current interpolation state
 then reduces copied bytes from 668,718,080 to 149,657,600. Temporary
 clone-site/caller instrumentation attributes the remaining 256 clones to
-`node` appending a `Variable` for the match subject. The 256-block final
+`node` appending a `Variable` (subsequent retain/release tracing identifies
+the preceding qualified constructor, not the match subject, as its caller).
+The 256-block final
 profile has 712,097 allocation requests (previous 725,411) and 175,258
 generic-array retains (previous 264,428). Fingerprints agree at every size.
 The regression now checks larger fingerprints and budgets for allocations,
@@ -2315,3 +2317,68 @@ The nine selected native suites pass, including the extended parser budget;
 strict Clang and GCC reproduce the fixed point, and the 256-block parser
 fixture passes ASan/UBSan with ARC auditing. Full regression and Windows
 validation remain outstanding.
+
+### Committed qualified primary parsing
+
+A retain/release trace found the last repeated-block clone in
+`Choice.Left(Left(total))`. The old name parser retained the original state
+for fallback even after recognizing an unambiguous two-part qualified call.
+`named_primary` now commits such calls and threads their state through the
+argument parser; ambiguous three-part paths retain the previous fallback.
+Malformed committed calls report their actual syntax error instead of retrying
+as an unsupported postfix method. Ordinary field paths and built-in methods
+are unaffected. No changes to MIR or the runtime are needed.
+
+Parser-only matched comparison, same compiler and ARC/profiled runtime, using
+`tests/test_rewrite_parser_state.py` inputs and `parser_state_threading.sirius`:
+
+| Blocks | Previous clones | Updated clones | Previous copied elements | Updated copied elements |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 0 | 80 | 0 |
+| 32 | 32 | 0 | 59,104 | 0 |
+| 64 | 64 | 0 | 234,944 | 0 |
+| 128 | 128 | 0 | 936,832 | 0 |
+| 256 | 256 | 0 | 3,741,440 | 0 |
+
+All arena and scope fingerprints agree. At 256 blocks, allocation requests
+fall from 712,097 to 711,329 and reallocation requests from 5,164 to 4,915;
+retain counts agree. Zero CoW copies does not count allocator relocation
+or establish linear scaling for every parser path. The regression now
+requires zero clones/copies, checks malformed two-part calls and retains a
+fingerprint for an ambiguous three-part field path.
+
+Matched compiler self-compilation on the updated source graph (Clang -O2
+with ownership profiling; both compilers produce identical generated C):
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 5,598,296 | 5,513,928 |
+| Reallocation requests | 220,016 | 218,996 |
+| Total retains | 8,297,942 | 8,293,843 |
+| Generic-array retains | 2,248,448 | 2,249,177 |
+| Generic-array clones | 3,767 | 2,714 |
+| Generic-array copied elements | 5,190,220 | 903,922 |
+| Generic-array copied bytes | 205,704,432 | 34,252,512 |
+| Dictionary retains | 225,878 | 226,202 |
+| Dictionary clones | 2,145 | 1,471 |
+| Dictionary copied entries | 105,363 | 25,316 |
+
+All buffers are freed; i64 array counters agree. String retains fall by
+5,152, while generic-array/dictionary retains rise by 729/324. Clone-site
+profiling reconciles with the aggregate counters: the node append site drops
+from 1,134 clones and 186,842,160 logical copied bytes to 81 clones and
+15,390,240 bytes. Remaining large sites include that append and MIR flow/
+instruction updates; do not make further optimization a bootstrap prerequisite.
+
+Five matched interleaved profiled runs after concurrent builds finished:
+median wall time 0.56 -> 0.51 s, CPU time 0.56 -> 0.50 s, peak RSS
+36,124 -> 36,152 KiB. Wall-time ranges overlap (0.53–0.58 s versus
+0.50–0.60 s); no reliable speedup is established.
+
+14 selected native regression suites pass, including imported unions, linked
+modules, enums, unions, parser state, semantic snapshots and nested updates.
+The 256-block parser passes ASan/UBSan with ARC audit. Strict Clang and GCC
+reproduce a 3,632,375-byte fixed point, SHA-256
+`13c6c0f3334b21d346d390d96f346486d1fc928a197dd55e921cdf54bb7a4e61`. The previously documented legacy seed rejection has
+not been addressed; the full regression suite, compiler-process ARC audit and
+Windows validation remain outstanding.
