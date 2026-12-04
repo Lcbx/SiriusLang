@@ -88,4 +88,25 @@ def main() -> i64
 	let invalid = IR.Function("main", IR.plain_program(invalid_code, 3, "", 0), [], i, [t, t, i], [-1, 0, -1])
 	if IR.drop_dead_values(IR.Module([invalid], 0, record.table, "", 0)).error == ""
 		return 10
+	# A fixed one-input instruction expands beyond three dependencies when
+	# its loan has four ancestors. The last root cannot be lost in a spill.
+	let chain: Array[IR.Instruction] = [IR.StringConstant(0, "root"), IR.BorrowCopy(1, 0), IR.BorrowCopy(2, 1), IR.BorrowCopy(3, 2), IR.BorrowCopy(4, 3)]
+	let chain_types = [t, t, t, t, t, i]
+	let chain_loans = [-1, 0, 1, 2, 3, -1]
+	let chain_code = chain.append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
+	let chain_function = IR.Function("main", IR.plain_program(chain_code, 6, "", 0), [], i, chain_types, chain_loans)
+	let chain_module = IR.Module([chain_function], 0, record.table, "", 0)
+	if IR.verify_module(chain_module) != "" or IR.verify_module(IR.drop_dead_values(chain_module)) != ""
+		return 15
+	var invalid_chain = chain_function
+	invalid_chain.body.instructions = chain.append(IR.Drop(0)).append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
+	if IR.verify_module(IR.Module([invalid_chain], 0, record.table, "", 0)) != "main: undefined input slot"
+		return 16
+	# A variadic dependency list can also grow past its direct operands. The
+	# root is a direct operand AND the last implicit loan dependency.
+	let array = IR.intern_array(record.table, t)
+	let array_code = chain.append(IR.MakeArray(6, [4, 4, 0], IR.TransferPositions([2]))).append(IR.Constant(5, 0)).append(IR.ReturnTake(5, [0, 6]))
+	let array_function = IR.Function("main", IR.plain_program(array_code, 7, "", 0), [], i, chain_types.append(array.id), chain_loans.append(-1))
+	if IR.verify_module(IR.Module([array_function], 0, array.table, "", 0)) != "main: transfer source has implicit loan dependency"
+		return 17
 	return 0

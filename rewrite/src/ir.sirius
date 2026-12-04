@@ -601,13 +601,100 @@ export def contains_slot(slots: Array[i64], slot: i64) -> bool
 			return true
 	return false
 
+# The three inline slot IDs use 20 bits each; the count occupies bits 60-61.
+# Full-width (including invalid negative) IDs always use ordinary arrays.
+# The representation imposes no new program slot limit.
+let SLOT_BITS = 20
+let SLOT_MASK = 1048575
+let SLOT_COUNT_SHIFT = 60
+rec SmallSlots(word: i64)
+rec ManySlots(values: Array[i64])
+let FlowSlots = SmallSlots | ManySlots
+
+def fits_inline_slot(slot: i64) -> bool
+	return slot >= 0 and slot <= SLOT_MASK
+
+# Explicit union construction keeps assignment contexts seed-compatible.
+def packed_slots(word: i64) -> FlowSlots
+	return FlowSlots.SmallSlots(SmallSlots(word))
+
+def large_slots(values: Array[i64]) -> FlowSlots
+	return FlowSlots.ManySlots(ManySlots(values))
+
+def inline_slots(count: i64, first: i64, second: i64, third: i64) -> FlowSlots
+	if count == 0
+		return packed_slots(0)
+	if count == 1
+		if fits_inline_slot(first)
+			return packed_slots((1 << SLOT_COUNT_SHIFT) | first)
+		return large_slots([first])
+	if count == 2
+		if fits_inline_slot(first) and fits_inline_slot(second)
+			return packed_slots((2 << SLOT_COUNT_SHIFT) | first | (second << SLOT_BITS))
+		return large_slots([first, second])
+	if fits_inline_slot(first) and fits_inline_slot(second) and fits_inline_slot(third)
+		return packed_slots((3 << SLOT_COUNT_SHIFT) | first | (second << SLOT_BITS) | (third << (2 * SLOT_BITS)))
+	return large_slots([first, second, third])
+
+def array_slots(values: Array[i64]) -> FlowSlots
+	let count = len(values)
+	if count == 0
+		return packed_slots(0)
+	if count == 1 and fits_inline_slot(values[!0])
+		return packed_slots((1 << SLOT_COUNT_SHIFT) | values[!0])
+	if count == 2 and fits_inline_slot(values[!0]) and fits_inline_slot(values[!1])
+		return packed_slots((2 << SLOT_COUNT_SHIFT) | values[!0] | (values[!1] << SLOT_BITS))
+	if count == 3 and fits_inline_slot(values[!0]) and fits_inline_slot(values[!1]) and fits_inline_slot(values[!2])
+		return packed_slots((3 << SLOT_COUNT_SHIFT) | values[!0] | (values[!1] << SLOT_BITS) | (values[!2] << (2 * SLOT_BITS)))
+	return large_slots(values)
+
+def slot_count(slots: FlowSlots) -> i64
+	match slots
+		SmallSlots(word)
+			return word >> SLOT_COUNT_SHIFT
+		ManySlots(values)
+			return len(values)
+
+# Internal indexed accessor: callers establish 0 <= index < slot_count.
+def slot_at(slots: FlowSlots, index: i64) -> i64
+	match slots
+		SmallSlots(word)
+			return (word >> (index * SLOT_BITS)) & SLOT_MASK
+		ManySlots(values)
+			return values[!index]
+
+def append_slot(slots: FlowSlots, slot: i64) -> FlowSlots
+	match slots
+		SmallSlots(word)
+			let count = word >> SLOT_COUNT_SHIFT
+			if count < 3 and fits_inline_slot(slot)
+				return packed_slots((word + (1 << SLOT_COUNT_SHIFT)) | (slot << (count * SLOT_BITS)))
+			if count == 0
+				return large_slots([slot])
+			let first = word & SLOT_MASK
+			if count == 1
+				return large_slots([first, slot])
+			let second = (word >> SLOT_BITS) & SLOT_MASK
+			if count == 2
+				return large_slots([first, second, slot])
+			let third = (word >> (2 * SLOT_BITS)) & SLOT_MASK
+			return large_slots([first, second, third, slot])
+		ManySlots(values)
+			return large_slots(values.append(slot))
+
+def contains_flow_slot(slots: FlowSlots, slot: i64) -> bool
+	for index in 0..slot_count(slots)
+		if slot_at(slots, index) == slot
+			return true
+	return false
+
 # Resolve a direct operand, rejecting every implicit loan-owner occurrence.
 # Older slot-based transfer forms require a unique occurrence; position-based
 # forms may choose the last repeated direct read as the credit recipient.
-def transfer_operand(inputs: Array[i64], direct_inputs: i64, slot: i64, repeated: bool) -> i64
+def transfer_operand(inputs: FlowSlots, direct_inputs: i64, slot: i64, repeated: bool) -> i64
 	var found = -1
-	for i in 0..len(inputs)
-		if inputs[!i] == slot
+	for i in 0..slot_count(inputs)
+		if slot_at(inputs, i) == slot
 			if i >= direct_inputs or (found >= 0 and not repeated)
 				return -1
 			found = i
@@ -615,15 +702,15 @@ def transfer_operand(inputs: Array[i64], direct_inputs: i64, slot: i64, repeated
 
 # A repeated borrowed callee parameter cannot rely on a credit that the
 # owned parameter may release before its last read.
-def call_transfer_safe(arguments: Array[i64], borrows: Array[i64], slot: i64) -> bool
+def call_transfer_safe(arguments: FlowSlots, borrows: Array[i64], slot: i64) -> bool
 	if len(borrows) == 0
 		return true
-	for arg in 0..len(arguments)
-		if arguments[!arg] == slot and borrow_owner(borrows, arg) >= 0
+	for arg in 0..slot_count(arguments)
+		if slot_at(arguments, arg) == slot and borrow_owner(borrows, arg) >= 0
 			return false
 	return true
 
-rec Flow(dst: i64, inputs: Array[i64], next: i64, other: i64, consumed: Array[i64], requires_empty: bool, direct_inputs: i64)
+rec Flow(dst: i64, inputs: FlowSlots, next: i64, other: i64, consumed: FlowSlots, requires_empty: bool, direct_inputs: i64)
 
 def storage(table: TypeTable, type: i64) -> StorageKind
 	if type == TYPE_STRING
@@ -766,7 +853,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 	let typed = len(types) != 0
 	var cleanup_slots = Array[i64]()
 	var cleanup_known = false
-	let no_consumed = Array[i64]()
+	let no_consumed: FlowSlots = inline_slots(0, -1, -1, -1)
 	for i in 0..count
 		var dst = -1
 		var first = -1
@@ -779,7 +866,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		var requires_empty = false
 		var strings = 0
 		var optionals = 0
-		var inputs = Array[i64]()
+		var inputs: FlowSlots = inline_slots(0, -1, -1, -1)
 		# Fixed operands carry scalar expectations. Variadic operands use
 		# their existing descriptor/signature or a repeated element type.
 		var expected_first = integer
@@ -810,13 +897,13 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!input]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = output_type
 				let tag = Instruction.index(instruction)
 				if tag == Instruction.index(BorrowCopy) and borrow_owner(borrows, target) != input
 					return invalid_flow("invalid borrow copy owner")
 				if tag == Instruction.index(Move) or tag == Instruction.index(MoveInit)
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				requires_empty = tag == Instruction.index(DupInit) or tag == Instruction.index(MoveInit)
 				if requires_empty
 					checks_empty = true
@@ -825,29 +912,29 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					return invalid_flow("invalid ownership slot")
 				if not ownership_type(table, types[!input])
 					return invalid_flow("ownership operation requires managed or aggregate type")
-				consumed = [input]
+				consumed = inline_slots(1, input, -1, -1)
 			Drop(input)
 				if not typed or not in_bounds(input, program.slots)
 					return invalid_flow("invalid ownership slot")
 				if not ownership_type(table, types[!input])
 					return invalid_flow("ownership operation requires managed or aggregate type")
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
-				consumed = [input]
+				consumed = inline_slots(1, input, -1, -1)
 			CopyDict(target, input)
 				if not typed or not in_bounds(input, program.slots) or not in_bounds(target, program.slots) or not is_dict(table, types[!target])
 					return invalid_flow("dictionary copy requires dictionary")
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = output_type
 			DictLength(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input])
 					return invalid_flow("dictionary length requires dictionary")
 				dst = target
 				writes = true
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			DictInsert(target, input, key, value)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(key, program.slots) or not in_bounds(value, program.slots)
@@ -855,7 +942,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!input]
-				inputs = [input, key, value]
+				inputs = inline_slots(3, input, key, value)
 				expected_first = types[!input]
 				expected_second = dict_key(table, types[!input])
 				expected_third = dict_value(table, types[!input])
@@ -865,13 +952,13 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!input]
-				inputs = [input, key, value]
+				inputs = inline_slots(3, input, key, value)
 				expected_first = types[!input]
 				expected_second = dict_key(table, types[!input])
 				expected_third = dict_value(table, types[!input])
 				if input == key or input == value
 					return invalid_flow("consumed receiver aliases borrowed operand")
-				consumed = [input]
+				consumed = inline_slots(1, input, -1, -1)
 				position_takes = takes
 				position_start = 1
 			DictGet(target, input, key, take_input)
@@ -882,19 +969,19 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				output_type = find_optional(table, dict_value(table, types[!input]))
 				if output_type == NO_TYPE
 					return invalid_flow("missing optional dictionary value type")
-				inputs = [input, key]
+				inputs = inline_slots(2, input, key, -1)
 				expected_first = types[!input]
 				expected_second = dict_key(table, types[!input])
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 			DictNext(target, input, cursor)
 				if not typed or not in_bounds(input, program.slots) or not is_dict(table, types[!input]) or not in_bounds(cursor, program.slots) or cursor == target
 					return invalid_flow("invalid dictionary iteration")
 				dst = target
 				writes = true
 				output_type = TYPE_BOOL
-				inputs = [input, cursor]
+				inputs = inline_slots(2, input, cursor, -1)
 				expected_first = types[!input]
 				expected_second = TYPE_I64
 			DictKey(target, input, cursor)
@@ -903,7 +990,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = dict_key(table, types[!input])
-				inputs = [input, cursor]
+				inputs = inline_slots(2, input, cursor, -1)
 				expected_first = types[!input]
 				expected_second = TYPE_I64
 			DictRead(target, input, key, take_input)
@@ -912,12 +999,12 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = dict_value(table, types[!input])
-				inputs = [input, key]
+				inputs = inline_slots(2, input, key, -1)
 				expected_first = types[!input]
 				expected_second = dict_key(table, types[!input])
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 			MakeArray(target, fields, takes)
 				if not in_bounds(target, program.slots)
 					return invalid_flow("invalid destination slot")
@@ -926,7 +1013,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = fields
+				inputs = array_slots(fields)
 				repeated_type = array_element(table, output_type)
 				for input in fields
 					if not in_bounds(input, program.slots)
@@ -940,14 +1027,14 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!target]
 			ArrayLength(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return invalid_flow("array length requires array")
 				dst = target
 				writes = true
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			ArrayGet(target, input, index, take_input)
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or not in_bounds(index, program.slots)
@@ -957,12 +1044,12 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				output_type = find_optional(table, array_element(table, types[!input]))
 				if output_type == NO_TYPE
 					return invalid_flow("missing optional array element type")
-				inputs = [input, index]
+				inputs = inline_slots(2, input, index, -1)
 				expected_first = types[!input]
 				expected_second = TYPE_I64
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 			ArrayRead(target, input, index, take_input)
 				if not in_bounds(index, program.slots)
 					return invalid_flow("undefined input slot")
@@ -970,13 +1057,13 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					return invalid_flow("array read requires array")
 				dst = target
 				writes = true
-				inputs = [input, index]
+				inputs = inline_slots(2, input, index, -1)
 				expected_first = types[!input]
 				expected_second = TYPE_I64
 				output_type = array_element(table, types[!input])
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 			ArrayAppend(target, input, item)
 				if not in_bounds(item, program.slots)
 					return invalid_flow("undefined input slot")
@@ -985,7 +1072,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!input]
-				inputs = [input, item]
+				inputs = inline_slots(2, input, item, -1)
 				expected_first = types[!input]
 				expected_second = array_element(table, types[!input])
 			ArrayAppendTake(target, input, item, take_item)
@@ -996,29 +1083,29 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!input]
-				inputs = [input, item]
+				inputs = inline_slots(2, input, item, -1)
 				expected_first = types[!input]
 				expected_second = array_element(table, types[!input])
 				if input == item
 					return invalid_flow("consumed receiver aliases borrowed operand")
-				consumed = [input]
+				consumed = inline_slots(1, input, -1, -1)
 				if take_item
 					aggregate_take = true
 					aggregate_start = 1
-					consumed = [input, item]
+					consumed = inline_slots(2, input, item, -1)
 			ArraySet(input, index, item, take_item)
 				if not in_bounds(index, program.slots) or not in_bounds(item, program.slots)
 					return invalid_flow("undefined input slot")
 				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return invalid_flow("array set requires array")
-				inputs = [input, index, item]
+				inputs = inline_slots(3, input, index, item)
 				expected_first = types[!input]
 				expected_second = TYPE_I64
 				expected_third = array_element(table, types[!input])
 				if take_item
 					aggregate_take = true
 					aggregate_receiver = input
-					consumed = [item]
+					consumed = inline_slots(1, item, -1, -1)
 			MakeRecord(target, type, fields, takes)
 				if not typed or not is_record(table, type)
 					return invalid_flow("invalid record type")
@@ -1028,9 +1115,9 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = type
-				inputs = fields
+				inputs = array_slots(fields)
 				record_type = type
-				for input in inputs
+				for input in fields
 					if not in_bounds(input, program.slots)
 						return invalid_flow("undefined input slot")
 				position_takes = takes
@@ -1044,7 +1131,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!target]
 			BorrowField(target, input, index)
 				if not in_bounds(input, program.slots)
@@ -1059,12 +1146,12 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				output_type = fields[!index].type
 				if not in_bounds(target, program.slots) or borrow_owner(borrows, target) != input
 					return invalid_flow("invalid borrow field owner")
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			ReadField(target, input, index, take_input)
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
 				if not typed or not is_record(table, types[!input])
@@ -1075,7 +1162,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = fields[!index].type
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			BorrowPath(target, input, path)
 				if not typed or not in_bounds(input, program.slots) or not in_bounds(target, program.slots) or borrow_owner(borrows, target) != input
@@ -1086,18 +1173,18 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = leaf
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			FieldUpdateTake(record, path, key, value, takes)
 				if not typed or not in_bounds(record, program.slots) or not in_bounds(value, program.slots) or record == value or record == key
 					return invalid_flow("invalid field update operands")
 				let leaf = field_path_type(table, types[!record], path)
 				if key == -1 and is_array(table, leaf)
-					inputs = [record, value]
+					inputs = inline_slots(2, record, value, -1)
 					expected_first = types[!record]
 					expected_second = array_element(table, leaf)
 				elif in_bounds(key, program.slots) and is_dict(table, leaf)
-					inputs = [record, key, value]
+					inputs = inline_slots(3, record, key, value)
 					expected_first = types[!record]
 					expected_second = dict_key(table, leaf)
 					expected_third = dict_value(table, leaf)
@@ -1113,13 +1200,13 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				let fields = table.entries[!types[!record]].fields
 				if not in_bounds(index, len(fields))
 					return invalid_flow("invalid record field index")
-				inputs = [record, input]
+				inputs = inline_slots(2, record, input, -1)
 				expected_first = types[!record]
 				expected_second = fields[!index].type
 				if take_input
 					aggregate_take = true
 					aggregate_receiver = record
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 			Call(target, function, arguments, takes)
 				if not in_bounds(function, len(functions))
 					return invalid_flow("invalid call target")
@@ -1129,8 +1216,8 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = callee.result
-				inputs = arguments
-				for input in inputs
+				inputs = array_slots(arguments)
+				for input in arguments
 					if not in_bounds(input, program.slots)
 						return invalid_flow("undefined input slot")
 				position_takes = takes
@@ -1158,7 +1245,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			MakeOptional(target, input, take_input)
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not in_bounds(target, program.slots) or not is_optional(table, types[!target])
 					return invalid_flow("optional constructor requires optional destination")
 				if input < -1 or input >= program.slots
@@ -1167,7 +1254,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				writes = true
 				output_type = types[!target]
 				if input >= 0
-					inputs = [input]
+					inputs = inline_slots(1, input, -1, -1)
 					expected_first = optional_payload(table, output_type)
 			OptionalCopy(target, input)
 				dst = target
@@ -1184,7 +1271,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				output_type = integer
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				optionals = FIRST_INPUT_MASK
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
@@ -1197,7 +1284,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				optionals = FIRST_INPUT_MASK
 				if Instruction.index(instruction) == Instruction.index(OptionalDefaultTake)
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
 				if not in_bounds(target, count)
@@ -1214,7 +1301,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = find_optional(table, text)
-				inputs = [path]
+				inputs = inline_slots(1, path, -1, -1)
 				expected_first = text
 			WriteText(target, path, value)
 				if not typed or not in_bounds(path, program.slots) or not in_bounds(value, program.slots)
@@ -1222,7 +1309,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = boolean
-				inputs = [path, value]
+				inputs = inline_slots(2, path, value, -1)
 				expected_first = text
 				expected_second = text
 			StringConcatMany(target, parts)
@@ -1231,7 +1318,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = text
-				inputs = parts
+				inputs = array_slots(parts)
 				repeated_type = text
 				for input in parts
 					if not in_bounds(input, program.slots)
@@ -1242,7 +1329,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = text
-				inputs = [separator, parts]
+				inputs = inline_slots(2, separator, parts, -1)
 				expected_first = text
 				expected_second = types[!parts]
 			StringSlice(target, input, start, end)
@@ -1268,18 +1355,18 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			MakeUnion(target, input, tag, take_input)
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not in_bounds(target, program.slots) or not in_bounds(input, program.slots) or not is_union(table, types[!target]) or union_payload(table, types[!target], tag) == NO_TYPE
 					return invalid_flow("invalid union construction")
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = union_payload(table, output_type, tag)
 			RewrapValue(target, input, take_input)
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not in_bounds(target, program.slots) or not in_bounds(input, program.slots)
 					return invalid_flow("invalid rewrap slots")
 				if types[!target] == types[!input] or not can_rewrap(table, types[!input], types[!target])
@@ -1287,7 +1374,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			CopyUnion(target, input)
 				if not typed or not in_bounds(target, program.slots) or not in_bounds(input, program.slots) or not is_union(table, types[!target])
@@ -1295,7 +1382,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = types[!target]
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = output_type
 			TagTest(target, input, tag)
 				if not typed or not in_bounds(input, program.slots) or (not is_union(table, types[!input]) and not is_enum(table, types[!input])) or tag < 0 or tag >= len(table.entries[!types[!input]].fields)
@@ -1303,12 +1390,12 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = TYPE_BOOL
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			UnionField(target, input, tag, field, take_input)
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not in_bounds(input, program.slots) or not is_union(table, types[!input]) or union_payload(table, types[!input], tag) == NO_TYPE
 					return invalid_flow("invalid union payload read")
 				let payload = union_payload(table, types[!input], tag)
@@ -1317,7 +1404,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = table.entries[!payload].fields[!field].type
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			TagAny(target, input, tags)
 				if not typed or not in_bounds(input, program.slots) or (not is_union(table, types[!input]) and not is_enum(table, types[!input])) or len(tags) == 0
@@ -1332,12 +1419,12 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = TYPE_BOOL
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			UnionFields(target, input, tags, fields, take_input)
 				if take_input
 					aggregate_take = true
-					consumed = [input]
+					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not in_bounds(input, program.slots) or not is_union(table, types[!input]) or len(tags) == 0 or len(tags) != len(fields)
 					return invalid_flow("invalid grouped match payload read")
 				output_type = NO_TYPE
@@ -1355,7 +1442,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					output_type = field_type
 				dst = target
 				writes = true
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			UnionIndex(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_union(table, types[!input])
@@ -1363,7 +1450,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = integer
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			EnumIndex(target, input)
 				if not typed or not in_bounds(input, program.slots) or not is_enum(table, types[!input])
@@ -1371,7 +1458,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				dst = target
 				writes = true
 				output_type = integer
-				inputs = [input]
+				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			Constant(target, value)
 				dst = target
@@ -1435,7 +1522,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					if cleanup[!slot] != cleanup_slots[!slot]
 						return invalid_flow("invalid return cleanup slots")
 				first = input
-				consumed = [input]
+				consumed = inline_slots(1, input, -1, -1)
 				next = -1
 				returned = true
 			Return(input)
@@ -1493,7 +1580,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				type = text
 			elif (optionals & (1 << operand)) != 0
 				type = optional
-			inputs = inputs.append(input)
+			inputs = append_slot(inputs, input)
 			if operand == 0
 				expected_first = type
 			elif operand == 1
@@ -1565,7 +1652,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 		if typed
 			if dst >= 0 and types[!dst] != output_type
 				return invalid_flow("slot type mismatch")
-			for operand in 0..len(inputs)
+			for operand in 0..slot_count(inputs)
 				var expected = expected_first
 				if call_target >= 0
 					expected = functions[!call_target].parameters[!operand]
@@ -1577,13 +1664,13 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					expected = expected_second
 				elif operand == 2
 					expected = expected_third
-				if types[!inputs[!operand]] != expected
+				if types[!slot_at(inputs, operand)] != expected
 					return invalid_flow("slot type mismatch")
 		else
 			# Only the storage-inferred Program API needs these lists.
 			# Its sole variadic operation is StringConcatMany.
 			var expected = Array[i64]()
-			for operand in 0..len(inputs)
+			for operand in 0..slot_count(inputs)
 				var type = expected_first
 				if repeated_type != NO_TYPE
 					type = repeated_type
@@ -1597,7 +1684,8 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			let point = program.lexical.points[!i]
 			if dst >= 0 and not lexical_active(program.lexical.ranges[!dst], point)
 				return invalid_flow("destination outside lexical lifetime")
-			for input in inputs
+			for flow_operand in 0..slot_count(inputs)
+				let input = slot_at(inputs, flow_operand)
 				if not lexical_active(program.lexical.ranges[!input], point)
 					return invalid_flow("input outside lexical lifetime")
 		# Position metadata selects one ownership credit per source slot.
@@ -1607,59 +1695,60 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			if len(positions) == 0
 				return invalid_flow("empty transfer positions")
 			for position in positions
-				if not typed or position < position_start or not in_bounds(position, len(inputs))
+				if not typed or position < position_start or not in_bounds(position, slot_count(inputs))
 					return invalid_flow("invalid transfer operand position")
-				let slot = inputs[!position]
+				let slot = slot_at(inputs, position)
 				if slot == dst or not ownership_type(table, types[!slot])
 					return invalid_flow("invalid transfer source")
-				if contains_slot(consumed, slot)
+				if contains_flow_slot(consumed, slot)
 					return invalid_flow("duplicate transfer source")
 				if call_target >= 0
 					if not call_transfer_safe(inputs, functions[!call_target].borrows, slot)
 						return invalid_flow("cannot transfer alongside borrowed parameter")
 				elif not has_managed_children(table, types[!slot])
 					return invalid_flow("invalid transfer source")
-				consumed = consumed.append(slot)
+				consumed = append_slot(consumed, slot)
 		if aggregate_take
-			if not typed or len(consumed) <= aggregate_start or (aggregate_receiver < 0 and (dst < 0 or not has_managed_children(table, output_type)))
+			if not typed or slot_count(consumed) <= aggregate_start or (aggregate_receiver < 0 and (dst < 0 or not has_managed_children(table, output_type)))
 				return invalid_flow("invalid aggregate transfer")
-			for index in aggregate_start..len(consumed)
-				let take = consumed[!index]
+			for index in aggregate_start..slot_count(consumed)
+				let take = slot_at(consumed, index)
 				if not in_bounds(take, program.slots) or take == dst or take == aggregate_receiver or not has_managed_children(table, types[!take])
 					return invalid_flow("invalid aggregate transfer source")
 				for previous in 0..index
-					if consumed[!previous] == take
+					if slot_at(consumed, previous) == take
 						return invalid_flow("duplicate aggregate transfer source")
 
-		let direct_inputs = len(inputs)
+		let direct_inputs = slot_count(inputs)
 		if len(borrows) != 0
 			let tag = Instruction.index(instruction)
 			if dst >= 0 and borrow_owner(borrows, dst) >= 0 and (dst < len(parameters) or (tag != Instruction.index(BorrowCopy) and tag != Instruction.index(BorrowField) and tag != Instruction.index(BorrowPath)))
 				return invalid_flow("write to borrowed slot")
-			for slot in consumed
+			for flow_operand in 0..slot_count(consumed)
+				let slot = slot_at(consumed, flow_operand)
 				if borrow_owner(borrows, slot) >= 0
 					return invalid_flow("consume of borrowed slot")
 			let mutated = mutation_slot(instruction)
 			if mutated >= 0 and borrow_owner(borrows, mutated) >= 0
 				return invalid_flow("mutation of borrowed slot")
-			let operands = inputs
-			for input in operands
+			for operand in 0..direct_inputs
+				let input = slot_at(inputs, operand)
 				var owner = borrow_owner(borrows, input)
 				var child = input
 				while owner >= 0 and owner != child
 					if len(program.lexical.points) != 0 and not lexical_active(program.lexical.ranges[!owner], program.lexical.points[!i])
 						return invalid_flow("borrow owner outside lexical lifetime")
-					inputs = inputs.append(owner)
+					inputs = append_slot(inputs, owner)
 					child = owner
 					owner = borrow_owner(borrows, child)
 		if has_transfers(position_takes)
-			for operand in direct_inputs..len(inputs)
-				if contains_slot(consumed, inputs[!operand])
+			for operand in direct_inputs..slot_count(inputs)
+				if contains_flow_slot(consumed, slot_at(inputs, operand))
 					return invalid_flow("transfer source has implicit loan dependency")
 		if aggregate_take
-			for index in aggregate_start..len(consumed)
-				let take = consumed[!index]
-				let operand = transfer_operand(inputs, len(inputs), take, false)
+			for index in aggregate_start..slot_count(consumed)
+				let take = slot_at(consumed, index)
+				let operand = transfer_operand(inputs, slot_count(inputs), take, false)
 				if operand < 0
 					return invalid_flow("aggregate transfer source must occur once")
 				# An implicit owner is never a direct operand.
@@ -1729,7 +1818,8 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				let word = flow.dst / INTEGER_BITS
 				defined[!word] = defined[!word] | (1 << (flow.dst % INTEGER_BITS))
 		for flow in flows
-			for input in flow.inputs
+			for flow_operand in 0..slot_count(flow.inputs)
+				let input = slot_at(flow.inputs, flow_operand)
 				if not initialized(defined, input)
 					return invalid_body("undefined input slot")
 	else
@@ -1749,8 +1839,8 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				kinds[!dst] = kind
 		for i in 0..count
 			let flow = flows[!i]
-			for operand in 0..len(flow.inputs)
-				let input = flow.inputs[!operand]
+			for operand in 0..slot_count(flow.inputs)
+				let input = slot_at(flow.inputs, operand)
 				let expected = storage(table, decoded.legacy[!i].inputs[!operand])
 				if kinds[!input] == uninitialized
 					return invalid_body("undefined input slot")
@@ -1785,7 +1875,7 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				continue
 			if i > 0 and not targets[!i]
 				let prev = flows[!i - 1]
-				if prev.next == i and contains_slot(prev.consumed, flow.dst) and prev.dst != flow.dst
+				if prev.next == i and contains_flow_slot(prev.consumed, flow.dst) and prev.dst != flow.dst
 					continue
 			let word = flow.dst / INTEGER_BITS
 			may_mask[!word] = may_mask[!word] | (1 << (flow.dst % INTEGER_BITS))
@@ -1819,7 +1909,8 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			let flow = flows[!i]
 			if finished
 				return invalid_body("unreachable instruction")
-			for input in flow.inputs
+			for flow_operand in 0..slot_count(flow.inputs)
+				let input = slot_at(flow.inputs, flow_operand)
 				if input >= 0 and not initialized(blank, input)
 					return invalid_body("undefined input slot")
 			if checks_empty and flow.requires_empty and initialized(blank, words * INTEGER_BITS + flow.dst)
@@ -1827,17 +1918,18 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 			if collect
 				# Only whole-slot writes use this proof; mutation has no dst.
 				if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
-					if not initialized(blank, words * INTEGER_BITS + flow.dst) or contains_slot(flow.consumed, flow.dst)
+					if not initialized(blank, words * INTEGER_BITS + flow.dst) or contains_flow_slot(flow.consumed, flow.dst)
 						initial_writes = initial_writes.append(i)
-				if len(flow.inputs) == 0 and len(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
-					if not checks_empty or not initialized(blank, words * INTEGER_BITS + flow.consumed[!0])
+				if slot_count(flow.inputs) == 0 and slot_count(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
+					if not checks_empty or not initialized(blank, words * INTEGER_BITS + slot_at(flow.consumed, 0))
 						empty_clears = empty_clears.append(i)
-				if flow.next < 0 and len(flow.inputs) != 0
+				if flow.next < 0 and slot_count(flow.inputs) != 0
 					var transferred = -1
-					if len(flow.consumed) != 0
-						transferred = flow.consumed[!0]
+					if slot_count(flow.consumed) != 0
+						transferred = slot_at(flow.consumed, 0)
 					returns = returns.append(return_owners(blank, words, transferred, checks_empty))
-			for consumed_slot in flow.consumed
+			for flow_operand in 0..slot_count(flow.consumed)
+				let consumed_slot = slot_at(flow.consumed, flow_operand)
 				let word = consumed_slot / INTEGER_BITS
 				let bit = 1 << (consumed_slot % INTEGER_BITS)
 				blank[!word] = blank[!word] - (blank[!word] & bit)
@@ -1863,7 +1955,8 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 		cursor += 1
 		let flow = flows[!index]
 		var outgoing = incoming[!index]
-		for consumed_slot in flow.consumed
+		for flow_operand in 0..slot_count(flow.consumed)
+			let consumed_slot = slot_at(flow.consumed, flow_operand)
 			let word = consumed_slot / INTEGER_BITS
 			let bit = 1 << (consumed_slot % INTEGER_BITS)
 			outgoing[!word] = outgoing[!word] - (outgoing[!word] & bit)
@@ -1908,26 +2001,27 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 		let flow = flows[!i]
 		if checks_empty and flow.requires_empty and initialized(incoming[!i], words * INTEGER_BITS + flow.dst)
 			return invalid_body("initialization requires empty destination")
-		for input in flow.inputs
+		for flow_operand in 0..slot_count(flow.inputs)
+			let input = slot_at(flow.inputs, flow_operand)
 			if input >= 0 and not initialized(incoming[!i], input)
 				return invalid_body("undefined input slot")
 		if collect
 			# Only whole-slot writes use this proof; mutation has no dst.
 			if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
-				if not initialized(incoming[!i], words * INTEGER_BITS + flow.dst) or contains_slot(flow.consumed, flow.dst)
+				if not initialized(incoming[!i], words * INTEGER_BITS + flow.dst) or contains_flow_slot(flow.consumed, flow.dst)
 					initial_writes = initial_writes.append(i)
 				elif not initialized(incoming[!i], flow.dst)
 					# Replacement reads old storage on paths that may never have written it.
 					entry_zeros = entry_zeros.append(flow.dst)
-			if len(flow.inputs) == 0 and len(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
-				if not checks_empty or not initialized(incoming[!i], words * INTEGER_BITS + flow.consumed[!0])
+			if slot_count(flow.inputs) == 0 and slot_count(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
+				if not checks_empty or not initialized(incoming[!i], words * INTEGER_BITS + slot_at(flow.consumed, 0))
 					empty_clears = empty_clears.append(i)
-				elif not initialized(incoming[!i], flow.consumed[!0])
-					entry_zeros = entry_zeros.append(flow.consumed[!0])
-			if flow.next < 0 and len(flow.inputs) != 0
+				elif not initialized(incoming[!i], slot_at(flow.consumed, 0))
+					entry_zeros = entry_zeros.append(slot_at(flow.consumed, 0))
+			if flow.next < 0 and slot_count(flow.inputs) != 0
 				var transferred = -1
-				if len(flow.consumed) != 0
-					transferred = flow.consumed[!0]
+				if slot_count(flow.consumed) != 0
+					transferred = slot_at(flow.consumed, 0)
 				let owners = return_owners(incoming[!i], words, transferred, checks_empty)
 				for slot in owners
 					if not initialized(incoming[!i], slot)
@@ -2222,9 +2316,11 @@ def live_before(flow: Flow, after: Array[i64]) -> Array[i64]
 	var live = after
 	if flow.dst >= 0
 		live = live_remove(live, flow.dst)
-	for consumed_slot in flow.consumed
+	for flow_operand in 0..slot_count(flow.consumed)
+		let consumed_slot = slot_at(flow.consumed, flow_operand)
 		live = live_remove(live, consumed_slot)
-	for input in flow.inputs
+	for flow_operand in 0..slot_count(flow.inputs)
+		let input = slot_at(flow.inputs, flow_operand)
 		live = live_set(live, input)
 	return live
 
@@ -2276,7 +2372,8 @@ def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
 			gen = live_before(flow, gen)
 			if flow.dst >= 0
 				kill = live_set(kill, flow.dst)
-			for consumed_slot in flow.consumed
+			for flow_operand in 0..slot_count(flow.consumed)
+				let consumed_slot = slot_at(flow.consumed, flow_operand)
 				kill = live_set(kill, consumed_slot)
 		blocks = blocks.append(LiveBlock(start, end, gen, kill))
 		incoming = incoming.append(blank)
@@ -2325,7 +2422,8 @@ def may_ownership(function: Function, flows: Array[Flow], facts: Liveness, table
 		var state = blank
 		for i in block.start..block.end
 			let flow = flows[!i]
-			for slot in flow.consumed
+			for flow_operand in 0..slot_count(flow.consumed)
+				let slot = slot_at(flow.consumed, flow_operand)
 				state = live_remove(state, slot)
 			if flow.dst >= 0 and initialized(owned, flow.dst)
 				state = live_set(state, flow.dst)
@@ -2418,9 +2516,11 @@ def decoded_slot_intervals(function: Function, flows: Array[Flow], table: TypeTa
 			intervals = intervals.append(SlotInterval(len(flows) + 1, -1))
 	for i in 0..len(flows)
 		let flow = flows[!i]
-		for input in flow.inputs
+		for flow_operand in 0..slot_count(flow.inputs)
+			let input = slot_at(flow.inputs, flow_operand)
 			intervals[!input] = include_point(intervals[!input], i + 1)
-		for slot in flow.consumed
+		for flow_operand in 0..slot_count(flow.consumed)
+			let slot = slot_at(flow.consumed, flow_operand)
 			intervals[!slot] = include_point(intervals[!slot], i + 1)
 		if flow.dst >= 0
 			intervals[!flow.dst] = include_point(intervals[!flow.dst], i + 1)
@@ -2463,7 +2563,8 @@ def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], p
 		predecessors = predecessors.append([])
 	for pc in 0..len(flows)
 		let flow = flows[!pc]
-		for slot in flow.inputs
+		for flow_operand in 0..slot_count(flow.inputs)
+			let slot = slot_at(flow.inputs, flow_operand)
 			if slot >= parameters and candidates[!slot] >= 0
 				if first[!slot] > pc
 					first[!slot] = pc
@@ -2474,7 +2575,8 @@ def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], p
 				definitions[!flow.dst] += 1
 			if owners[!flow.dst]
 				changes[!flow.dst] = changes[!flow.dst].append(pc)
-		for slot in flow.consumed
+		for flow_operand in 0..slot_count(flow.consumed)
+			let slot = slot_at(flow.consumed, flow_operand)
 			if owners[!slot]
 				changes[!slot] = changes[!slot].append(pc)
 		let mutated = mutation_slot(program.instructions[!pc])
@@ -2547,7 +2649,7 @@ def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: 
 		if not loan_point_active(program, slot, owner, point)
 			return false
 		let flow = flows[!point]
-		if flow.dst == owner or contains_slot(flow.consumed, owner) or mutation_slot(program.instructions[!point]) == owner
+		if flow.dst == owner or contains_flow_slot(flow.consumed, owner) or mutation_slot(program.instructions[!point]) == owner
 			return false
 		if point == pc
 			continue
@@ -2593,7 +2695,8 @@ def ownership_demand(function: Function, flows: Array[Flow], conventions: Array[
 		if flow.dst >= 0 and flow.dst < len(function.parameters)
 			demand[!flow.dst] = true
 		let instruction = function.body.instructions[!pc]
-		for slot in flow.consumed
+		for flow_operand in 0..slot_count(flow.consumed)
+			let slot = slot_at(flow.consumed, flow_operand)
 			if slot < len(function.parameters) or Instruction.index(instruction) != Instruction.index(Clear)
 				demand[!slot] = true
 		let mutated = mutation_slot(instruction)
@@ -2639,10 +2742,10 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 		let tag = Instruction.index(body.instructions[!pc])
 		if tag != Instruction.index(DupInit) and tag != Instruction.index(ReadField)
 			continue
-		if len(flow.consumed) != 0
+		if slot_count(flow.consumed) != 0
 			continue
 		let dst = flow.dst
-		let owner = flow.inputs[!0]
+		let owner = slot_at(flow.inputs, 0)
 		if dst < len(function.parameters) or demand[!dst] or not has_managed_children(table, function.types[!dst])
 			continue
 		candidates[!dst] = owner
@@ -2759,9 +2862,10 @@ def infer_borrows_checked(module: Module, check_types: bool) -> Module
 def last_use_drops(flow: Flow, live: Array[i64], managed: Array[i64]) -> Array[i64]
 	var result = Array[i64]()
 	# Reuse the owned-slot mask also used by edge_drops. Visit the original
-	# inputs without appending to their shared array (which would cause CoW).
-	for slot in flow.inputs
-		if slot != flow.dst and contains_slot(flow.consumed, slot)
+	# inputs without materializing or copying a combined operand vector.
+	for flow_operand in 0..slot_count(flow.inputs)
+		let slot = slot_at(flow.inputs, flow_operand)
+		if slot != flow.dst and contains_flow_slot(flow.consumed, slot)
 			continue
 		if initialized(managed, slot) and not initialized(live, slot) and not contains_slot(result, slot)
 			result = result.append(slot)
@@ -2777,9 +2881,11 @@ def last_use_drops(flow: Flow, live: Array[i64], managed: Array[i64]) -> Array[i
 # on both edges). Mask out scalar slots and already-consumed inputs.
 def edge_drops(flow: Flow, after: Array[i64], successor: Array[i64], managed: Array[i64]) -> Array[i64]
 	var candidates = after
-	for slot in flow.inputs
+	for flow_operand in 0..slot_count(flow.inputs)
+		let slot = slot_at(flow.inputs, flow_operand)
 		candidates = live_set(candidates, slot)
-	for consumed_slot in flow.consumed
+	for flow_operand in 0..slot_count(flow.consumed)
+		let consumed_slot = slot_at(flow.consumed, flow_operand)
 		candidates = live_remove(candidates, consumed_slot)
 	if flow.dst >= 0
 		candidates = live_set(candidates, flow.dst)
@@ -2798,14 +2904,14 @@ def edge_drops(flow: Flow, after: Array[i64], successor: Array[i64], managed: Ar
 # Keep mutation receivers, pre-existing consumed inputs, and result cells out
 # of the new transfer list. Inline trivial ownership does not save ARC traffic.
 def transferable_operand(flow: Flow, operand: i64, receiver: i64, types: Array[i64], table: TypeTable, repeated: bool) -> bool
-	let slot = flow.inputs[!operand]
-	return slot != flow.dst and slot != receiver and not contains_slot(flow.consumed, slot) and has_managed_children(table, types[!slot]) and transfer_operand(flow.inputs, flow.direct_inputs, slot, repeated) == operand
+	let slot = slot_at(flow.inputs, operand)
+	return slot != flow.dst and slot != receiver and not contains_flow_slot(flow.consumed, slot) and has_managed_children(table, types[!slot]) and transfer_operand(flow.inputs, flow.direct_inputs, slot, repeated) == operand
 
 # Edge cleanup still uses slots; only instruction metadata uses positions.
-def transfer_positions(inputs: Array[i64], moved: Array[i64]) -> Array[i64]
+def transfer_positions(inputs: FlowSlots, moved: Array[i64]) -> Array[i64]
 	var result = Array[i64]()
 	for slot in moved
-		result = result.append(transfer_operand(inputs, len(inputs), slot, true))
+		result = result.append(transfer_operand(inputs, slot_count(inputs), slot, true))
 	return result
 
 def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable, functions: Array[Function]) -> Function
@@ -2838,8 +2944,8 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 			if flow.next == i + 1 and flow.other < 0 and Instruction.index(body.instructions[!i]) != Instruction.index(Jump)
 				let candidates = last_use_drops(flow, live, managed)
 				# Only DupInit has an empty destination and no consumed input.
-				if flow.requires_empty and len(flow.consumed) == 0 and flow.dst != flow.inputs[!0]
-					let input = flow.inputs[!0]
+				if flow.requires_empty and slot_count(flow.consumed) == 0 and flow.dst != slot_at(flow.inputs, 0)
+					let input = slot_at(flow.inputs, 0)
 					for slot in candidates
 						if slot == input
 							transfers[!i] = [input]
@@ -2850,19 +2956,19 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 						if not has_transfers(takes)
 							for arg in 0..len(arguments)
 								let slot = arguments[!arg]
-								if contains_slot(candidates, slot) and transferable_operand(flow, arg, -1, function.types, table, true) and call_transfer_safe(arguments, functions[!target].borrows, slot)
+								if contains_slot(candidates, slot) and transferable_operand(flow, arg, -1, function.types, table, true) and call_transfer_safe(array_slots(arguments), functions[!target].borrows, slot)
 									transfers[!i] = transfers[!i].append(slot)
 					MakeRecord | MakeArray
-						if len(flow.consumed) == 0 and has_managed_children(table, function.types[!flow.dst])
+						if slot_count(flow.consumed) == 0 and has_managed_children(table, function.types[!flow.dst])
 							for operand in 0..flow.direct_inputs
-								let slot = flow.inputs[!operand]
+								let slot = slot_at(flow.inputs, operand)
 								if contains_slot(candidates, slot) and transferable_operand(flow, operand, -1, function.types, table, true)
 									transfers[!i] = transfers[!i].append(slot)
 							# Only consecutive strict drops in the same basic block can fold.
 							if Instruction.index(body.instructions[!i]) == Instruction.index(MakeRecord)
 								var following = i + 1
 								while following < block.end and Instruction.index(body.instructions[!following]) == Instruction.index(Drop)
-									let slot = flows[!following].consumed[!0]
+									let slot = slot_at(flows[!following].consumed, 0)
 									let operand = transfer_operand(flow.inputs, flow.direct_inputs, slot, true)
 									if operand >= 0 and borrow_owner(function.borrows, slot) < 0 and transferable_operand(flow, operand, -1, function.types, table, true)
 										if not contains_slot(transfers[!i], slot)
@@ -2871,8 +2977,8 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 									following += 1
 					ArrayRead | ArrayGet | DictRead | DictGet
 						# Only the receiver can move. A managed lookup key remains borrowed.
-						let input = flow.inputs[!0]
-						if len(flow.consumed) == 0 and has_managed_children(table, function.types[!flow.dst]) and contains_slot(candidates, input) and transferable_operand(flow, 0, -1, function.types, table, false)
+						let input = slot_at(flow.inputs, 0)
+						if slot_count(flow.consumed) == 0 and has_managed_children(table, function.types[!flow.dst]) and contains_slot(candidates, input) and transferable_operand(flow, 0, -1, function.types, table, false)
 							transfers[!i] = [input]
 					DictInsertTake | FieldUpdateTake
 						let receiver = mutation_slot(body.instructions[!i])
@@ -2880,16 +2986,16 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 						var expected = 0
 						if receiver < 0
 							expected = 1
-						if len(flow.consumed) == expected
+						if slot_count(flow.consumed) == expected
 							for operand in 1..flow.direct_inputs
-								let slot = flow.inputs[!operand]
+								let slot = slot_at(flow.inputs, operand)
 								if contains_slot(candidates, slot) and transferable_operand(flow, operand, receiver, function.types, table, true)
 									transfers[!i] = transfers[!i].append(slot)
 					MakeOptional | MakeUnion | ReadField | OptionalUnwrap | UnionField | UnionFields | ArrayAppendTake | ArraySet | SetField | RewrapValue
 						let receiver = mutation_slot(body.instructions[!i])
 						if receiver >= 0 or has_managed_children(table, function.types[!flow.dst])
 							for operand in 0..flow.direct_inputs
-								let slot = flow.inputs[!operand]
+								let slot = slot_at(flow.inputs, operand)
 								if contains_slot(candidates, slot) and transferable_operand(flow, operand, receiver, function.types, table, false)
 									transfers[!i] = transfers[!i].append(slot)
 
@@ -2901,7 +3007,7 @@ def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable,
 				drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.next]], managed)
 				taken_drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.other]], managed)
 				if Instruction.index(body.instructions[!i]) == Instruction.index(OptionalDefault)
-					let input = flow.inputs[!0]
+					let input = slot_at(flow.inputs, 0)
 					if contains_slot(taken_drops[!i], input) and has_managed_children(table, function.types[!flow.dst])
 						var safe = true
 						if not contains_slot(drops[!i], input)
@@ -2977,11 +3083,11 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 					# Replace the duplicate and its last-use drop by one transfer.
 					code = code.append(MoveInit(dst, input))
 				Call(dst, target, arguments, takes)
-					code = code.append(Call(dst, target, arguments, TransferPositions(transfer_positions(arguments, moved))))
+					code = code.append(Call(dst, target, arguments, TransferPositions(transfer_positions(array_slots(arguments), moved))))
 				ArrayAppendTake(dst, input, item, take_item)
 					code = code.append(ArrayAppendTake(dst, input, item, true))
 				DictInsertTake(dst, input, key, value, takes)
-					code = code.append(DictInsertTake(dst, input, key, value, TransferPositions(transfer_positions([input, key, value], moved))))
+					code = code.append(DictInsertTake(dst, input, key, value, TransferPositions(transfer_positions(inline_slots(3, input, key, value), moved))))
 				ArrayRead(dst, input, arg, take_input)
 					code = code.append(ArrayRead(dst, input, arg, true))
 				ArrayGet(dst, input, arg, take_input)
@@ -2991,7 +3097,7 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 				DictGet(dst, input, arg, take_input)
 					code = code.append(DictGet(dst, input, arg, true))
 				MakeArray(dst, inputs, takes)
-					code = code.append(MakeArray(dst, inputs, TransferPositions(transfer_positions(inputs, moved))))
+					code = code.append(MakeArray(dst, inputs, TransferPositions(transfer_positions(array_slots(inputs), moved))))
 				ArraySet(input, index, item, take_item)
 					code = code.append(ArraySet(input, index, item, true))
 				SetField(record, index, input, take_input)
@@ -2999,7 +3105,7 @@ def rewrite_drop_edges(function: Function, flows: Array[Flow], entry: Array[i64]
 				FieldUpdateTake(record, path, key, value, takes)
 					code = code.append(FieldUpdateTake(record, path, key, value, TransferPositions(transfer_positions(flows[!i].inputs, moved))))
 				MakeRecord(dst, type, inputs, takes)
-					code = code.append(MakeRecord(dst, type, inputs, TransferPositions(transfer_positions(inputs, moved))))
+					code = code.append(MakeRecord(dst, type, inputs, TransferPositions(transfer_positions(array_slots(inputs), moved))))
 				MakeOptional(dst, input, take_input)
 					code = code.append(MakeOptional(dst, input, true))
 				MakeUnion(dst, input, tag, take_input)
@@ -3330,18 +3436,19 @@ rec CanonicalBorrows(function: Function, flows: Array[Flow])
 # owner reads. Rebuild that suffix from canonical owners; merely mapping
 # every old input would double-count roots and inhibit call transfers.
 def canonical_borrow_flow(flow: Flow, aliases: Array[i64], borrows: Array[i64]) -> Flow
-	var inputs = Array[i64]()
+	var inputs: FlowSlots = inline_slots(0, -1, -1, -1)
 	for operand in 0..flow.direct_inputs
-		inputs = inputs.append(aliases[!flow.inputs[!operand]])
+		inputs = append_slot(inputs, aliases[!slot_at(flow.inputs, operand)])
 	return rebuild_borrow_flow(flow, inputs, borrows)
 
-def rebuild_borrow_flow(flow: Flow, direct: Array[i64], borrows: Array[i64]) -> Flow
+def rebuild_borrow_flow(flow: Flow, direct: FlowSlots, borrows: Array[i64]) -> Flow
 	var inputs = direct
-	for input in direct
+	for flow_operand in 0..slot_count(direct)
+		let input = slot_at(direct, flow_operand)
 		var child = input
 		var owner = borrows[!child]
 		while owner >= 0 and owner != child
-			inputs = inputs.append(owner)
+			inputs = append_slot(inputs, owner)
 			child = owner
 			owner = borrows[!child]
 	return Flow(flow.dst, inputs, flow.next, flow.other, flow.consumed, flow.requires_empty, flow.direct_inputs)
@@ -3386,17 +3493,18 @@ def canonicalize_borrow_function(function: Function, flows: Array[Flow]) -> Cano
 		if flow.dst >= 0 and aliases[!flow.dst] != flow.dst
 			let nop: Instruction = Nop()
 			code[!pc] = nop
-			updated[!pc] = Flow(-1, [], flow.next, -1, [], false, 0)
+			updated[!pc] = Flow(-1, inline_slots(0, -1, -1, -1), flow.next, -1, inline_slots(0, -1, -1, -1), false, 0)
 			continue
 		var rewrite = false
-		for input in flow.inputs
+		for flow_operand in 0..slot_count(flow.inputs)
+			let input = slot_at(flow.inputs, flow_operand)
 			if aliases[!input] != input
 				rewrite = true
 				break
 		if rewrite
 			# A changed implicit owner does not require reconstructing the instruction.
 			for operand in 0..flow.direct_inputs
-				let input = flow.inputs[!operand]
+				let input = slot_at(flow.inputs, operand)
 				if aliases[!input] != input
 					code[!pc] = propagate_borrow_reads(code[!pc], aliases)
 					break
@@ -3443,10 +3551,10 @@ def canonicalize_field_function(function: Function, flows: Array[Flow]) -> Canon
 		let flow = flows[!pc]
 		if field_loan(body.instructions[!pc])
 			positions[!flow.dst] = pc
-			parent[!flow.inputs[!0]] = true
+			parent[!slot_at(flow.inputs, 0)] = true
 		else
 			for operand in 0..flow.direct_inputs
-				independent[!flow.inputs[!operand]] = true
+				independent[!slot_at(flow.inputs, operand)] = true
 	var types = function.types
 	var borrows = original
 	for slot in len(function.parameters)..body.slots
@@ -3463,7 +3571,7 @@ def canonicalize_field_function(function: Function, flows: Array[Flow]) -> Canon
 		if types[!dst] == NO_TYPE
 			let nop: Instruction = Nop()
 			code[!pc] = nop
-			updated[!pc] = Flow(-1, [], flow.next, -1, [], false, 0)
+			updated[!pc] = Flow(-1, inline_slots(0, -1, -1, -1), flow.next, -1, inline_slots(0, -1, -1, -1), false, 0)
 			continue
 		var root = original[!dst]
 		if positions[!root] < 0
@@ -3483,7 +3591,7 @@ def canonicalize_field_function(function: Function, flows: Array[Flow]) -> Canon
 		borrows[!dst] = root
 		let projection: Instruction = BorrowPath(dst, root, path)
 		code[!pc] = projection
-		updated[!pc] = Flow(dst, [root], flow.next, flow.other, flow.consumed, flow.requires_empty, 1)
+		updated[!pc] = Flow(dst, inline_slots(1, root, -1, -1), flow.next, flow.other, flow.consumed, flow.requires_empty, 1)
 	# Rebuild implicit owner dependencies of surviving uses, including those
 	# whose direct operands did not change. Use the original flows to detect
 	# a changed owner, not the partially rebuilt dependency lists.
@@ -3492,15 +3600,16 @@ def canonicalize_field_function(function: Function, flows: Array[Flow]) -> Canon
 		if flow.dst >= 0 and types[!flow.dst] == NO_TYPE
 			continue
 		var changed = false
-		for input in flow.inputs
+		for flow_operand in 0..slot_count(flow.inputs)
+			let input = slot_at(flow.inputs, flow_operand)
 			if original[!input] != borrows[!input]
 				changed = true
 				break
 		if changed
 			let current = updated[!pc]
-			var direct = Array[i64]()
+			var direct: FlowSlots = inline_slots(0, -1, -1, -1)
 			for operand in 0..current.direct_inputs
-				direct = direct.append(current.inputs[!operand])
+				direct = append_slot(direct, slot_at(current.inputs, operand))
 			updated[!pc] = rebuild_borrow_flow(current, direct, borrows)
 	return CanonicalBorrows(Function(function.name, Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, types, borrows), updated)
 

@@ -1,0 +1,22 @@
+import ir alias IR
+
+# Test boundary and overflow without making a large typed function.
+def main() -> i64
+	let high = 1048576
+	let low = high - 1
+	let scalar: Array[IR.Instruction] = [IR.Constant(high, 7), IR.Constant(low, 8), IR.Negate(1, low), IR.Add(0, high, 1), IR.Return(0)]
+	if IR.verify(IR.plain_program(scalar, high + 1, "", 0)) != ""
+		return 1
+	let missing: Array[IR.Instruction] = [IR.Constant(0, 7), IR.Negate(1, high), IR.Return(1)]
+	if IR.verify(IR.plain_program(missing, high + 1, "", 0)) != "undefined input slot"
+		return 2
+	let many: Array[IR.Instruction] = [IR.StringConstant(high, "a"), IR.StringConstant(low, "b"), IR.StringConstant(0, "c"), IR.StringConcatMany(1, [high, low, 0]), IR.Constant(2, 0), IR.Return(2)]
+	if IR.verify(IR.plain_program(many, high + 1, "", 0)) != ""
+		return 3
+	let bad: Array[IR.Instruction] = [IR.StringConstant(0, "a"), IR.StringConstant(low, "b"), IR.StringConcatMany(1, [high, low, 0]), IR.Constant(2, 0), IR.Return(2)]
+	if IR.verify(IR.plain_program(bad, high + 1, "", 0)) != "undefined input slot"
+		return 4
+	let short: Array[IR.Instruction] = [IR.StringConstant(low, "a"), IR.StringConstant(0, "b"), IR.StringConcatMany(1, [low, 0, low]), IR.Constant(2, 0), IR.Return(2)]
+	if IR.verify(IR.plain_program(short, high + 1, "", 0)) != ""
+		return 5
+	return 0

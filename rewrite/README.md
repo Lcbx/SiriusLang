@@ -798,7 +798,13 @@ boundary, then reuses that unchanged table throughout ownership elaboration,
 borrow inference, last-use or lexical drops and final emission verification.
 Function signatures, bodies and borrow maps are still checked at their
 existing boundaries. Standalone public verifier and analysis entry points
-validate their own input tables; there is no public flag to skip validation. Local names
+validate their own input tables; there is no public flag to skip validation.
+Decoded flows pack up to three small input or consumed slot IDs into a word
+in `FlowSlots`; longer lists or IDs outside the packed range share existing
+operand arrays or spill to full-width storage. Direct occurrences precede
+all implicit owner reads, with ordering and duplicates preserved. No new
+program slot limit, verifier boundary or generated-program layout is introduced.
+Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist and initialization facts at
 each instruction. Facts are bitsets with one `i64` word per 64 slots; joins

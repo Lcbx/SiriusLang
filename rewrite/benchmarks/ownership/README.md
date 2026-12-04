@@ -1876,3 +1876,80 @@ The canonical-type regression checks preparation in all four modes, then
 mutates a previously validated table snapshot and verifies that preparation
 and the standalone public validation/analysis entry points reject it while
 the original snapshot remains valid. No execution-time improvement is claimed.
+
+
+## Inline decoded operands (December 4)
+
+The private decoded `Flow` representation uses `FlowSlots` for input and
+consumed lists. Pack zero to three slot IDs in one i64: three 20-bit fields
+and a two-bit count at bits 60–61. The word is nonnegative. IDs beyond
+1,048,575 (or negative malformed IDs) and longer lists use full-width arrays;
+no new program slot limit or lossy truncation is introduced. Existing longer
+instruction arrays are reused, and growing an inline list spills to an
+array when necessary. The accessor is private and its callers establish
+valid indices. Direct input occurrences, their order, duplicates and the
+transitive owner suffix remain unchanged. Explicit union alternative
+constructors in the helpers keep assignment contexts seed-compatible.
+The public MIR instruction set and runtime ABI are unchanged.
+
+Matched previous and updated compilers (Clang 17 `-O2` with
+`SIRIUS_OWNERSHIP_PROFILE`) compile the same final packed-compiler source
+graph via `--compile-modules rewrite/src main output.c`:
+
+| Counter | Previous | Packed |
+| --- | ---: | ---: |
+| Allocation requests | 5,980,621 | 5,605,095 |
+| Reallocation requests | 330,833 | 233,859 |
+| i64 array allocations / frees | 1,691,121 | 1,315,595 |
+| i64 array retains | 12,060,263 | 4,826,429 |
+| i64 array releases | 13,751,384 | 6,142,024 |
+| Generic array retains | 3,451,283 | 3,451,283 |
+| Dictionary retains | 773,106 | 773,106 |
+| String retains | 1,199,606 | 1,199,606 |
+| Total retains | 17,484,258 | 10,250,424 |
+| i64 array CoW clones | 575,368 | 567,054 |
+| i64 array copied elements | 17,109,093 | 17,115,352 |
+| i64 array growth requests | 234,484 | 137,510 |
+
+Net elimination of 375,526 allocation/free pairs, 96,974 reallocations and
+7,233,834 retain/release pairs (41.37%). Generic-array, dictionary and string
+counters are identical, and all allocated buffers are freed. The number of
+copied i64 elements increases by 6,259 despite 8,314 fewer i64 clones.
+Generic-array copied-element counts do not measure bytes.
+
+### Representation experiments and timing
+
+An earlier inline form stored the count and three full-width IDs in the
+union payload. It eliminated 374,778 allocations and 7,222,960 retain/release
+pairs on its own matched source graph. Packing short variadic lists in
+that experiment instead of retaining their existing arrays eliminated
+another 359,147 retains on the short-list graph. The wide representation
+increased `Flow` from 56 to 120 bytes, with peak RSS and translation-time
+regressions in the initial isolated paired timing (1.51 to 1.64 s median).
+It was not retained. The final packed form has a 16-byte `FlowSlots` and a
+72-byte `Flow` on the tested 64-bit target; large IDs use the existing
+full-width array path.
+
+Five interleaved runs per representation with the same final packed graph
+and profiled Clang `-O2` executables, without concurrent test/seed builds:
+
+| Median | Previous | Wide inline | Packed inline |
+| --- | ---: | ---: | ---: |
+| Wall time (s) | 1.62 | 1.63 | 1.59 |
+| Process CPU time (s) | 1.60 | 1.62 | 1.59 |
+| Peak RSS (KiB) | 35,392 | 37,108 | 33,048 |
+
+The packed form avoids the wider record's memory regression; timing ranges
+overlap, so no reliable execution-time speedup is claimed. RSS decreases
+on this workload despite the larger inline `Flow` layout compared with the
+original. These are compiler-internal layouts, not user-value layouts.
+
+Both compilers emit identical C on the final graph. The regression drivers
+check five consumed credits, duplicate transfers beyond inline capacity,
+use after late consumption, a four-ancestor loan chain and rejection of a
+transfer aliasing its last implicit owner. `flow_slots_ir.sirius` checks IDs
+at and above the packed limit, including valid reads and undefined inputs
+that must not alias slot zero through truncation.
+
+Native fixed point: 3,594,206 bytes, SHA-256
+`383f4d28e287fb487c08a112f68d24b14f0cc723716b31e1e58fa425ae783fee`.

@@ -189,6 +189,32 @@ def main() -> i64
 			inferred_take = true
 	if not inferred_take
 		return 27
+	# Five distinct credits cross the inline consumed-list capacity. Verify
+	# all positions, preserve the last two kills and reject late duplicates.
+	let array = IR.intern_array(table, t)
+	let wide_types = [t, t, t, t, t, array.id, i]
+	let wide_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "a"), IR.StringConstant(1, "b"), IR.StringConstant(2, "c"), IR.StringConstant(3, "d"), IR.StringConstant(4, "e"), IR.Constant(6, 0)]
+	let wide_take: IR.Instruction = IR.MakeArray(5, [0, 1, 2, 3, 4], IR.TransferPositions([0, 1, 2, 3, 4]))
+	let wide = make_module(wide_prefix.append(wide_take).append(IR.Return(6)), wide_types, array.table)
+	if IR.verify_module(wide) != "" or IR.verify_module(IR.drop_dead_values(IR.elaborate_ownership(wide))) != ""
+		return 28
+	for slot in [3, 4]
+		let late_use = wide_prefix.append(wide_take).append(IR.Output(slot, IR.Text(), false)).append(IR.Return(6))
+		if IR.verify_module(make_module(late_use, wide_types, array.table)) != "main: undefined input slot"
+			return 29
+	let duplicate = wide_prefix.append(IR.MakeArray(5, [0, 1, 2, 3, 4], IR.TransferPositions([0, 1, 2, 3, 4, 3]))).append(IR.Return(6))
+	if IR.verify_module(make_module(duplicate, wide_types, array.table)) != "main: duplicate transfer source"
+		return 30
+	let wide_raw = make_module(wide_prefix.append(IR.MakeArray(5, [0, 1, 2, 3, 4], IR.NoTransfer())).append(IR.Return(6)), wide_types, array.table)
+	let wide_optimized = IR.drop_dead_values(IR.elaborate_ownership(wide_raw))
+	if IR.verify_module(wide_optimized) != ""
+		return 31
+	var wide_found = false
+	for instruction in wide_optimized.functions[!0].body.instructions
+		if instruction == wide_take
+			wide_found = true
+	if not wide_found
+		return 32
 	# Exercise all emit paths, including interval reuse. Explicit taking IR
 	# keeps projection transfers visible even if inferred borrowing could
 	# otherwise make a read-only projection a loan.

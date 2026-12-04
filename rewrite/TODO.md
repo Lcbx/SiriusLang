@@ -144,8 +144,15 @@ parenthesized numbers are the milestones below, which hold the details.
    entry points still validate their input tables. Matched self-compilation
    eliminates 121,749 retain/release pairs and 7,241 allocations.
    [Measurements](benchmarks/ownership/README.md#shared-type-table-validation-december-4).
-   Next: profile remaining operand-array construction and reuse decoded facts
-   only where verifier boundaries remain explicit.
+   Done: use packed inline `FlowSlots` for zero to three small slot IDs
+   (including short variadic lists); reuse or spill to ordinary arrays for
+   longer dependencies or full-width IDs. No program slot limit is added.
+   Matched self-compilation eliminates 7,233,834 retain/release pairs and
+   375,526 allocations; the wider unpacked alternative was rejected after
+   timing and RSS measurements. [Measurements](benchmarks/ownership/README.md#inline-decoded-operands-december-4).
+   Next: profile the remaining large dependency vectors, CoW copies of flow
+   arrays and unused logical slots; reuse decoded facts only where verifier
+   boundaries remain explicit.
    Prioritize measured compiler hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
