@@ -98,7 +98,7 @@ def main() -> i64
 		return 30
 	# Typed join and dictionary cursor instructions reject incorrect layouts.
 	let strings = IR.intern_array(nested.table, IR.TYPE_STRING)
-	let join_code = IR.plain_program([IR.StringConstant(0, ","), IR.StringConstant(1, "a"), IR.MakeArray(2, [1]), IR.StringJoin(3, 0, 2), IR.StringLength(4, 3), IR.Return(4)], 5, "", 0)
+	let join_code = IR.plain_program([IR.StringConstant(0, ","), IR.StringConstant(1, "a"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.StringJoin(3, 0, 2), IR.StringLength(4, 3), IR.Return(4)], 5, "", 0)
 	let joining = IR.Module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, strings.table, "", 0)
 	if IR.verify_module(joining) != "" or Emit.emit(joining).error != ""
 		return 31
@@ -106,7 +106,7 @@ def main() -> i64
 	var join_bad = IR.Module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
 	if IR.verify_module(join_bad) != "main: slot type mismatch"
 		return 32
-	let empty_bad = IR.plain_program([IR.StringConstant(0, ","), IR.MakeArray(2, []), IR.StringJoin(3, 0, 2), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
+	let empty_bad = IR.plain_program([IR.StringConstant(0, ","), IR.MakeArray(2, [], IR.NoTransfer()), IR.StringJoin(3, 0, 2), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
 	join_bad = IR.Module([IR.owned_function("main", empty_bad, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
 	if IR.verify_module(join_bad) != "main: join requires Array[string]"
 		return 33
@@ -129,7 +129,7 @@ def main() -> i64
 	# default table. Both backends must use descriptors for slots and calls.
 	if integer.id == IR.find_optional(IR.runtime_types(), IR.TYPE_I64)
 		return 21
-	let main_body = IR.plain_program([IR.StringConstant(0, "a"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Call(3, 1, [2]), IR.OptionalDefault(4, 3, 6), IR.Constant(4, 9), IR.Output(4, IR.Integer(), false), IR.Constant(5, 0), IR.Return(5)], 6, "", 0)
+	let main_body = IR.plain_program([IR.StringConstant(0, "a"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Call(3, 1, [2], IR.NoTransfer()), IR.OptionalDefault(4, 3, 6), IR.Constant(4, 9), IR.Output(4, IR.Integer(), false), IR.Constant(5, 0), IR.Return(5)], 6, "", 0)
 	let main_function = IR.owned_function("main", main_body, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, integer.id, integer.id, IR.TYPE_I64, IR.TYPE_I64])
 	let identity = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [integer.id], integer.id, [integer.id])
 	let module = IR.Module([main_function, identity], 0, nested.table, "", 0)

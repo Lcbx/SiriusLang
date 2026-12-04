@@ -105,14 +105,16 @@ parenthesized numbers are the milestones below, which hold the details.
    slot-list remapping and typed construction/update emission. Last-use drops
    now reuse the edge-drop owned-slot mask without copying the input list.
    [Matched measurements](benchmarks/ownership/README.md#ownership-transfer-consolidation-december-4).
-   Next: consolidate variable-arity construction/call transfers around
-   **operand positions**, not slot IDs (see the consolidation plan below),
-   then evaluate repeated-operand credits and string construction. Prioritize
-   measured compiler hot spots over additional opcodes.
+   Done: unify variable-arity construction/call transfers around direct
+   **operand positions** and enable one-credit transfers from repeated owned
+   operands. [Measurements](benchmarks/ownership/README.md#operand-position-transfers-december-4).
+   Next: consolidate fixed-arity collection updates, then evaluate repeated
+   key/value operands and string construction. Prioritize measured compiler
+   hot spots over additional opcodes.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call
-   argument transfers (`CallTake`, default last-use pass). Matched
+   argument transfers (`Call` with transfer positions, default last-use pass). Matched
    self-compilation: generic array clones 60,937 -> 21,416, copied elements
    251.9M -> 74.7M; a focused state-accumulation fixture retains only its
    intentional snapshot clone. Next: isolate remaining parser-state aliases,
@@ -318,21 +320,16 @@ consumption and physical-slot lifetime analysis. Retain the operation-specific
 semantics (including unique-storage checks and CFG effects), but reduce the
 number of ways that an operand's ownership is represented.
 
-1. Start with `MakeRecord`/`MakeRecordTake`, `MakeArray`/`MakeArrayTake` and
-   `Call`/`CallTake`: one operation per family with an explicit list of taken
-   **direct operand positions**; an empty list means no transfer. Decode the
-   selected positions to distinct consumed slots in `Flow`. Keep the existing
-   verifier and explicit initialization/cleanup rules. Position metadata does
-   not need register renumbering, but the resolved slots must be revalidated
-   after alias canonicalization. Initially retain the unique-occurrence rule
-   so this representation change is independently testable.
-2. Evaluate one-credit transfer from repeated operands after that migration.
-   Retain each other owning occurrence before clearing the taken source;
-   disallow duplicate transfer of the same slot and any live transitive loan.
-   A repeated borrowed callee parameter may need an additional lifetime
-   guard across the call; conservatively exclude it until proved safe. For
-   dictionary insertion, positions distinguish equal key/value operands and
-   preserve the runtime's equal-key overwrite and shared-buffer contracts.
+1. Done: unify `MakeRecord`, `MakeArray` and `Call` with `OperandOwnership`:
+   `NoTransfer` has no metadata buffer; `TransferPositions` holds nonempty
+   direct operand positions. Decode to distinct consumed slots in `Flow`.
+   Position metadata needs no slot renumbering. Verify bounds, duplicate
+   credits, destination conflicts and implicit loan-owner dependencies.
+2. Done for constructors and direct calls: transfer a dead repeated owned
+   slot once, retaining its other owning occurrences before clearing it.
+   Conservatively exclude a slot also passed to a borrowed parameter.
+   Source lowering may already produce distinct call temporaries. Repeated
+   dictionary key/value transfer remains deferred to update consolidation.
 3. Consolidate receiver-only and receiver-plus-element update variants next.
    Preserve the difference between borrowed raw receivers and consumed
    elaborated receivers, and between in-place record/array mutations (which
@@ -348,8 +345,8 @@ number of ways that an operand's ownership is represented.
 Do not add an unconditional wrapper or heap-backed operand vector to every
 MIR instruction without measuring its effect on the compiler's own storage
 and copy costs. Migrate one family at a time; compare generated C, verifier
-rejections, ARC/CoW counters and the self-hosted fixed point. Only then change
-the optimization policy for repeated operands.
+rejections, ARC/CoW counters and the self-hosted fixed point. Validate each
+change to repeated-operand policy against these same checks.
 
 ## Ordered milestones
 
@@ -860,16 +857,17 @@ Open:
   [last-use transfer measurements](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3).
   Done: mixed record-field transfers, optional/union construction, and dead
   inline record/optional/union extraction (including grouped match fields).
-  Absorb same-block explicit fresh-constructor drops; preserve repeated inputs,
-  live aliases and loan dependencies. Verify consumption and release only the
+  Absorb same-block explicit fresh-constructor drops; transfer repeated owned
+  constructor inputs at most once, preserving live aliases and loan dependencies. Verify consumption and release only the
   unselected managed siblings when extracting. Native fixed point and ARC
   regressions pass; [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
   Done: append and dictionary insertion, array literal construction, indexed
   replacement and inline field-path collection updates with selective transfer
   of managed operands. Done: consuming checked and optional indexed extraction
   of managed children, copying only on shared storage. Done: ordinary record-field
-  replacement, optional defaults and structural rewraps. Next: measure repeated
-  operand transfers, string construction and other remaining opportunities.
+  replacement, optional defaults and structural rewraps. Done: repeated
+  constructor and direct-call operands. Next: consolidate collection updates,
+  measure repeated key/value transfers and string construction.
   Preserve old values whenever aliases or later uses require them, reuse inline
   record storage when statically safe (no runtime record tracking), and keep the
   runtime CoW fallback when uniqueness is unproven. Require zero clones and zero
@@ -881,8 +879,8 @@ Open:
   contracts. Do not conflate source binding immutability with a calling
   convention. Record conventions for eventual module interfaces without
   introducing a portable ABI. The internal ABI now supplies owned arguments
-  from the caller; `CallTake` transfers distinct last-use managed arguments,
-  while ordinary calls retain only for consuming parameters. Implemented:
+  from the caller; `Call` transfer positions select last-use managed arguments,
+  at most once per slot, while other owned parameters retain their inputs. Implemented:
   direct-call convention inference starts recursive groups borrowed and
   iterates ownership demand to a fixed point; results stay owned. Stable
   single-definition `BorrowCopy`, `BorrowField` and `BorrowPath` use explicit owner dependencies

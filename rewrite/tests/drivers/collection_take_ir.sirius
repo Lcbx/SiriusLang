@@ -15,7 +15,7 @@ def main() -> i64
 	let d = dict.id
 	let table = dict.table
 	let types = [t, t, t, a, d, i, a, d, IR.TYPE_BOOL]
-	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.StringConstant(2, "other"), IR.MakeArray(3, []), IR.MakeDict(4), IR.Constant(5, 0), IR.Constant(8, 1)]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.StringConstant(2, "other"), IR.MakeArray(3, [], IR.NoTransfer()), IR.MakeDict(4), IR.Constant(5, 0), IR.Constant(8, 1)]
 	let valid = prefix.append(IR.ArrayAppendItemTake(6, 3, 2)).append(IR.DictInsertEntriesTake(4, 4, 0, 1, [0, 1])).append(IR.Return(5))
 	if IR.verify_module(module(valid, types, table)) != ""
 		return 1
@@ -30,7 +30,7 @@ def main() -> i64
 			return 3
 	# The key is a loan of slot 0. Taking either the key itself or its
 	# owner (used as the value) is forbidden, even on the final use.
-	let loan_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.BorrowCopy(1, 0), IR.StringConstant(2, "y"), IR.MakeArray(3, []), IR.MakeDict(4), IR.Constant(5, 0)]
+	let loan_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.BorrowCopy(1, 0), IR.StringConstant(2, "y"), IR.MakeArray(3, [], IR.NoTransfer()), IR.MakeDict(4), IR.Constant(5, 0)]
 	let borrows = [-1, 0, -1, -1, -1, -1, -1, -1, -1]
 	let bad_loans: Array[IR.Instruction] = [IR.ArrayAppendItemTake(3, 3, 1), IR.DictInsertEntriesTake(4, 4, 1, 0, [0]), IR.DictInsertEntriesTake(4, 4, 1, 2, [1])]
 	for instruction in bad_loans

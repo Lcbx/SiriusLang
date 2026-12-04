@@ -47,23 +47,28 @@ This bypasses borrow inference and last-use optimization but retains verified ow
 local receiver takes, overwrite cleanup and frame cleanup.
 A dead-source `DupInit` and its planned source `Drop` become one `MoveInit`;
 inline aggregates transfer their children, not reference-counted wrappers.
-A direct call can also transfer dead managed arguments to consuming parameters (each distinct
-from the result and occurring once) via `CallTake`, eliminating their caller
-credits and planned drops. Live/repeated arguments are retained. The verifier
-checks consumption and definite availability, including loop backedges.
+A direct `Call` can transfer dead managed arguments to consuming parameters,
+eliminating their caller credits and planned drops. `Call`, `MakeRecord` and
+`MakeArray` share `OperandOwnership` metadata: `NoTransfer` or
+`TransferPositions` with a nonempty list of direct operand positions. A dead
+repeated owned slot can transfer once; other occurrences retain it before the
+source is cleared. Live slots and slots also passed to borrowed parameters
+are not transferred. The verifier checks consumption and definite availability,
+including loop backedges.
 Dead owned operands can also transfer directly into inline records, present
-optionals and tagged unions (`MakeRecordTake`, `MakeOptionalTake`, `MakeUnionTake`).
+optionals and tagged unions (`MakeRecord` with transfer positions, `MakeOptionalTake`, `MakeUnionTake`).
 Record construction can mix taken and retained fields; adjacent explicit drops
 of fresh constructor arguments are absorbed only within the same basic block.
 `ReadFieldTake`, `OptionalUnwrapTake`, `UnionFieldTake` and `UnionFieldsTake`
 consume a dead aggregate and transfer a managed child, releasing its remaining
-managed siblings. Borrowed slots, repeated inputs, live snapshots and implicit
-loan-owner dependencies cannot be taken. Presence and tag checks are unchanged.
+managed siblings. Borrowed slots, live snapshots and implicit
+loan-owner dependencies cannot be taken. Other slot-based transfer variants
+remain conservative about repeated inputs. Presence and tag checks are unchanged.
 `ArrayAppendItemTake` moves the appended element as well as the receiver;
 `DictInsertEntriesTake` independently moves an owned key and/or value. Live or
 borrowed operands still use copy callbacks. Equal-key overwrites dispose of an
 unused taken key; shared containers still clone their existing contents.
-`MakeArrayTake` transfers selected elements into an array literal;
+`MakeArray` transfers selected element positions into an array literal;
 `ArraySetItemTake` transfers the replacement element while preserving receiver
 ownership. `FieldUpdateEntriesTake` transfers appended elements or selected
 dictionary entries in an inline record-field path. These use the same CoW
@@ -511,8 +516,8 @@ IDs and result types. The verifier checks call signatures, returns and definite
 initialization in every function, including unused helpers. Arguments evaluate
 once in source order. C declarations precede definitions. The internal direct-call ABI
 passes owned parameters: ordinary calls retain managed arguments at the call
-site; the experimental last-use pass can instead emit `CallTake` to transfer
-all eligible dead, non-repeated arguments into the callee. The callee initializes its
+site; the last-use pass can instead select transfer positions on `Call` to
+move eligible dead arguments into the callee, at most once per slot. The callee initializes its
 parameter slots directly. Call results transfer ownership to the caller. Duplicate declarations, invalid arguments and mismatched
 returns fail during checking.
 `main` must remain `main() -> i64`; definitions of the builtins `len`, `str`,

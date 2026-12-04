@@ -13,8 +13,8 @@ def main() -> i64
 	let t = IR.TYPE_STRING
 	let i = IR.TYPE_I64
 	let types = [i, i, IR.TYPE_BOOL, array, array, dict.id, dict.id, t, t, t, t, record.id, record.id, union.id, union.id, optional.id, optional.id, i, i, i]
-	var code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(2, 1), IR.MakeArray(3, [0]), IR.ArrayAppend(4, 3, 0), IR.ArrayLength(1, 4), IR.Output(1, IR.Integer(), false), IR.MakeDict(5), IR.DictInsert(6, 5, 0, 0), IR.DictLength(1, 6), IR.Output(1, IR.Integer(), false)]
-	code = code.append(IR.MakeArray(3, [0])).append(IR.ArrayAppend(4, 3, 0)).append(IR.ArrayLength(1, 3)).append(IR.Output(1, IR.Integer(), false)).append(IR.ArrayLength(1, 4)).append(IR.Output(1, IR.Integer(), false))
+	var code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(2, 1), IR.MakeArray(3, [0], IR.NoTransfer()), IR.ArrayAppend(4, 3, 0), IR.ArrayLength(1, 4), IR.Output(1, IR.Integer(), false), IR.MakeDict(5), IR.DictInsert(6, 5, 0, 0), IR.DictLength(1, 6), IR.Output(1, IR.Integer(), false)]
+	code = code.append(IR.MakeArray(3, [0], IR.NoTransfer())).append(IR.ArrayAppend(4, 3, 0)).append(IR.ArrayLength(1, 3)).append(IR.Output(1, IR.Integer(), false)).append(IR.ArrayLength(1, 4)).append(IR.Output(1, IR.Integer(), false))
 	# Observe the old dictionary entry, not just its length.
 	code = code.append(IR.MakeDict(5)).append(IR.DictInsertTake(5, 5, 0, 0)).append(IR.DictInsert(6, 5, 0, 1)).append(IR.DictRead(1, 5, 0)).append(IR.Output(1, IR.Integer(), false)).append(IR.DictRead(1, 6, 0)).append(IR.Output(1, IR.Integer(), false))
 	code = code.append(IR.StringConstant(7, "branch")).append(IR.StringCopy(8, 7))
@@ -23,7 +23,7 @@ def main() -> i64
 	let head = len(code)
 	code = code.append(IR.StringCopy(10, 9)).append(IR.Output(10, IR.Text(), false)).append(IR.Add(17, 17, 18)).append(IR.Compare(2, 17, 19, "<")).append(IR.Branch(2, len(code) + 6)).append(IR.Jump(head))
 	code = code.append(IR.StringConstant(7, "explicit")).append(IR.StringCopy(8, 7)).append(IR.Drop(7)).append(IR.Output(8, IR.Text(), false))
-	code = code.append(IR.StringConstant(7, "aggregate")).append(IR.MakeRecord(11, record.id, [7])).append(IR.CopyRecord(12, 11)).append(IR.MakeUnion(13, 12, 1)).append(IR.CopyUnion(14, 13)).append(IR.MakeOptional(15, 14)).append(IR.OptionalCopy(16, 15)).append(IR.OptionalUnwrap(13, 16)).append(IR.UnionField(7, 13, 1, 0)).append(IR.Output(7, IR.Text(), false))
+	code = code.append(IR.StringConstant(7, "aggregate")).append(IR.MakeRecord(11, record.id, [7], IR.NoTransfer())).append(IR.CopyRecord(12, 11)).append(IR.MakeUnion(13, 12, 1)).append(IR.CopyUnion(14, 13)).append(IR.MakeOptional(15, 14)).append(IR.OptionalCopy(16, 15)).append(IR.OptionalUnwrap(13, 16)).append(IR.UnionField(7, 13, 1, 0)).append(IR.Output(7, IR.Text(), false))
 	# Both destination and source dead: transfer then drop only the destination.
 	code = code.append(IR.StringConstant(7, "unused")).append(IR.StringCopy(8, 7)).append(IR.Return(0))
 	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], i, types)

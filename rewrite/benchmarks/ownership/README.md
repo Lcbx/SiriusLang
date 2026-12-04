@@ -1217,3 +1217,52 @@ self-compilation reaches a byte-identical fixed point (3,729,734 bytes,
 SHA-256 `07efb6f64deadc687e620c2f0354200d006f1a6f9271dd23e732ea7d2ad02035`).
 The two compiler modules are 149 source lines shorter. No timing improvement
 is claimed.
+
+
+## Operand-position transfers (December 4)
+
+`MakeRecord`, `MakeArray` and `Call` now carry `OperandOwnership`:
+`NoTransfer` or `TransferPositions(nonempty positions)`. The tagged union
+avoids allocating an empty metadata buffer and is compatible with the legacy
+seed syntax. Three separate take opcodes are removed. A dead repeated slot
+can supply one credit, with the remaining owning occurrences retained before
+clearing the source. Calls exclude repeated borrowed parameters and implicit
+loan dependencies. Slot-based update instructions remain conservative.
+
+`test_rewrite_repeated_take.py` covers explicit first/last positions,
+repeated owned calls, live snapshots, mixed parameter conventions and slot
+reuse; the raw MIR call fixture reduces i64 retains and clones from four to
+three. Source lowering may already produce distinct call temporaries.
+Matched source fixture (preceding default vs updated default):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| i64 retains / releases | 11 / 20 | 9 / 18 |
+| String retains / releases | 7 / 13 | 5 / 11 |
+| Allocation requests | 17 | 17 |
+| i64 clones | 4 | 4 |
+
+Matched compiler self-compilation (same updated graph, Clang C11 `-O0`,
+`SIRIUS_OWNERSHIP_PROFILE`):
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| Allocation requests | 8,398,499 | 8,367,690 |
+| Reallocation requests | 464,489 | 466,505 |
+| i64 retains | 15,723,561 | 15,677,352 |
+| Generic array retains | 18,821,345 | 18,572,980 |
+| Dictionary retains | 766,109 | 766,109 |
+| String retains | 8,863,720 | 8,864,565 |
+| Total retains | 44,174,735 | 43,881,006 |
+| i64 clones | 617,514 | 585,450 |
+| i64 copied elements | 17,532,833 | 17,492,314 |
+| Generic array clones | 28,118 | 28,118 |
+| Generic array copied elements | 146,110,017 | 146,110,017 |
+| Dictionary clones | 2,670 | 2,670 |
+| Dictionary copied entries | 162,253 | 162,253 |
+
+All tracked buffers are freed. Both compilers produce identical C on this
+graph. Native self-compilation reaches a byte-identical fixed point of
+3,714,779 bytes. One concurrent timing run per version took 9.40 seconds;
+no timing improvement is claimed. Historical measurements above retain the
+instruction names used at the time.

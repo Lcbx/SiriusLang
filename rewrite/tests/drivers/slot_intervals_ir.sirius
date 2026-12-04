@@ -69,7 +69,7 @@ def main() -> i64
 	let record = IR.intern_record(table, [IR.RecordField("text", t)])
 	let r = record.id
 	let types = [t, r, t, t, r, i]
-	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0]), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.MakeRecord(4, r, [0]), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
+	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.MakeRecord(4, r, [0], IR.NoTransfer()), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
 	let f = IR.Function("main", IR.plain_program(loan, len(types), "", 0), [], i, types, [-1, -1, 1, 2, -1, -1])
 	let verified = IR.verify_module_layout(IR.Module([f], 0, record.table, "", 0), true)
 	if verified.error != ""
@@ -160,7 +160,7 @@ def main() -> i64
 	# result only if source and destination coincide. A different, occupied
 	# destination still needs its previous credit released.
 	let a = IR.find_array(table, i)
-	let takes: Array[IR.Instruction] = [IR.Constant(2, 1), IR.MakeArray(0, [2]), IR.ArrayAppendTake(0, 0, 2), IR.MakeArray(1, [2]), IR.ArrayAppendTake(1, 0, 2), IR.ReturnTake(2, [0, 1])]
+	let takes: Array[IR.Instruction] = [IR.Constant(2, 1), IR.MakeArray(0, [2], IR.NoTransfer()), IR.ArrayAppendTake(0, 0, 2), IR.MakeArray(1, [2], IR.NoTransfer()), IR.ArrayAppendTake(1, 0, 2), IR.ReturnTake(2, [0, 1])]
 	if not exact_slots(plan(takes, [a, a, i], table).initial_writes, [1, 2, 3])
 		return 25
 	# The high bit is an owning destination, not a scalar or borrowed slot.

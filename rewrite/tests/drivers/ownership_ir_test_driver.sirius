@@ -30,7 +30,7 @@ def values(table: IR.TypeTable, array: i64, dictionary: i64) -> IR.Module
 	let union = IR.intern_union(optional.table, [IR.RecordField("Int", integer.id), IR.RecordField("Text", record.id)])
 	let strings = IR.find_array(union.table, IR.TYPE_STRING)
 	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_STRING, record.id, record.id, record.id, optional.id, optional.id, union.id, union.id, union.id, IR.TYPE_STRING, array, array, dictionary, dictionary, strings, strings]
-	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Clear(1), IR.Clear(1), IR.Move(2, 2), IR.Dup(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2]), IR.MakeRecord(5, record.id, [3]), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7), IR.Drop(7), IR.MakeOptional(8, -1), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0]), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, []), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Clear(1), IR.Clear(1), IR.Move(2, 2), IR.Dup(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2], IR.NoTransfer()), IR.MakeRecord(5, record.id, [3], IR.NoTransfer()), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7), IR.Drop(7), IR.MakeOptional(8, -1), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0], IR.NoTransfer()), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, [], IR.NoTransfer()), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
 	return entry(union.table, code, types)
 
 # Empty-destination verification is a may fact, not the negation of the
@@ -60,7 +60,7 @@ def overwrite_values(table: IR.TypeTable) -> IR.Module
 	let i = IR.TYPE_I64
 	let types = [b, t, t, t]
 	let helper = IR.owned_function("helper", IR.plain_program([IR.StringConstant(1, "new"), IR.Branch(0, 3), IR.StringConstant(2, "old"), IR.Clear(2), IR.DupInit(2, 1), IR.Clear(3), IR.MoveInit(3, 2), IR.Clear(2), IR.Return(3)], 4, "", 0), [b], t, types)
-	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(0, 0), IR.Call(1, 0, [0]), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)], 3, "", 0), [], i, [b, t, i])
+	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0], IR.NoTransfer()), IR.Output(1, IR.Text(), false), IR.Constant(0, 0), IR.Call(1, 0, [0], IR.NoTransfer()), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)], 3, "", 0), [], i, [b, t, i])
 	return IR.Module([helper, main], 1, table, "", 0)
 
 # Exit lists cover all owned slots, including uninitialized and consumed ones.
@@ -91,11 +91,11 @@ def return_values(table: IR.TypeTable) -> IR.Module
 	# The false path explicitly drops slot 3; slot 4 is never initialized.
 	# Both jump/fall through to Return, which must transfer slot 2 directly.
 	let choose_types = [b, t, r, t, r, union.id, optional.id]
-	let choose = IR.owned_function("choose", IR.plain_program([IR.Branch(0, 6), IR.StringConstant(1, "left"), IR.MakeRecord(2, r, [1]), IR.MakeUnion(5, 2, 1), IR.MakeOptional(6, 5), IR.Jump(9), IR.StringConstant(3, "right"), IR.MakeRecord(2, r, [3]), IR.Drop(3), IR.Return(2)], len(choose_types), "", 0), [b], r, choose_types)
+	let choose = IR.owned_function("choose", IR.plain_program([IR.Branch(0, 6), IR.StringConstant(1, "left"), IR.MakeRecord(2, r, [1], IR.NoTransfer()), IR.MakeUnion(5, 2, 1), IR.MakeOptional(6, 5), IR.Jump(9), IR.StringConstant(3, "right"), IR.MakeRecord(2, r, [3], IR.NoTransfer()), IR.Drop(3), IR.Return(2)], len(choose_types), "", 0), [b], r, choose_types)
 	# Direct transfer of an already owned parameter slot: no return retain.
 	let direct = IR.owned_function("direct", IR.plain_program([IR.ReturnTake(0, [0])], 1, "", 0), [r], r, [r])
 	let main_types = [b, r, t, r, t, i]
-	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0]), IR.Call(1, 1, [1]), IR.ReadField(2, 1, 0), IR.Output(2, IR.Text(), false), IR.Constant(0, 0), IR.Call(3, 0, [0]), IR.ReadField(4, 3, 0), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)], len(main_types), "", 0), [], i, main_types)
+	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0], IR.NoTransfer()), IR.Call(1, 1, [1], IR.NoTransfer()), IR.ReadField(2, 1, 0), IR.Output(2, IR.Text(), false), IR.Constant(0, 0), IR.Call(3, 0, [0], IR.NoTransfer()), IR.ReadField(4, 3, 0), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)], len(main_types), "", 0), [], i, main_types)
 	return IR.Module([choose, direct, main], 2, optional.table, "", 0)
 
 # The fused operation has no observable partial-parent state. Check path,
@@ -104,7 +104,7 @@ def invalid_field_updates(table: IR.TypeTable, array: i64, dictionary: i64) -> b
 	let inner = IR.intern_record(table, [IR.RecordField("items", array)])
 	let outer = IR.intern_record(inner.table, [IR.RecordField("child", inner.id), IR.RecordField("map", dictionary)])
 	let types = [IR.TYPE_I64, array, inner.id, dictionary, outer.id, IR.TYPE_BOOL]
-	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeRecord(2, inner.id, [1]), IR.MakeDict(3), IR.MakeRecord(4, outer.id, [2, 3])]
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeRecord(2, inner.id, [1], IR.NoTransfer()), IR.MakeDict(3), IR.MakeRecord(4, outer.id, [2, 3], IR.NoTransfer())]
 	let valid = entry(outer.table, prefix.append(IR.FieldUpdateTake(4, [0, 0], -1, 0)).append(IR.FieldUpdateTake(4, [1], 0, 0)).append(IR.Return(0)), types)
 	if IR.verify_module(valid) != "" or Emit.emit_conservative(valid).error != ""
 		return false
@@ -126,30 +126,30 @@ def main() -> i64
 	let types = [IR.TYPE_I64, array, array, IR.TYPE_I64, IR.TYPE_BOOL, dict.id, dict.id]
 	# Consuming a separate receiver must make it unreadable even if its C cell
 	# was initialized at an earlier instruction. Re-initialization is legal.
-	let use_after = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(2, 1, 0), IR.ArrayLength(3, 1), IR.Return(0)], types)
+	let use_after = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.ArrayAppendTake(2, 1, 0), IR.ArrayLength(3, 1), IR.Return(0)], types)
 	if not invalid(use_after)
 		return 1
-	let double_take = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(2, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.Return(0)], types)
+	let double_take = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.ArrayAppendTake(2, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.Return(0)], types)
 	if not invalid(double_take)
 		return 2
 	let dict_after = entry(table, [IR.Constant(0, 0), IR.MakeDict(5), IR.DictInsertTake(6, 5, 0, 0), IR.DictLength(3, 5), IR.Return(0)], types)
 	if not invalid(dict_after)
 		return 3
-	let join = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Constant(4, 1), IR.Branch(4, 5), IR.ArrayAppendTake(2, 1, 0), IR.ArrayLength(3, 1), IR.Return(0)], types)
+	let join = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Constant(4, 1), IR.Branch(4, 5), IR.ArrayAppendTake(2, 1, 0), IR.ArrayLength(3, 1), IR.Return(0)], types)
 	if not invalid(join)
 		return 4
-	let loop = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Constant(4, 1), IR.ArrayAppendTake(2, 1, 0), IR.Branch(4, 3), IR.Return(0)], types)
+	let loop = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Constant(4, 1), IR.ArrayAppendTake(2, 1, 0), IR.Branch(4, 3), IR.Return(0)], types)
 	if not invalid(loop)
 		return 5
 	let bad_dup = entry(table, [IR.Constant(0, 0), IR.Dup(3, 0), IR.Return(0)], types)
 	if IR.verify_module(bad_dup) != "main: ownership operation requires managed or aggregate type"
 		return 6
-	let wrong_dup = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.Dup(5, 1), IR.Return(0)], types)
+	let wrong_dup = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Dup(5, 1), IR.Return(0)], types)
 	if IR.verify_module(wrong_dup) != "main: slot type mismatch"
 		return 7
 	# Branch directly to a borrowed update: expansion must target Dup, not Take.
 	# The old destination may alias the receiver; Dup preserves the old value.
-	let raw = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeDict(5), IR.Constant(4, 0), IR.Branch(4, 6), IR.Nop(), IR.ArrayAppend(1, 1, 0), IR.DictInsert(5, 5, 0, 0), IR.ArrayLength(3, 1), IR.Output(3, IR.Integer(), false), IR.DictLength(3, 5), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
+	let raw = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeDict(5), IR.Constant(4, 0), IR.Branch(4, 6), IR.Nop(), IR.ArrayAppend(1, 1, 0), IR.DictInsert(5, 5, 0, 0), IR.ArrayLength(3, 1), IR.Output(3, IR.Integer(), false), IR.DictLength(3, 5), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
 	if IR.verify_module(raw) != ""
 		return 8
 	let expanded = IR.elaborate_ownership(raw)
@@ -163,7 +163,7 @@ def main() -> i64
 		return 11
 	# Valid takes into the same slot and distinct slots, including subsequent
 	# re-initialization of a consumed slot. No implicit retain is necessary.
-	let direct = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.ArrayAppendTake(1, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.MakeArray(1, []), IR.ArrayLength(3, 2), IR.Output(3, IR.Integer(), false), IR.MakeDict(5), IR.DictInsertTake(5, 5, 0, 0), IR.DictInsertTake(6, 5, 0, 0), IR.MakeDict(5), IR.DictLength(3, 6), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
+	let direct = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.ArrayAppendTake(1, 1, 0), IR.ArrayAppendTake(2, 1, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.ArrayLength(3, 2), IR.Output(3, IR.Integer(), false), IR.MakeDict(5), IR.DictInsertTake(5, 5, 0, 0), IR.DictInsertTake(6, 5, 0, 0), IR.MakeDict(5), IR.DictLength(3, 6), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
 	let direct_c = Emit.emit_conservative(direct)
 	if direct_c.error != ""
 		return 12
@@ -176,16 +176,16 @@ def main() -> i64
 	wide[!2] = IR.TYPE_I64
 	wide[!3] = IR.TYPE_BOOL
 	wide[!63] = array
-	let high = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
+	let high = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, [], IR.NoTransfer()), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
 	if not invalid(high)
 		return 13
-	let high_init = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeArray(63, []), IR.DupInit(63, 1), IR.Return(0)], wide)
+	let high_init = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeArray(63, [], IR.NoTransfer()), IR.DupInit(63, 1), IR.Return(0)], wide)
 	if IR.verify_module(high_init) != "main: initialization requires empty destination"
 		return 30
-	let high_clear = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, []), IR.MakeArray(63, []), IR.Clear(63), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
+	let high_clear = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeArray(63, [], IR.NoTransfer()), IR.Clear(63), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
 	if IR.verify_module(high_clear) != ""
 		return 31
-	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, []), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
+	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, [], IR.NoTransfer()), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0), IR.ArrayLength(2, 63), IR.Return(0)], wide)
 	if not invalid(high_cfg)
 		return 14
 	if not invalid_initialization(table)
@@ -224,7 +224,7 @@ def main() -> i64
 			for i in 0..6
 				if cleanup[!i] != i + 1
 					return 26
-		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.FieldUpdateTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.CallTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.MakeArrayTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.FieldUpdateTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
 			return 26
 	let return_c = Emit.emit_conservative(returns)
 	if return_c.error != "" or Emit.emit_conservative(return_expanded).code != return_c.code

@@ -13,7 +13,7 @@ def main() -> i64
 	let o = IR.intern_optional(d.table, t)
 	let table = o.table
 	let types = [t, t, a.id, d.id, i, t, o.id, a.id]
-	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.MakeArray(2, [1]), IR.MakeDict(3), IR.DictInsertTake(3, 3, 0, 1), IR.Constant(4, 0)]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "key"), IR.StringConstant(1, "value"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.MakeDict(3), IR.DictInsertTake(3, 3, 0, 1), IR.Constant(4, 0)]
 	let takes: Array[IR.Instruction] = [IR.ArrayReadTake(5, 2, 4), IR.ArrayGetTake(6, 2, 4), IR.DictReadTake(5, 3, 0), IR.DictGetTake(6, 3, 0)]
 	for n in 0..len(takes)
 		let instruction = takes[!n]
@@ -33,7 +33,7 @@ def main() -> i64
 		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(4)), types, table)) == ""
 			return 3
 	let scalar = IR.intern_array(table, i)
-	let scalar_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0]), IR.ArrayReadTake(2, 1, 0), IR.Return(2)]
+	let scalar_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ArrayReadTake(2, 1, 0), IR.Return(2)]
 	if IR.verify_module(module(scalar_code, [i, scalar.id, i], scalar.table)) == ""
 		return 4
 	# A borrowed array alias cannot be consumed, and its root cannot be

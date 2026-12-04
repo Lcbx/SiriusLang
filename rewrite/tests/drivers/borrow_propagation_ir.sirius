@@ -9,9 +9,9 @@ def main() -> i64
 	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
 	let r = record.id
 	let callee = IR.Function("pair", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(4, 2, 3), IR.ReturnTake(4, [0])], 5, "", 0), [t, t], i, [t, t, i, i, i], [-1, 1, -1, -1, -1])
-	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowCopy(3, 2), IR.Call(4, 1, [2, 3]), IR.ReturnTake(4, []), IR.BorrowCopy(1, 0), IR.BorrowField(2, 1, 0), IR.Jump(1)]
+	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowCopy(3, 2), IR.Call(4, 1, [2, 3], IR.NoTransfer()), IR.ReturnTake(4, []), IR.BorrowCopy(1, 0), IR.BorrowField(2, 1, 0), IR.Jump(1)]
 	let reader = IR.Function("reader", IR.plain_program(code, 5, "", 0), [r], i, [r, r, t, t, i], [0, 0, 1, 2, -1])
-	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.MakeRecord(1, r, [0]), IR.BorrowCopy(2, 1), IR.Call(3, 2, [2]), IR.ReturnTake(3, [0, 1])]
+	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowCopy(2, 1), IR.Call(3, 2, [2], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
 	let entry = IR.Function("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, r, r, i], [-1, -1, 1, -1])
 	let raw = IR.Module([entry, callee, reader], 0, record.table, "", 0)
 	let error = IR.verify_module(raw)
@@ -37,17 +37,17 @@ def main() -> i64
 		match instruction
 			IR.BorrowField(dst, input, field)
 				projection = dst == 2 and input == 0 and field == 0
-			IR.Call(dst, target, args)
-				call = dst == 4 and target == 1 and len(args) == 2 and args[!0] == 2 and args[!1] == 2
-			IR.BorrowCopy | IR.CallTake
+			IR.Call(dst, target, args, takes)
+				call = dst == 4 and target == 1 and len(args) == 2 and args[!0] == 2 and args[!1] == 2 and not IR.has_transfers(takes)
+			IR.BorrowCopy
 				return 5
-			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.MakeArrayTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
 				let unused = 0
 	if not projection or not call
 		return 6
 	# Owned root, distinct arguments become repeated only after propagation.
 	# The original root must not be transferred to the consuming parameter.
-	let repeated_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.Jump(4), IR.BorrowCopy(3, 1), IR.Jump(6), IR.BorrowCopy(1, 0), IR.Jump(2), IR.Call(2, 1, [0, 3]), IR.ReturnTake(2, [0])]
+	let repeated_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.Jump(4), IR.BorrowCopy(3, 1), IR.Jump(6), IR.BorrowCopy(1, 0), IR.Jump(2), IR.Call(2, 1, [0, 3], IR.NoTransfer()), IR.ReturnTake(2, [0])]
 	let repeated = IR.Function("main", IR.plain_program(repeated_code, 4, "", 0), [], i, [t, t, i, t], [-1, 0, -1, 1])
 	let repeated_result = IR.drop_dead_values(IR.Module([repeated, callee], 0, record.table, "", 0))
 	if IR.verify_module(repeated_result) != ""
@@ -57,17 +57,17 @@ def main() -> i64
 	var found = false
 	for instruction in repeated_result.functions[!0].body.instructions
 		match instruction
-			IR.Call(dst, target, args)
+			IR.Call(dst, target, args, takes)
+				if IR.has_transfers(takes)
+					return 8
 				found = dst == 2 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 0
-			IR.CallTake
-				return 8
-			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.MakeArrayTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
 				let unused = 0
 	if not found
 		return 9
 	# A single canonical occurrence remains eligible for transfer. Rebuilding
 	# the implicit owner suffix must not count the eliminated alias twice.
-	let single_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.StringConstant(1, "world"), IR.BorrowCopy(2, 0), IR.Call(3, 1, [2, 1]), IR.ReturnTake(3, [0, 1])]
+	let single_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.StringConstant(1, "world"), IR.BorrowCopy(2, 0), IR.Call(3, 1, [2, 1], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
 	let single = IR.Function("main", IR.plain_program(single_code, 4, "", 0), [], i, [t, t, t, i], [-1, -1, 0, -1])
 	let single_result = IR.drop_dead_values(IR.Module([single, callee], 0, record.table, "", 0))
 	if IR.verify_module(single_result) != ""
@@ -75,11 +75,11 @@ def main() -> i64
 	var taken = false
 	for instruction in single_result.functions[!0].body.instructions
 		match instruction
-			IR.CallTake(dst, target, args, takes)
-				taken = dst == 3 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 1 and len(takes) == 1 and takes[!0] == 0
-			IR.Call
-				return 13
-			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.MakeArrayTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
+			IR.Call(dst, target, args, takes)
+				if not IR.has_transfers(takes)
+					return 13
+				taken = dst == 3 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 1 and takes == IR.OperandOwnership.TransferPositions(IR.TransferPositions([0]))
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.RewrapValueTake | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.SetFieldTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.ReturnTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake | IR.ArraySetItemTake | IR.FieldUpdateEntriesTake | IR.ArrayReadTake | IR.ArrayGetTake | IR.DictReadTake | IR.DictGetTake
 				let unused = 0
 	if not taken
 		return 14

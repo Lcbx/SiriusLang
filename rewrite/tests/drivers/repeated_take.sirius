@@ -1,0 +1,41 @@
+rec Item(text: string, values: Array[i64])
+rec Pair(left: Item, right: Item)
+rec Arrays(left: Array[i64], right: Array[i64])
+
+# Both parameters need an independent ownership credit: the first update
+# clones, then the second can reuse the original when no caller credit lives.
+def advance(a: Array[i64], b: Array[i64]) -> Arrays
+	var left = a
+	var right = b
+	left = left.append(10)
+	right = right.append(20)
+	return Arrays(left, right)
+
+# The borrowed parameter must remain valid while the owned one is changed.
+def mixed(a: Array[i64], b: Array[i64]) -> i64
+	var updated = a
+	updated = updated.append(99)
+	return updated[!1] + len(b)
+
+def main() -> i64
+	let item = Item("record", [1])
+	let pair = Pair(item, item)
+	if pair.left.text != "record" or pair.right.values[!0] != 1
+		return 1
+	let entry = Item("array", [2])
+	let entries = [entry, entry, entry]
+	if entries[!0].text != "array" or entries[!1].values[!0] != 2 or entries[!2].text != "array"
+		return 2
+	let input = [3]
+	let dead = advance(input, input)
+	if dead.left[!0] != 3 or dead.left[!1] != 10 or dead.right[!0] != 3 or dead.right[!1] != 20
+		return 3
+	let snapshot = [4]
+	let live = advance(snapshot, snapshot)
+	if len(snapshot) != 1 or snapshot[!0] != 4 or live.left[!1] != 10 or live.right[!1] != 20
+		return 4
+	let both = [5]
+	if mixed(both, both) != 100
+		return 5
+	print("PASS repeated operands")
+	return 0

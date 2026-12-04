@@ -71,7 +71,7 @@ def main():
         compile_rewrite_c(cc, generated, program, audited)
         result = run([program])
         assert not result.stdout and not result.stderr, result
-        print('PASS typed MIR: exact single/multiple transfers; repeated, absent, duplicate and empty takes; must/may facts at joins and slot 64')
+        print('PASS typed MIR: exact single/multiple transfers; repeated positions, borrowed aliases, invalid positions, duplicate credits and empty metadata; must/may facts at joins and slot 64')
 
 
 if __name__ == '__main__':

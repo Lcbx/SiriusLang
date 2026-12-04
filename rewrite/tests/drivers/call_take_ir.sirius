@@ -7,7 +7,7 @@ def main() -> i64
 	let table = IR.runtime_types()
 	let helper = IR.owned_function("helper", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(2, 2, 3), IR.Return(2)], 4, "", 0), [t, t], i, [t, t, i, i])
 	let types = [t, t, i]
-	let code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 0]), IR.Call(2, 0, [0, 1]), IR.Output(1, IR.Text(), false), IR.Return(2)]
+	let code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 0], IR.NoTransfer()), IR.Call(2, 0, [0, 1], IR.NoTransfer()), IR.Output(1, IR.Text(), false), IR.Return(2)]
 	let entry = IR.owned_function("main", IR.plain_program(code, 3, "", 0), [], i, types)
 	let raw = IR.Module([helper, entry], 1, table, "", 0)
 	let transformed = IR.drop_dead_values(IR.elaborate_ownership(raw))
@@ -15,58 +15,87 @@ def main() -> i64
 		return 1
 	var count = 0
 	for instruction in transformed.functions[!1].body.instructions
-		if instruction == IR.Instruction.CallTake(IR.CallTake(2, 0, [0, 1], [0]))
+		if instruction == IR.Instruction.Call(IR.Call(2, 0, [0, 1], IR.TransferPositions([0])))
 			count += 1
 	if count != 1
 		return 2
 	# The consumed credit cannot be used after the call.
-	let bad_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 1], [0]), IR.Output(0, IR.Text(), false), IR.Return(2)]
+	let bad_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 1], IR.TransferPositions([0])), IR.Output(0, IR.Text(), false), IR.Return(2)]
 	let bad = IR.owned_function("main", IR.plain_program(bad_code, 3, "", 0), [], i, types)
 	if IR.verify_module(IR.Module([helper, bad], 1, table, "", 0)) != "main: undefined input slot"
 		return 3
-	let repeated: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.CallTake(2, 0, [0, 0], [0]), IR.Return(2)]
-	let bad_repeat = IR.owned_function("main", IR.plain_program(repeated, 3, "", 0), [], i, types)
-	if IR.verify_module(IR.Module([helper, bad_repeat], 1, table, "", 0)) != "main: consumed call argument must occur once"
-		return 4
-	let absent: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 0], [1]), IR.Return(2)]
-	let bad_absent = IR.owned_function("main", IR.plain_program(absent, 3, "", 0), [], i, types)
-	if IR.verify_module(IR.Module([helper, bad_absent], 1, table, "", 0)) != "main: consumed call argument must occur once"
-		return 5
+	# Repeated direct reads are valid; either position can consume the credit.
+	for position in [0, 1]
+		let repeated: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Call(2, 0, [0, 0], IR.TransferPositions([position])), IR.Return(2)]
+		let repeat_entry = IR.owned_function("main", IR.plain_program(repeated, 3, "", 0), [], i, types)
+		let repeat_module = IR.Module([helper, repeat_entry], 1, table, "", 0)
+		if IR.verify_module(repeat_module) != ""
+			return 4
+		# Explicit position metadata constrains all repeated callee parameters.
+		let inferred = IR.infer_borrows(IR.elaborate_ownership(repeat_module))
+		if IR.verify_module(inferred) != ""
+			return 14
+		if IR.borrow_owner(inferred.functions[!0].borrows, 0) >= 0 or IR.borrow_owner(inferred.functions[!0].borrows, 1) >= 0
+			return 15
+	# The optimizer chooses the last occurrence, but leaves a live repeated slot alone.
+	let repeat_raw = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "x"), IR.Call(2, 0, [0, 0], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [], i, types)
+	let repeat_result = IR.drop_dead_values(IR.elaborate_ownership(IR.Module([helper, repeat_raw], 1, table, "", 0)))
+	if IR.verify_module(repeat_result) != ""
+		return 16
+	var repeat_found = false
+	for instruction in repeat_result.functions[!1].body.instructions
+		if instruction == IR.Instruction.Call(IR.Call(2, 0, [0, 0], IR.TransferPositions([1])))
+			repeat_found = true
+	if not repeat_found
+		return 17
+	for positions in [[2], [-1], [0, 1]]
+		let invalid_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Call(2, 0, [0, 0], IR.TransferPositions(positions)), IR.Return(2)]
+		let invalid = IR.owned_function("main", IR.plain_program(invalid_code, 3, "", 0), [], i, types)
+		if IR.verify_module(IR.Module([helper, invalid], 1, table, "", 0)) == ""
+			return 5
+	# A repeated borrowed callee parameter cannot rely on a credit that the
+	# consuming parameter is free to release, even if the caller is dead.
+	let borrowed_helper = IR.Function("helper", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(2, 2, 3), IR.ReturnTake(2, [0])], 4, "", 0), [t, t], i, [t, t, i, i], [-1, 1, -1, -1])
+	let unsafe_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Call(2, 0, [0, 0], IR.TransferPositions([0])), IR.ReturnTake(2, [0, 1])]
+	let unsafe = IR.Function("main", IR.plain_program(unsafe_code, 3, "", 0), [], i, types, [-1, -1, -1])
+	if IR.verify_module(IR.Module([borrowed_helper, unsafe], 1, table, "", 0)) != "main: cannot transfer alongside borrowed parameter"
+		return 18
+
 	# Both inputs die; preserve exact order and remove both planned drops.
-	let both_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 1]), IR.Return(2)]
+	let both_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 1], IR.NoTransfer()), IR.Return(2)]
 	let both = IR.owned_function("main", IR.plain_program(both_code, 3, "", 0), [], i, types)
 	let both_transformed = IR.drop_dead_values(IR.elaborate_ownership(IR.Module([helper, both], 1, table, "", 0)))
 	if IR.verify_module(both_transformed) != ""
 		return 6
 	var both_count = 0
 	for instruction in both_transformed.functions[!1].body.instructions
-		if instruction == IR.Instruction.CallTake(IR.CallTake(2, 0, [0, 1], [0, 1]))
+		if instruction == IR.Instruction.Call(IR.Call(2, 0, [0, 1], IR.TransferPositions([0, 1])))
 			both_count += 1
 	if both_count != 1
 		return 7
 	# The second consumed slot must also be unavailable, in straight-line code.
-	let use_second: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 1], [0, 1]), IR.Output(1, IR.Text(), false), IR.Return(2)]
+	let use_second: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 1], IR.TransferPositions([0, 1])), IR.Output(1, IR.Text(), false), IR.Return(2)]
 	let bad_second = IR.owned_function("main", IR.plain_program(use_second, 3, "", 0), [], i, types)
 	if IR.verify_module(IR.Module([helper, bad_second], 1, table, "", 0)) != "main: undefined input slot"
 		return 8
-	let double_take: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 1], [0, 1, 1]), IR.Return(2)]
+	let double_take: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 1], IR.TransferPositions([0, 1, 1])), IR.Return(2)]
 	let bad_double = IR.owned_function("main", IR.plain_program(double_take, 3, "", 0), [], i, types)
-	if IR.verify_module(IR.Module([helper, bad_double], 1, table, "", 0)) != "main: duplicate consumed call argument"
+	if IR.verify_module(IR.Module([helper, bad_double], 1, table, "", 0)) != "main: duplicate transfer source"
 		return 9
-	let empty_take: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.CallTake(2, 0, [0, 1], []), IR.Return(2)]
+	let empty_take: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Call(2, 0, [0, 1], IR.TransferPositions([])), IR.Return(2)]
 	let bad_empty = IR.owned_function("main", IR.plain_program(empty_take, 3, "", 0), [], i, types)
-	if IR.verify_module(IR.Module([helper, bad_empty], 1, table, "", 0)) != "main: empty consumed call arguments"
+	if IR.verify_module(IR.Module([helper, bad_empty], 1, table, "", 0)) != "main: empty transfer positions"
 		return 10
 	# The false branch skips the call and keeps both credits. The join must
 	# treat the second slot as maybe initialized, not definitely initialized.
 	let join_types = [t, t, i, IR.TYPE_BOOL]
-	let join_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Constant(2, 0), IR.Constant(3, 1), IR.Branch(3, 6), IR.CallTake(2, 0, [0, 1], [0, 1]), IR.Output(1, IR.Text(), false), IR.Return(2)]
+	let join_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Constant(2, 0), IR.Constant(3, 1), IR.Branch(3, 6), IR.Call(2, 0, [0, 1], IR.TransferPositions([0, 1])), IR.Output(1, IR.Text(), false), IR.Return(2)]
 	let bad_join = IR.owned_function("main", IR.plain_program(join_code, 4, "", 0), [], i, join_types)
 	if IR.verify_module(IR.Module([helper, bad_join], 1, table, "", 0)) != "main: undefined input slot"
 		return 11
 	# On both paths a new source is defined. The second destination is empty
 	# only on the call path, so DupInit at the join must be rejected.
-	let may_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Constant(2, 0), IR.Constant(3, 1), IR.Branch(3, 6), IR.CallTake(2, 0, [0, 1], [0, 1]), IR.StringConstant(0, "new"), IR.DupInit(1, 0), IR.Return(2)]
+	let may_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.Constant(2, 0), IR.Constant(3, 1), IR.Branch(3, 6), IR.Call(2, 0, [0, 1], IR.TransferPositions([0, 1])), IR.StringConstant(0, "new"), IR.DupInit(1, 0), IR.Return(2)]
 	let bad_may = IR.owned_function("main", IR.plain_program(may_code, 4, "", 0), [], i, join_types)
 	if IR.verify_module(IR.Module([helper, bad_may], 1, table, "", 0)) != "main: initialization requires empty destination"
 		return 12
@@ -75,7 +104,7 @@ def main() -> i64
 	for slot in 3..64
 		wide_types = wide_types.append(i)
 	wide_types = wide_types.append(t)
-	let wide_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(64, "y"), IR.Constant(2, 1), IR.Branch(2, 6), IR.CallTake(1, 0, [0, 64], [0, 64]), IR.Jump(7), IR.CallTake(1, 0, [0, 64], [0, 64]), IR.StringConstant(0, "new"), IR.DupInit(64, 0), IR.Return(1)]
+	let wide_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(64, "y"), IR.Constant(2, 1), IR.Branch(2, 6), IR.Call(1, 0, [0, 64], IR.TransferPositions([0, 1])), IR.Jump(7), IR.Call(1, 0, [0, 64], IR.TransferPositions([0, 1])), IR.StringConstant(0, "new"), IR.DupInit(64, 0), IR.Return(1)]
 	let wide = IR.owned_function("main", IR.plain_program(wide_code, 65, "", 0), [], i, wide_types)
 	if IR.verify_module(IR.Module([helper, wide], 1, table, "", 0)) != ""
 		return 13

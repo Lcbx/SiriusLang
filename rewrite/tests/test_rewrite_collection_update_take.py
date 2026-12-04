@@ -57,7 +57,7 @@ def main():
         assert optimized == reuse, measurements
         for kind in ('i64', 'array', 'dict', 'string'):
             assert optimized[kind + '_new'] == optimized[kind + '_free'], measurements
-        assert (optimized['i64_retain'], optimized['string_retain']) == (28, 30), measurements
+        assert (optimized['i64_retain'], optimized['string_retain']) == (27, 29), measurements
         assert (optimized['i64_clone'], optimized['array_clone'], optimized['dict_clone']) == (0, 2, 1), measurements
         assert optimized['alloc_calls'] == 63, measurements
         assert (optimized['array_copied'], optimized['dict_copied']) == (5, 1), measurements

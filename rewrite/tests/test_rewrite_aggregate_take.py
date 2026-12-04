@@ -49,11 +49,11 @@ def main():
             measurements.append(parse_profile(result.stderr))
         before, after, reused = measurements
         # All eleven allocated strings survive exactly as long as needed;
-        # two retained repeated fields and one live input remain necessary.
+        # one retained repeated field and one live input remain necessary.
         assert before['string_new'] == after['string_new'] == reused['string_new'] == 11, measurements
         assert before['string_free'] == after['string_free'] == reused['string_free'] == 11, measurements
-        assert (before['string_retain'], after['string_retain'], reused['string_retain']) == (29, 4, 4), measurements
-        assert (before['string_release'], after['string_release'], reused['string_release']) == (40, 15, 15), measurements
+        assert (before['string_retain'], after['string_retain'], reused['string_retain']) == (29, 3, 3), measurements
+        assert (before['string_release'], after['string_release'], reused['string_release']) == (40, 14, 14), measurements
         print(f'PASS aggregate take: retain {before["string_retain"]} -> {after["string_retain"]}; '
               f'release {before["string_release"]} -> {after["string_release"]}; ARC and reuse')
 

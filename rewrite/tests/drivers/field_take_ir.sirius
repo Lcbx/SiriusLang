@@ -9,7 +9,7 @@ def main() -> i64
 	let i = IR.TYPE_I64
 	let r = IR.intern_record(IR.runtime_types(), [IR.RecordField("n", i), IR.RecordField("text", t)])
 	let types = [t, r.id, t, i, t, r.id]
-	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(3, 0), IR.MakeRecord(1, r.id, [3, 0]), IR.StringConstant(2, "replacement")]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(3, 0), IR.MakeRecord(1, r.id, [3, 0], IR.NoTransfer()), IR.StringConstant(2, "replacement")]
 	let valid = prefix.append(IR.SetFieldTake(1, 1, 2)).append(IR.ReadField(4, 1, 1)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3))
 	if IR.verify_module(module(valid, types, r.table)) != ""
 		return 1
@@ -37,7 +37,7 @@ def main() -> i64
 		return 7
 	# A borrowed replacement is still a copy. A live loan of an owned RHS
 	# must keep that credit alive past the store, not turn it into a take.
-	let copies: Array[Array[IR.Instruction]] = [prefix.append(IR.MakeRecord(5, r.id, [3, 2])).append(IR.BorrowField(4, 5, 1)).append(IR.SetField(1, 1, 4)), prefix.append(IR.BorrowCopy(4, 2)).append(IR.SetField(1, 1, 2)).append(IR.Output(4, IR.Text(), false))]
+	let copies: Array[Array[IR.Instruction]] = [prefix.append(IR.MakeRecord(5, r.id, [3, 2], IR.NoTransfer())).append(IR.BorrowField(4, 5, 1)).append(IR.SetField(1, 1, 4)), prefix.append(IR.BorrowCopy(4, 2)).append(IR.SetField(1, 1, 2)).append(IR.Output(4, IR.Text(), false))]
 	let copy_loans: Array[Array[i64]] = [[-1, -1, -1, -1, 5, -1], loans[!0]]
 	for n in 0..len(copies)
 		let f = IR.Function("main", IR.plain_program(copies[!n].append(IR.ReturnTake(3, cleanups[!0])), len(types), "", 0), [], i, types, copy_loans[!n])
