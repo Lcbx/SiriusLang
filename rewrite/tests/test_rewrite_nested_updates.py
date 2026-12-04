@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Indexed record-field updates: value semantics, bounds and ARC parity."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,9 @@ def run(command):
 def main():
     cache = BuildCache(require_cc())
     modules = REWRITE_MODULES
-    compiler = cache.native_driver('restart-compiler', ENTRY, extra_modules=modules)
+    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+    compiler = Path(override) if override else cache.native_driver(
+        'restart-compiler', ENTRY, extra_modules=modules)
     valid = [
         ('''rec Token(kind: i64, text: string)
 def main() -> i64

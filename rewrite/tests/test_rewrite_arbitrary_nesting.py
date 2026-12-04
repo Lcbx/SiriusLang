@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Arbitrary array nesting with native ARC/CoW, errors and bounds."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,9 @@ def sirius(code):
 def main():
     cache = BuildCache(require_cc())
     modules = REWRITE_MODULES
-    compiler = cache.native_driver('restart-compiler', ENTRY, extra_modules=modules)
+    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
+    compiler = Path(override) if override else cache.native_driver(
+        'restart-compiler', ENTRY, extra_modules=modules)
     valid = [('def main() -> i64\n'
       '    let rows = [[[1, 2]], [[3]]]\n'
       '    print(len(rows))\n'

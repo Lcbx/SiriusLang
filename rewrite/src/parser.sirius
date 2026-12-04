@@ -162,11 +162,8 @@ def leave_scope(initial: State) -> State
 	var p = initial
 	let id = p.scope
 	let end = len(p.nodes)
-	var scopes = p.scopes
-	p.scopes = Array[Scope]()
-	let parent = scopes[!id].parent
-	scopes[!id] = Scope(parent, end)
-	p.scopes = scopes
+	let parent = p.scopes[!id].parent
+	p.scopes[!id] = Scope(parent, end)
 	p.scope = parent
 	return p
 
@@ -179,22 +176,14 @@ def node(p: State, kind: NodeKind, left: i64, right: i64, token: i64) -> Parsed
 	result.nodes = result.nodes.append(Node(kind, left, right, token, scope))
 	return Parsed(result, id)
 
-# Detach the arena before an indexed update. The caller's old state is
-# dead at these fixups; only genuine snapshots should require a CoW clone.
 def patch_right(initial: State, id: i64, target: i64) -> State
 	var p = initial
-	var nodes = p.nodes
-	p.nodes = Array[Node]()
-	nodes[!id].right = target
-	p.nodes = nodes
+	p.nodes[!id].right = target
 	return p
 
 def patch_left(initial: State, id: i64, target: i64) -> State
 	var p = initial
-	var nodes = p.nodes
-	p.nodes = Array[Node]()
-	nodes[!id].left = target
-	p.nodes = nodes
+	p.nodes[!id].left = target
 	return p
 
 def precedence(op: string) -> i64
@@ -218,17 +207,16 @@ def interpolated(p: State) -> Parsed
 	let token_id = p.index
 	let token = current(p)
 	let resume = p.index + 1
-	let source = p.source
 	var state = p
 	var start = token.start + 2 # f and quote
 	var pos = start
 	var result = -1
 	while pos < token.end - 1
-		let byte = source.byte_at(pos) or 0
+		let byte = state.source.byte_at(pos) or 0
 		if byte == Lex.ASCII_BACKSLASH # escaped characters, including \${
 			pos += 2
 			continue
-		if byte != Lex.ASCII_DOLLAR or (source.byte_at(pos + 1) or 0) != Lex.ASCII_OPEN_BRACE
+		if byte != Lex.ASCII_DOLLAR or (state.source.byte_at(pos + 1) or 0) != Lex.ASCII_OPEN_BRACE
 			pos += 1
 			continue
 		let literal = node(state, StringPart(), start, pos, token_id)
@@ -240,12 +228,12 @@ def interpolated(p: State) -> Parsed
 			let joined = node(state, Add(), result, literal_id, token_id)
 			result = joined.node
 			state = joined.state
-		let end = Lex.interpolation_end(source, pos + 2)
+		let end = Lex.interpolation_end(state.source, pos + 2)
 		if end < 0
 			return Parsed(fail(state, "unclosed interpolation"), -1)
 		# Reuse the ordinary expression parser in the same arena and scope.
 		# Parentheses suppress indentation; remap tokens to original byte offsets.
-		let embedded = Lex.tokenize("(" + source.slice(pos + 2, end) + ")")
+		let embedded = Lex.tokenize("(" + state.source.slice(pos + 2, end) + ")")
 		let first = len(state.tokens)
 		for i in 1..len(embedded)
 			let part = embedded[!i]
@@ -325,10 +313,11 @@ def expression(p: State, minimum: i64) -> Parsed
 			payload = argument.node
 		result = node(expect(next, ")"), OptionalConstruct(), payload, -1, token)
 	elif (text(next) == "Array" or text(next) == "Dict") and next_text(next) == "["
+		let dictionary = text(next) == "Dict"
 		next = annotation(next)
 		next = expect(next, "(")
 		var kind: NodeKind = ArrayLiteral()
-		if text(p) == "Dict"
+		if dictionary
 			let selected_kind: NodeKind = DictLiteral()
 			kind = selected_kind
 		result = node(expect(next, ")"), kind, -1, 0, token)

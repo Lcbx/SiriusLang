@@ -141,12 +141,13 @@ still constrain last-use transfer. The pass reuses decoded flows and block
 boundaries, moving only pure scalar reads (not calls or checks). Scalar lexical
 ranges can start earlier to cover the new instruction point; no managed
 lifetime is extended. See [measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
-Parser branch and scope fixups explicitly detach their array fields before
-indexed updates; semantic resolution updates a separate local arena before
-installing it in the checked state. This avoids redundant CoW from nested
-field writeback while preserving the original parsed snapshot for generic
-specialization and errors. These compiler-source workarounds predate `FieldReplace`; removing manual
-parser detachment now requires a matched copy-budget comparison. See the [matched measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
+Parser branch and scope fixups now use direct indexed `FieldReplace` updates
+instead of manually detaching and reinstalling their arrays. Interpolation
+reads the source through its current state, avoiding a long-lived loan of
+an earlier arena owner. Expression parsing records the constructor kind
+before advancing. Semantic resolution still updates a separate local arena
+and preserves the original parsed snapshot for specialization and errors.
+See the [matched measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
@@ -186,14 +187,15 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,549,132 bytes after per-type ownership-fact caching and
-classification simplification, Clang C11, December 4), SHA-256
-`45eb4ac81dd9f45e4e31d3e7949d055fc2f78734e466518075e64c5c11b73144`.
-The [ownership-fact measurements](benchmarks/ownership/README.md#per-type-ownership-facts-december-4)
+fixed point (3,637,712 bytes after direct parser fixups and state alias
+reduction, Clang and GCC C11, December 4), SHA-256
+`bfd5fb1cbcd69e1af3e7bf89a1445b5f091877ce8bec092bd7119f69c571c717`.
+The [matched measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans)
 compare the previous and updated compilers on the same source graph.
-The legacy C seed is unchanged. Windows validation remains to be checked. See
-TODO.md for historical hashes and remaining bootstrap checks.
-Reproduce from the root with `R1` set to the seed-built rewrite executable:
+The original C seed is unchanged. A fresh legacy-seed build fails on the
+preceding FieldReplace graph (see TODO.md, P3); a verified native rewrite
+executable is currently needed to rebuild this graph. Independent committed
+bootstrap and Windows validation remain open. Reproduce from the root with `R1` set to a compatible rewrite executable:
 
 ```sh
 "$R1" --compile-modules rewrite/src main r2.c

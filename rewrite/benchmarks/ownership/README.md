@@ -2252,3 +2252,66 @@ uses the manual arena workaround, so removing that is a separate measured
 step. Native fixed point: 3,639,060 bytes, SHA-256
 `87a1f17c6792e5ae8e3818dc5df64f404d4fac9587dd234a052d3b208fbaded3`.
 No compiler execution-time improvement is claimed.
+
+### Direct parser fixups and short source loans
+
+With `FieldReplace`, `leave_scope`, `patch_left` and `patch_right` can update
+record-field arrays directly; the parser no longer detaches these arrays into
+locals and replaces the fields with empty arrays. The semantic checker's
+separate resolved arena stays in place. In interpolation, a long-lived loan
+of the original state's source field forced CoW on token and node appends;
+reading through the current state keeps the loans local. Moving the Array/Dict
+choice before annotation also removes the old expression-state alias.
+
+Matched compiler self-compilation on the final updated source graph
+(Clang -O2 with ownership profiling; both compilers emit identical C):
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 5,619,598 | 5,600,514 |
+| Generic-array allocations | 48,622 | 39,080 |
+| Generic-array retains | 2,476,245 | 2,249,110 |
+| Dictionary retains | 322,651 | 225,943 |
+| String retains | 989,351 | 940,997 |
+| Total retains | 8,685,622 | 8,313,425 |
+| Generic-array clones | 3,760 | 3,760 |
+| Generic-array copied elements | 5,194,887 | 5,194,887 |
+
+All i64, clone, copied-element, and reallocation counts agree. Every allocated
+buffer is freed. The native fixed point is 3,637,712 bytes, SHA-256
+`bfd5fb1cbcd69e1af3e7bf89a1445b5f091877ce8bec092bd7119f69c571c717`.
+
+Parser-only matched comparison, same compiler and ARC/profiled runtime, using
+`tests/test_rewrite_parser_state.py` inputs and `parser_state_threading.sirius`:
+
+| Repeated blocks | Previous clones | Updated clones | Previous copied elements | Updated copied elements |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 96 | 32 | 265,488 | 59,104 |
+| 64 | 192 | 64 | 1,052,192 | 234,944 |
+| 128 | 384 | 128 | 4,189,248 | 936,832 |
+| 256 | 768 | 256 | 16,717,952 | 3,741,440 |
+
+Removing manual detachment alone reduces allocations by 12,290 at 256 blocks
+with identical copy counts. Reading through the current interpolation state
+then reduces copied bytes from 668,718,080 to 149,657,600. Temporary
+clone-site/caller instrumentation attributes the remaining 256 clones to
+`node` appending a `Variable` for the match subject. The 256-block final
+profile has 712,097 allocation requests (previous 725,411) and 175,258
+generic-array retains (previous 264,428). Fingerprints agree at every size.
+The regression now checks larger fingerprints and budgets for allocations,
+retains, clones and copies. Copy scaling is still quadratic.
+
+The original legacy seed rejects even the preceding FieldReplace graph at
+`ir.sirius:534` (union constructor requires annotated record fields).
+The nested-update and arbitrary-nesting suites accept the existing
+`SIRIUS_REWRITE_COMPILER` override to test native rewrite builds without
+falling back to the legacy seed.
+
+Five interleaved matched profiled runs, after completing the other builds:
+median wall time 0.584 -> 0.567 s, CPU time 0.570 -> 0.560 s, peak RSS
+36,388 -> 36,664 KiB. Wall-time ranges overlap (0.567–0.604 s versus
+0.550–0.661 s), so no reliable compiler-wide speedup is established.
+The nine selected native suites pass, including the extended parser budget;
+strict Clang and GCC reproduce the fixed point, and the 256-block parser
+fixture passes ASan/UBSan with ARC auditing. Full regression and Windows
+validation remain outstanding.

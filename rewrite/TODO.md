@@ -78,19 +78,26 @@ The milestones below retain detailed requirements and historical evidence.
    paths retain the original lowering. The focused fixture drops from eight
    clones to two (both real snapshots), with 16 -> 4 copied elements.
    [Measurements](benchmarks/ownership/README.md#checked-field-replacement-december-4).
-3. Remove manual parser arena detachment where the generalized instruction
-   achieves the same or better copy budget. Preserve the semantic checker's
-   original syntax snapshot and separate resolved arena unless measurements
-   justify a change. Verify fingerprints, diagnostics and the native fixed point.
-4. Profile remaining parser node-append aliases with
-   `tools/profile_rewrite_clone_sites.py`. The latest matched run copies
-   193.6 MB of generic-array element data, of which node append accounts for
-   175.7 MB. The 32/64-block parser workloads copy 265,488/1,052,192 elements:
-   doubling input still nearly quadruples copy volume. Extend the scaling
-   benchmark to larger sizes and isolate avoidable snapshots; aim for linear
-   or amortized-linear copying for unshared parsing. If eliminating the
-   remaining quadratic scaling requires a larger redesign, record the evidence
-   and defer it rather than block the independent seed indefinitely.
+3. Done: remove all three manual parser arena detachments using `FieldReplace`.
+   Keep the semantic checker's distinct resolved arena and original syntax
+   snapshot. In interpolation, read `state.source` at each use instead of
+   maintaining a loan from the original parser state. In expression parsing,
+   capture the Array/Dict distinction before advancing the token index.
+   Matched compiler copy counts are unchanged; 19,084 allocations and
+   372,197 retain/release pairs disappear. Parser arena/scope fingerprints
+   and invalid-input diagnostics are preserved.
+   [Measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
+4. Partially done: profile remaining parser node-append aliases with
+   `tools/profile_rewrite_clone_sites.py`. Extended the fixture to 128 and
+   256 repeated blocks. For 32/64/128/256 blocks, copied generic elements
+   fall from 265,488/1,052,192/4,189,248/16,717,952 to
+   59,104/234,944/936,832/3,741,440; clones fall from three per block to one.
+   The two eliminated sites arose from a long-lived source-field loan in
+   interpolation. Temporary caller instrumentation locates the remaining
+   fixture clone at the `Variable` node for `match choice`. Investigate that
+   alias and reprofile the full compiler; quadratic copying remains. Aim for
+   linear or amortized-linear copying for unshared parsing. Defer a larger
+   redesign if needed rather than block the independent seed indefinitely.
 
 Exit: focused ARC/CoW and invalid-MIR tests, parser/semantic regressions,
 matched clone/copy/time/RSS measurements, and a reproducible native fixed point.
@@ -134,6 +141,12 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   Extend compiler overrides and build test drivers with rewrite generations
   without silent legacy fallback. Run the entire rewrite regression suite,
   including invalid programs, ARC-audited compiler executions and CoW tests.
+  A fresh original-seed build of the pre-cleanup `FieldReplace` graph fails
+  at `ir.sirius:534` ("union constructor requires annotated record fields").
+  The legacy declaration pass processes unions before enums, and the new
+  `FieldUpdate` record embeds `FieldUpdateKind`. Investigate compatibility
+  or switch to a verified independent rewrite seed; do not silently reuse
+  an old executable. Native fixed-point builds remain functional.
 - Validate Clang/GCC and Windows, including stack limits and the opt-in slot
   layout if needed. Commit a separate rewrite C seed and document the clean
   regeneration/check path using only that seed, the rewrite runtime and a
@@ -293,7 +306,16 @@ available. The following optimizations build on that foundation:
 
 ## Audit status
 
-- **December 4 arena fixups (latest).** Native fixed point: 3,613,568 bytes,
+- **Direct parser fixups and short source loans (latest).** Native fixed point:
+  3,637,712 bytes, SHA-256
+  `bfd5fb1cbcd69e1af3e7bf89a1445b5f091877ce8bec092bd7119f69c571c717`.
+  Matched compiler allocations fall by 19,084 and retains by 372,197; all
+  clone and copied-element counts are unchanged. Parser scaling at 256
+  blocks improves from 768 to 256 clones. The legacy seed rejection on the
+  preceding FieldReplace source graph is an open P3 blocker.
+  [Measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
+
+- **December 4 arena fixups.** Native fixed point: 3,613,568 bytes,
   SHA-256 `3bd794f4654f9a7eb280562de382819654a78aad7017fa71de0a3deb11ef909c`.
   Parser and semantic arena fingerprints and invalid-input diagnostics are
   preserved; matched generic-array copied bytes drop from 1.99 GB to 194 MB,
@@ -894,8 +916,8 @@ Open:
   live loans and transfer credits. Native regression tests cover both array
   layouts, managed children, nested and compound updates, real snapshots and
   bounds/evaluation order in all four emission modes. The default fixture
-  clones only twice for genuine snapshots. Manual arena detachment remains
-  pending a measured removal experiment (P0 step 3). Single-definition field
+  clones only twice for genuine snapshots. P0 step 3 removes the manual
+  parser detachment with unchanged clone/copy counts. Single-definition field
   borrows already span CFG edges; multiple-definition loans, indexed
   projections and additional argument-read aliases remain evidence-gated
   follow-ups.

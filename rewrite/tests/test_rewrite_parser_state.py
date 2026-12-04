@@ -62,19 +62,23 @@ def main():
         # Fingerprints of all arena nodes and scopes from the preceding parser.
         for n, expected in ((1, b'132\n12\n-6646257014736466275\n'),
                             (32, b'3666\n353\n3738845254981388283\n'),
-                            (64, b'7314\n705\n-5879171752179171925\n')):
+                            (64, b'7314\n705\n-5879171752179171925\n'),
+                            (128, b'14610\n1409\n-5266538866040744693\n'),
+                            (256, b'29202\n2817\n-1061197234271177781\n')):
             source.write_text(HEADER + BODY * n + '\treturn 0\n', encoding='utf-8', newline='\n')
             result = run([binary, source])
             assert normalize_newlines(result.stdout) == expected, result
             counts = parse_profile(result.stderr)
-            if n == 32:
-                # Before detaching arenas for fixups: 897 / 1154657.
-                # Current parser: 96 / 265488. Permit later improvements.
-                assert counts['array_clone'] <= 120, counts
-                assert counts['array_copied'] <= 300000, counts
-            if n == 64:
-                assert counts['array_clone'] <= 240, counts
-                assert counts['array_copied'] <= 1200000, counts
+            # Direct FieldReplace eliminates the empty-array detachment
+            # workaround. Short source loans in interpolation avoid two
+            # clones per block. One remaining node clone per match subject
+            # still gives quadratic copying; enforce the measured budget
+            # at larger sizes without requiring a future optimization to
+            # preserve the current number of clones.
+            assert counts['array_new'] <= 4 * n + 32, counts
+            assert counts['array_clone'] <= n + 5, counts
+            assert counts['array_copied'] <= 60 * n * n + 500, counts
+            assert counts['array_retain'] <= 750 * n + 500, counts
         for body, diagnostic in (
                 ('let x = (1 + )\n\treturn 0', b'2: expected integer expression'),
                 ('for j in 0..\n\t\treturn 0\n\treturn 0', b'2: expected integer expression'),
