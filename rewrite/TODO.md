@@ -165,9 +165,17 @@ parenthesized numbers are the milestones below, which hold the details.
    clones; the earlier parser's copy count drops from 3.10M to 2.81M, recovering
    part of the manual state-threading improvement without source changes.
    [Measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
-   Next: profile remaining parser/semantic arena updates and avoid holding
-   obsolete state snapshots for scalar metadata. Inspect existing last-use
-   lowering, borrow propagation and field extraction before changing MIR.
+   Done: detach the parser node and scope arenas before indexed fixups;
+   hoist remaining guard/optional node IDs, and keep semantic rewrites in a
+   local resolved-node array until checking succeeds. Preserve the original
+   parse snapshot and all diagnostics. Matched compiler generic-array copied
+   bytes fall from 1.99 GB to 194 MB; median profiled wall time 0.70 to 0.58 s.
+   [Measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
+   Next: investigate direct indexed mutation of record-field arrays through
+   existing path-update lowering, so users need not explicitly detach fields
+   with an empty array. Preserve argument evaluation and bounds-check order,
+   loans and CoW snapshots. Profile the remaining parser append aliases
+   (about 176 MB of copied bytes); avoid speculative whole-flow refactors.
    Reuse decoded flows across passes only when profiling justifies it and
    verifier boundaries remain explicit.
    Prioritize measured compiler hot spots over additional opcodes.

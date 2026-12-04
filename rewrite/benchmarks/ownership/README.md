@@ -2107,3 +2107,78 @@ of the earlier parser optimization; it is not a general proof of lower copying
 cost for all programs. Both native toolchains reproduce the fixed point of
 3,613,471 bytes (SHA-256
 `f2b2bab225e041a3ad9359ef300c886552d91433f57959677f6691fdbd704162`).
+
+
+### Parser and semantic arena fixups (December 4)
+
+Reprofile the scalar-projection-scheduling compiler using
+`tools/profile_rewrite_clone_sites.py`. On the matched updated graph, the
+largest sites are indexed writes to `State.nodes` and `State.scopes` in the
+parser and `resolved_parsed.nodes` during semantic checking. Existing nested
+update lowering reads a retained field, updates the array and writes it back;
+the old field credit alone can force a full CoW clone. Existing `FieldUpdateTake`
+fusion only covers append/insert. Avoid that credit in the compiler source:
+
+- Detach the parser node/scope array into a mutable local, temporarily replace
+  the field with an empty array, patch the local and install it again. The
+  existing last-use transfer pass can consume the input state. Genuine
+  snapshots still clone. Empty-array creation is an explicit trade-off, not
+  a new language primitive. Extract optional/guard node IDs and scope metadata
+  before threading the state, rather than holding obsolete wrappers live.
+- Keep the original parsed arena for semantic reads and failed checks. Maintain
+  `resolved_nodes` as a local array, then install it in the success result.
+  The initial required clone remains; later replacements update unique storage.
+  No changes to the runtime, MIR, parse layout or semantic rules.
+
+Matched Clang -O2 profiled compilers translating the same updated compiler
+source graph (both produce byte-identical C):
+
+| Counter | Previous | Updated |
+| --- | ---: | ---: |
+| Allocation requests | 5,572,355 | 5,570,883 |
+| Reallocation requests | 222,434 | 216,919 |
+| Total retains | 9,540,716 | 8,621,926 |
+| Generic-array clones | 13,927 | 3,722 |
+| Generic-array copied elements | 51,889,960 | 4,910,017 |
+| Generic-array logical bytes copied | 1,994,786,350 | 193,607,206 |
+| i64 clones | 571,261 | 571,261 |
+| Dictionary clones | 2,116 | 2,116 |
+
+Clone-site attribution reconciles with the aggregate ownership counters;
+all allocations are freed. The remaining node-append site accounts for
+175,661,400 of the 193,607,206 bytes copied. The next optimization should
+inspect the callers holding live arena snapshots rather than assuming that
+flow arrays are the main cost. Reproduce the attribution with
+`python tools/profile_rewrite_clone_sites.py --cc clang generated.c --compile-modules rewrite/src main output.c`.
+Use generated C for each compiler, but the same source graph for both runs.
+
+Five interleaved timing pairs of the matched Clang -O2 profiled executables,
+without concurrent builds (GNU time):
+
+| Median | Previous | Updated |
+| --- | ---: | ---: |
+| Wall time (s) | 0.70 | 0.58 |
+| CPU time (s) | 0.68 | 0.58 |
+| Peak RSS (KiB) | 33,480 | 33,380 |
+
+Wall time ranges 0.64–0.73 s and 0.52–0.59 s. This is a workload-specific
+improvement in compiler implementation, not a general optimization of user
+programs. Native fixed point: 3,613,568 bytes, SHA-256
+`3bd794f4654f9a7eb280562de382819654a78aad7017fa71de0a3deb11ef909c`.
+
+`tests/test_rewrite_parser_state.py` preserves arena/scope fingerprints
+and exact invalid-input diagnostics, and tightens the CoW budget:
+
+| Repeated blocks | Previous clones | Updated clones | Previous copied elements | Updated copied elements |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 897 | 96 | 1,154,657 | 265,488 |
+| 64 | 1,793 | 192 | 4,588,737 | 1,052,192 |
+
+The 64-block result still scales approximately quadratically in copied
+nodes: remaining aliases are not eliminated by this change.
+`tests/test_rewrite_semantic_arena.py` checks the original and checked arena
+fingerprints, each rewritten constant and unchanged node, and the original
+arena returned after a failed check. At 128 repeated constant rewrites,
+generic-array clones fall from 129 to 1 and copied elements from 115,713 to
+904. Both tests audit ARC balance. The one remaining semantic clone is
+necessary to preserve the caller's retained parse snapshot.

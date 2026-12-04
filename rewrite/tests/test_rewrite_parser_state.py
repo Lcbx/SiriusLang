@@ -61,16 +61,20 @@ def main():
         compile_rewrite_c(cc, c, binary, runtime)
         # Fingerprints of all arena nodes and scopes from the preceding parser.
         for n, expected in ((1, b'132\n12\n-6646257014736466275\n'),
-                            (32, b'3666\n353\n3738845254981388283\n')):
+                            (32, b'3666\n353\n3738845254981388283\n'),
+                            (64, b'7314\n705\n-5879171752179171925\n')):
             source.write_text(HEADER + BODY * n + '\treturn 0\n', encoding='utf-8', newline='\n')
             result = run([binary, source])
             assert normalize_newlines(result.stdout) == expected, result
             counts = parse_profile(result.stderr)
             if n == 32:
-                # Previous parser: 2081 clones / 3099041 copied elements.
-                # Current parser: 897 / 1154657. Permit later improvements.
-                assert counts['array_clone'] <= 1000, counts
-                assert counts['array_copied'] <= 1500000, counts
+                # Before detaching arenas for fixups: 897 / 1154657.
+                # Current parser: 96 / 265488. Permit later improvements.
+                assert counts['array_clone'] <= 120, counts
+                assert counts['array_copied'] <= 300000, counts
+            if n == 64:
+                assert counts['array_clone'] <= 240, counts
+                assert counts['array_copied'] <= 1200000, counts
         for body, diagnostic in (
                 ('let x = (1 + )\n\treturn 0', b'2: expected integer expression'),
                 ('for j in 0..\n\t\treturn 0\n\treturn 0', b'2: expected integer expression'),

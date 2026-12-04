@@ -353,7 +353,9 @@ def inferred_result(parsed: Parser.State, function: Parser.Function, signatures:
 # checks one function under its concrete parameter types, retaining the same
 # source-local type/constructor visibility and external signature environment.
 def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool, selected: i64, selected_types: Array[i64]) -> Checked
-	var resolved_parsed = parsed
+	# Keep the original arena for semantic reads; update a separate local
+	# array so nested field writeback cannot create an extra CoW alias.
+	var resolved_nodes = parsed.nodes
 	var type_table = IR.intern_optional(initial_table, IR.TYPE_STRING).table
 	var record_types = imported_types
 	var constructors = imported_constructors
@@ -760,7 +762,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				elif node.left >= 0 and Parser.kind_is(parsed.nodes[!node.left].kind, Parser.QualifiedConstant()) and references[!node.left] < -1
 					# The qualified operand was resolved as a label, not a value.
 					reference = references[!node.left]
-					resolved_parsed.nodes[!i] = Parser.Node(Parser.EnumIndex(), -1, -1, node.token, node.scope)
+					resolved_nodes[!i] = Parser.Node(Parser.EnumIndex(), -1, -1, node.token, node.scope)
 				elif node.left >= 0
 					if IR.is_union(type_table, enum_type) and IR.is_record(type_table, types[!node.left]) and not Parser.kind_is(parsed.nodes[!node.left].kind, Parser.Call())
 						error = "union index requires tagged value or direct constructor"
@@ -1075,7 +1077,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				if reference < 0
 					if constant_rule(parsed, target).type == integer
 						if Parser.kind_is(node.kind, Parser.Variable())
-							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
+							resolved_nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
 						else
 							error = "cannot assign to immutable binding: " + target
@@ -1121,7 +1123,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 						error = "unknown record field: " + member
 					else
 						type = type_table.entries[!source].fields[!reference].type
-						resolved_parsed.nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
+						resolved_nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 				else
 					let target = receiver + "." + member
 					# A direct argument to .index can be a module-qualified label.
@@ -1149,12 +1151,12 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 									reference = -tag - 2
 									# The parent emits the index constant. Keep the operand
 									# as a non-executing argument marker in checked syntax.
-									resolved_parsed.nodes[!i] = Parser.Node(Parser.Argument(), -1, -1, node.token, node.scope)
+									resolved_nodes[!i] = Parser.Node(Parser.Argument(), -1, -1, node.token, node.scope)
 					if not label_context
 						if constant_rule(parsed, target).type != integer
 							error = "unknown or private constant: " + target
 						else
-							resolved_parsed.nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
+							resolved_nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
 			Parser.IntegerLiteral | Parser.ConstantInteger
 				type = integer
@@ -1245,6 +1247,8 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				contexts = context_for(parsed, pair.right, IR.dict_value(type_table, type), type_table, contexts)
 		references = references.append(reference)
 		types = types.append(type)
+	var resolved_parsed = parsed
+	resolved_parsed.nodes = resolved_nodes
 	return Checked(resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "", 0)
 
 # Preserve the explicit single-file entry point and rejection of imports.

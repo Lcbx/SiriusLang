@@ -161,18 +161,41 @@ def leave_scope(initial: State) -> State
 		return initial
 	var p = initial
 	let id = p.scope
-	let parent = p.scopes[!id].parent
-	p.scopes[!id] = Scope(parent, len(p.nodes))
+	let end = len(p.nodes)
+	var scopes = p.scopes
+	p.scopes = Array[Scope]()
+	let parent = scopes[!id].parent
+	scopes[!id] = Scope(parent, end)
+	p.scopes = scopes
 	p.scope = parent
 	return p
 
 def node(p: State, kind: NodeKind, left: i64, right: i64, token: i64) -> Parsed
 	if p.error != ""
 		return Parsed(p, -1)
+	let scope = p.scope
 	var result = p
 	let id = len(result.nodes)
-	result.nodes = result.nodes.append(Node(kind, left, right, token, p.scope))
+	result.nodes = result.nodes.append(Node(kind, left, right, token, scope))
 	return Parsed(result, id)
+
+# Detach the arena before an indexed update. The caller's old state is
+# dead at these fixups; only genuine snapshots should require a CoW clone.
+def patch_right(initial: State, id: i64, target: i64) -> State
+	var p = initial
+	var nodes = p.nodes
+	p.nodes = Array[Node]()
+	nodes[!id].right = target
+	p.nodes = nodes
+	return p
+
+def patch_left(initial: State, id: i64, target: i64) -> State
+	var p = initial
+	var nodes = p.nodes
+	p.nodes = Array[Node]()
+	nodes[!id].left = target
+	p.nodes = nodes
+	return p
 
 def precedence(op: string) -> i64
 	if op == "or"
@@ -552,7 +575,7 @@ def expression(p: State, minimum: i64) -> Parsed
 			var state = end.state
 			if state.error != ""
 				return Parsed(state, -1)
-			state.nodes[!start_id].right = len(state.nodes)
+			state = patch_right(state, start_id, len(state.nodes))
 			result = Parsed(state, start_id)
 			continue
 		let rhs = expression(after, priority + 1)
@@ -738,7 +761,7 @@ def block(initial: State, loop_start: i64) -> State
 				let exit = node(p, Else(), -1, -1, labels[!0])
 				let exit_id = exit.node
 				p = exit.state
-				p.nodes[!branch_id].right = exit_id + 1
+				p = patch_right(p, branch_id, exit_id + 1)
 				exits = exits.append(exit_id)
 				arms += 1
 			if arms == 0
@@ -749,7 +772,7 @@ def block(initial: State, loop_start: i64) -> State
 			p = node(p, MatchFail(), -1, -1, token).state
 			let end = len(p.nodes)
 			for exit in exits
-				p.nodes[!exit].right = end
+				p = patch_right(p, exit, end)
 			for i in 0..arms
 				p = node(p, EndIf(), -1, -1, token).state
 			p = node(p, MatchEnd(), subject_id, -1, token).state
@@ -799,13 +822,13 @@ def block(initial: State, loop_start: i64) -> State
 			p = node(p, RangeStep(), binding_id, one_id, token).state
 			p = node(p, EndWhile(), compare_id, -1, token).state
 			let end = len(p.nodes)
-			p.nodes[!branch_id].right = end
+			p = patch_right(p, branch_id, end)
 			for i in compare_id..step
 				if p.nodes[!i].left == compare_id
 					if kind_is(p.nodes[!i].kind, Break())
-						p.nodes[!i].right = end
+						p = patch_right(p, i, end)
 					elif kind_is(p.nodes[!i].kind, Continue())
-						p.nodes[!i].left = step
+						p = patch_left(p, i, step)
 			p = leave_scope(p)
 			continue
 		if text(p) == "if" or text(p) == "while"
@@ -839,7 +862,7 @@ def block(initial: State, loop_start: i64) -> State
 				has_else = text(p) == "else"
 				let alternate = len(p.nodes)
 				p = node(p, Else(), -1, -1, alternate_token).state
-				p.nodes[!current_branch].right = alternate + 1
+				p = patch_right(p, current_branch, alternate + 1)
 				exits = exits.append(alternate)
 				p.index += 1
 				if not has_else
@@ -856,17 +879,17 @@ def block(initial: State, loop_start: i64) -> State
 			let end = len(p.nodes)
 			if loop
 				p = node(p, EndWhile(), start, -1, token).state
-				p.nodes[!branch_id].right = end + 1
+				p = patch_right(p, branch_id, end + 1)
 				for i in start..end
 					if kind_is(p.nodes[!i].kind, Break()) and p.nodes[!i].left == start
-						p.nodes[!i].right = end + 1
+						p = patch_right(p, i, end + 1)
 			else
 				for level in 0..levels
 					p = node(p, EndIf(), -1, -1, token).state
 				if not has_else
-					p.nodes[!current_branch].right = end
+					p = patch_right(p, current_branch, end)
 				for exit in exits
-					p.nodes[!exit].right = end
+					p = patch_right(p, exit, end)
 			p = leave_scope(p)
 			continue
 		elif text(p) == "let" or text(p) == "var"
@@ -885,12 +908,13 @@ def block(initial: State, loop_start: i64) -> State
 				p = expect(value.state, "else")
 				p = expect(p, "return")
 				let start = node(p, OptionalExit(), value.node, -1, token)
+				let start_id = start.node
 				let fallback = expression(start.state, PREC_OR)
 				p = node(fallback.state, Return(), fallback.node, -1, token).state
 				if p.error != ""
 					return p
-				p.nodes[!start.node].right = len(p.nodes)
-				value = Parsed(p, start.node)
+				p = patch_right(p, start_id, len(p.nodes))
+				value = Parsed(p, start_id)
 			var kind: NodeKind = Binding()
 			if mutable
 				let selected_kind: NodeKind = MutableBinding()
@@ -1064,7 +1088,7 @@ def block(initial: State, loop_start: i64) -> State
 				return p
 			let end = len(p.nodes)
 			p = node(p, EndIf(), -1, -1, token).state
-			p.nodes[!branch.node].right = end
+			p = patch_right(p, branch_id, end)
 			p = leave_scope(p)
 		p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
 	if p.error != ""

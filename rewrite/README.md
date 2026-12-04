@@ -141,6 +141,12 @@ still constrain last-use transfer. The pass reuses decoded flows and block
 boundaries, moving only pure scalar reads (not calls or checks). Scalar lexical
 ranges can start earlier to cover the new instruction point; no managed
 lifetime is extended. See [measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
+Parser branch and scope fixups explicitly detach their array fields before
+indexed updates; semantic resolution updates a separate local arena before
+installing it in the checked state. This avoids redundant CoW from nested
+field writeback while preserving the original parsed snapshot for generic
+specialization and errors. The approach is a compiler-source optimization,
+not general indexed field-update fusion. See the [matched measurements](benchmarks/ownership/README.md#parser-and-semantic-arena-fixups-december-4).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without

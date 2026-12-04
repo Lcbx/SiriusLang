@@ -1,0 +1,50 @@
+import parser alias Parser
+import semantic alias Semantic
+
+# Compare the original syntax arena after semantic resolution, not just the
+# resulting program. A caller can retain the parsed state for specialization.
+def fingerprint(nodes: Array[Parser.Node]) -> i64
+	var digest = 0
+	for item in nodes
+		digest = digest * 31 + Parser.NodeKind.index(item.kind)
+		digest = digest * 31 + item.left
+		digest = digest * 31 + item.right
+		digest = digest * 31 + item.token
+		digest = digest * 31 + item.scope
+	return digest
+
+def main() -> i64
+	let args = arguments()
+	if len(args) != 2
+		return 2
+	let source = read_text(args[!1]) else return 2
+	let parsed = Parser.parse(source)
+	if parsed.error != ""
+		return 3
+	let before = fingerprint(parsed.nodes)
+	let checked = Semantic.check(parsed)
+	if fingerprint(parsed.nodes) != before or len(parsed.nodes) != len(checked.parsed.nodes)
+		return 4
+	if checked.error != ""
+		# Failed checks return the unmodified syntax arena, even when earlier
+		# statements have already been resolved.
+		if fingerprint(checked.parsed.nodes) != before
+			return 5
+		print(str(checked.line) + ": " + checked.error)
+		return 1
+	var constants = 0
+	for i in 0..len(parsed.nodes)
+		let original = parsed.nodes[!i]
+		let resolved = checked.parsed.nodes[!i]
+		if Parser.kind_is(original.kind, Parser.Variable()) and Parser.kind_is(resolved.kind, Parser.ConstantInteger())
+			if resolved.left != 7 or resolved.right != -1
+				return 6
+			constants += 1
+		elif resolved.kind != original.kind or resolved.left != original.left or resolved.right != original.right
+			return 7
+		if resolved.token != original.token or resolved.scope != original.scope
+			return 8
+	print(constants)
+	print(before)
+	print(fingerprint(checked.parsed.nodes))
+	return 0
