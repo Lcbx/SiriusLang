@@ -59,9 +59,13 @@ of fresh constructor arguments are absorbed only within the same basic block.
 consume a dead aggregate and transfer a managed child, releasing its remaining
 managed siblings. Borrowed slots, repeated inputs, live snapshots and implicit
 loan-owner dependencies cannot be taken. Presence and tag checks are unchanged.
-Indexed buffer elements, optional default edges and structural rewraps are not
-consumed by this pass. No partial-ownership state or aggregate wrapper count is
-needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
+`ArrayAppendItemTake` moves the appended element as well as the receiver;
+`DictInsertEntriesTake` independently moves an owned key and/or value. Live or
+borrowed operands still use copy callbacks. Equal-key overwrites dispose of an
+unused taken key; shared containers still clone their existing contents.
+Array literals, indexed updates/extraction, inline field-path collection updates,
+optional default edges and structural rewraps are not consumed by this pass.
+No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
 Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
@@ -126,9 +130,9 @@ The inherited byte-oriented string and path behavior remains transitional.
 R1 (seed-built) now compiles the complete rewrite source graph. The December 1
 audit established byte-identical R2/R3/R4 C across Clang and GCC at the default
 Linux 8 MiB stack limit. The default inferred-borrow ownership pipeline reaches a byte-identical native
-fixed point (3,587,010 bytes with inline aggregate transfers, strict Clang C11,
-December 4), SHA-256
-`ee4ab21af4f6e57d690587ef8003aa539f3b44d924071c9227c3755e925d54dc`.
+fixed point (3,631,535 bytes with inline aggregate and collection transfers,
+strict Clang C11, December 4), SHA-256
+`eb6246273b83cd0dbaae98525ee052fdd902d2d1a69403790f63d3d51fffd222`.
 The legacy C seed is unchanged. Windows validation remains to be checked. See
 TODO.md for historical hashes and remaining bootstrap checks.
 Reproduce from the root with `R1` set to the seed-built rewrite executable:

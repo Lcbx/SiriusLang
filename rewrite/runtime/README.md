@@ -37,6 +37,20 @@ The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;
 there is no compatibility requirement for the old compiler.
 
+## Consuming collection operands
+
+`ArrayAppendTake` and `DictInsertTake` consume the receiver, borrowing its
+other operands. The additional runtime helpers `s_array_append_item_take`
+and `s_dict_insert_entries_take` transfer selected independent owned cells
+without copy callbacks. The caller must clear each transferred cell after the
+call, without dropping it again. A transferred operand cannot point inside
+the container's allocation. Independent owning aliases of a child are allowed;
+borrowed operands still have the ordinary copy contract. Copy-on-write clones
+retain their existing elements, as before. On unique equal-key overwrite the
+original dictionary key survives and the incoming taken key is dropped; on
+shared overwrite the replacement entry owns the incoming key. All keys/values
+have exactly one destination or disposal for each transferred credit.
+
 ## Ownership profiling
 
 `SIRIUS_OWNERSHIP_PROFILE` enables optional whole-process counters for active

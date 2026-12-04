@@ -87,8 +87,12 @@ parenthesized numbers are the milestones below, which hold the details.
    Done: reuse final verifier may-initialization facts to omit proven-empty
    clears and exit cleanup in both last-use layouts. Done: use empty-destination
    facts to separate initialization from overwrite release. Done: omit entry
-   zeroing for groups without possible-only release operands. Next: broaden
-   last-use transfers.
+   zeroing for groups without possible-only release operands. Done: take last-use
+   managed children into/from inline aggregates; transfer append elements and
+   independent dictionary keys/values into consumed receivers (including equal-key
+   overwrites). [Matched measurements](benchmarks/ownership/README.md#collection-element-transfers-december-4).
+   Next: array literals, indexed updates and field-path updates, then indexed
+   extraction with runtime uniqueness fallback.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call

@@ -630,7 +630,7 @@ def rewrap_definitions(module: IR.Module) -> string
 			match instruction
 				IR.RewrapValue(dst, input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdateTake | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.CallTake | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.Branch | IR.ShortCircuit | IR.Jump | IR.MakeRecordTake | IR.MakeOptionalTake | IR.MakeUnionTake | IR.ReadFieldTake | IR.OptionalUnwrapTake | IR.UnionFieldTake | IR.UnionFieldsTake | IR.ArrayAppendItemTake | IR.DictInsertEntriesTake
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -763,6 +763,21 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					value_expr = "&(bool){" + names[!value] + " != 0}"
 				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
 				lines = lines.append(store_named("store_dict", names[!dst], "s_dict_insert(receiver, &" + names[!key] + ", " + value_expr + ")", initialize) + "}\n")
+			IR.DictInsertEntriesTake(dst, input, key, value, takes)
+				var value_expr = "&" + names[!value]
+				if function.types[!value] == IR.TYPE_BOOL
+					value_expr = "&(bool){" + names[!value] + " != 0}"
+				var take_key = "false"
+				var take_value = "false"
+				if IR.contains_slot(takes, key)
+					take_key = "true"
+				if IR.contains_slot(takes, value)
+					take_value = "true"
+				lines = lines.append("{ S_Dict *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
+				lines = lines.append("S_Dict *updated = s_dict_insert_entries_take(receiver, &" + names[!key] + ", " + value_expr + ", " + take_key + ", " + take_value + ");\n")
+				for take in takes
+					lines = lines.append(names[!take] + " = (" + c_type(function.types[!take], table) + "){0};\n")
+				lines = lines.append(store_named("store_dict", names[!dst], "updated", initialize) + "}\n")
 			IR.DictRead(dst, input, key)
 				let value_type = function.types[!dst]
 				let c = c_type(value_type, table)
@@ -847,6 +862,12 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				else
 					lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_append_take(receiver, signed_value(" + names[!item] + "))", initialize))
 				lines = lines.append("}\n")
+			IR.ArrayAppendItemTake(dst, input, item)
+				let type = function.types[!item]
+				lines = lines.append("{ S_Array *receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
+				lines = lines.append("S_Array *updated = s_array_append_item_take(receiver, &" + names[!item] + ");\n")
+				lines = lines.append(names[!item] + " = (" + c_type(type, table) + "){0};\n")
+				lines = lines.append(store_named("store_managed_array", names[!dst], "updated", initialize) + "}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
 				return ""

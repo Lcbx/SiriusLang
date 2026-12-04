@@ -135,12 +135,18 @@ void s_array_release(S_Array *a);
 size_t s_array_length(const S_Array *a);
 const void *s_array_at(const S_Array *a, int64_t i);
 S_Array *s_array_append(S_Array *owned, const void *item);
+/* Taking operands are independent owned cells, never interior pointers.
+   The caller clears the moved cells without dropping them after the call. */
+S_Array *s_array_append_item_take(S_Array *owned, const void *item);
 void s_array_set(S_Array **owned, int64_t index, const void *item);
 S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdrop,
                    S_CopyElem vcopy, S_DropElem vdrop, S_HashKey hash, S_EqualKey eq);
 S_Dict *s_dict_retain(S_Dict *d);
 void s_dict_release(S_Dict *d);
 S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value);
+/* Each true flag transfers one credit, including on equal-key overwrite.
+   Non-taking operands retain the usual borrowed contract. */
+S_Dict *s_dict_insert_entries_take(S_Dict *owned, const void *key, const void *value, bool take_key, bool take_value);
 const void *s_dict_get(const S_Dict *d, const void *key);
 size_t s_dict_length(const S_Dict *d);
 /* Read-only traversal cursors are stable while the dictionary is unmodified. */

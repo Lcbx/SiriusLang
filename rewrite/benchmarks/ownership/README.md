@@ -892,3 +892,49 @@ reaches a byte-identical fixed point (3,587,010 bytes; SHA-256
 `ee4ab21af4f6e57d690587ef8003aa539f3b44d924071c9227c3755e925d54dc`).
 Accumulation tests preserve zero clones for unshared buffers and exact
 clone/copied counts for intentional snapshots.
+
+
+## Collection element transfers (December 4)
+
+`test_rewrite_collection_take.py` verifies `ArrayAppendItemTake` and
+`DictInsertEntriesTake`, independent and repeated operands, use-after-consume,
+loans, unique and shared overwrites, snapshots, growth and nested managed
+children. The source fixture passes native ARC checks in conservative,
+default and physical-reuse modes. On the same fixture the previous default
+and the new default produce the following counters (the conservative mode is
+also tested, but includes unrelated ownership optimizations).
+
+| Counter | Previous default | Collection transfers |
+|---|---:|---:|
+| String retains | 69 | 38 |
+| String releases | 118 | 87 |
+| i64 retains | 53 | 32 |
+| i64 releases | 76 | 55 |
+| Allocations | 108 | 108 |
+| Array / i64 / dictionary clones | 1 each | 1 each |
+| Copied elements/entries (array / i64 / dictionary) | 8 / 1 / 8 | 8 / 1 / 8 |
+
+All new/free counters balance. The native compiler workload uses the same
+updated source graph, emitted by the previous and current default compiler,
+then builds both outputs using strict Clang C11 `-O0` and
+`SIRIUS_OWNERSHIP_PROFILE` with the same runtime. Both profiled compiler
+executables generate identical output C for that graph.
+
+| Counter | Previous emission | Collection transfers |
+|---|---:|---:|
+| i64 retains | 17,098,852 | 15,626,865 |
+| Generic array retains | 17,522,874 | 17,516,382 |
+| Dictionary retains | 749,685 | 749,629 |
+| String retains | 8,442,598 | 8,099,650 |
+| Allocation calls | 8,212,621 | 8,212,613 |
+| i64 clones | 606,233 | 606,233 |
+| Generic array clones | 27,754 | 27,754 |
+| Dictionary clones | 2,631 | 2,631 |
+| C bytes | 3,628,238 | 3,631,535 |
+
+All tracked new/free and clone/copied-element counts are identical. The eight
+fewer allocation calls are temporary-storage requests, not a change in tracked
+buffer creation. A single profiled translation per variant measured 5.14 s
+and 4.73 s respectively; this is not a repeated timing benchmark. Native R3
+and R4 emit a byte-identical fixed point (3,631,535 bytes, SHA-256
+`eb6246273b83cd0dbaae98525ee052fdd902d2d1a69403790f63d3d51fffd222`).

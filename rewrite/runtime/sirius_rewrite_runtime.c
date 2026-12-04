@@ -656,6 +656,16 @@ S_Array *s_array_append(S_Array *owned, const void *item) {
     owned->length++;
     return owned;
 }
+/* The item is an independent owned slot, never a pointer into array data.
+   Transfer its bytes without invoking the copy callback. */
+S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
+    s_array_unique(&owned);
+    if (owned->length == SIZE_MAX) s_panic("array too large");
+    s_array_reserve(owned, owned->length+1);
+    memcpy((char*)owned->data+owned->length*owned->size, item, owned->size);
+    owned->length++;
+    return owned;
+}
 void s_array_set(S_Array **owned, int64_t idx, const void *item) {
     if (!s_array_at(*owned, idx)) s_panic("index out of bounds");
     /* The RHS may point into the array itself. Copy it before CoW or dropping. */
@@ -820,7 +830,7 @@ static S_Dict *s_dict_clone(S_Dict *d) {
     }
     return copy;
 }
-S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value) {
+S_Dict *s_dict_insert_entries_take(S_Dict *owned, const void *key, const void *value, bool take_key, bool take_value) {
     if (!owned) s_panic("null dictionary");
     DICT_PROFILE(s_dict_profile.inserts++);
     uint64_t hash = owned->hash(key);
@@ -831,7 +841,8 @@ S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value) {
            Preserve the original equal key and its storage on overwrite. */
         S_ElementTemp temp = {0};
         void *saved = s_elem_temp(&temp, owned->vsize);
-        s_elem_copy(owned->vcopy, saved, value, owned->vsize);
+        s_elem_copy(take_value ? NULL : owned->vcopy, saved, value, owned->vsize);
+        if (take_key && owned->kdrop) owned->kdrop((void *)key);
         if (owned->vdrop) owned->vdrop(slot->value);
         memcpy(slot->value, saved, owned->vsize);
         s_elem_temp_free(&temp, saved);
@@ -840,7 +851,10 @@ S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value) {
     /* New entries and shared snapshots copy their borrowed operands before
        cloning or rehashing can invalidate the original storage. */
     S_GEntry replacement_entry = {0};
-    s_dict_entry_copy(owned, &replacement_entry, key, value);
+    replacement_entry.key = s_alloc(1, owned->value_offset + owned->vsize);
+    replacement_entry.value = (char *)replacement_entry.key + owned->value_offset;
+    s_elem_copy(take_key ? NULL : owned->kcopy, replacement_entry.key, key, owned->ksize);
+    s_elem_copy(take_value ? NULL : owned->vcopy, replacement_entry.value, value, owned->vsize);
     if (owned->refcount != 1) {
         S_Dict *replacement = s_dict_clone(owned);
         s_dict_release(owned); owned = replacement;
@@ -860,6 +874,9 @@ S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value) {
     replacement_entry.used=true; replacement_entry.hash=hash;
     *slot=replacement_entry;
     return owned;
+}
+S_Dict *s_dict_insert(S_Dict *owned, const void *key, const void *value) {
+    return s_dict_insert_entries_take(owned, key, value, false, false);
 }
 const void *s_dict_get(const S_Dict *d, const void *key) {
     DICT_PROFILE(s_dict_profile.gets++);

@@ -1,0 +1,49 @@
+rec Item(text: string, values: Array[i64])
+
+def main() -> i64
+	var a = Array[Item]()
+	for i in 0..8
+		a = a.append(Item(str(i), [i]))
+	let snapshot = a
+	a = a.append(Item("extra", [8]))
+	if len(snapshot) != 8 or len(a) != 9 or snapshot[!7].text != "7" or a[!8].values[!0] != 8
+		return 1
+	let retained = Item("live", [9])
+	a = a.append(retained)
+	if retained.text != "live" or a[!9].values[!0] != 9
+		return 2
+	var d = Dict[string, Item]()
+	for i in 0..8
+		d = d.insert(str(i), Item(str(i + 10), [i]))
+	# Unique overwrite preserves the equal key and drops the incoming key credit.
+	d = d.insert(str(0), Item("unique", [100]))
+	let old = d
+	# Shared overwrite clones the dictionary before replacing the entry.
+	d = d.insert(str(0), Item("shared", [200]))
+	if old[!"0"].text != "unique" or d[!"0"].text != "shared" or d[!"0"].values[!0] != 200
+		return 3
+	let key = "live key"
+	d = d.insert(key, Item("moved value", [300]))
+	if key != "live key" or d[!key].values[!0] != 300
+		return 4
+	d = d.insert("moved key", retained)
+	if retained.values[!0] != 9 or d[!"moved key"].text != "live"
+		return 5
+	# Same credit cannot be transferred twice.
+	var strings = Dict[string, string]()
+	let both = "both"
+	strings = strings.insert(both, both)
+	if strings[!"both"] != "both"
+		return 6
+	var flags = Dict[string, bool]()
+	flags = flags.insert("flag", true)
+	if not flags[!"flag"]
+		return 7
+	# The item owns an independent credit even when it came from the receiver.
+	var nested = [[1]]
+	nested = nested.append(nested[!0])
+	nested[!0][!0] = 2
+	if nested[!1][!0] != 1 or nested[!0][!0] != 2
+		return 8
+	print("PASS collection takes")
+	return 0
