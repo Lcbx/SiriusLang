@@ -1086,3 +1086,54 @@ point (3,749,916 bytes, SHA-256
 `9ebaa7b9bddbdd2f3c0ae037ccc479840b9eeabfd3be6671a5cd9406b66ae205`).
 Single profiled translations under concurrent regression/seed builds took
 7.52 s and 7.06 s; no timing improvement is claimed.
+
+## Consuming optional defaults (December 4)
+
+`OptionalDefaultTake` moves the payload of a dead owned optional on its present
+edge and clears the optional on both edges. Fallback evaluation remains lazy.
+If the absent edge still needs the source, the edge rewrite inserts
+`MakeOptional(input, -1)` privately on that edge. Other predecessors jump to
+the original successor rather than this restoration. Restoration is skipped
+if the source has surviving loans; a borrowed source or one live on the
+present edge keeps ordinary `OptionalDefault` semantics. No edge-dependent
+verifier ownership state, runtime change or new allocation is required.
+
+`test_rewrite_optional_default_take.py` checks direct MIR for both edge deaths,
+restoration, an alternate predecessor bypassing restoration, live present-edge
+sources, borrowed inputs, canonicalized identity loans and post-consumption
+reads on either edge. The native source fixture checks lazy evaluation, managed
+record payloads, nested optionals, a live snapshot and borrowed field reads.
+Both dense and reused slots pass ARC auditing; source emission also passes
+conservative and lexical scope-drop modes.
+
+Matched source fixture, preceding default vs updated default, with the same
+runtime and Clang C11 `-O0` ownership profiling:
+
+| Counter | Previous | Updated |
+|---|---:|---:|
+| String retains / releases | 5 / 13 | 3 / 11 |
+| i64 retains / releases | 3 / 6 | 2 / 5 |
+| Total retains | 8 | 5 |
+| Allocation requests | 11 | 11 |
+| CoW clones | 0 | 0 |
+
+All eight strings and three i64 arrays are freed. Default and slot reuse have
+identical counters.
+
+Matched self-compilation on the updated source graph:
+
+| Counter | Previous emission | Updated emission |
+|---|---:|---:|
+| i64 retains | 15,890,789 | 15,889,609 |
+| Generic array retains | 19,215,829 | 19,207,312 |
+| Dictionary retains | 777,115 | 777,115 |
+| String retains | 9,065,573 | 9,065,565 |
+| Total retains | 44,949,306 | 44,939,601 |
+| Allocation requests | 8,513,382 | 8,513,382 |
+| Generated compiler executable C bytes | 3,776,560 | 3,774,690 |
+
+The 9,705 eliminated retain/release pairs represent 0.022% of total retains.
+All other ownership counters match. Both executables produce the same final
+compiler C. Native R3/R4 reach a byte-identical fixed point (3,774,690 bytes,
+SHA-256 `929b6edc2d182c825837e2ff9de4f0cfb6c39919866e3ebbce9639dd1ab932d6`).
+No timing improvement is claimed.

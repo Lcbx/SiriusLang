@@ -96,7 +96,9 @@ parenthesized numbers are the milestones below, which hold the details.
    Done: checked/optional indexed extraction of managed elements with runtime
    uniqueness fallback; [measurements](benchmarks/ownership/README.md#consuming-indexed-extraction-december-4).
    Done: ordinary record-field replacement via `SetFieldTake`; [measurements](benchmarks/ownership/README.md#consuming-record-field-replacement-december-4).
-   Next: optional default edges and structural rewraps.
+   Done: consuming lazy optional defaults, including absent-edge restoration
+   without extending the verifier's ownership-state model; [measurements](benchmarks/ownership/README.md#consuming-optional-defaults-december-4).
+   Next: structural rewraps.
    Measure retain/release, clone and copied-element counts plus native time and
    memory; preserve shared snapshots and the runtime CoW fallback. Infer
    broader borrowed/consumed conventions after initial direct-call inference. Done: internal owned-parameter ABI and multiple last-use direct-call

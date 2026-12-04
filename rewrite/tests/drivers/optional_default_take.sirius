@@ -1,0 +1,32 @@
+rec Entry(text: string, values: Array[i64])
+rec Holder(value: Optional[Entry])
+
+def fallback() -> Entry
+	print("fallback")
+	return Entry("missing", [9])
+
+def main() -> i64
+	# Fresh owned optionals; fallback executes only on absence.
+	let present = Entry?(Entry("present", [1])) or fallback()
+	print(present.text)
+	print(present.values[!0])
+	let absent = Entry?() or fallback()
+	print(absent.text)
+	print(absent.values[!0])
+	# Source is needed only in the fallback; restore a known absent optional.
+	var input = string?("first")
+	print(input or (input or "second"))
+	input = string?()
+	print(input or (input or "second"))
+	# Source is live after the join: the default must leave it untouched.
+	let live = string?("live")
+	print(live or "wrong")
+	print(live!)
+	# A projected optional may be borrowed; the owner remains valid.
+	let holder = Holder(Entry?(Entry("borrow", [3])))
+	print((holder.value or fallback()).text)
+	print(holder.value!.values[!0])
+	# Nested Some(None) must not evaluate the outer fallback.
+	let nested = Optional[string]?(string?()) or string?("wrong")
+	print(nested or "inner absent")
+	return 0

@@ -1,0 +1,77 @@
+import ir alias IR
+import emit_c alias Emit
+
+def make_module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.Module([f], 0, table, "", 0)
+
+def count(module: IR.Module) -> i64
+	var takes = 0
+	for instruction in module.functions[!0].body.instructions
+		if IR.Instruction.index(instruction) == IR.Instruction.index(IR.OptionalDefaultTake)
+			takes += 1
+	return takes
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let o = IR.intern_optional(IR.runtime_types(), t)
+	let types = [t, o.id, t, i, t, o.id, IR.TYPE_BOOL]
+	# Present edge skips fallback. Absent edge reads the original optional
+	# once more, so the first consuming default must restore an empty value.
+	# A third case branches directly to the fallback with a present optional,
+	# bypassing both the consuming default and its private empty restoration.
+	let code: Array[IR.Instruction] = [IR.StringConstant(0, "present"), IR.MakeOptional(1, 0), IR.OptionalDefault(2, 1, 6), IR.OptionalDefault(2, 1, 6), IR.StringConstant(2, "fallback"), IR.Jump(6), IR.Output(2, IR.Text(), false), IR.MakeOptional(1, -1), IR.OptionalDefault(2, 1, 12), IR.OptionalDefault(2, 1, 12), IR.StringConstant(2, "fallback"), IR.Jump(12), IR.Output(2, IR.Text(), false), IR.StringConstant(0, "bypass"), IR.MakeOptional(1, 0), IR.Constant(6, 0), IR.Branch(6, 18), IR.OptionalDefault(2, 1, 21), IR.OptionalDefault(2, 1, 21), IR.StringConstant(2, "fallback"), IR.Jump(21), IR.Output(2, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
+	let raw = make_module(code, types, o.table)
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
+	if IR.verify_module(optimized) != "" or count(optimized) != 6
+		print(IR.verify_module(optimized))
+		print(count(optimized))
+		return 1
+	var restored = 0
+	for pc in 0..len(optimized.functions[!0].body.instructions) - 1
+		let instructions = optimized.functions[!0].body.instructions
+		if IR.Instruction.index(instructions[!pc]) == IR.Instruction.index(IR.OptionalDefaultTake) and instructions[!pc + 1] == IR.Instruction.MakeOptional(IR.MakeOptional(1, -1))
+			restored += 1
+	if restored != 3
+		return 2
+	# Source live on the present edge: do not take.
+	let live: Array[IR.Instruction] = [IR.StringConstant(0, "live"), IR.MakeOptional(1, 0), IR.OptionalDefault(2, 1, 5), IR.StringConstant(2, "fallback"), IR.Jump(5), IR.OptionalUnwrap(4, 1), IR.Output(2, IR.Text(), false), IR.Output(4, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
+	let live_module = IR.drop_dead_values(IR.elaborate_ownership(make_module(live, types, o.table)))
+	if IR.verify_module(live_module) != "" or count(live_module) != 0
+		return 3
+	# Explicit consumption cannot be followed by a read on either edge.
+	let invalid_present: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.OptionalDefaultTake(2, 1, 5), IR.StringConstant(2, "fallback"), IR.Jump(6), IR.OptionalUnwrap(4, 1), IR.Constant(3, 0), IR.Return(3)]
+	let invalid_absent: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.OptionalDefaultTake(2, 1, 5), IR.OptionalUnwrap(4, 1), IR.Jump(5), IR.Constant(3, 0), IR.Return(3)]
+	for invalid in [invalid_present, invalid_absent]
+		if IR.verify_module(make_module(invalid, types, o.table)) != "main: undefined input slot"
+			return 4
+	# Explicit borrowed operand and a live loan on the absent edge.
+	let loan_types = [t, o.id, t, i, t, o.id]
+	let borrowed: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.BorrowCopy(5, 1), IR.OptionalDefaultTake(2, 5, 5), IR.StringConstant(2, "fallback"), IR.Constant(3, 0), IR.ReturnTake(3, [0, 1, 2, 4])]
+	let b = IR.Function("main", IR.plain_program(borrowed, len(loan_types), "", 0), [], i, loan_types, [-1, -1, -1, -1, -1, 1])
+	if IR.verify_module(IR.Module([b], 0, o.table, "", 0)) != "main: consume of borrowed slot"
+		return 5
+	# An identity loan used only on the absent path is canonicalized away.
+	# Reinitialization is then legal, since there is no remaining loan.
+	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0), IR.BorrowCopy(5, 1), IR.OptionalDefault(2, 1, 7), IR.OptionalDefault(2, 5, 7), IR.StringConstant(2, "fallback"), IR.Jump(7), IR.Output(2, IR.Text(), false), IR.Constant(3, 0), IR.ReturnTake(3, [0, 1, 2, 4])]
+	let f = IR.Function("main", IR.plain_program(loan, len(loan_types), "", 0), [], i, loan_types, [-1, -1, -1, -1, -1, 1])
+	let loan_module = IR.Module([f], 0, o.table, "", 0)
+	if IR.verify_module(loan_module) != ""
+		print(IR.verify_module(loan_module))
+		return 6
+	let loan_optimized = IR.drop_dead_values(loan_module)
+	if IR.verify_module(loan_optimized) != "" or count(loan_optimized) != 2
+		print(IR.verify_module(loan_optimized))
+		print(count(loan_optimized))
+		return 7
+	let emitted = Emit.emit(raw)
+	if emitted.error != "" or not write_text(arguments()[!1], emitted.code)
+		print(emitted.error)
+		return 8
+	let reused = Emit.emit_reuse(raw)
+	if reused.error != "" or not write_text(arguments()[!2], reused.code)
+		print(reused.error)
+		return 9
+	print("PASS optional default MIR takes")
+	return 0

@@ -75,8 +75,13 @@ retain the result and release only the receiver credit. Optional misses consume
 the receiver without creating a payload. Keys remain borrowed during lookup.
 `SetFieldTake` transfers a dead owned replacement into an inline record field,
 releasing the old field and clearing the source while keeping the receiver
-owned. Live or borrowed replacements use `SetField`. Optional default edges
-and structural rewraps are not consumed by this pass.
+owned. Live or borrowed replacements use `SetField`. `OptionalDefaultTake`
+transfers a managed payload on the present edge of a lazy optional default
+and consumes the source on both edges. If the absent edge still needs the
+source, the private fallthrough path reconstructs a known-empty optional,
+provided that restoration cannot invalidate a loan. A source live on the
+present edge or borrowed still uses `OptionalDefault`. Structural rewraps
+are not consumed by this pass.
 No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
