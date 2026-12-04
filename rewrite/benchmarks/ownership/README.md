@@ -2037,3 +2037,73 @@ not yet remove quadratic copy scaling: remaining arena snapshots can still
 force CoW copies. Selected source/ownership tests and 52 generated-C
 comparisons pass. Native fixed point: 3,592,159 bytes, SHA-256
 `086ad25108164f60b5d7c5973e54054132a3505756ba129e4d684b31e1dfff9a`.
+
+### Scalar projection scheduling (December 4)
+
+Generalize the parser's scalar-before-state pattern in MIR. After verified
+borrow canonicalization, move a scalar (i64, bool or enum) `ReadField` ahead
+of a previous non-borrowed managed `ReadField` from the same owned record.
+The 64-instruction backward scan stops at block boundaries, jumps (including
+jump-to-next), writes/consumes/mutations of the source or destination, and
+reads of the old destination. The source must be lexically active at the
+anchor. Rotate only the intervening fallthrough instructions, keeping their
+lexical points and reusing existing decoded operands; widen only the scalar's
+lifetime start if necessary. Liveness uses the same block boundaries and
+chooses transfers independently, including all implicit loan dependencies.
+No runtime or MIR opcode changes. The scheduler does not move managed reads,
+checks, calls or projections across CFG edges, and does not infer field-wise
+mutation independence. It applies only in default/early-drops/reuse modes.
+
+`tests/test_rewrite_scalar_projection.py` checks the native fixture in four
+ownership modes and verifies direct MIR motion barriers (including a live
+field loan and two scalar reads with distinct original lexical starts).
+Matched default pipelines on `tests/drivers/scalar_projection.sirius`:
+
+| Counter | Previous | Scheduled |
+| --- | ---: | ---: |
+| i64 allocations/frees | 13 | 11 |
+| i64 retains | 6 | 4 |
+| i64 clones | 6 | 4 |
+| i64 copied elements | 6 | 4 |
+| Reallocation requests | 0 | 2 |
+
+The unique buffers grow in place instead of cloning. Borrowed/live snapshots,
+branches and a source field mutation preserve their original results.
+
+The parser-only driver and repeated-block input from
+`tests/test_rewrite_parser_state.py` also measure this optimization in
+isolation. Build the driver using the parser and lexer from before the manual
+state-threading change (compare the packed-flow-operands milestone against
+that same source graph compiled with the scheduler). At 32 repetitions the
+same 3,666 nodes, 353 scopes and arena/scope fingerprint are preserved:
+
+| Counter | Previous | Scheduled | Manually threaded parser |
+| --- | ---: | ---: | ---: |
+| Generic-array clones | 2,081 | 1,921 | 897 |
+| Generic-array copied elements | 3,099,041 | 2,807,105 | 1,154,657 |
+
+The scheduling pass recovers only part of the source-level improvement;
+managed-wrapper copies, cross-block lifetimes and other state aliases still
+matter. On the already threaded parser the measured clone/copy budget is
+unchanged.
+
+Matched Clang -O2 profiled compilers translating the final updated compiler
+source graph (the output changes because scheduling changes generated MIR):
+
+| Counter | Previous | Scheduled |
+| --- | ---: | ---: |
+| Allocation requests | 5,565,925 | 5,565,597 |
+| Reallocation requests | 221,467 | 221,592 |
+| Total retains | 10,008,136 | 9,533,710 |
+| i64 clones | 571,074 | 571,036 |
+| i64 copied elements | 17,143,581 | 17,154,166 |
+| Generic-array clones | 13,904 | 13,919 |
+| Generic-array copied elements | 51,817,416 | 51,858,805 |
+
+All allocations are freed. This removes 474,426 retain/release pairs while
+slightly increasing reallocation and copy volume. The primary evidence for
+keeping the pass is the native workload's avoided CoW and the partial recovery
+of the earlier parser optimization; it is not a general proof of lower copying
+cost for all programs. Both native toolchains reproduce the fixed point of
+3,613,471 bytes (SHA-256
+`f2b2bab225e041a3ad9359ef300c886552d91433f57959677f6691fdbd704162`).

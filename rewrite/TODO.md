@@ -158,6 +158,13 @@ parenthesized numbers are the milestones below, which hold the details.
    exploiting existing last-use aggregate extraction. Matched compiler
    copying falls to 1.94 GB (66.4% less), median profiled wall time 1.56 s
    to 0.67 s. [Measurements](benchmarks/ownership/README.md#parser-state-threading-december-4).
+   Done: bounded block-local scalar record projection scheduling after loan
+   canonicalization, before last-use transfer. Reuse decoded flows and liveness
+   block boundaries; preserve mutations, CFG entries, old destination reads,
+   loans and lexical validity. The native fixture eliminates two of six array
+   clones; the earlier parser's copy count drops from 3.10M to 2.81M, recovering
+   part of the manual state-threading improvement without source changes.
+   [Measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
    Next: profile remaining parser/semantic arena updates and avoid holding
    obsolete state snapshots for scalar metadata. Inspect existing last-use
    lowering, borrow propagation and field extraction before changing MIR.

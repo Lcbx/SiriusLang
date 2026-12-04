@@ -2355,8 +2355,10 @@ def block_boundaries(flows: Array[Flow]) -> BlockBoundaries
 	return BlockBoundaries(starts, ids)
 
 def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
+	return block_liveness(flows, slots, block_boundaries(flows))
+
+def block_liveness(flows: Array[Flow], slots: i64, boundaries: BlockBoundaries) -> Liveness
 	let blank = zero_words(slots)
-	let boundaries = block_boundaries(flows)
 	let starts = boundaries.starts
 	let ids = boundaries.ids
 	var blocks = Array[LiveBlock]()
@@ -2914,9 +2916,9 @@ def transfer_positions(inputs: FlowSlots, moved: Array[i64]) -> Array[i64]
 		result = result.append(transfer_operand(inputs, slot_count(inputs), slot, true))
 	return result
 
-def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable, functions: Array[Function]) -> Function
+def drop_dead_function(function: Function, flows: Array[Flow], table: TypeTable, functions: Array[Function], boundaries: BlockBoundaries) -> Function
 	let body = function.body
-	let facts = backward_liveness(flows, body.slots)
+	let facts = block_liveness(flows, body.slots, boundaries)
 	var managed = zero_words(body.slots)
 	for slot in ownership_slots(table, function.types, function.borrows)
 		managed = live_set(managed, slot)
@@ -3613,6 +3615,71 @@ def canonicalize_field_function(function: Function, flows: Array[Flow]) -> Canon
 			updated[!pc] = rebuild_borrow_flow(current, direct, borrows)
 	return CanonicalBorrows(Function(function.name, Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, types, borrows), updated)
 
+# Move pure scalar projections before a preceding owned managed projection
+# of the same stable record. This exposes the latter as a last use without
+# moving calls, changing the CFG, or borrowing the extracted managed value.
+# Limit the scan to a short block-local window; it is not a general scheduler.
+def schedule_scalar_fields(function: Function, flows: Array[Flow], table: TypeTable, ids: Array[i64]) -> CanonicalBorrows
+	let body = function.body
+	var code = body.instructions
+	var updated = flows
+	var points = body.lexical.points
+	var ranges = body.lexical.ranges
+	for pc in 0..len(flows)
+		let read = updated[!pc]
+		if read.dst < 0 or read.direct_inputs != 1 or slot_count(read.consumed) != 0
+			continue
+		if Instruction.index(code[!pc]) != Instruction.index(ReadField)
+			continue
+		let dst = read.dst
+		let input = slot_at(read.inputs, 0)
+		if ownership_type(table, function.types[!dst]) or not has_managed_children(table, function.types[!input])
+			continue
+		if borrow_owner(function.borrows, input) >= 0
+			continue
+		var anchor = -1
+		var previous = pc
+		while previous > 0 and pc - previous < 64
+			previous -= 1
+			if ids[!previous] != ids[!pc]
+				break
+			let candidate = updated[!previous]
+			let instruction = code[!previous]
+			let tag = Instruction.index(instruction)
+			if candidate.next != previous + 1 or candidate.other >= 0 or tag == Instruction.index(Jump)
+				break
+			let mutated = mutation_slot(instruction)
+			if candidate.dst == dst or candidate.dst == input or mutated == dst or mutated == input or contains_flow_slot(candidate.consumed, input) or contains_flow_slot(candidate.consumed, dst) or contains_flow_slot(candidate.inputs, dst)
+				break
+			if tag == Instruction.index(ReadField) and slot_at(candidate.inputs, 0) == input and borrow_owner(function.borrows, candidate.dst) < 0 and has_managed_children(table, function.types[!candidate.dst])
+				if len(points) == 0 or (lexical_active(ranges[!input], points[!previous]) and points[!previous] < ranges[!dst].end)
+					anchor = previous
+				break
+		if anchor < 0
+			continue
+		let instruction = code[!pc]
+		var at = pc
+		var point = 0
+		if len(points) != 0
+			point = points[!anchor]
+			if point < ranges[!dst].start
+				ranges[!dst] = Lifetime(point, ranges[!dst].end)
+		while at > anchor
+			code[!at] = code[!at - 1]
+			var moved = updated[!at - 1]
+			moved.next = at + 1
+			updated[!at] = moved
+			if len(points) != 0
+				points[!at] = points[!at - 1]
+			at -= 1
+		code[!anchor] = instruction
+		var moved = read
+		moved.next = anchor + 1
+		updated[!anchor] = moved
+		if len(points) != 0
+			points[!anchor] = point
+	return CanonicalBorrows(Function(function.name, Program(code, body.slots, body.error, body.line, Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, function.types, function.borrows), updated)
+
 # Experimental entry point for ownership-elaborated modules. Verify each
 # function using its decoded flow, then reuse it for liveness. The emitter
 # verifies the transformed module before generating C.
@@ -3634,7 +3701,9 @@ def drop_dead_values_checked(module: Module, check_types: bool) -> Module
 			return Module([], -1, module.type_table, function.name + ": " + loan_error, module.line)
 		let canonical = canonicalize_borrow_function(function, decoded.flows)
 		let fields = canonicalize_field_function(canonical.function, canonical.flows)
-		functions = functions.append(drop_dead_function(fields.function, fields.flows, module.type_table, module.functions))
+		let boundaries = block_boundaries(fields.flows)
+		let scheduled = schedule_scalar_fields(fields.function, fields.flows, module.type_table, boundaries.ids)
+		functions = functions.append(drop_dead_function(scheduled.function, scheduled.flows, module.type_table, module.functions, boundaries))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
 # The ownership passes preserve the exact type-table value. Validate it once

@@ -36,7 +36,8 @@ implementation, but its ABI is not required to remain compatible. See
 ### Default ownership optimization
 
 Native compilation runs ownership elaboration, inferred borrowing, identity-loan
-propagation, canonical record-field paths, then backward liveness, last-use drops and transfers by default. The emitter verifies raw,
+propagation, canonical record-field paths, scalar projection scheduling,
+then backward liveness, last-use drops and transfers by default. The emitter verifies raw,
 elaborated and transformed MIR. The same pipeline runs for single-file and
 linked-module compilation, and in the `Emit.emit` and `Emit.compile` APIs.
 The old `--early-drops` and `--compile-modules-early-drops` flags remain aliases
@@ -132,6 +133,14 @@ a borrowed parameter, and paths contain canonical record field indices.
 Owned snapshots remain boundaries; root mutations conservatively invalidate
 all paths. Final MIR verification independently validates the field types,
 ownership and lifetimes. See the [matched measurements](benchmarks/frames/README.md#canonical-field-loan-paths).
+Scalar projection scheduling moves a non-consuming scalar `ReadField` before
+an earlier owned managed field projection of the same stable record. A bounded
+basic-block scan rejects intervening writes, consumption, mutation, destination
+reads and jumps. The source must be owned; existing loan-owner dependencies
+still constrain last-use transfer. The pass reuses decoded flows and block
+boundaries, moving only pure scalar reads (not calls or checks). Scalar lexical
+ranges can start earlier to cover the new instruction point; no managed
+lifetime is extended. See [measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without

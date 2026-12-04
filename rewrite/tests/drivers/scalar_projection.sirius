@@ -1,0 +1,57 @@
+rec Parsed(items: Array[i64], node: i64, valid: bool)
+
+def advance(items: Array[i64]) -> Array[i64]
+	var a = items
+	a = a.append(7)
+	return a
+
+def step(n: i64) -> i64
+	let p = Parsed([n], n, true)
+	let a = advance(p.items)
+	let result = a[!0] + a[!1] + p.node
+	if p.valid
+		return result
+	return 0
+
+def two_fields(n: i64) -> i64
+	let p = Parsed([n], n, true)
+	let a = advance(p.items)
+	let node = p.node
+	let valid = p.valid
+	if valid
+		return a[!1] + node
+	return 0
+
+def changed(n: i64) -> i64
+	var p = Parsed([n], n, true)
+	let a = advance(p.items)
+	p.node = 99
+	return a[!0] + p.node
+
+def branched(n: i64, choose: bool) -> i64
+	let p = Parsed([n], n, true)
+	if choose
+		let a = advance(p.items)
+		print(a[!1])
+	return p.node
+
+def live(n: i64) -> i64
+	let p = Parsed([n], n, true)
+	let a = advance(p.items)
+	return a[!1] + p.node + len(p.items)
+
+def borrowed(p: Parsed) -> i64
+	let a = advance(p.items)
+	return a[!1] + p.node
+
+def main() -> i64
+	print(step(3))
+	print(two_fields(4))
+	print(changed(5))
+	print(branched(6, true))
+	print(branched(7, false))
+	print(live(8))
+	let p = Parsed([9], 9, true)
+	print(borrowed(p))
+	print(len(p.items))
+	return 0

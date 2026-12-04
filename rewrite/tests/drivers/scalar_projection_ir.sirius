@@ -1,0 +1,91 @@
+import ir alias IR
+
+# Find a projection without depending on the inserted drop/cleanup PCs.
+def position(f: IR.Function, dst: i64, input: i64, field: i64, take: bool) -> i64
+	let wanted = IR.Instruction.ReadField(IR.ReadField(dst, input, field, take))
+	for pc in 0..len(f.body.instructions)
+		if f.body.instructions[!pc] == wanted
+			return pc
+	return -1
+
+def optimized(body: IR.Program, types: Array[i64], table: IR.TypeTable) -> IR.Module
+	let raw = IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
+	return IR.drop_dead_values(IR.elaborate_ownership(raw))
+
+def valid(module: IR.Module) -> bool
+	let error = IR.verify_module(module)
+	if error != ""
+		print(error)
+		return false
+	return true
+
+def blocked(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> bool
+	let result = optimized(IR.plain_program(code, len(types), "", 0), types, table)
+	if not valid(result)
+		return false
+	let f = result.functions[!0]
+	var managed = position(f, 3, 2, 0, false)
+	if managed < 0
+		# An overwrite can make the first record dead at the managed read.
+		managed = position(f, 3, 2, 0, true)
+	let scalar = position(f, 4, 2, 1, false)
+	return managed >= 0 and scalar > managed
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", t), IR.RecordField("b", i)])
+	let r = record.id
+	let types = [t, i, r, t, i, i, IR.TYPE_BOOL, t]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(1, 11), IR.MakeRecord(2, r, [0, 1], IR.NoTransfer())]
+	let read: IR.Instruction = IR.ReadField(3, 2, 0, false)
+	let scalar: IR.Instruction = IR.ReadField(4, 2, 1, false)
+	let ret: IR.Instruction = IR.Return(4)
+	# Both scalar projections move before the same managed extraction. The
+	# first instruction point remains a valid origin for the extended scalars.
+	let code = prefix.append(read).append(IR.Output(3, IR.Text(), false)).append(scalar).append(IR.ReadField(5, 2, 1, false)).append(IR.Output(5, IR.Integer(), false)).append(ret)
+	let end = len(code)
+	var ranges = Array[IR.Lifetime]()
+	for slot in 0..len(types)
+		var start = 0
+		if slot == 4
+			start = 5
+		elif slot == 5
+			start = 6
+		ranges = ranges.append(IR.Lifetime(start, end))
+	var points = Array[i64]()
+	for pc in 0..end
+		points = points.append(pc)
+	let positive = optimized(IR.Program(code, len(types), "", 0, IR.Lexical(ranges, points, end)), types, record.table)
+	if not valid(positive)
+		return 1
+	let f = positive.functions[!0]
+	let moved = position(f, 3, 2, 0, true)
+	let first = position(f, 4, 2, 1, false)
+	let second = position(f, 5, 2, 1, false)
+	if moved < 0 or first < 0 or second < 0 or first >= moved or second >= moved
+		return 2
+	if f.body.lexical.ranges[!4].start != 3 or f.body.lexical.ranges[!5].start != 3
+		return 3
+	# A scalar read must not cross a mutation, a new owner definition, or
+	# a read of its own previous destination value.
+	if not blocked(prefix.append(read).append(IR.Constant(1, 99)).append(IR.SetField(2, 1, 1, false)).append(scalar).append(ret), types, record.table)
+		return 4
+	if not blocked(prefix.append(read).append(IR.Constant(1, 99)).append(IR.MakeRecord(2, r, [0, 1], IR.NoTransfer())).append(scalar).append(ret), types, record.table)
+		return 5
+	if not blocked(prefix.append(IR.Constant(4, 99)).append(read).append(IR.Output(4, IR.Integer(), false)).append(scalar).append(ret), types, record.table)
+		return 6
+	# A branch can bypass the extraction. Even a jump to its immediate
+	# successor is a scheduling barrier (no CFG coordinates may change).
+	if not blocked(prefix.append(IR.Constant(6, 1)).append(IR.Branch(6, 7)).append(read).append(IR.Output(3, IR.Text(), false)).append(scalar).append(ret), types, record.table)
+		return 7
+	if not blocked(prefix.append(read).append(IR.Jump(5)).append(scalar).append(ret), types, record.table)
+		return 8
+	# A live local loan keeps the owner alive after the managed projection,
+	# even when the scalar read moves. No consuming extraction is permitted.
+	let loan_code = prefix.append(IR.BorrowField(7, 2, 0)).append(read).append(scalar).append(IR.Output(7, IR.Text(), false)).append(IR.ReturnTake(4, [0, 2, 3]))
+	let loan_f = IR.Function("main", IR.plain_program(loan_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, -1, 2])
+	let loan = IR.drop_dead_values(IR.Module([loan_f], 0, record.table, "", 0))
+	if not valid(loan) or position(loan.functions[!0], 3, 2, 0, false) < 0 or position(loan.functions[!0], 3, 2, 0, true) >= 0
+		return 9
+	return 0
