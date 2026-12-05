@@ -136,6 +136,11 @@ malformed committed calls preserve the specific syntax error instead of
 reporting an unsupported string method.
 See [measurements](../benchmarks/ownership/README.md#committed-qualified-primary-parsing).
 The verification of elaborated MIR shares decoded flow facts with liveness.
+Loan verification and last-use analysis use the same basic-block partition:
+borrow canonicalization preserves instruction positions and CFG edges. Final
+layout verification similarly shares its partition with physical interval
+construction, rebuilding it after clear/CFG compaction. No whole-body
+verification result is cached across changed MIR.
 Branch-specific last-use drops now split taken edges as needed (fallthrough
 cleanup stays inline), and unused owned parameters drop at entry without
 repeating the prologue on backedges. These are value-liveness proofs, not lexical scope proofs.

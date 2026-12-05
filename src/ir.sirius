@@ -1779,7 +1779,7 @@ def verify_body(program: Program, types: Array[i64], parameters: Array[i64], res
 	let error = verify_decoded_body(program, parameters, table, decoded)
 	if error != ""
 		return error
-	return verify_borrows(program, parameters, borrows, decoded.flows)
+	return verify_borrows(program, parameters, borrows, decoded.flows, [])
 
 # Final verification can also collect sparse emission cleanup. Raw MIR keeps
 # its complete cleanup lists; the optional plan is derived only from verified
@@ -2261,7 +2261,12 @@ def check_emission_layout(module: Module, reuse: bool, sparse: bool, check_types
 		var checked = verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse)
 		if checked.error != ""
 			return PreparedEmission(module, VerifiedLayout([], [], function.name + ": " + checked.error))
-		var loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
+		# The layout and loan verifier use the same CFG partition. Only
+		# build it eagerly when physical interval construction needs it.
+		var boundaries = BlockBoundaries([], [])
+		if reuse
+			boundaries = block_boundaries(decoded.flows)
+		var loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
 		if loan_error != ""
 			return PreparedEmission(module, VerifiedLayout([], [], function.name + ": " + loan_error))
 		if compact and len(checked.cleanup.empty_clears) != 0
@@ -2270,12 +2275,15 @@ def check_emission_layout(module: Module, reuse: bool, sparse: bool, check_types
 			checked = verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse)
 			if checked.error != ""
 				return PreparedEmission(module, VerifiedLayout([], [], function.name + ": compact clears: " + checked.error))
-			loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
+			# Compaction changes PCs and edges: discard the old partition.
+			if reuse
+				boundaries = block_boundaries(decoded.flows)
+			loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
 			if loan_error != ""
 				return PreparedEmission(module, VerifiedLayout([], [], function.name + ": compact clears: " + loan_error))
 			functions[!id] = function
 		if reuse
-			intervals = intervals.append(decoded_slot_intervals(function, decoded.flows, module.type_table))
+			intervals = intervals.append(decoded_slot_intervals(function, decoded.flows, module.type_table, boundaries))
 		if sparse
 			cleanups = cleanups.append(checked.cleanup)
 	return PreparedEmission(Module(functions, module.entry, module.type_table, module.error, module.line), VerifiedLayout(intervals, cleanups, ""))
@@ -2442,9 +2450,6 @@ def block_boundaries(flows: Array[Flow]) -> BlockBoundaries
 	starts = starts.append(count)
 	return BlockBoundaries(starts, ids)
 
-def backward_liveness(flows: Array[Flow], slots: i64) -> Liveness
-	return block_liveness(flows, slots, block_boundaries(flows))
-
 def block_liveness(flows: Array[Flow], slots: i64, boundaries: BlockBoundaries) -> Liveness
 	let blank = zero_words(slots)
 	let starts = boundaries.starts
@@ -2595,8 +2600,8 @@ def extend_boundaries(intervals: Array[SlotInterval], facts: Liveness, owned: Ma
 						pending = pending - (pending & mask)
 	return result
 
-def decoded_slot_intervals(function: Function, flows: Array[Flow], table: TypeTable) -> Array[SlotInterval]
-	let facts = backward_liveness(flows, function.body.slots)
+def decoded_slot_intervals(function: Function, flows: Array[Flow], table: TypeTable, boundaries: BlockBoundaries) -> Array[SlotInterval]
+	let facts = block_liveness(flows, function.body.slots, boundaries)
 	let owned = may_ownership(function, flows, facts, table)
 	var intervals = Array[SlotInterval]()
 	for slot in 0..function.body.slots
@@ -2629,7 +2634,7 @@ rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], ch
 # stability proof works unchanged for both proposed and explicit loans.
 # A candidate with multiple definitions will be rejected before its owner
 # history is consulted, so one proposed owner per destination suffices.
-def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], parameters: i64) -> BorrowFacts
+def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], parameters: i64, block_ids: Array[i64]) -> BorrowFacts
 	var owners = Array[bool]()
 	for slot in 0..program.slots
 		owners = owners.append(false)
@@ -2678,7 +2683,10 @@ def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], p
 				successor = flow.other
 			if successor >= 0
 				predecessors[!successor] = predecessors[!successor].append(pc)
-	return BorrowFacts(first, last, definitions, changes, block_boundaries(flows).ids, reads, predecessors)
+	var ids = block_ids
+	if len(ids) == 0
+		ids = block_boundaries(flows).ids
+	return BorrowFacts(first, last, definitions, changes, ids, reads, predecessors)
 
 # Add effective reads from proposed descendants. Use original direct reads
 # for each chain, so traversal order cannot omit a nested dependency.
@@ -2751,7 +2759,7 @@ def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: 
 				queue = queue.append(previous)
 	return true
 
-def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Flow]) -> string
+def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Flow], block_ids: Array[i64]) -> string
 	if len(borrows) == 0
 		return ""
 	var local = false
@@ -2762,7 +2770,7 @@ def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64]
 	if not local
 		return ""
 	# Decoded inputs already include all transitive owners.
-	let facts = borrow_facts(program, flows, borrows, len(parameters))
+	let facts = borrow_facts(program, flows, borrows, len(parameters), block_ids)
 	for slot in len(parameters)..len(borrows)
 		if borrows[!slot] >= 0 and facts.definitions[!slot] != 1
 			return "borrow requires one definition"
@@ -2841,7 +2849,7 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 		candidates[!dst] = owner
 		any_candidate = true
 	if any_candidate
-		let facts = borrow_facts(body, flows, candidates, len(function.parameters))
+		let facts = borrow_facts(body, flows, candidates, len(function.parameters), [])
 		for pc in 0..len(flows)
 			let dst = flows[!pc].dst
 			if dst < len(function.parameters) or candidates[!dst] < 0
@@ -3784,12 +3792,15 @@ def drop_dead_values_checked(module: Module, check_types: bool) -> Module
 		let error = verify_decoded_body(function.body, function.parameters, module.type_table, decoded)
 		if error != ""
 			return Module([], -1, module.type_table, function.name + ": " + error, module.line)
-		let loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
+		# Borrow canonicalization changes only operands and straight-line
+		# definitions, not PCs or edges. Reuse this partition for scheduling
+		# and last-use liveness, after independently verifying all loans.
+		let boundaries = block_boundaries(decoded.flows)
+		let loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
 		if loan_error != ""
 			return Module([], -1, module.type_table, function.name + ": " + loan_error, module.line)
 		let canonical = canonicalize_borrow_function(function, decoded.flows)
 		let fields = canonicalize_field_function(canonical.function, canonical.flows)
-		let boundaries = block_boundaries(fields.flows)
 		let scheduled = schedule_scalar_fields(fields.function, fields.flows, module.type_table, boundaries.ids)
 		functions = functions.append(drop_dead_function(scheduled.function, scheduled.flows, module.type_table, module.functions, boundaries))
 	return Module(functions, module.entry, module.type_table, module.error, module.line)

@@ -219,9 +219,17 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   [grouped tag measurements](benchmarks/ownership/README.md#grouped-tag-tests-december-5).
   Keep the specialized mutation guard: removing it after this change still
   slows the matched compiler workload.
-  The repeated decoder and initialization verifier remain the principal
-  analysis candidates; investigate reuse of verified facts without weakening
-  pass-boundary checks. Keep policy promotion evidence-gated.
+  A private cache of unchanged verified bodies between borrow inference and
+  last-use analysis was reverted: all three measured translation medians
+  regressed. Share only the basic-block partition between loan verification,
+  canonicalization/liveness and physical interval construction; rebuild it
+  after CFG compaction. All verified output is unchanged on the matched
+  graph, with modest observed translation improvements. See
+  [analysis reuse measurements](benchmarks/ownership/README.md#sharing-ownership-analysis-december-5).
+  Keep independent verification of transformed bodies. Further full-flow
+  caching requires evidence of a benefit; profile initialization verification
+  and allocation churn before attempting another cache. Keep policy promotion
+  evidence-gated.
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the

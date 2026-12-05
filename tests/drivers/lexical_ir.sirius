@@ -240,6 +240,20 @@ def main() -> i64
 			return 16
 		if IR.borrow_owner(prepared.module.functions[!0].borrows, 0) != 0
 			return 17
+		# Compaction changes PCs and edges. Compare the reused partition's
+		# interval envelopes with a fresh layout of the compacted MIR.
+		if mode == 1
+			let fresh = IR.verify_module_layout(prepared.module, true)
+			if fresh.error != "" or len(fresh.intervals) != len(prepared.layout.intervals)
+				return 34
+			for id in 0..len(fresh.intervals)
+				let expected = fresh.intervals[!id]
+				let actual = prepared.layout.intervals[!id]
+				if len(expected) != len(actual)
+					return 35
+				for slot in 0..len(expected)
+					if expected[!slot] != actual[!slot]
+						return 36
 	# Native code generated from the exact hand-built branch above.
 	let result = Emit.emit_scope_drops(raw)
 	let args = arguments()

@@ -2527,3 +2527,33 @@ on the unchanged graph, but its three-run medians were slower: 2.775 vs
 2.650 seconds default and 4.152 vs 3.862 combined drops. Keep the guard.
 The candidate without the guard was not merged. These small samples are
 indicative rather than statistical performance guarantees.
+
+
+## Sharing ownership analysis (December 5)
+
+Matched full compiler translation using ordinary Clang `-O0` compiler
+binaries, three alternating runs per version, on the unchanged preceding
+source graph. Both candidates produce byte-identical C in every measured
+mode. The two comparisons use separate baseline runs.
+
+| Mode | Baseline (s) | Verified body cache (s) | Baseline (s) | Shared CFG partition (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 2.721 | 2.903 | 2.669 | 2.625 |
+| Combined drops | 3.745 | 3.848 | 3.808 | 3.755 |
+| Combined reuse | 4.482 | 4.553 | 4.673 | 4.488 |
+
+The rejected cache retained decoded and verified flows for bodies left
+unchanged by borrow inference, excluding explicit call transfers. It
+regressed in all modes; no persistent proof cache is retained. The retained
+refactoring computes block boundaries once for both loan verification and
+last-use liveness, and once for loan verification and physical intervals.
+Compaction invalidates the partition; the new body is independently decoded,
+verified and repartitioned. No verification checks are removed.
+
+Raw before/after times (seconds) for the cache: default 2.721/2.696,
+2.666/2.903, 2.907/3.144; combined 3.990/3.848, 3.745/4.003,
+3.670/3.829; reuse 4.482/4.584, 4.438/4.553, 4.628/4.547.
+For shared partitions: default 2.667/2.625, 2.669/2.587, 2.691/2.650;
+combined 3.703/3.713, 3.808/3.755, 3.810/4.077; reuse
+4.559/4.666, 4.673/4.488, 4.713/4.485. These timings are indicative,
+not statistical speedup guarantees. No persistent MIR metadata is added.
