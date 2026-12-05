@@ -49,6 +49,34 @@ persistent cache. The clean-tree bootstrap test intentionally ignores the
 Sirius override so it still verifies the committed seed independently.
 The build and seed-regeneration commands always use the committed seed.
 
+For **compiler-process ARC auditing** (as distinct from auditing generated
+programs), use:
+
+```sh
+python tools/test_all.py --audit-compiler
+python tools/generate_bootstrap.py --audit-compiler --check
+python tools/build_compiler.py --audit-compiler --output sirius-audit
+python tools/test_all.py --audit-compiler --compiler ./sirius-audit
+```
+
+The audited build links both the seed/current compiler and every bootstrap
+generation with `SIRIUS_ARC_AUDIT`. The runner selects the audited compiler
+through the same override mechanism for source fixtures and internal driver
+compilation; the clean-tree bootstrap remains independent but uses audited
+generations in this mode. A standalone suite can select an already audited
+binary using `SIRIUS_COMPILER` and `SIRIUS_COMPILER_AUDIT=1`. The harness
+requires a clean audit completion marker on every registered compiler command,
+including expected compile errors (exit 1) and usage/I/O errors (exit 2).
+Missing markers, credit errors, leaks, crashes and panics fail the suite rather
+than masquerading as expected diagnostics. Ordinary compiler builds and
+fixture runtime choices are unchanged. Override binaries must support the
+current audit completion protocol; older binaries must be rebuilt.
+
+This mode checks tracked heap credit transitions and zero live ARC objects at
+normal process exit. It does not yet independently enumerate all live physical
+roots or managed child edges inside inline aggregates. It is not a general
+memory-safety sanitizer.
+
 `tools/test_support.py` provides shared subprocess and runtime-build helpers;
 `tools/build_support.py` checks that successful compiler invocations produce
 fresh, nonempty C. Native runtime objects are cached by toolchain, build recipe,
@@ -246,9 +274,12 @@ python tests/test_rewrite_bootstrap.py
 The previous stack blocker is resolved on Linux by compacting generated C
 slots by physical storage class. On the same updated compiler source graph,
 Clang `-O0 -fstack-usage` reports a reduction in the largest generated function
-frame from 6,431,080 to 218,168 bytes. All 59 rewrite regression drivers
-(including clean bootstrap) pass on Linux; the complete compiler-process ARC
-audit and Windows validation remain open.
+frame from 6,431,080 to 218,168 bytes. All 61 current regression scripts
+pass on Linux/Clang with the compiler-process credit/leak audit enabled
+(including the clean-tree bootstrap and focused reruns). Audited generations
+reproduce the committed C byte-for-byte; the dedicated compiler-audit suite
+also passes on Linux/GCC. Recursive physical-root and heap-edge auditing, and
+Windows validation, remain open.
 
 ## Design targets versus current implementation
 

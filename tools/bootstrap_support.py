@@ -20,8 +20,8 @@ def generate_rewrite_fixed_point(cache: BuildCache, work: Path, *, max_generatio
 			print(f'PASS rewrite C bootstrap fixed point at generation {generation}')
 			return result, current
 		binary = work / (f'rewrite_generation_{generation}.exe' if sys.platform == 'win32' else f'rewrite_generation_{generation}')
-		compile_c(cache.cc, generated, binary, cache.runtime(), runtime_dir=ROOT / 'runtime')
-		current = register_compiler(binary)
+		compile_c(cache.cc, generated, binary, cache.runtime(cache.compiler_flags), runtime_dir=ROOT / 'runtime', extra_flags=cache.compiler_flags)
+		current = register_compiler(binary, audited=bool(cache.compiler_flags))
 		previous = result
 	raise AssertionError(f'Rewrite C did not reach a fixed point in {max_generations} generations')
 

@@ -27,12 +27,14 @@
    child edge counts via the real retain/release hooks, not via pointer identity.
    This also detects objects leaked from unreachable cycles or dropped frames. */
 typedef struct S_ArcAuditNode {
-    const void *object;
+    uintptr_t address;
     size_t credits, incoming;
     S_ArcAuditScan scan;
-    struct S_ArcAuditNode *next;
+    struct S_ArcAuditNode *next, *previous, *hash_next;
 } S_ArcAuditNode;
 static S_ArcAuditNode *s_arc_audit_objects;
+static S_ArcAuditNode **s_arc_audit_buckets;
+static size_t s_arc_audit_capacity, s_arc_audit_count;
 static S_ArcAuditFrame *s_arc_audit_frames;
 typedef struct S_ArcAuditGlobalRoot {
     const void *slot;
@@ -46,10 +48,39 @@ static void s_arc_audit_fail(const char *problem) {
     fflush(stderr);
     _Exit(86);
 }
-static S_ArcAuditNode **s_arc_audit_find(const void *object) {
-    S_ArcAuditNode **slot = &s_arc_audit_objects;
-    while (*slot && (*slot)->object != object) slot = &(*slot)->next;
+/* Keep the iterable live-object list, but index it by address. Compiler
+   processes have many thousands of simultaneous buffers. Linear searches
+   on every retain/release made whole-process auditing impractical. */
+static size_t s_arc_audit_hash(uintptr_t address, size_t capacity) {
+    address ^= address >> 4;
+    address *= (uintptr_t)0x9e3779b1u;
+    address ^= address >> 16;
+    return (size_t)address & (capacity - 1);
+}
+static S_ArcAuditNode **s_arc_audit_find_address(uintptr_t address) {
+    S_ArcAuditNode **slot = &s_arc_audit_buckets[s_arc_audit_hash(address, s_arc_audit_capacity)];
+    while (*slot && (*slot)->address != address) slot = &(*slot)->hash_next;
     return slot;
+}
+static S_ArcAuditNode **s_arc_audit_find(const void *object) {
+    if (!s_arc_audit_capacity) s_arc_audit_fail("untracked object");
+    return s_arc_audit_find_address((uintptr_t)object);
+}
+static void s_arc_audit_reserve(void) {
+    if (s_arc_audit_count < s_arc_audit_capacity / 2) return;
+    if (s_arc_audit_capacity > SIZE_MAX / 2 / sizeof(*s_arc_audit_buckets))
+        s_arc_audit_fail("audit table overflow");
+    size_t capacity = s_arc_audit_capacity ? s_arc_audit_capacity * 2 : 256;
+    S_ArcAuditNode **buckets = calloc(capacity, sizeof(*buckets));
+    if (!buckets) s_arc_audit_fail("out of memory");
+    for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
+        size_t index = s_arc_audit_hash(node->address, capacity);
+        node->hash_next = buckets[index];
+        buckets[index] = node;
+    }
+    free(s_arc_audit_buckets);
+    s_arc_audit_buckets = buckets;
+    s_arc_audit_capacity = capacity;
 }
 static void s_arc_audit_report(void) {
     /* A fatal process exit has no live caller to return ownership to. */
@@ -65,6 +96,8 @@ static void s_arc_audit_report(void) {
         fflush(stderr);
         _Exit(86);
     }
+    free(s_arc_audit_buckets);
+    if (getenv("SIRIUS_ARC_AUDIT_REPORT")) fputs("Sirius ARC audit: clean exit\n", stderr);
 }
 void s_arc_audit_begin(void) {
     if (s_arc_audit_started) return;
@@ -73,11 +106,15 @@ void s_arc_audit_begin(void) {
 }
 void s_arc_audit_new(const void *object, size_t actual) {
     s_arc_audit_begin();
+    s_arc_audit_reserve();
     if (!object || actual != 1 || *s_arc_audit_find(object)) s_arc_audit_fail("invalid allocation credit");
     S_ArcAuditNode *node = malloc(sizeof(*node));
     if (!node) s_arc_audit_fail("out of memory");
-    *node = (S_ArcAuditNode){object, 1, 0, NULL, s_arc_audit_objects};
+    *node = (S_ArcAuditNode){(uintptr_t)object, 1, 0, NULL, s_arc_audit_objects, NULL, NULL};
+    if (s_arc_audit_objects) s_arc_audit_objects->previous = node;
     s_arc_audit_objects = node;
+    *s_arc_audit_find(object) = node;
+    s_arc_audit_count++;
 }
 void s_arc_audit_retain(const void *object, size_t actual) {
     if (!object) return;
@@ -94,7 +131,14 @@ void s_arc_audit_release(const void *object, size_t actual) {
     if (!node || !node->credits || actual != node->credits - 1)
         s_arc_audit_fail("release credit mismatch");
     if (actual) node->credits--;
-    else { *slot = node->next; free(node); }
+    else {
+        *slot = node->hash_next;
+        if (node->previous) node->previous->next = node->next;
+        else s_arc_audit_objects = node->next;
+        if (node->next) node->next->previous = node->previous;
+        s_arc_audit_count--;
+        free(node);
+    }
 }
 void s_arc_audit_watch(const void *object, S_ArcAuditScan scan) {
     S_ArcAuditNode *node = *s_arc_audit_find(object);
@@ -114,7 +158,7 @@ void s_arc_audit_check_edges(void) {
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
         node->incoming = 0;
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
-        if (node->scan) node->scan(node->object, s_arc_audit_visit, NULL);
+        if (node->scan) node->scan((const void *)node->address, s_arc_audit_visit, NULL);
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
         if (node->credits < node->incoming) s_arc_audit_fail("heap child credits missing");
 }
@@ -165,13 +209,16 @@ void s_arc_audit_check_frames(void) {
         if (node->credits != node->incoming) s_arc_audit_fail("heap root/child credit mismatch");
 }
 void s_arc_audit_relocate(uintptr_t previous, const void *object) {
-    S_ArcAuditNode *node = NULL;
-    for (S_ArcAuditNode *entry = s_arc_audit_objects; entry; entry = entry->next)
-        if ((uintptr_t)entry->object == previous) { node = entry; break; }
-    if (!node || !object) s_arc_audit_fail("invalid relocated object");
-    if ((uintptr_t)object != previous && *s_arc_audit_find(object))
-        s_arc_audit_fail("duplicate relocated object");
-    node->object = object;
+    if (!s_arc_audit_capacity || !object) s_arc_audit_fail("invalid relocated object");
+    S_ArcAuditNode **slot = s_arc_audit_find_address(previous);
+    S_ArcAuditNode *node = *slot;
+    if (!node) s_arc_audit_fail("invalid relocated object");
+    if ((uintptr_t)object == previous) return;
+    if (*s_arc_audit_find(object)) s_arc_audit_fail("duplicate relocated object");
+    *slot = node->hash_next;
+    node->address = (uintptr_t)object;
+    node->hash_next = NULL;
+    *s_arc_audit_find(object) = node;
 }
 #endif
 
@@ -1198,6 +1245,7 @@ S_Array *s_list_dir(const S_String *path) {
 #endif
 
 void s_rewrite_init(int argc, char **argv) {
+    s_arc_audit_begin();
 #ifdef SIRIUS_OWNERSHIP_PROFILE
     if (atexit(s_ownership_report)) s_panic("cannot register ownership profile");
 #endif

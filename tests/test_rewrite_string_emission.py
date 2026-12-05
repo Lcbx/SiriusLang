@@ -70,7 +70,7 @@ def main() -> i64
         src.write_text(source, encoding='utf-8')
         build_runtime(cc, audit, '-DSIRIUS_ARC_AUDIT')
         for mode in ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops']):
-            run_command([compiler, *mode, src, generated], check=True, timeout=60)
+            run_command([compiler, *mode, src, generated], capture_output=True, check=True, timeout=60)
             code = generated.read_text(encoding='utf-8')
             for value in values:
                 assert c_literal(value) in code, (mode, repr(value))

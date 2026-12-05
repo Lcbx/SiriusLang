@@ -15,8 +15,9 @@ def main() -> None:
 		help='verify committed C instead of overwriting it; no fixtures in either mode')
 	parser.add_argument('--cc', help='C compiler executable (default: CC or project selection)')
 	parser.add_argument('--rebuild', action='store_true', help='discard cached native builds')
+	parser.add_argument('--audit-compiler', action='store_true', help='build compiler generations with ARC auditing')
 	args = parser.parse_args()
-	cache = BuildCache(require_cc(args.cc), rebuild=args.rebuild)
+	cache = BuildCache(require_cc(args.cc), rebuild=args.rebuild, audit_compiler=args.audit_compiler)
 	with tempfile.TemporaryDirectory() as tmp:
 		generated, _ = generate_rewrite_fixed_point(cache, Path(tmp))
 		committed = ROOT / 'bootstrap/compiler.c'

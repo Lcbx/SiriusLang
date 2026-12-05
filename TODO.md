@@ -50,7 +50,7 @@ functions.
 - A separate rewrite C seed reproduces that fixed point without the original
   compiler or its MIR runner.
 
-## Current priority order (2026-12-04)
+## Current priority order (2026-12-05)
 
 Independent native bootstrap and the default compiler cutover are complete on
 Linux. P0 and the Linux portion of P3 are done; P1 (ownership correctness) is
@@ -115,16 +115,34 @@ Do not expand this phase into speculative ownership opcode or storage changes.
 - Done: shared regression command helpers and cached runtime object variants,
   keyed by toolchain, recipe, sources, headers and flags. Regression checks
   for the Python tooling itself cover negative cases and driver selection.
-- Remaining: systematic optimization/sanitizer configurations, full compiler
-  process ARC-audit mode, further harness and historical-name cleanup, and
-  unified benchmark metadata and output validation. Keep these changes focused
+- Done: opt-in compiler-process credit/leak auditing through `--audit-compiler`
+  and the common override path. Audited seed/current compiler generations
+  have separate cache entries; every compiler subprocess must attest a clean
+  audit exit even when rejecting input. Fault-injection tests cover leaks,
+  credit/root mismatches, panic and unaudited overrides. Clang audited
+  self-compilation reaches the committed byte-identical fixed point at
+  generation 2 after indexing the audit ledger by address. The original
+  linear-ledger full-graph probe was interrupted at 94 seconds; a subsequent
+  isolated hash-ledger seed run completed in 4.81 seconds (one observation,
+  not a repeated benchmark). All 61 regression scripts pass with the
+  audited compiler on Linux/Clang, including focused reruns after correcting
+  two uncaptured compiler call sites. The dedicated compiler-audit test also
+  passes on Linux/GCC.
+- Remaining: systematic optimization/sanitizer configurations, further harness
+  and historical-name cleanup, and unified benchmark metadata and output
+  validation. Keep these changes focused
   on reproducible correctness; do not make a new framework a prerequisite.
 
 ### P1 — Close ownership correctness gaps (6A, 8A)
 
-- Resolve the known compiler-process ARC credit failures and audit physical
-  ownership roots recursively through inline aggregates. Run full audited
-  self-compilation, not just generated-program tests or balanced counters.
+- Done (credit/leak layer): the current committed seed and its rebuilt compiler
+  pass audited full self-compilation on Linux/Clang, with the same C fixed
+  point. The historical credit mismatch no longer reproduces on this graph;
+  no language ownership change was required for this check.
+- Next: independently audit physical ownership roots and heap child edges
+  recursively through inline aggregates, including borrowed slots, transfers,
+  and sparse/reused physical storage. Runtime transition checks and zero
+  outstanding credits alone do not establish this invariant.
 - Validate the interaction of lexical scope drops, last-use transfers,
   transitive loans and CFG exits. Keep scope drops opt-in until their combined
   behavior is verified; retain conservative emission for differential tests.
@@ -170,9 +188,9 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   compiler, seed, runtime, interpreter and associated test/build tooling. The
   historical examples and stdlib remain as porting reference only. All active
   native tests use the current compiler; no legacy comparison mode remains.
-- Remaining: Windows/other-platform fixed points and stack limits; full
-  compiler-process ARC/root auditing (P1). Do not treat successful bootstrap
-  or balanced generated-program counters as that audit.
+- Remaining: Windows/other-platform fixed points and stack limits; recursive
+  physical-root and child-edge auditing (P1). Compiler-process credit/leak
+  auditing now passes the Linux/Clang fixed point, but is not a root audit.
 
 ### P4 — Resume design-conformance development (8, then 8A)
 
@@ -477,12 +495,13 @@ available. The following optimizations build on that foundation:
   limit came from a generated checker function with 6,484 slots replicated
   across type-specific arrays: a C frame-layout problem, not an I/O error. It is
   resolved on Linux.
-- **Open (historical audit; retest in P1).** An ARC-audited R2 passes a linked-module smoke test, but its full
-  self-compilation exceeds a 140-second timeout. Separately, the compiler
-  process fails ARC credit checks when linked to an audited runtime (C emission
-  fails even for `return 0`). These failures are independent of
-  generated-program ownership and block the audited bootstrap checks of
-  milestone 7, which still lists the remaining seed requirements.
+- **Historical audit; retested in P1.** An earlier ARC-audited R2 passed a
+  linked-module smoke test but exceeded a 140-second self-compilation timeout;
+  a separate compiler build failed credit checks even on `return 0`.
+  The current seed passes the smoke test and audited generation 2 reproduces
+  the committed C after replacing the linear audit ledger lookup with an
+  address hash index. This establishes whole-process credit/leak checks on the
+  default compiler graph, not recursive physical-root accounting.
 - **Not necessarily blockers.** Early probes rejected floating literals,
   explicit rank-one annotations, ordinary literal indexing and user-defined
   methods (`arguments()` is now supported).
@@ -1121,9 +1140,10 @@ Open:
   should be diagnosable (D3). No uniqueness polymorphism is introduced.
   Fingerprints remain two-level (interface versus implementation).
 - [ ] **Physical ownership roots in ARC auditing.** Extend auditing to actual
-  physical roots, recursing into managed fields of inline aggregates. Resolve
-  the compiler-process audit failures (see Audit status) and run audited
-  compiler workloads in addition to generated-program tests. Measure
+  physical roots, recursing into managed fields of inline aggregates. Extend
+  root/edge coverage beyond the now-working compiler-process
+  credit/leak audit, and run audited compiler workloads in addition to
+  generated-program tests. Measure
   before/after accumulation counts and, where feasible, self-compilation
   time/memory; revert optimizations that do not improve their intended
   workload.
@@ -1178,8 +1198,10 @@ only after their replacement contracts and ownership tests are in place.
   the rewrite regression suite with rewrite-built compilers. Historical differential tests were removed with the old compiler. Some individual compiler overrides remain suite-specific.
 - [x] Commit a separate [C seed](bootstrap/compiler.c) and switch the root
   build, test and regeneration commands to the rewrite. Promote the rewrite to root and remove the old compiler, runtime, seed and tools.
-- [ ] Complete compiler-process ARC/root auditing (P1) and validate independent
-  bootstrap on Windows and other target platforms.
+- [x] Add full compiler-process ARC credit/leak auditing and verify audited
+  self-compilation against the committed fixed point on Linux/Clang.
+- [ ] Complete independent recursive root/edge auditing (P1) and validate
+  independent bootstrap on Windows and other target platforms.
 
 ### 8. Architectural preparation for the full design (open)
 

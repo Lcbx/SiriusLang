@@ -76,18 +76,23 @@ def require_cc(requested: str | None = None) -> str:
 # Only registered compiler executables have the Sirius CLI. Native test drivers
 # can also take .c paths as inputs/outputs; never infer their protocol from a suffix.
 _compilers: set[Path] = set()
+_audited_compilers: set[Path] = set()
+ARC_FLAGS = ('-DSIRIUS_ARC_AUDIT',)
+ARC_REPORT = 'Sirius ARC audit: clean exit'
 _override_cache: tempfile.TemporaryDirectory | None = None
 
 
-def register_compiler(path: Path) -> Path:
+def register_compiler(path: Path, *, audited: bool = False) -> Path:
 	path = Path(path).absolute()
 	_compilers.add(path.resolve())
+	if audited:
+		_audited_compilers.add(path.resolve())
 	return path
 
 
 def compiler_override() -> Path | None:
 	name = os.environ.get('SIRIUS_COMPILER') or os.environ.get('SIRIUS_REWRITE_COMPILER')
-	return register_compiler(resolve_executable(name)) if name else None
+	return register_compiler(resolve_executable(name), audited=os.environ.get('SIRIUS_COMPILER_AUDIT') == '1') if name else None
 
 
 _OWNERSHIP_OPTIONS = ('--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots')
@@ -117,7 +122,29 @@ def run_command(command, **kwargs):
 		if any(output.resolve() == (cwd / arg).resolve() for arg in args[:-1]):
 			raise ValueError(f'Compiler output aliases an input: {output}')
 		output.unlink(missing_ok=True)
+	audited = executable.resolve() in _audited_compilers
+	if audited:
+		# Require positive evidence of a clean audit, even for expected compiler
+		# diagnostics. A plain override, crash, panic or audit failure cannot pass.
+		if not kwargs.get('capture_output') and kwargs.get('stderr') != subprocess.PIPE:
+			raise ValueError('Audited compiler commands must capture stderr')
+		env = dict(kwargs.get('env') if kwargs.get('env') is not None else os.environ)
+		env['SIRIUS_ARC_AUDIT_REPORT'] = '1'
+		kwargs['env'] = env
+		check = kwargs.pop('check', False)
 	result = subprocess.run(args, **kwargs)
+	if audited:
+		stderr = result.stderr
+		marker = ARC_REPORT if isinstance(stderr, str) else ARC_REPORT.encode()
+		lines = stderr.splitlines(keepends=True)
+		if (result.returncode not in (0, 1, 2) or not lines
+			or lines[-1].rstrip() != marker or any(line.rstrip() == marker for line in lines[:-1])):
+			raise RuntimeError(f'Compiler ARC audit did not complete cleanly (exit {result.returncode}): '
+				f'{" ".join(args)}\n{stderr!r}')
+		# Keep existing exact diagnostic assertions independent of instrumentation.
+		result.stderr = stderr[:len(stderr) - len(lines[-1])]
+		if check:
+			result.check_returncode()
 	if output is not None and result.returncode == 0:
 		if not output.is_file() or output.stat().st_size == 0:
 			raise RuntimeError(f'Compiler reported success without producing nonempty C: {output}')
@@ -143,9 +170,10 @@ def override_cache_dir() -> Path:
 
 
 class BuildCache:
-	def __init__(self, cc: str, rebuild: bool = False):
+	def __init__(self, cc: str, rebuild: bool = False, *, audit_compiler: bool = False):
 		self.cc = cc = require_cc(cc)
 		self.rebuild = rebuild
+		self.compiler_flags = ARC_FLAGS if audit_compiler else ()
 		if rebuild:
 			shutil.rmtree(BUILD, ignore_errors=True)
 		identity = execute([cc, '--version']).stdout.splitlines()[0]
@@ -194,25 +222,25 @@ class BuildCache:
 		"""Build the checked-in compiler seed."""
 		directory = ROOT / 'runtime'
 		source = ROOT / 'bootstrap/compiler.c'
-		runtime = self.runtime()
+		runtime = self.runtime(self.compiler_flags)
 		def build(output: Path, _: Path) -> None:
-			compile_c(self.cc, source, output, runtime, runtime_dir=directory)
+			compile_c(self.cc, source, output, runtime, runtime_dir=directory, extra_flags=self.compiler_flags)
 		return register_compiler(self._artifact('rewrite-seed', (source.read_bytes(), runtime.parent.name.encode()),
-			executable_path(Path('program')).name, build))
+			executable_path(Path('program')).name, build), audited=bool(self.compiler_flags))
 
 	def rewrite_compiler(self) -> Path:
 		"""Compile the current rewrite source graph with its own committed seed."""
 		root = ROOT / 'src'
 		seed = self.rewrite_seed()
-		runtime = self.runtime()
+		runtime = self.runtime(self.compiler_flags)
 		inputs = (seed.parent.name.encode(), runtime.parent.name.encode(),
 			*(str(path.relative_to(root)).encode() + b'\0' + path.read_bytes()
 				for path in sorted(root.rglob('*.sirius'))))
 		def build(output: Path, folder: Path) -> None:
 			generated = folder / 'generated.c'
 			execute([str(seed), '--compile-modules', str(root), 'main', str(generated)])
-			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime')
-		return register_compiler(self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build))
+			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime', extra_flags=self.compiler_flags)
+		return register_compiler(self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build), audited=bool(self.compiler_flags))
 
 	def rewrite_driver(self, category: str, source: Path, *, extra_modules: tuple[Path, ...] = ()) -> Path:
 		"""Build a rewrite test entry using current rewrite code and runtime only."""
@@ -242,12 +270,12 @@ class BuildCache:
 			cache_dir=override_cache_dir() if override else BUILD)
 
 
-def compile_c(cc: str, source: Path, output: Path, runtime: Path, *, runtime_dir: Path = ROOT / 'runtime') -> None:
+def compile_c(cc: str, source: Path, output: Path, runtime: Path, *, runtime_dir: Path = ROOT / 'runtime', extra_flags: tuple[str, ...] = ()) -> None:
 	"""Link a C source file against the Sirius runtime with strict C11 flags."""
 	# The MIR C emitter declares generic static-inline helpers, some unused by
 	# a particular specialization. Clang warns about these under -Wall.
 	extra = ('-Wno-unused-function',) if 'clang' in Path(cc).name else ()
-	execute([cc, *C_FLAGS, *extra, '-I', str(runtime_dir),
+	execute([cc, *C_FLAGS, *extra, *extra_flags, '-I', str(runtime_dir),
 		str(source), str(runtime), *link_flags(cc), '-o', str(output)])
 
 

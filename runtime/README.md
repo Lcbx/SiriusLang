@@ -21,9 +21,17 @@ The committed C seed and compiler/IR drivers link this same runtime.
   inputs and returns a boolean success flag. These operate on bytes, including
   embedded NUL data; filesystem paths containing NUL are rejected. Windows
   filesystem operations use the inherited UTF-8 to wide-path conversion.
-- `SIRIUS_ARC_AUDIT` enables the inherited credit and leak checks. No change to
-  the managed layouts, CoW behavior or ARC instrumentation is implied by the
-  fork. Full root/edge auditing in rewrite-generated code remains separate work.
+- `SIRIUS_ARC_AUDIT` enables shadow credits on allocation, retain, release and
+  relocation, and rejects live credits on normal exit. The audit ledger uses
+  an address-indexed hash table with a separate iterable live-object list;
+  ordinary builds have no ledger or managed-layout changes. The compiler
+  audit harness requests an explicit clean-exit marker with
+  `SIRIUS_ARC_AUDIT_REPORT=1`. The marker is emitted even for a normal exit
+  without any allocation, but never after a panic or an audit failure.
+  The existing reserved audit-failure exit code is 86. Generated-program
+  panic tests still receive the original panic diagnostic and do not require
+  normal-exit cleanup. Full root/edge auditing in rewrite-generated code
+  (including recursive inline aggregates) remains separate work.
 
 The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;

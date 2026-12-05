@@ -37,7 +37,7 @@ def main():
         source = root / 'input.sirius'
         source.write_text(SOURCE, encoding='utf-8')
         generated = root / 'generated.c'
-        run_command([str(compiler), str(source), str(generated)], check=True, timeout=240)
+        run_command([str(compiler), str(source), str(generated)], capture_output=True, check=True, timeout=240)
         code = generated.read_text(encoding='utf-8')
         audited = root / 'runtime.o'
         build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
@@ -74,7 +74,7 @@ def main():
         # The conservative mode still emits full-frame loops. Independently
         # exercise partial sparse ranges in the profiler by omitting the
         # already-reset result cell on the first recursive return.
-        run_command([str(compiler), '--conservative-ownership', str(source), str(generated)], check=True, timeout=240)
+        run_command([str(compiler), '--conservative-ownership', str(source), str(generated)], capture_output=True, check=True, timeout=240)
         code = generated.read_text(encoding='utf-8')
         profile, full_rows = instrument(code, 2)
         path.write_text(profile, encoding='utf-8')
