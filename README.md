@@ -73,9 +73,24 @@ fixture runtime choices are unchanged. Override binaries must support the
 current audit completion protocol; older binaries must be rebuilt.
 
 This mode checks tracked heap credit transitions and zero live ARC objects at
-normal process exit. It does not yet independently enumerate all live physical
-roots or managed child edges inside inline aggregates. It is not a general
-memory-safety sanitizer.
+normal process exit. It also supports independent heap-edge scans at generated
+function boundaries. Enable a scan at the first entry and then every N entries
+or returns by setting `SIRIUS_ARC_AUDIT_EDGE_INTERVAL=N` (unset or 0 disables
+scans; 1 checks every boundary). For example, on a POSIX shell:
+
+```sh
+SIRIUS_ARC_AUDIT_EDGE_INTERVAL=100000 python tools/generate_bootstrap.py --audit-compiler --check
+SIRIUS_ARC_AUDIT_EDGE_INTERVAL=100000 SIRIUS_ARC_AUDIT_EDGE_REPORT=1 ./sirius-audit --compile-modules src main output.c
+```
+
+The optional edge report writes the checkpoint count to stderr on clean exit;
+use it for direct invocations, not suites with exact diagnostic assertions.
+Scanners count actual buffer references in arrays and dictionaries, recursively
+through records, present optionals and active union alternatives. They check
+that every child is tracked and has at least as many credits as incoming heap
+edges. Exact equality including live physical stack roots remains open; this
+is not a general memory-safety sanitizer. Frequent whole-heap scans are costly,
+so use interval 1 for small tests and sample compiler-sized workloads.
 
 `tools/test_support.py` provides shared subprocess and runtime-build helpers;
 `tools/build_support.py` checks that successful compiler invocations produce

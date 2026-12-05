@@ -43,6 +43,7 @@ typedef struct S_ArcAuditGlobalRoot {
 static S_ArcAuditGlobalRoot *s_arc_audit_globals;
 static bool s_arc_audit_started;
 static bool s_arc_audit_terminating;
+static size_t s_arc_audit_edge_interval, s_arc_audit_edge_remaining, s_arc_audit_edge_checks;
 static void s_arc_audit_fail(const char *problem) {
     fprintf(stderr, "Sirius ARC audit: %s\n", problem);
     fflush(stderr);
@@ -97,12 +98,24 @@ static void s_arc_audit_report(void) {
         _Exit(86);
     }
     free(s_arc_audit_buckets);
+    if (getenv("SIRIUS_ARC_AUDIT_EDGE_REPORT"))
+        fprintf(stderr, "Sirius ARC audit: %zu edge checkpoints\n", s_arc_audit_edge_checks);
     if (getenv("SIRIUS_ARC_AUDIT_REPORT")) fputs("Sirius ARC audit: clean exit\n", stderr);
 }
 void s_arc_audit_begin(void) {
     if (s_arc_audit_started) return;
     if (atexit(s_arc_audit_report)) s_arc_audit_fail("cannot register final report");
     s_arc_audit_started = true;
+    const char *interval = getenv("SIRIUS_ARC_AUDIT_EDGE_INTERVAL");
+    if (interval && *interval) {
+        char *end;
+        errno = 0;
+        uintmax_t value = strtoumax(interval, &end, 10);
+        if (*interval < '0' || *interval > '9' || *end || errno || value > SIZE_MAX)
+            s_arc_audit_fail("invalid edge checkpoint interval");
+        s_arc_audit_edge_interval = (size_t)value;
+        s_arc_audit_edge_remaining = 1; /* check the first boundary too */
+    }
 }
 void s_arc_audit_new(const void *object, size_t actual) {
     s_arc_audit_begin();
@@ -161,6 +174,12 @@ void s_arc_audit_check_edges(void) {
         if (node->scan) node->scan((const void *)node->address, s_arc_audit_visit, NULL);
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
         if (node->credits < node->incoming) s_arc_audit_fail("heap child credits missing");
+}
+void s_arc_audit_edge_checkpoint(void) {
+    if (!s_arc_audit_edge_interval || --s_arc_audit_edge_remaining) return;
+    s_arc_audit_check_edges();
+    s_arc_audit_edge_checks++;
+    s_arc_audit_edge_remaining = s_arc_audit_edge_interval;
 }
 void s_arc_audit_check_roots(const void *const *roots, size_t count) {
     if (!roots && count) s_arc_audit_fail("invalid root list");
@@ -634,7 +653,28 @@ struct S_Array {
     S_CopyElem copy;
     S_DropElem drop;
     void *data;
+#ifdef SIRIUS_ARC_AUDIT
+    S_ArcAuditScan audit_element;
+    bool audit_configured;
+#endif
 };
+#ifdef SIRIUS_ARC_AUDIT
+static void s_array_arc_audit_scan(const void *object, S_ArcAuditVisit visit, void *context) {
+    const S_Array *array = object;
+    if (!array->audit_configured) s_arc_audit_fail("missing array edge scanner");
+    if (array->audit_element)
+        for (size_t i = 0; i < array->length; ++i)
+            array->audit_element((const char *)array->data + i * array->size, visit, context);
+}
+void s_array_arc_audit_elements(S_Array *array, S_ArcAuditScan scan) {
+    if (!array) s_arc_audit_fail("invalid array edge scanner");
+    array->audit_element = scan;
+    array->audit_configured = true;
+}
+static void s_arc_audit_string_cell(const void *cell, S_ArcAuditVisit visit, void *context) {
+    visit(*(S_String *const *)cell, context);
+}
+#endif
 static void *s_alloc(size_t count, size_t size) {
     if (size && count > SIZE_MAX / size) s_panic("allocation overflow");
     OWN(s_ownership.alloc_calls++);
@@ -660,6 +700,10 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
     OWN(s_ownership.array_new++);
     S_Array *a = s_alloc(1, sizeof(*a));
     a->refcount = 1; s_arc_audit_new(a, a->refcount); a->size = size; a->copy = copy; a->drop = drop;
+#ifdef SIRIUS_ARC_AUDIT
+    a->audit_configured = !copy && !drop;
+    s_arc_audit_watch(a, s_array_arc_audit_scan);
+#endif
     return a;
 }
 static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_DropElem drop) {
@@ -730,6 +774,10 @@ static void s_array_unique(S_Array **owned) {
     if (a->refcount == 1) return;
     OWN(s_ownership.array_clone++; s_ownership.array_copied += a->length);
     S_Array *new_array = s_array_make(a->length, a->data, a->size, a->copy, a->drop);
+#ifdef SIRIUS_ARC_AUDIT
+    new_array->audit_element = a->audit_element;
+    new_array->audit_configured = a->audit_configured;
+#endif
     s_array_release(a); *owned = new_array;
 }
 static void s_array_reserve(S_Array *a, size_t need) {
@@ -827,24 +875,27 @@ struct S_Dict {
     S_EqualKey eq;
     S_GEntry *entries;
 #ifdef SIRIUS_ARC_AUDIT
-    bool audit_key_managed, audit_value_managed;
+    S_ArcAuditScan audit_key, audit_value;
+    bool audit_configured;
 #endif
 };
 #ifdef SIRIUS_ARC_AUDIT
 static void s_dict_arc_audit_scan(const void *object, S_ArcAuditVisit visit, void *context) {
     const S_Dict *dict = object;
+    if (!dict->audit_configured) s_arc_audit_fail("missing dictionary edge scanner");
+    if (!dict->audit_key && !dict->audit_value) return;
     for (size_t i = 0; i < dict->capacity; ++i) {
         const S_GEntry *entry = &dict->entries[i];
         if (!entry->used) continue;
-        if (dict->audit_key_managed) visit(*(void *const *)entry->key, context);
-        if (dict->audit_value_managed) visit(*(void *const *)entry->value, context);
+        if (dict->audit_key) dict->audit_key(entry->key, visit, context);
+        if (dict->audit_value) dict->audit_value(entry->value, visit, context);
     }
 }
-void s_dict_arc_audit_fields(S_Dict *dict, bool key_managed, bool value_managed) {
+void s_dict_arc_audit_entries(S_Dict *dict, S_ArcAuditScan key, S_ArcAuditScan value) {
     if (!dict) s_arc_audit_fail("invalid dictionary edge scanner");
-    dict->audit_key_managed = key_managed;
-    dict->audit_value_managed = value_managed;
-    s_arc_audit_watch(dict, s_dict_arc_audit_scan);
+    dict->audit_key = key;
+    dict->audit_value = value;
+    dict->audit_configured = true;
 }
 #endif
 static void s_dict_rehash(S_Dict *d, size_t cap) {
@@ -877,6 +928,10 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     d->refcount=1; s_arc_audit_new(d, d->refcount); d->ksize=ksize; d->vsize=vsize; d->value_offset=offset;
     d->kcopy=kcopy; d->kdrop=kdrop; d->vcopy=vcopy; d->vdrop=vdrop;
     d->hash=hash; d->eq=eq;
+#ifdef SIRIUS_ARC_AUDIT
+    d->audit_configured = !kcopy && !kdrop && !vcopy && !vdrop;
+    s_arc_audit_watch(d, s_dict_arc_audit_scan);
+#endif
     s_dict_rehash(d, 8);
     return d;
 }
@@ -931,10 +986,7 @@ static S_Dict *s_dict_clone(S_Dict *d) {
     copy->refcount = 1;
     s_arc_audit_new(copy, copy->refcount);
 #ifdef SIRIUS_ARC_AUDIT
-    copy->audit_key_managed = d->audit_key_managed;
-    copy->audit_value_managed = d->audit_value_managed;
-    if (d->audit_key_managed || d->audit_value_managed)
-        s_arc_audit_watch(copy, s_dict_arc_audit_scan);
+    s_arc_audit_watch(copy, s_dict_arc_audit_scan);
 #endif
     copy->entries = s_alloc(d->capacity, sizeof(*copy->entries));
     for (size_t i=0;i<d->capacity;i++) if (d->entries[i].used) {
@@ -1113,6 +1165,11 @@ S_String *s_string_join(const S_String *sep,const S_Array *parts) {
 /* argv remains valid for the lifetime of main; no managed global root. */
 static int s_cli_argc;
 static char **s_cli_argv;
+static S_Array *s_string_array_new(S_CopyElem copy, S_DropElem drop) {
+    S_Array *result = s_array_new(sizeof(S_String *), copy, drop);
+    s_array_arc_audit_elements(result, s_arc_audit_string_cell);
+    return result;
+}
 static void s_copy_arg(void *dst,const void *src) {
     *(S_String **)dst=s_string_retain(*(S_String * const *)src);
 }
@@ -1181,12 +1238,12 @@ S_Array *s_list_dir(const S_String *path) {
         DWORD code = GetLastError();
         if (code == ERROR_FILE_NOT_FOUND && s_is_dir(path)) {
             s_fs_success();
-            return s_array_new(sizeof(S_String *), s_fs_copy_name, s_fs_drop_name);
+            return s_string_array_new(s_fs_copy_name, s_fs_drop_name);
         }
         s_fs_win32(code);
         return NULL;
     }
-    S_Array *names = s_array_new(sizeof(S_String *), s_fs_copy_name, s_fs_drop_name);
+    S_Array *names = s_string_array_new(s_fs_copy_name, s_fs_drop_name);
     do {
         const wchar_t *name = item.cFileName;
         int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, -1, NULL, 0, NULL, NULL);
@@ -1225,7 +1282,7 @@ S_Array *s_list_dir(const S_String *path) {
     if (memchr(path->data, 0, path->length)) { s_fs_errno(EINVAL); return NULL; }
     DIR *dir = opendir(path->data);
     if (!dir) { s_fs_errno(errno); return NULL; }
-    S_Array *names = s_array_new(sizeof(S_String *), s_fs_copy_name, s_fs_drop_name);
+    S_Array *names = s_string_array_new(s_fs_copy_name, s_fs_drop_name);
     struct dirent *item;
     errno = 0;
     while ((item = readdir(dir)) != NULL) {
@@ -1253,7 +1310,7 @@ void s_rewrite_init(int argc, char **argv) {
     s_cli_argv = argv;
 }
 S_Array *s_arguments(void) {
-    S_Array *args = s_array_new(sizeof(S_String *), s_copy_arg, s_drop_arg);
+    S_Array *args = s_string_array_new(s_copy_arg, s_drop_arg);
     for (int i = 0; i < s_cli_argc; ++i) {
         S_String *value = s_string_from_utf8(s_cli_argv[i]);
         args = s_array_append(args, &value);

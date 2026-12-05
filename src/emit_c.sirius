@@ -486,6 +486,47 @@ def equality_definition(table: IR.TypeTable, type: i64) -> string
 		return "static inline bool equal_D" + str(type) + "(const S_Dict *a, const S_Dict *b) { if (a == b) return true; if (!a || !b || s_dict_length(a) != s_dict_length(b)) return false; int64_t cursor = -1; while ((cursor = s_dict_next_slot(a, cursor)) >= 0) { const void *found = s_dict_get(b, s_dict_key_slot(a, cursor)); if (!found || !" + equal_value(table, value, left, right) + ") return false; } return true; }\n"
 	return ""
 
+# Enumerate owned buffer references in an actual inline cell.
+# Descriptor order puts child scanner definitions before their users.
+def audit_scanner(table: IR.TypeTable, type: i64) -> string
+	if not IR.has_managed_children(table, type)
+		return "NULL"
+	return "scan_item_" + str(type)
+
+def audit_scan_child(table: IR.TypeTable, type: i64, cell: string) -> string
+	if not IR.has_managed_children(table, type)
+		return ""
+	return audit_scanner(table, type) + "(&" + cell + ", visit, context);\n"
+
+def audit_scan_definition(table: IR.TypeTable, type: i64) -> string
+	let header = "static inline void " + audit_scanner(table, type) + "(const void *cell, S_ArcAuditVisit visit, void *context) {\n"
+	var lines = [header]
+	if IR.is_record(table, type)
+		lines = lines.append("const " + c_type(type, table) + "*value = cell;\n")
+		let fields = table.entries[!type].fields
+		for i in 0..len(fields)
+			lines = lines.append(audit_scan_child(table, fields[!i].type, "value->f" + str(i)))
+	elif IR.is_optional(table, type)
+		lines = lines.append("const " + c_type(type, table) + "*value = cell;\nif (value->has_value) {\n")
+		lines = lines.append(audit_scan_child(table, IR.optional_payload(table, type), "value->value") + "}\n")
+	elif IR.is_union(table, type)
+		lines = lines.append("const " + c_type(type, table) + "*value = cell;\nswitch (value->tag) {\n")
+		let fields = table.entries[!type].fields
+		for i in 0..len(fields)
+			lines = lines.append("case " + str(i) + ":\n" + audit_scan_child(table, fields[!i].type, "value->data.p" + str(i)) + "break;\n")
+		lines = lines.append("default: s_panic(\"invalid union tag in ARC scanner\"); }\n")
+	else
+		lines = lines.append("visit(*(" + c_type(type, table) + "const *)cell, context);\n")
+	return "".join(lines) + "}\n"
+
+def audit_array_registration(table: IR.TypeTable, element: i64, array: string) -> string
+	if not IR.has_managed_children(table, element)
+		return ""
+	return "s_array_arc_audit_elements(" + array + ", " + audit_scanner(table, element) + ");\n"
+
+def audit_dict_registration(table: IR.TypeTable, key: i64, value: i64, dict: string) -> string
+	return "s_dict_arc_audit_entries(" + dict + ", " + audit_scanner(table, key) + ", " + audit_scanner(table, value) + ");\n"
+
 # Composite layout definitions are emitted in descriptor order: a record may
 # contain an optional and an optional may contain an earlier record.
 def value_definitions(table: IR.TypeTable) -> string
@@ -500,6 +541,8 @@ def value_definitions(table: IR.TypeTable) -> string
 		elif IR.is_union(table, type)
 			parts = parts.append(union_definition(table, type))
 		parts = parts.append(equality_definition(table, type))
+		if IR.has_managed_children(table, type)
+			parts = parts.append("#ifdef SIRIUS_ARC_AUDIT\n" + audit_scan_definition(table, type) + "#endif\n")
 	return "".join(parts)
 
 # Only reference-bearing elements need runtime callbacks. Trivial elements
@@ -584,6 +627,7 @@ def rewrap_definition(table: IR.TypeTable, source: i64, target: i64) -> string
 		let converted = rewrap_expr(table, from_element, to_element, "*item", "move")
 		var lines = ["static inline S_Array *" + name + "(" + argument + ") {\n"]
 		lines = lines.append("S_Array *result = s_array_new(sizeof(" + c_type(to_element, table) + "), " + array_callbacks(table, to_element) + ");\n")
+		lines = lines.append(audit_array_registration(table, to_element, "result"))
 		lines = lines.append("bool move = take && s_array_is_unique(value);\nfor (size_t i = 0; i < s_array_length(value); ++i) {\n")
 		lines = lines.append(c + "const *item = s_array_at(value, (int64_t)i);\n")
 		lines = lines.append(c_type(to_element, table) + "converted = " + converted + ";\n")
@@ -609,14 +653,7 @@ def rewrap_definition(table: IR.TypeTable, source: i64, target: i64) -> string
 			value_drop = "dict_drop_value_" + str(target)
 		var lines = ["static inline S_Dict *" + name + "(" + argument + ") {\n"]
 		lines = lines.append("S_Dict *result = s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(to_value, table) + "), " + key_copy + ", " + key_drop + ", " + value_copy + ", " + value_drop + ", " + hash + ", " + equal + ");\n")
-		var audit_key = "false"
-		var audit_value = "false"
-		if key == IR.TYPE_STRING
-			audit_key = "true"
-		if to_value == IR.TYPE_STRING or IR.is_array(table, to_value) or IR.is_dict(table, to_value)
-			audit_value = "true"
-		if audit_key == "true" or audit_value == "true"
-			lines = lines.append("s_dict_arc_audit_fields(result, " + audit_key + ", " + audit_value + ");\n")
+		lines = lines.append(audit_dict_registration(table, key, to_value, "result"))
 		lines = lines.append("bool move = take && s_dict_is_unique(value);\nint64_t cursor = -1; while ((cursor = s_dict_next_slot(value, cursor)) >= 0) {\n")
 		lines = lines.append(c_type(from_value, table) + "const *item = s_dict_value_slot(value, cursor);\n")
 		lines = lines.append(c_type(to_value, table) + "converted = " + rewrap_expr(table, from_value, to_value, "*item", "move") + ";\n")
@@ -775,7 +812,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	# Parameters use the inferred convention; borrowed cells are not cleaned.
 	for i in 0..len(function.parameters)
 		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
-	lines = lines.append("goto L0;\n")
+	lines = lines.append("s_arc_audit_edge_checkpoint();\ngoto L0;\n")
 	var label = "0"
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
@@ -804,14 +841,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					value_copy = "dict_copy_value_" + str(type)
 					value_drop = "dict_drop_value_" + str(type)
 				lines = lines.append(store_named("store_dict", names[!dst], "s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(value, table) + "), " + key_copy + ", " + key_drop + ", " + value_copy + ", " + value_drop + ", " + hash + ", " + equal + ")", initialize))
-				var audit_key = "false"
-				var audit_value = "false"
-				if key == IR.TYPE_STRING
-					audit_key = "true"
-				if value == IR.TYPE_STRING or IR.is_array(table, value) or IR.is_dict(table, value)
-					audit_value = "true"
-				if audit_key == "true" or audit_value == "true"
-					lines = lines.append("s_dict_arc_audit_fields(" + names[!dst] + ", " + audit_key + ", " + audit_value + ");\n")
+				lines = lines.append(audit_dict_registration(table, key, value, names[!dst]))
 			IR.DictNext(dst, input, cursor)
 				lines = lines.append(names[!cursor] + " = (uint64_t)s_dict_next_slot(" + names[!input] + ", signed_value(" + names[!cursor] + "));\n")
 				lines = lines.append(names[!dst] + " = signed_value(" + names[!cursor] + ") >= 0;\n")
@@ -897,6 +927,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 							data = "(int64_t[]){" + ", ".join(items) + "}"
 					if managed_array(table, function.types[!dst])
 						lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ")", initialize))
+						lines = lines.append(audit_array_registration(table, element, names[!dst]))
 					else
 						lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_make(" + str(len(items)) + ", " + data + ")", initialize))
 				else
@@ -905,6 +936,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					let items = construction_values(table, function.types, names, inputs, positions)
 					let data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
 					lines = lines.append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ");\n")
+					lines = lines.append(audit_array_registration(table, element, "constructed"))
 					for position in positions
 						let take = inputs[!position]
 						lines = lines.append(names[!take] + " = (" + c_type(element, table) + "){0};\n")
@@ -1280,6 +1312,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.Return
 				return ""
 			IR.ReturnTake(input, slots)
+				lines = lines.append("s_arc_audit_edge_checkpoint();\n")
 				let type = function.result
 				lines = lines.append("{ " + c_type(type, table) + "result = " + names[!input] + ";\n")
 				if IR.ownership_type(table, type)

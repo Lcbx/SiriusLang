@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Whole compiler-process ARC audit, including expected diagnostic exits."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -99,8 +100,11 @@ def main():
         assert result.returncode == 0 and b'main' in result.stdout, result
         # Audit a current-source compiler on the full source graph, not just
         # the seed. Compare to the checked-in fixed point independently.
-        result = run_list([compiler, '--compile-modules', ROOT / 'src', 'main', output], timeout=180)
-        assert result.returncode == 0 and result.stderr == b'', result
+        with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_EDGE_INTERVAL': '100000', 'SIRIUS_ARC_AUDIT_EDGE_REPORT': '1'}):
+            result = run_list([compiler, '--compile-modules', ROOT / 'src', 'main', output], timeout=180)
+        assert result.returncode == 0, result
+        report = re.fullmatch(rb'Sirius ARC audit: ([0-9]+) edge checkpoints\r?\n', result.stderr)
+        assert report and int(report.group(1)) > 1, result
         assert output.read_bytes() == normalize_newlines((ROOT / 'bootstrap/compiler.c').read_bytes())
         probe_c = root / 'probe.c'
         probe_c.write_text(PROBE, encoding='utf-8')

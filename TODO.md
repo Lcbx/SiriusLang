@@ -139,10 +139,19 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   pass audited full self-compilation on Linux/Clang, with the same C fixed
   point. The historical credit mismatch no longer reproduces on this graph;
   no language ownership change was required for this check.
-- Next: independently audit physical ownership roots and heap child edges
-  recursively through inline aggregates, including borrowed slots, transfers,
-  and sparse/reused physical storage. Runtime transition checks and zero
-  outstanding credits alone do not establish this invariant.
+- Done (heap-edge layer): type-specialized scans enumerate array elements and
+  dictionary keys/values recursively through inline records, optionals and
+  unions. CoW clones and runtime-built string arrays preserve coverage. The
+  optional function-boundary checkpoint interval allows sampled compiler
+  self-compilation; exhaustive small tests detect duplicate child edges with
+  missing credits, missing registrations and verify exact counts with explicit
+  roots across array/dictionary clones. These checks only establish the heap
+  edge lower bound when roots are not supplied.
+- Next: independently enumerate live physical frame roots, including borrowed
+  slots, transfers across calls and sparse/reused physical storage. Reconcile
+  the exact credit count with the existing heap-edge scans at stable boundaries.
+  Runtime transition checks, heap edge lower bounds and zero outstanding
+  credits alone do not establish this invariant.
 - Validate the interaction of lexical scope drops, last-use transfers,
   transitive loans and CFG exits. Keep scope drops opt-in until their combined
   behavior is verified; retain conservative emission for differential tests.
@@ -1140,10 +1149,11 @@ Open:
   should be diagnosable (D3). No uniqueness polymorphism is introduced.
   Fingerprints remain two-level (interface versus implementation).
 - [ ] **Physical ownership roots in ARC auditing.** Extend auditing to actual
-  physical roots, recursing into managed fields of inline aggregates. Extend
-  root/edge coverage beyond the now-working compiler-process
-  credit/leak audit, and run audited compiler workloads in addition to
-  generated-program tests. Measure
+  physical roots, reusing the implemented recursive inline cell scanners.
+  Heap-edge enumeration and sampled compiler checkpoints are implemented;
+  exact root reconciliation must track live owning cells without scanning
+  uninitialized, borrowed or inactive reused storage. Run audited compiler
+  workloads in addition to generated-program tests. Measure
   before/after accumulation counts and, where feasible, self-compilation
   time/memory; revert optimizations that do not improve their intended
   workload.

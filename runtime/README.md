@@ -30,8 +30,23 @@ The committed C seed and compiler/IR drivers link this same runtime.
   without any allocation, but never after a panic or an audit failure.
   The existing reserved audit-failure exit code is 86. Generated-program
   panic tests still receive the original panic diagnostic and do not require
-  normal-exit cleanup. Full root/edge auditing in rewrite-generated code
-  (including recursive inline aggregates) remains separate work.
+  normal-exit cleanup.
+- `SIRIUS_ARC_AUDIT_EDGE_INTERVAL=N` enables whole-live-heap scans at the
+  first generated function entry and then every N function entries/returns
+  (0 or unset disables them). `SIRIUS_ARC_AUDIT_EDGE_REPORT=1` additionally
+  reports the number of checkpoints on normal exit. Scans are independent of
+  copy/drop callbacks: type-specialized cell scanners traverse inline record
+  fields, present optional payloads and active union alternatives. Arrays scan
+  initialized elements and dictionaries scan occupied keys/values; every owned
+  occurrence is counted, including aliases. Constructors register their
+  scanners, CoW clones preserve them, and runtime-built string arrays also
+  register them. A collection with copy/drop callbacks must be configured by
+  the time a checkpoint runs; a NULL scanner explicitly denotes a leaf cell.
+  Scans reject untracked children and insufficient incoming credits. They do
+  not prove exact root/edge equality without independent stack enumeration.
+  Checkpoints are outside runtime helpers so that intermediate transfers and
+  temporary cells are not mistaken for stable heap states. Ordinary builds
+  compile out scanner metadata and checkpoint calls.
 
 The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;
