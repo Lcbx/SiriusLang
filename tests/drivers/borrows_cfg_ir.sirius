@@ -79,4 +79,35 @@ def main() -> i64
 	let invalid_reader = IR.Function("reader", IR.plain_program([IR.Drop(0), IR.Constant(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
 	if IR.verify_module(IR.Module([entry, invalid_reader], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
 		return 11
+	# All three in-place mutation families must reject a borrowed receiver.
+	# The same instruction on an owned parameter is valid.
+	let array = IR.intern_array(record.table, i)
+	let collection = IR.intern_record(array.table, [IR.RecordField("items", array.id)])
+	let receivers = [array.id, r, collection.id]
+	let mutations: Array[IR.Instruction] = [IR.ArraySet(0, 1, 2, false), IR.SetField(0, 0, 2, false), IR.FieldUpdate(0, [0], IR.FieldReplace(), 1, 2, IR.NoTransfer())]
+	for n in 0..len(mutations)
+		let receiver = receivers[!n]
+		var value: IR.Instruction = IR.Constant(2, 7)
+		var value_type = i
+		if n == 1
+			value = IR.StringConstant(2, "new")
+			value_type = t
+		let slots = [receiver, i, value_type]
+		let code: Array[IR.Instruction] = [IR.Constant(1, 0), value, mutations[!n]]
+		var cleanup = Array[i64]()
+		if n == 1
+			cleanup = [2]
+		let loan = IR.Function("mutator", IR.plain_program(code.append(IR.ReturnTake(1, cleanup)), 3, "", 0), [receiver], i, slots, [0, -1, -1])
+		let bad_error = IR.verify_module(IR.Module([entry, loan], 0, collection.table, "", 0))
+		if bad_error != "mutator: mutation of borrowed slot"
+			print(bad_error)
+			return 12
+		var owned_cleanup = [0]
+		if n == 1
+			owned_cleanup = owned_cleanup.append(2)
+		let owned = IR.owned_function("mutator", IR.plain_program(code.append(IR.ReturnTake(1, owned_cleanup)), 3, "", 0), [receiver], i, slots)
+		let good_error = IR.verify_module(IR.Module([entry, owned], 0, collection.table, "", 0))
+		if good_error != ""
+			print(good_error)
+			return 13
 	return 0

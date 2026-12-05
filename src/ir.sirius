@@ -822,6 +822,11 @@ def invalid_flow(error: string) -> DecodedFlow
 
 # In-place writes do not have a Flow destination.
 def mutation_slot(instruction: Instruction) -> i64
+	# Most instructions do not mutate a receiver. Avoid the large exhaustive
+	# negative tag group on this hot path; retain exhaustive payload dispatch.
+	let tag = Instruction.index(instruction)
+	if tag != Instruction.index(ArraySet) and tag != Instruction.index(SetField) and tag != Instruction.index(FieldUpdate)
+		return -1
 	match instruction
 		ArraySet(input, index, item, take_item)
 			return input

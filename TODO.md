@@ -208,7 +208,13 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   On the matched compiler graph this cuts combined-mode labels by 39.2%;
   combined-reuse translation is faster, while dense translation is marginally
   slower. See [CFG measurements](benchmarks/ownership/README.md#cleanup-specific-cfg-compaction-december-5).
-  Next reduce lexical metadata/analysis costs before considering promotion.
+  Profiling the current default/combined pipelines identified repeated
+  mutation-slot dispatch as a hot path; a cheap negative tag guard avoids
+  exhaustive grouped matching for non-mutating instructions. See
+  [mutation query measurements](benchmarks/ownership/README.md#fast-mutation-slot-query-december-5).
+  The repeated decoder and initialization verifier remain the principal
+  analysis candidates; investigate reuse of verified facts without weakening
+  pass-boundary checks. Keep policy promotion evidence-gated.
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the

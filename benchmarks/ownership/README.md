@@ -2449,3 +2449,42 @@ C and a modest improvement in reuse translation, despite a 2% dense median
 increase. No general Nop pass or additional verification pass is introduced.
 The default pipeline is unchanged. Five selected audited regression scripts
 passed, including 78 exhaustive MIR and 42 exact frame-root combinations.
+
+
+## Fast mutation-slot query (December 5)
+
+Profiled the preceding ordinary Clang `-O0 -pg` compiler on its complete,
+unchanged source graph using gprof. The emitted symbol `f70` implements
+`mutation_slot`, which classifies in-place array, record, and field updates.
+In the flat profiles it had 947,357 calls / 0.15 s self time (default) and
+1,340,210 calls / 0.21 s self time (combined-drops). The adjacent decoder
+(`f71`) and initialization verifier (`f76`) also ranked highly. Instrumented
+profile times are not ordinary execution times.
+
+The negative group of the exhaustive instruction match is expensive for
+ordinary non-mutating instructions. Guard the payload match with a tag test
+for the three mutation families. Keep the exhaustive match as a check on
+instruction coverage; any new mutating alternative must also update the
+fast-path guard. No Flow layout, ownership policy or verifier change.
+
+Matched C generation using ordinary Clang `-O0` compiler binaries, three
+alternating runs per version, on the same preceding source graph:
+
+| Mode | Before median (s) | After median (s) | Emitted C |
+| --- | ---: | ---: | --- |
+| Default | 3.352 | 3.089 | identical |
+| Combined drops | 4.738 | 4.467 | identical |
+| Combined reuse | 5.713 | 5.347 | identical |
+
+Raw paired times (before/after): default 3.194/3.703, 3.352/3.089,
+3.429/3.068; combined 4.738/4.573, 4.929/4.467, 4.663/4.250;
+reuse 5.713/5.054, 6.408/5.347, 5.369/7.282. The final reuse sample
+coincided with building the audited candidate, so the reuse timing is
+particularly noisy. These small samples are indicative, not a statistical
+speedup guarantee. The regenerated bootstrap grows by 1,217 bytes.
+
+Regression coverage explicitly checks that ArraySet, SetField and FieldUpdate
+reject mutation of borrowed parameters but accept the corresponding owned
+receiver. More general grouped tag-test emission and reuse of decoder or
+verification results merit separate experiments; no correctness checks were
+removed in this change.
