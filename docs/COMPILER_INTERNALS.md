@@ -162,10 +162,13 @@ availability, stable loans and sparse cleanup. `--combined-reuse` (linked
 modules: `--compile-modules-combined-reuse`) additionally uses verified physical
 slot reuse. The default pipeline is unchanged: both combined modes are opt-in.
 Final sparse verification proves which `Clear` instructions see an empty
-slot on every incoming path. The combined modes now delete exactly those
-clears before layout, remap targets and source points, and verify the compact
-body again before computing physical intervals and cleanup plans. A clear
-with a possibly owning predecessor (including a loop backedge) stays.
+slot on every incoming path. The combined modes delete those clears before layout. In the same bodies,
+compaction removes inert `Nop` instructions and redirects an empty backward
+cleanup trampoline after a terminator to its already mapped target. It keeps
+jumps with fallthrough predecessors and preserves control-flow cycles. Targets
+and surviving source points are remapped; the compact body is verified again
+before computing physical intervals and cleanup plans. A clear with a possibly
+owning predecessor (including a loop backedge) stays.
 Sparse reused layouts also omit unreferenced typed non-parameter slots
 (the verified interval is `(0, 0)`). Parameters still have an entry store;
 possible cleanup roots and zero-initialization slots must have physical

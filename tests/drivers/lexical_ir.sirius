@@ -68,12 +68,51 @@ def compact_test() -> i64
 		return 26
 	return 0
 
+# Empty taken-edge trampolines can bypass their jump, while an inline
+# cleanup with a fallthrough predecessor still needs its control transfer.
+def compact_edges_test() -> i64
+	let types = [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_I64]
+	let code: Array[IR.Instruction] = [IR.Clear(2), IR.Nop(), IR.Constant(0, 0), IR.Branch(0, 10), IR.StringConstant(1, "live"), IR.Clear(1), IR.Nop(), IR.Jump(8), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2]), IR.Nop(), IR.Clear(2), IR.Jump(8)]
+	let ranges = [IR.Lifetime(0, 13), IR.Lifetime(0, 13), IR.Lifetime(0, 13), IR.Lifetime(0, 13)]
+	let body = IR.Program(code, len(types), "", 42, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 13))
+	let module = IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+	let expected: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Branch(0, 5), IR.StringConstant(1, "live"), IR.Clear(1), IR.Jump(5), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
+	for mode in 0..2
+		let result = IR.compact_emission_layout(module, mode == 1)
+		if result.layout.error != ""
+			print(result.layout.error)
+			return 28
+		let actual = result.module.functions[!0].body
+		if len(actual.instructions) != len(expected) or not same_points(actual.lexical.points, [2, 3, 4, 5, 7, 8, 9]) or not same_ranges(actual.lexical.ranges, ranges)
+			return 29
+		for j in 0..len(expected)
+			if actual.instructions[!j] != expected[!j]
+				return 30
+	# A cycle containing only inert instructions must remain a cycle.
+	let cycle: Array[IR.Instruction] = [IR.Clear(1), IR.Constant(0, 0), IR.Branch(0, 5), IR.Nop(), IR.Jump(3), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
+	let cycle_module = IR.Module([IR.owned_function("main", IR.plain_program(cycle, 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
+	let result = IR.compact_emission_layout(cycle_module, true)
+	if result.layout.error != ""
+		print(result.layout.error)
+		return 31
+	let actual = result.module.functions[!0].body.instructions
+	let expected_cycle: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Branch(0, 3), IR.Jump(2), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
+	if len(actual) != len(expected_cycle)
+		return 32
+	for j in 0..len(expected_cycle)
+		if actual[!j] != expected_cycle[!j]
+			return 33
+	return 0
+
 # Exact source-point ranges and private cleanup trampolines, including a
 # Jump with cleanup and a shared successor that must bypass another edge's.
 def main() -> i64
 	let compact_error = compact_test()
 	if compact_error != 0
 		return compact_error
+	let edge_error = compact_edges_test()
+	if edge_error != 0
+		return edge_error
 	let i = IR.TYPE_I64
 	let t = IR.TYPE_STRING
 	let b = IR.TYPE_BOOL
@@ -179,7 +218,7 @@ def main() -> i64
 		print(IR.verify_module(scoped_source))
 		return 11
 	# Both passes must run; compare their uncompressed result with the
-	# final prepared body, which removes exactly the proven-empty clears.
+	# final prepared body, which removes at least the proven-empty clears.
 	let before = IR.drop_dead_values(IR.infer_borrows(scoped))
 	let before_layout = IR.verify_emission_layout(before, false, true)
 	if before_layout.error != "" or len(before_layout.cleanups[!0].empty_clears) == 0
@@ -193,7 +232,7 @@ def main() -> i64
 		for instruction in combined.module.functions[!0].body.instructions
 			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Drop)
 				drops += 1
-		if drops == 0 or len(combined.layout.cleanups[!0].empty_clears) != 0 or len(combined.module.functions[!0].body.instructions) != len(before.functions[!0].body.instructions) - len(before_layout.cleanups[!0].empty_clears)
+		if drops == 0 or len(combined.layout.cleanups[!0].empty_clears) != 0 or len(combined.module.functions[!0].body.instructions) > len(before.functions[!0].body.instructions) - len(before_layout.cleanups[!0].empty_clears)
 			return 15
 		let prepared = IR.prepare_emission(lowered, true, true, mode == 1)
 		if prepared.layout.error != "" or IR.verify_module(prepared.module) != ""

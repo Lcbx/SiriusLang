@@ -2419,3 +2419,33 @@ compiler suite in both combined modes. An independently audited generation-2
 bootstrap and a compiler built in combined-reuse mode reproduce default C
 byte-for-byte (743 sampled exact MIR checks during the latter self-compilation).
 The complete suite and GCC/Windows validation remain outstanding.
+
+
+## Cleanup-specific CFG compaction (December 5)
+
+Compared ordinary Clang `-O0` compiler executables built from the preceding
+and candidate bootstraps, using the same unchanged preceding compiler source
+module graph. No concurrent test runs; three alternating runs per combined
+mode. The default C was byte-identical to the preceding committed bootstrap.
+
+| Mode / metric | Before | After |
+| --- | ---: | ---: |
+| Default C bytes | 4,871,052 | 4,871,052 |
+| Combined C bytes | 4,957,549 | 4,028,623 |
+| Combined labels | 79,122 | 48,105 |
+| Combined dense cells | 49,986 | 49,986 |
+| Combined median seconds | 4.749 | 4.845 |
+| Combined-reuse C bytes | 4,792,435 | 3,862,501 |
+| Combined-reuse cells | 4,099 | 4,042 |
+| Combined-reuse managed cells | 2,059 | 2,046 |
+| Combined-reuse maximum cells per function | 285 | 284 |
+| Combined-reuse median seconds | 6.127 | 5.583 |
+
+Raw paired timings (before/after): combined 4.749/5.014, 4.968/4.658,
+4.730/4.845; reuse 6.075/5.484, 6.313/5.615, 6.127/5.583.
+Cell counts exclude separate borrowed cells and are not stack byte counts.
+Retain for the opt-in combined policies: a substantial reduction in generated
+C and a modest improvement in reuse translation, despite a 2% dense median
+increase. No general Nop pass or additional verification pass is introduced.
+The default pipeline is unchanged. Five selected audited regression scripts
+passed, including 78 exhaustive MIR and 42 exact frame-root combinations.

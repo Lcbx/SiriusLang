@@ -2181,26 +2181,42 @@ export def verify_module_layout(module: Module, reuse: bool) -> VerifiedLayout
 export def verify_emission_layout(module: Module, reuse: bool, sparse: bool) -> VerifiedLayout
 	return check_emission_layout(module, reuse, sparse, true, false).layout
 
-# A verified empty Clear falls through to the next surviving instruction.
+# Compact in the same pass as verified-empty clears. Nops are inert at
+# this late stage, after lexical cleanup and borrowing have been resolved.
+# An empty backward trampoline after a terminator can redirect its whole
+# pending run to an already mapped target. Never thread forward or cyclic
+# runs, and never remove a jump that an implicit fallthrough still needs.
 # Preserve logical slots and source-relative lifetime ranges.
-def compact_clear_function(function: Function, empty_clears: Array[i64]) -> Function
+def compact_clear_function(function: Function, flows: Array[Flow], empty_clears: Array[i64]) -> Function
 	let body = function.body
 	var targets = Array[i64]()
+	var survivors = Array[i64]()
 	var cursor = 0
-	var size = 0
-	for pc in 0..len(body.instructions)
-		targets = targets.append(size)
-		if cursor < len(empty_clears) and empty_clears[!cursor] == pc
-			cursor += 1
-		else
-			size += 1
-	var code = Array[Instruction]()
-	var points = Array[i64]()
-	cursor = 0
+	var pending = 0
+	var terminated = false
 	for pc in 0..len(body.instructions)
 		if cursor < len(empty_clears) and empty_clears[!cursor] == pc
 			cursor += 1
 			continue
+		let tag = Instruction.index(body.instructions[!pc])
+		if tag == Instruction.index(Nop)
+			continue
+		let next = flows[!pc].next
+		if tag == Instruction.index(Jump) and terminated and pending < pc and next < pending
+			let target = targets[!next]
+			for j in pending..pc + 1
+				targets = targets.append(target)
+			pending = pc + 1
+			continue
+		let target = len(survivors)
+		for j in pending..pc + 1
+			targets = targets.append(target)
+		survivors = survivors.append(pc)
+		pending = pc + 1
+		terminated = next < 0 or tag == Instruction.index(Jump)
+	var code = Array[Instruction]()
+	var points = Array[i64]()
+	for pc in survivors
 		let instruction = body.instructions[!pc]
 		match instruction
 			Branch(input, target)
@@ -2244,7 +2260,7 @@ def check_emission_layout(module: Module, reuse: bool, sparse: bool, check_types
 		if loan_error != ""
 			return PreparedEmission(module, VerifiedLayout([], [], function.name + ": " + loan_error))
 		if compact and len(checked.cleanup.empty_clears) != 0
-			function = compact_clear_function(function, checked.cleanup.empty_clears)
+			function = compact_clear_function(function, decoded.flows, checked.cleanup.empty_clears)
 			decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table, function.borrows)
 			checked = verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse)
 			if checked.error != ""

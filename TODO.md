@@ -203,8 +203,12 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   skips typed non-parameter slots with no verified physical uses, instead
   of allocating overlapping entry cells for them. See
   [compaction measurements](benchmarks/ownership/README.md#compacting-redundant-clears-december-5).
-  Next investigate remaining empty edge trampolines and Nops, and reduce
-  lexical metadata/analysis costs before considering promotion.
+  Cleanup-specific compaction now also removes inert Nops and threads empty
+  backward trampolines without fallthrough in bodies already being compacted.
+  On the matched compiler graph this cuts combined-mode labels by 39.2%;
+  combined-reuse translation is faster, while dense translation is marginally
+  slower. See [CFG measurements](benchmarks/ownership/README.md#cleanup-specific-cfg-compaction-december-5).
+  Next reduce lexical metadata/analysis costs before considering promotion.
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the
@@ -1127,9 +1131,9 @@ Open:
   Keep scope drops opt-in: metadata increases compiler memory/time even in
   normal mode. The experimental combined policies now compose lexical cleanup
   with borrowing and last-use drops and remove proven-empty clears before
-  physical slot allocation. P1: investigate redundant edge trampolines and
-  borrowed-clear Nops, and reduce lexical metadata/analysis costs if
-  measurements justify it; compare combined and default policies before
+  physical slot allocation. Combined compaction also removes inert Nops
+  and empty backward edge trampolines without fallthrough. P1: reduce
+  lexical metadata/analysis costs if measurements justify it; compare combined and default policies before
   promotion. Liveness now includes transitive borrow-owner dependencies;
   those facts now drive experimental physical slot reuse (8A); reuse them for
   the parallel-region rule (§8.1).
