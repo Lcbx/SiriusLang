@@ -93,7 +93,7 @@ def main():
         source = root / 'source.sirius'
         output = root / 'output.c'
         source.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
-        for flag in ('', '--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots'):
+        for flag in ('', '--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots', '--combined-drops', '--combined-reuse'):
             result = run_list([compiler, *([flag] if flag else []), source, output])
             assert result.returncode == 0 and result.stderr == b'', result
         source.write_text('def main() -> i64\n\treturn missing_name\n', encoding='utf-8')

@@ -95,7 +95,7 @@ def compiler_override() -> Path | None:
 	return register_compiler(resolve_executable(name), audited=os.environ.get('SIRIUS_COMPILER_AUDIT') == '1') if name else None
 
 
-_OWNERSHIP_OPTIONS = ('--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots')
+_OWNERSHIP_OPTIONS = ('--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots', '--combined-drops', '--combined-reuse')
 _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for option in _OWNERSHIP_OPTIONS))
 
 

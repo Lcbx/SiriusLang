@@ -15,7 +15,7 @@ def main() -> i64
 		for unit in graph.units
 			print(unit.name)
 		return 0
-	if len(args) == 5 and (args[!1] == "--compile-modules" or args[!1] == "--compile-modules-reuse-slots" or args[!1] == "--compile-modules-early-drops" or args[!1] == "--compile-modules-scope-drops" or args[!1] == "--compile-modules-conservative-ownership")
+	if len(args) == 5 and (args[!1] == "--compile-modules" or args[!1] == "--compile-modules-reuse-slots" or args[!1] == "--compile-modules-early-drops" or args[!1] == "--compile-modules-scope-drops" or args[!1] == "--compile-modules-conservative-ownership" or args[!1] == "--compile-modules-combined-drops" or args[!1] == "--compile-modules-combined-reuse")
 		let graph = Modules.load(args[!2], args[!3])
 		if graph.error != ""
 			eprint("ERROR " + graph.error)
@@ -28,6 +28,8 @@ def main() -> i64
 			result = Emit.emit_reuse(raw)
 		elif args[!1] == "--compile-modules-scope-drops"
 			result = Emit.emit_scope_drops(raw)
+		elif args[!1] == "--compile-modules-combined-drops" or args[!1] == "--compile-modules-combined-reuse"
+			result = Emit.emit_combined(raw, args[!1] == "--compile-modules-combined-reuse")
 		else
 			result = Emit.emit(raw)
 		if result.error != ""
@@ -37,8 +39,8 @@ def main() -> i64
 			eprint("cannot write output: " + args[!4])
 			return EXIT_IO_OR_USAGE_ERROR
 		return 0
-	if len(args) != 3 and not (len(args) == 4 and (args[!1] == "--reuse-slots" or args[!1] == "--early-drops" or args[!1] == "--scope-drops" or args[!1] == "--conservative-ownership"))
-		eprint("usage: rewrite [--conservative-ownership or --scope-drops or --early-drops or --reuse-slots] input.sirius output.c | rewrite --check-modules source-root Entry | rewrite --compile-modules source-root Entry output.c | rewrite --compile-modules-conservative-ownership source-root Entry output.c | rewrite --compile-modules-reuse-slots source-root Entry output.c | rewrite --compile-modules-early-drops source-root Entry output.c | rewrite --compile-modules-scope-drops source-root Entry output.c")
+	if len(args) != 3 and not (len(args) == 4 and (args[!1] == "--reuse-slots" or args[!1] == "--early-drops" or args[!1] == "--scope-drops" or args[!1] == "--conservative-ownership" or args[!1] == "--combined-drops" or args[!1] == "--combined-reuse"))
+		eprint("usage: rewrite [--conservative-ownership or --scope-drops or --early-drops or --reuse-slots or --combined-drops or --combined-reuse] input.sirius output.c | rewrite --check-modules source-root Entry | rewrite --compile-modules source-root Entry output.c | rewrite --compile-modules-conservative-ownership source-root Entry output.c | rewrite --compile-modules-reuse-slots source-root Entry output.c | rewrite --compile-modules-early-drops source-root Entry output.c | rewrite --compile-modules-scope-drops source-root Entry output.c | rewrite --compile-modules-combined-drops source-root Entry output.c | rewrite --compile-modules-combined-reuse source-root Entry output.c")
 		return EXIT_IO_OR_USAGE_ERROR
 	var offset = 0
 	if len(args) == 4
@@ -47,6 +49,8 @@ def main() -> i64
 	var result = Emit.Result("", "", 0)
 	if offset == 1 and args[!1] == "--scope-drops"
 		result = Emit.emit_scope_drops(Lower.lower(contents))
+	elif offset == 1 and (args[!1] == "--combined-drops" or args[!1] == "--combined-reuse")
+		result = Emit.emit_combined(Lower.lower(contents), args[!1] == "--combined-reuse")
 	elif offset == 1 and args[!1] == "--reuse-slots"
 		result = Emit.emit_reuse(Lower.lower(contents))
 	elif offset == 1 and args[!1] == "--conservative-ownership"

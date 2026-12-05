@@ -122,8 +122,11 @@ def managed_facts() -> bool
 def preparation_boundary() -> bool
 	let array = IR.intern_array(IR.initial_types(), IR.TYPE_I64)
 	let raw = entry(array.table)
-	for mode in 0..4
-		let prepared = IR.prepare_emission(raw, mode == 0 or mode == 3, mode == 2, mode == 3)
+	for mode in 0..6
+		let early = mode == 0 or mode >= 3
+		let scope = mode == 2 or mode >= 4
+		let reuse = mode == 3 or mode == 5
+		let prepared = IR.prepare_emission(raw, early, scope, reuse)
 		if prepared.layout.error != "" or IR.verify_module(prepared.module) != "" or prepared.module.type_table != raw.type_table
 			return false
 		var corrupt = prepared.module
@@ -131,7 +134,7 @@ def preparation_boundary() -> bool
 		let expected = "invalid managed type fact"
 		if IR.verify_emission_layout(corrupt, true, true).error != expected or IR.infer_borrows(corrupt).error != expected or IR.drop_dead_values(corrupt).error != expected or IR.drop_lexical_values(corrupt).error != expected
 			return false
-		if IR.prepare_emission(corrupt, mode == 0 or mode == 3, mode == 2, mode == 3).layout.error != expected
+		if IR.prepare_emission(corrupt, early, scope, reuse).layout.error != expected
 			return false
 		if IR.verify_module(prepared.module) != ""
 			return false

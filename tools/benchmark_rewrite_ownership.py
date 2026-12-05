@@ -83,7 +83,7 @@ def main():
     parser.add_argument('--audit-size', type=int, default=16, help='0 disables separate small ARC run')
     parser.add_argument('--optimization', choices=['0', '2', '3'], default='2')
     parser.add_argument('--cc', help='C11 compiler path (default project selection)')
-    parser.add_argument('--ownership', choices=['default', 'conservative', 'scope-drops'], default='default',
+    parser.add_argument('--ownership', choices=['default', 'conservative', 'scope-drops', 'combined-drops', 'combined-reuse'], default='default',
                         help='ownership policy for generated programs')
     parser.add_argument('--compiler', type=Path, help='existing rewrite compiler (default seed-built R1)')
     parser.add_argument('--timeout', type=float, default=120, help='per native run/translation, seconds')
@@ -105,7 +105,8 @@ def main():
     if args.rss and (platform.system() != 'Linux' or not rss_tool.is_file()):
         parser.error('--rss requires GNU /usr/bin/time on Linux')
     ownership_flags = {'default': [], 'conservative': ['--conservative-ownership'],
-                       'scope-drops': ['--scope-drops']}[args.ownership]
+                       'scope-drops': ['--scope-drops'], 'combined-drops': ['--combined-drops'],
+                       'combined-reuse': ['--combined-reuse']}[args.ownership]
     report = {'schema': 1, 'ownership': args.ownership, 'platform': platform.platform(), 'machine': platform.machine(),
               'processor': platform.processor(), 'cc': execute([cc, '--version']).stdout.splitlines()[0],
               'flags': list(flags), 'link_flags': list(link_flags(cc)),

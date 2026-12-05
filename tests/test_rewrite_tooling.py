@@ -35,7 +35,9 @@ def test_fresh_output(root):
 
     for command in ([compiler, source, output],
                     [compiler, '--reuse-slots', source, output],
-                    [compiler, '--compile-modules-scope-drops', root, 'Main', output]):
+                    [compiler, '--compile-modules-scope-drops', root, 'Main', output],
+                    [compiler, '--combined-drops', source, output],
+                    [compiler, '--compile-modules-combined-reuse', root, 'Main', output]):
         output.write_bytes(b'old C')
         with patch('build_support.subprocess.run', return_value=ok):
             rejects(RuntimeError, lambda: run_list(command), 'without producing nonempty C')

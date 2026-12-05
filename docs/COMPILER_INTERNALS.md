@@ -151,9 +151,20 @@ points.
 `Clear` operations when an edge leaves a managed slot's interval, including
 loop backedges and break/continue. Return still transfers its result and
 cleans the frame. Inline aggregates release managed children, not wrappers.
-This mode is experimental and replaces (rather than combines with) default
-borrow inference and last-use optimization; temporaries
-conservatively inherit lexical ranges. Physical slots are not reused yet.
+This standalone scope-drop mode replaces default borrow inference and
+last-use optimization; temporaries conservatively inherit lexical ranges.
+`--combined-drops` (linked modules: `--compile-modules-combined-drops`)
+experiments with running lexical edge cleanup **before** borrow inference,
+loan/field canonicalization and last-use drops/transfers. The borrow pass
+replaces conditional clears of borrowed cells with `Nop`; owned conditional
+clears remain kills in liveness, not strict reads. Final verification checks
+availability, stable loans and sparse cleanup. `--combined-reuse` (linked
+modules: `--compile-modules-combined-reuse`) additionally uses verified physical
+slot reuse. The default pipeline is unchanged: both combined modes are opt-in.
+A conditional clear may be redundant after a last-use drop; the sparse cleanup
+plan can omit the corresponding C release but the MIR label and conservative
+interval still remain. Combined mode is for correctness validation, not a
+claimed performance improvement.
 See the [lexical-drop measurements](../benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
 See the [edge-drop study](../benchmarks/ownership/README.md#experimental-edge-drops-december-3).
 See the [ownership measurements](../benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
@@ -183,7 +194,7 @@ logical MIR IDs. It includes conditional `Clear` writes even when their logical
 slot may be empty, and keeps possibly occupied roots until they are cleared or
 transferred. Borrowed slots reuse compatible non-owning cells in a disjoint
 storage group range, using the same verified intervals and owner dependencies.
-They are never initialized or cleaned as owning roots. In both last-use
+They are never initialized or cleaned as owning roots. In all last-use
 layouts the final verifier tracks all possibly owned slots and supplies a
 sparse cleanup plan. C omits `Clear` for a proven-empty slot and releases only
 possibly occupied slots at each return, excluding the transferred result.
@@ -197,7 +208,7 @@ entry zeroing; all other cells are written before any read of their contents.
 Reuse keeps owning and borrowed cells separate and excludes overlapping
 possibly owned intervals; consuming operations reset their old cells.
 Logical MIR cleanup lists remain complete and verified. Conservative and
-scope-drop emission retain full-frame zeroing and cleanup. Final verification shares
+standalone scope-drop emission retain full-frame zeroing and cleanup. Final verification shares
 decoded flow information with interval construction; only interval envelopes
 and sparse emission plans survive verification. Boundary extrema are computed
 with packed-bitset sweeps and the first-fit search is grouped by compatible

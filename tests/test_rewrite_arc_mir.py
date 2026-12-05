@@ -104,7 +104,8 @@ def main():
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
-    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'])
+    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'],
+             ['--combined-drops'], ['--combined-reuse'])
     with tempfile.TemporaryDirectory(prefix='sirius-arc-mir-') as td:
         root = Path(td)
         generated, binary = root / 'generated.c', executable_path(root / 'program')
@@ -135,7 +136,31 @@ def main():
                 sampled = run_audit(binary, 7, roots=11)
                 assert (sampled.returncode, normalize_newlines(sampled.stdout)) == (0, expected), (fixture, flags, sampled)
                 assert count(sampled) == (total - 1) // 7 + 1, sampled
-            print(f'PASS every MIR instruction and sampling: {fixture.name}, all four modes', flush=True)
+            print(f'PASS every MIR instruction and sampling: {fixture.name}, all six modes', flush=True)
+
+        # Exercise the linked-module CLI with a managed cross-module call,
+        # also verifying that fresh-output enforcement handles both modes.
+        modules = root / 'modules'
+        modules.mkdir()
+        (modules / 'Lib.sirius').write_text(
+            'export def read(values: Array[string]) -> i64\n'
+            '\tlet copy = values\n\treturn len(copy)\n', encoding='utf-8')
+        entry = modules / 'Main.sirius'
+        entry.write_text('import Lib alias L\ndef main() -> i64\n'
+                         '\tif true\n\t\tlet values = ["a", "b"]\n'
+                         '\t\tprint(L.read(values))\n\treturn 0\n', encoding='utf-8')
+        for flag in ('--compile-modules-combined-drops', '--compile-modules-combined-reuse'):
+            run_list([compiler, flag, modules, 'Main', generated], check=True)
+            compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
+            result = run_audit(binary, 1, roots=1)
+            assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'2\n'), (flag, result)
+            assert count(result) > 1, result
+        entry.write_text('def main() -> i64\n\tif true\n\t\tlet values = ["a"]\n'
+                         '\treturn len(values)\n', encoding='utf-8')
+        for flag in ('--compile-modules-combined-drops', '--compile-modules-combined-reuse'):
+            result = run_list([compiler, flag, modules, 'Main', generated])
+            assert result.returncode == 1 and b'ERROR' in result.stderr and not generated.exists(), (flag, result)
+        print('PASS linked combined modes, exhaustive audit and invalid escaped binding', flush=True)
 
         # An extra retain/release pair changes neither final credits nor
         # function-boundary counts. At an intermediate stable instruction

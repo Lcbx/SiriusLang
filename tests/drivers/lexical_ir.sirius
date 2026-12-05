@@ -127,6 +127,28 @@ def main() -> i64
 	if IR.verify_module(scoped_source) != ""
 		print(IR.verify_module(scoped_source))
 		return 11
+	# Both passes must actually run: retain scope-edge Clears in logical
+	# MIR, add last-use Drops, and infer a read-only parameter loan.
+	for mode in 0..2
+		let combined = IR.prepare_emission(raw, true, true, mode == 1)
+		if combined.layout.error != "" or IR.verify_module(combined.module) != ""
+			print(combined.layout.error)
+			return 14
+		var clears = 0
+		var drops = 0
+		for instruction in combined.module.functions[!0].body.instructions
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Clear)
+				clears += 1
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Drop)
+				drops += 1
+		if clears == 0 or drops == 0
+			return 15
+		let prepared = IR.prepare_emission(lowered, true, true, mode == 1)
+		if prepared.layout.error != "" or IR.verify_module(prepared.module) != ""
+			print(prepared.layout.error)
+			return 16
+		if IR.borrow_owner(prepared.module.functions[!0].borrows, 0) != 0
+			return 17
 	# Native code generated from the exact hand-built branch above.
 	let result = Emit.emit_scope_drops(raw)
 	let args = arguments()

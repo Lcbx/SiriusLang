@@ -3727,11 +3727,12 @@ export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, r
 	if error != ""
 		return PreparedEmission(raw, VerifiedLayout([], [], error))
 	var module = elaborate_ownership(raw)
-	if early_drops
-		module = infer_borrows_checked(module, false)
-		module = drop_dead_values_checked(module, false)
-	elif scope_drops
+	if scope_drops
 		module = drop_lexical_values_checked(module, false)
+	if early_drops and module.error == ""
+		module = infer_borrows_checked(module, false)
+		if module.error == ""
+			module = drop_dead_values_checked(module, false)
 	if module.error != ""
 		return PreparedEmission(module, VerifiedLayout([], [], "ownership elaboration: " + module.error))
 	let verified = check_emission_layout(module, reuse, early_drops, false)

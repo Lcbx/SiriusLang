@@ -191,10 +191,15 @@ Do not expand this phase into speculative ownership opcode or storage changes.
 - Continue validating lexical scope drops, last-use transfers, transitive
   loans and CFG exits on broader workloads. Exact counts do not validate
   borrowed-pointer provenance or lifetime independently, or detect all
-  missing initialization in ordinary sparse builds. Scope drops and default
-  borrow inference/last-use optimization are currently separate policies;
-  investigate composing them before enabling both. Keep scope drops opt-in
-  and retain conservative emission for differential tests.
+  missing initialization in ordinary sparse builds. Experimental `--combined-drops` and `--combined-reuse` run lexical cleanup
+  before borrow inference, canonicalization and last-use drops/transfers;
+  the latter enables slot reuse. Existing exhaustive MIR and frame-root
+  fixtures pass in both. The five focused ownership workloads show no gain
+  over default on retain counts, clones or peak buffers; combined C is larger.
+  Keep the default unchanged. Next investigate eliminating redundant scope
+  clears (including their interval constraints) without weakening verified
+  conditional cleanup at joins, and measure compiler cost before promotion.
+  Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the
   default unless stack pressure or measured benefit warrants a change.
@@ -1114,8 +1119,10 @@ Open:
   loops, branch edges, return, optional values and CoW snapshots. See
   [measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
   Keep scope drops opt-in: metadata increases compiler memory/time even in
-  normal mode. P1: validate combined lexical cleanup and last-use drops;
-  reduce metadata costs and redundant clears if measurements justify it. Liveness now includes transitive borrow-owner dependencies;
+  normal mode. The experimental combined policies now compose lexical cleanup
+  with borrowing and last-use drops. P1: reduce redundant scope clears and
+  metadata costs if measurements justify it; compare combined and default
+  compilation costs and stack reuse on compiler-sized workloads. Liveness now includes transitive borrow-owner dependencies;
   those facts now drive experimental physical slot reuse (8A); reuse them for
   the parallel-region rule (§8.1).
 - [ ] **Last-use transfers (default; remaining coverage and audit open).**

@@ -1409,5 +1409,8 @@ export def emit_early_drops(raw: IR.Module) -> Result
 export def emit_scope_drops(raw: IR.Module) -> Result
 	return emit_mode(raw, false, true, false)
 
+export def emit_combined(raw: IR.Module, reuse: bool) -> Result
+	return emit_mode(raw, true, true, reuse)
+
 export def compile(source: string) -> Result
 	return emit(Lower.lower(source))

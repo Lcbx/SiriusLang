@@ -61,7 +61,8 @@ def main():
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
-    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'])
+    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'],
+             ['--combined-drops'], ['--combined-reuse'])
     with tempfile.TemporaryDirectory(prefix='sirius-arc-roots-') as td:
         root = Path(td)
         source, inline = root / 'source.sirius', root / 'inline.sirius'
@@ -87,7 +88,7 @@ def main():
                 roots = re.search(rb'(\d+) exact root checkpoints', result.stderr)
                 edges = re.search(rb'(\d+) edge checkpoints', result.stderr)
                 assert roots and edges and int(roots[1]) > 0 and roots[1] == edges[1], result
-            print(f'PASS exact ARC roots at every function boundary: {fixture.name}, all four emission modes', flush=True)
+            print(f'PASS exact ARC roots at every function boundary: {fixture.name}, all six emission modes', flush=True)
         run_list([compiler, '--conservative-ownership', inline, generated], check=True)
         code = generated.read_text(encoding='utf-8')
         for duplicate in (False, True):
