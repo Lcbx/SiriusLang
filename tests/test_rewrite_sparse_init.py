@@ -20,6 +20,8 @@ from rewrite_paths import DRIVERS, RUNTIME, RUNTIME_C, SOURCE
 from test_support import run_list
 from test_rewrite_loan_audit import loan_fixtures
 from test_rewrite_loan_mir import MODES
+from test_rewrite_slot_occupancy import SCALAR, alias_body, rejects as rejects_static
+from check_rewrite_slot_occupancy import check as check_slots
 
 # Linux x86-64's low fixed executable range is supported by MSan. Avoid
 # occasional randomized PIE addresses outside its application-memory ranges.
@@ -95,6 +97,19 @@ def main():
         assert (audited.returncode, normalize_newlines(audited.stdout), normalize_newlines(audited.stderr)) == (
             0, b'7\n99\n9\n', b'Sirius ARC audit: clean exit\n'), audited
         print('PASS missing first-write initialization masked by exact ARC, rejected by MSan')
+
+        # A consistently wrong physical allocation can produce a stale but
+        # fully initialized scalar. MSan and ARC are not logical ID checks.
+        scalar = root / 'stale.sirius'
+        scalar.write_text(SCALAR, encoding='utf-8')
+        plain = emit(scalar, '')
+        bad = alias_body(plain, 'v[3]', 'v[1]')
+        build(bad)
+        clean(native(), b'99\n99\n')
+        run_list([compiler, '--slot-audit', scalar, generated], check=True)
+        reference = generated.read_text(encoding='utf-8')
+        rejects_static(lambda: check_slots(reference, bad), 'stale or uninitialized read')
+        print('PASS stale initialized scalar escapes MSan, rejected by logical occupancy')
 
         if os.environ.get('SIRIUS_MSAN_SELF_HOST') == '1':
             for mode in ('--compile-modules', '--compile-modules-combined-reuse'):

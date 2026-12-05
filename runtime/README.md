@@ -191,7 +191,7 @@ remains useful for observing actual borrowed reads/writes. Neither is a proof
 of unexecuted paths or ordinary sparse initialization (exact ARC scans still
 initialize otherwise unwritten owning cells).
 
-Two complementary tools check ordinary emission without executing the loan
+Complementary tools check ordinary emission without executing the loan
 instrumentation. `tools/check_rewrite_loan_operands.py` compares separately
 emitted ordinary and `--loan-audit` C for the same graph and ownership mode.
 At each prepared MIR label it compares the set of actual borrowed cells with
@@ -215,6 +215,16 @@ release-before-store helper passes exact ARC (frame zeroing masks the bug)
 but fails MSan. MSan observes executed uninitialized uses, not arbitrary
 wrong initialized values or unexecuted paths. Neither result promotes a
 policy. See [tooling commands](../docs/TOOLING.md#ordinary-emission-checks).
+
+The independent slot occupancy checker uses dense `--slot-audit` C and
+ordinary reused C, without consulting the candidate allocator's mapping or
+intervals. It checks ordered actual operands, logical occupants of scalar,
+borrowed and owned cells on all prepared CFG edges, and ordinary frame
+initialization/cleanup. It detects a consistent wrong scalar allocation
+that produces incorrect output while passing exact ARC and MSan. Unlike the
+native loan checks it does not observe runtime object identities, and it
+trusts the dense reference, logical effects and helper contracts. See
+[compiler internals](../docs/COMPILER_INTERNALS.md#independent-physical-occupancy-checking-experimental).
 
 ## Consuming collection operands
 

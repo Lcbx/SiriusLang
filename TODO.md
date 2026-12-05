@@ -270,9 +270,22 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   C and runtime without ARC frame zeroing: twelve fixtures in six modes pass,
   and default and combined-reuse compiler C fixed points pass. An incorrect
   release-before-initialization store passes exact ARC but fails MSan.
-  Keep both native loan observers and the static checker; next validate
-  logical occupancy of reused cells independently of the shared layout map,
-  including stale but initialized values, and check Windows behavior.
+  Keep both native loan observers and the static checker. A separate
+  `--slot-audit` dense reference now exports decoded logical effects and
+  cleanup choices; `check_rewrite_slot_occupancy.py` derives the reused
+  mapping from actual ordinary C operand occurrences, compares order and
+  multiplicity, and independently propagates possible logical occupants at
+  CFG joins/backedges. It checks ordinary zero initialization, all scalar,
+  borrowed and owning reads, simultaneous effects, owner overwrite, consumes,
+  elided clears and return cleanup. Twenty-two fixtures pass both reuse
+  policies. Both full compiler graphs pass (279 functions, 32,735 recovered
+  assignments, 100,456 operand occurrences, 56,165 logical reads per graph).
+  A consistently aliased scalar produces 99/99 instead of 41/99 while exact
+  ARC and MSan pass; occupancy rejects it. Owning overwrite and ordered/repeated
+  operand faults also fail. This check is independent of the reused interval
+  calculation and mapping, not of decoded MIR, the dense emitter or runtime
+  helper contracts. It does not independently prove lexical scope or heap
+  provenance, and common-mode bugs in dense and reused C can escape.
   See [MIR-driven loan audit](runtime/README.md#experimental-mir-driven-loan-audit).
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
@@ -284,11 +297,13 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   Combined cleanup alone does not change either extent. Main-thread limit
   experiments corroborate the difference (see
   [physical stack measurements](benchmarks/frames/README.md#physical-native-stack-measurements-december-5)).
-  Keep policies opt-in pending independent reused-cell occupancy and broader
-  effect coverage, and Windows validation. The static operand checker and
-  ordinary MSan runs provide additional bounded evidence; logical loan/call
-  provenance has an experimental native audit. Slot reuse has a distinct
-  measured benefit; do not tie its promotion to combined cleanup.
+  Keep policies opt-in pending Windows validation and broader independent
+  effect coverage (including common-mode dense/reused emission faults).
+  Reused-cell occupancy, static operand checking, ordinary MSan runs and
+  logical loan/call auditing provide complementary bounded evidence. Recheck
+  current native stack/time and fixed points on supported toolchains before
+  promotion; slot reuse has a distinct measured benefit and must not be tied
+  to combined cleanup.
 - Address remaining initialization/overwrite, consumption and borrow correctness
   gaps found by these audits. Runtime helper cleanup follows verified contracts.
   Records, optionals and unions remain inline; only shared backing buffers use

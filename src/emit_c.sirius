@@ -974,7 +974,26 @@ def loan_cleanup(function: IR.Function) -> string
 			lines = lines.append("loan_finish(" + loan_probe(function, slot) + ");\n")
 	return "".join(lines)
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout) -> string
+def slot_audit_ids(slots: Array[i64]) -> string
+	var items = Array[string]()
+	for slot in slots
+		items = items.append(str(slot))
+	return ",".join(items)
+
+# Only the dense, sparse-cleanup reference is annotated. The checker recovers
+# reused physical names from actual ordinary C, never from SlotLayout.
+def slot_audit_entry(function: IR.Function, names: Array[string]) -> string
+	var lines = ["/* S_SLOT_PARAMETERS " + str(len(function.parameters)) + " */\n"]
+	for slot in 0..len(names)
+		if names[!slot] != ""
+			lines = lines.append("/* S_SLOT_MAP " + str(slot) + " " + names[!slot] + " */\n")
+	return "".join(lines)
+
+def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, cleanup: Array[i64]) -> string
+	let init = str(initialize or step.requires_empty)
+	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
+
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan) -> string
 	let program = function.body
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
@@ -986,6 +1005,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	var clear_index = 0
 	var return_index = 0
 	var write_index = 0
+	if len(occupancy.steps) != 0
+		lines = lines.append(slot_audit_entry(function, names))
 	# Parameters use the inferred convention; borrowed cells are not cleaned.
 	for i in 0..len(function.parameters)
 		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
@@ -1002,6 +1023,12 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 		let initialize = sparse and write_index < len(plan.initial_writes) and plan.initial_writes[!write_index] == index
 		if initialize
 			write_index += 1
+		if len(occupancy.steps) != 0
+			let elided = clear_index < len(plan.empty_clears) and plan.empty_clears[!clear_index] == index
+			var roots = Array[i64]()
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.ReturnTake)
+				roots = plan.returns[!return_index]
+			lines = lines.append(slot_audit_step(occupancy.steps[!index], initialize, elided, roots))
 		match instruction
 			IR.MakeDict(dst)
 				let type = function.types[!dst]
@@ -1519,7 +1546,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool) -> Result
+export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result
+	if slot_audit and (not early_drops or reuse or loan_audit)
+		return Result("", "slot audit requires dense early-drop emission without loan instrumentation", 0)
 	let prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
 	let module = prepared.module
 	let verified = prepared.layout
@@ -1573,7 +1602,12 @@ export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse
 			loan = loan_layout(function, layout.names, audit)
 			if loan.error != ""
 				return Result("", function.name + ": " + loan.error, module.line)
-		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan)
+		var occupancy = IR.SlotAuditPlan([], "")
+		if slot_audit
+			occupancy = IR.slot_audit_plan(function, module.functions, module.type_table)
+			if occupancy.error != ""
+				return Result("", function.name + ": " + occupancy.error, module.line)
+		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)
@@ -1581,22 +1615,22 @@ export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse
 	return Result("".join(lines), "", 0)
 
 export def emit(raw: IR.Module) -> Result
-	return emit_mode(raw, true, false, false, false)
+	return emit_mode(raw, true, false, false, false, false)
 
 export def emit_reuse(raw: IR.Module) -> Result
-	return emit_mode(raw, true, false, true, false)
+	return emit_mode(raw, true, false, true, false, false)
 
 export def emit_conservative(raw: IR.Module) -> Result
-	return emit_mode(raw, false, false, false, false)
+	return emit_mode(raw, false, false, false, false, false)
 
 export def emit_early_drops(raw: IR.Module) -> Result
 	return emit(raw)
 
 export def emit_scope_drops(raw: IR.Module) -> Result
-	return emit_mode(raw, false, true, false, false)
+	return emit_mode(raw, false, true, false, false, false)
 
 export def emit_combined(raw: IR.Module, reuse: bool) -> Result
-	return emit_mode(raw, true, true, reuse, false)
+	return emit_mode(raw, true, true, reuse, false, false)
 
 export def compile(source: string) -> Result
 	return emit(Lower.lower(source))

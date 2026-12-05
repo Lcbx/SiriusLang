@@ -14,6 +14,43 @@ ownership credits. Ordinary emission does not construct the plan or emit
 these checks. See [runtime contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
 for dynamic checks, fault coverage and the remaining independence gaps.
 
+## Independent physical occupancy checking (experimental)
+
+`--slot-audit` emits a **dense** sparse-cleanup reference with comments for
+logical slot IDs, parameter count, final decoded MIR reads (including implicit
+loan owners), destinations, consumes and CFG edges, plus the cleanup plan's
+initialization, elided clear and return-root choices. It is supported for the
+default/early-drops and combined-drops policies, not for reused, scope-only or
+conservative emission. Removing the comments reproduces ordinary dense C.
+Ordinary builds do not construct the audit plan or emit its metadata.
+
+`tools/check_rewrite_slot_occupancy.py` compares that reference with ordinary
+C emitted under the corresponding reuse policy. It recovers the mapping from
+ordered storage occurrences in parameter assignments and prepared instruction
+bodies. All occurrences of each logical slot must name one declared compatible
+cell; the remaining C text must match. This compares operand order and repeated
+occurrences, not just sets. The reference's mapping must be one-to-one and cover
+its declared cells. The candidate's allocator intervals and mapping are not
+exported or consulted. The ordinary candidate declarations determine which
+cells really start zeroed; the ARC-only frame setup is excluded.
+
+An independent forward worklist merges *possible occupants* at basic-block
+entries, with distinct states for uninitialized storage, initialized empty
+storage and each logical ID. Every read must see the required ID on all
+incoming paths. Distinct simultaneous logical effects must not alias; owner
+writes must not discard a different owned value, even if it is never read
+again. The checker models consumes, empty-clear elision, conditional releases
+and return cleanup, and revisits loop headers after a backedge changes their
+state. It is conservative at joins and not a path-feasibility solver.
+
+This is independent of interval construction and coloring, not of the entire
+compiler: it trusts decoded logical effects and the dense C reference and
+cleanup choices, compares native text rather than interpreting arbitrary C,
+and does not validate helper internals or detect a common-mode emission bug.
+It checks ordinary frame occupancy, not heap identities or lexical lifetime
+semantics independently. Retain the runtime ARC and loan audits and MSan as
+complementary checks. See [tooling](TOOLING.md#ordinary-emission-checks).
+
 ## Typed C ownership helpers
 
 The C emitter uses `ownership_helper` as the common retain/release helper-name

@@ -3957,6 +3957,27 @@ export def loan_audit_plan(function: Function, functions: Array[Function], table
 		steps = steps.append(LoanStep(reads, writes, exits[!pc], sites[!pc], flow.next, flow.other))
 	return LoanAuditPlan(tracked, steps, "")
 
+# Audit-only logical effects. Deliberately do not consult liveness,
+# ownership intervals, or the physical allocator. A dense C reference
+# carries these facts for an independent native-storage occupancy check.
+export rec SlotAuditStep(dst: i64, reads: Array[i64], consumes: Array[i64], next: i64, other: i64, requires_empty: bool)
+export rec SlotAuditPlan(steps: Array[SlotAuditStep], error: string)
+
+export def slot_audit_plan(function: Function, functions: Array[Function], table: TypeTable) -> SlotAuditPlan
+	let decoded = decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return SlotAuditPlan([], decoded.error)
+	var steps = Array[SlotAuditStep]()
+	for flow in decoded.flows
+		var reads = Array[i64]()
+		for i in 0..slot_count(flow.inputs)
+			reads = reads.append(slot_at(flow.inputs, i))
+		var consumes = Array[i64]()
+		for i in 0..slot_count(flow.consumed)
+			consumes = consumes.append(slot_at(flow.consumed, i))
+		steps = steps.append(SlotAuditStep(flow.dst, reads, consumes, flow.next, flow.other, flow.requires_empty))
+	return SlotAuditPlan(steps, "")
+
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field
 # indices, tags, type IDs, function IDs and literal values are not slots.

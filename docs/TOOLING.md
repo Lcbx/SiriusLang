@@ -153,6 +153,31 @@ python tests/test_rewrite_loan_operands.py
 This checks borrowed operand sets, definitions, parameters and recognized
 owner writes at instruction labels, not general C semantics or operand order.
 
+For physical slot reuse, compare a separately annotated **dense** reference
+with ordinary reused C of the same prepared logical graph. The reference
+option only adds comments; do not combine it with `--loan-audit` or a reuse,
+scope-only or conservative policy. Pair the policies as follows:
+
+```sh
+.build/sirius --slot-audit --compile-modules src main .build/slot-reference.c
+.build/sirius --compile-modules-reuse-slots src main .build/slot-reuse.c
+python tools/check_rewrite_slot_occupancy.py .build/slot-reference.c .build/slot-reuse.c
+.build/sirius --slot-audit --compile-modules-combined-drops src main .build/slot-reference.c
+.build/sirius --compile-modules-combined-reuse src main .build/slot-reuse.c
+python tools/check_rewrite_slot_occupancy.py .build/slot-reference.c .build/slot-reuse.c
+python tests/test_rewrite_slot_occupancy.py
+SIRIUS_TEST_SLOT_AUDIT_FULL=1 python tests/test_rewrite_slot_occupancy.py
+```
+
+The last command additionally checks both complete compiler graphs. The
+checker recovers the actual physical mapping from ordered operand occurrences
+and propagates possible logical occupants over all prepared CFG edges. It
+checks scalar, borrowed and owning cells, actual ordinary zero initialization,
+owner overwrite, consumes and cleanup, including loops and joins. It is
+independent of the reused interval/mapping calculation but trusts the dense
+reference, decoded MIR effects and helper contracts. See
+[implementation notes](COMPILER_INTERNALS.md#independent-physical-occupancy-checking-experimental).
+
 For initialization validation without ARC audit's managed-frame zeroing, use
 Clang with MemorySanitizer on Linux x86-64. The test compiles both ordinary C
 and the runtime at `-O0` with MSan and without `SIRIUS_ARC_AUDIT`. The opt-in
@@ -169,7 +194,9 @@ SIRIUS_TEST_MSAN=1 SIRIUS_MSAN_SELF_HOST=1 python tests/test_rewrite_sparse_init
 `SIRIUS_MSAN_CC` selects the Clang executable (default `clang`). The second
 command adds default and combined-reuse native self-compilation fixed points;
 it is slower than the fixture-only test. MSan does not establish that an
-already initialized cell contains the correct logical occupant. Do not use
+already initialized cell contains the correct logical occupant; a deliberately
+aliased scalar passes MSan with incorrect output and fails the occupancy
+checker. Do not use
 these instrumented executables for stack or performance measurements.
 
 ## Native runtime boundary
