@@ -7,12 +7,14 @@
   design goals and open decisions. Its Appendix B describes the original compiler,
   not current implementation status.
 - Inspect the active source and tests to establish actual behavior. Use
-  `README.md` for the supported subset, `TODO.md` for active
+  `README.md` for orientation, `docs/LANGUAGE_SUBSET.md` for the supported
+  subset, `docs/COMPILER_INTERNALS.md` for implementation details, and `TODO.md` for active
   priorities, and `docs/history/reusable.md` for selective reuse of the original compiler.
 - The original compiler, runtime, interpreter, seed and historical test tools
   have been removed. Recover their source from the pre-removal revision if
-  needed. `docs/history/` and the old example and standard-library sources are
-  historical porting references, not competing specifications or active tests.
+  needed. `docs/history/` and the old standard-library sources are historical porting
+  references, not competing specifications. See `examples/README.md` for
+  examples verified with the current compiler and those awaiting porting.
 
 ## Language direction
 

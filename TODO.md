@@ -8,7 +8,8 @@ dependencies; Python handles test/build orchestration only.
   plan orders work for the active rewrite, not for compatibility with the
   original compiler; the design's general M0–M6 milestones do not require an
   interpreter before the rewrite can self-compile.
-- [README.md](README.md) records current behavior. Completed checklist items
+- [Implemented language subset](docs/LANGUAGE_SUBSET.md) records current behavior;
+  [README.md](README.md) is the repository overview. Completed checklist items
   describe implemented subsets, not necessarily full design conformance.
 - The removed original compiler is documented in [historical feature notes](docs/history/FEATURES.md); it is not a list of prerequisites for self-compilation.
 

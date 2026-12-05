@@ -6,9 +6,9 @@ Inspected 2026-11-02 at repository revision `33542df`. Paths below are relative
 to this directory; line ranges describe that snapshot. Function names are the
 more durable search keys. This is a source inspection and migration guide, not
 a claim that the listed components compile unchanged with the rewrite.
-The active design is [LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md), not the old
+The active design is [LANGUAGE_DESIGN.md](../../LANGUAGE_DESIGN.md), not the old
 compiler’s semantics. Prefer the design when they differ; consult
-[README.md](README.md) for current coverage and [TODO.md](TODO.md) for priorities.
+[implemented subset](../LANGUAGE_SUBSET.md) for current coverage and [TODO.md](../../TODO.md) for priorities.
 The source references remain a historical inspection map, not a fresh benchmark.
 
 The original compiler is the Sirius implementation in `../src`, supported by

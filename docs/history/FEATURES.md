@@ -2,7 +2,7 @@
 
 # Features supported by the removed Sirius compiler
 
-This inventory describes the removed compiler, not current support. See the [current supported subset](../../README.md).
+This inventory describes the removed compiler, not current support. See the [current supported subset](../LANGUAGE_SUBSET.md).
 
 - Values and types: `i64`, `f64`, `bool`, `string`, structural records,
   arrays, dictionaries, optionals, enums and labeled unions. Union indices

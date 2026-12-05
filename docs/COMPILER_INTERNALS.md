@@ -1,0 +1,332 @@
+# Compiler internals
+
+Detailed implementation notes for the active self-hosted compiler. Source and tests are authoritative. Paths and commands in prose are relative to the repository root. For build and audit commands see [tooling](TOOLING.md); for runtime ownership contracts see [runtime](../runtime/README.md). Historical measurements are identified by their benchmark links and are not current performance guarantees.
+
+## Default ownership optimization
+
+Native compilation runs ownership elaboration, inferred borrowing, identity-loan
+propagation, canonical record-field paths, scalar projection scheduling,
+then backward liveness, last-use drops and transfers by default. The emitter verifies raw,
+elaborated and transformed MIR. The same pipeline runs for single-file and
+linked-module compilation, and in the `Emit.emit` and `Emit.compile` APIs.
+The old `--early-drops` and `--compile-modules-early-drops` flags remain aliases
+for the default. For differential testing and profiling, explicitly select
+`--conservative-ownership input.sirius output.c` or
+`--compile-modules-conservative-ownership source-root Entry output.c`.
+This bypasses borrow inference and last-use optimization but retains verified ownership elaboration,
+local receiver takes, overwrite cleanup and frame cleanup.
+A dead-source `DupInit` and its planned source `Drop` become one `MoveInit`;
+inline aggregates transfer their children, not reference-counted wrappers.
+A direct `Call` can transfer dead managed arguments to consuming parameters,
+eliminating their caller credits and planned drops. `Call`, `MakeRecord` and
+`MakeArray` share `OperandOwnership` metadata: `NoTransfer` or
+`TransferPositions` with a nonempty list of direct operand positions. A dead
+repeated owned slot can transfer once; other occurrences retain it before the
+source is cleared. Live slots and slots also passed to borrowed parameters
+are not transferred. The verifier checks consumption and definite availability,
+including loop backedges.
+Dead owned operands can also transfer directly into inline records, present
+optionals and tagged unions (`MakeRecord` with transfer positions;
+`MakeOptional` and `MakeUnion` with `take_input = true`).
+Record construction can mix taken and retained fields; adjacent explicit drops
+of fresh constructor arguments are absorbed only within the same basic block.
+`ReadField`, `OptionalUnwrap`, `UnionField` and `UnionFields` with
+`take_input = true` consume a dead aggregate and transfer a managed child, releasing its remaining
+managed siblings. Borrowed slots, live snapshots and implicit
+loan-owner dependencies cannot be taken. Other slot-based transfer variants
+remain conservative about repeated inputs. Presence and tag checks are unchanged.
+`ArrayAppendTake` consumes the receiver and optionally moves the appended element;
+`DictInsertTake` consumes the receiver and identifies any taken key/value by
+operand position. Live or borrowed operands still use copy callbacks. A dead
+repeated key/value slot can be transferred once (prefer the value position).
+Equal-key overwrites dispose of an unused taken key; shared containers still
+clone their existing contents.
+`MakeArray` transfers selected element positions into an array literal;
+`ArraySet` with `take_item = true` transfers the replacement element while
+preserving receiver ownership. `FieldUpdate` optionally transfers appended or replacement elements, or selected
+dictionary entries in an inline record-field path using the same position
+metadata as `DictInsertTake`. Its receiver remains owned. These use the same CoW
+fallback and exclude live or borrowed credits and duplicate consumption.
+`ArrayRead`, `ArrayGet`, `DictRead` and `DictGet` share their copy/consume
+forms through a boolean `take_input` flag. When true, they consume a dead
+owned receiver whose result contains managed children. Ordinary lowering uses
+false; last-use promotion sets the flag after verification. Unique buffers
+transfer the selected value and release the remaining elements; shared buffers
+retain the result and release only the receiver credit. Optional misses consume
+the receiver without creating a payload. Keys remain borrowed during lookup.
+`SetField` with `take_input = true` transfers a dead owned replacement into an
+inline record field, releasing the old field and clearing the source while
+keeping the receiver owned. Live or borrowed replacements use
+`take_input = false`. `OptionalDefaultTake`
+transfers a managed payload on the present edge of a lazy optional default
+and consumes the source on both edges. If the absent edge still needs the
+source, the private fallthrough path reconstructs a known-empty optional,
+provided that restoration cannot invalidate a loan. A source live on the
+present edge or borrowed still uses `OptionalDefault`. `RewrapValue` with
+`take_input = true` consumes a dead owned source of a structural conversion. Inline payloads
+move recursively; unique source collections transfer every stored credit
+and free the old storage without dropping moved entries. Shared sources
+copy their children before releasing the receiver credit. Both ownership modes
+transfer freshly converted values into the destination without a second retain.
+No partial-ownership state or aggregate wrapper count is needed. See [measurements](../benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
+The transfer families share the same unique-operand and last-use eligibility
+checks, including transitive owner reads. Last-use and edge drops share an
+owned-slot mask; collecting fallthrough drops visits the existing inputs and
+then the destination without copying their operand array. Slot-list remapping,
+construction values and dictionary insertion emission also share helpers.
+The current explicit `Take` variants and slot-ID lists remain unchanged;
+see the [consolidation plan](../TODO.md#ownership-transfer-consolidation) for a
+staged migration to per-operand transfer metadata.
+Managed parameter conventions are inferred across the linked call graph, starting
+recursive groups borrowed and propagating ownership demand to a fixed point.
+Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
+non-owning slots with owner dependencies; nested uses keep transitive owners live.
+Local loans require a single static definition and a stable owner throughout
+the CFG region connecting that definition to all uses, including transitive
+uses. Both slots must remain within their lexical lifetimes. Branches without
+a later use do not constrain the loan; a loop may refresh it by reexecuting
+its definition. Invalidated or unproven snapshots retain ownership. The
+verifier checks the loan region and rejects consumption,
+mutation and cleanup of borrowed cells. C emission uses separate non-owning
+cells, without entry zeroing or exit cleanup. No runtime record reference
+count or borrow flag is introduced. Explicit MIR conventions are preserved.
+Before last-use analysis, verified `BorrowCopy` chains are propagated to their
+nearest surviving same-value representative (owned slot, borrowed parameter or
+field projection). Eliminated slots become `NO_TYPE` and their definitions
+become `Nop`; lexical coordinates and CFG edges remain unchanged. The pass
+rebuilds affected decoded inputs and transitive owner dependencies, preserving
+explicit operand multiplicity for transfers. A second pass flattens nested
+record projections into `BorrowPath(dst, root, path)`, discarding intermediate
+loans only if they have no independent reads. The root is an owned slot or
+a borrowed parameter, and paths contain canonical record field indices.
+Owned snapshots remain boundaries; root mutations conservatively invalidate
+all paths. Final MIR verification independently validates the field types,
+ownership and lifetimes. See the [matched measurements](../benchmarks/frames/README.md#canonical-field-loan-paths).
+Scalar projection scheduling moves a non-consuming scalar `ReadField` before
+an earlier owned managed field projection of the same stable record. A bounded
+basic-block scan rejects intervening writes, consumption, mutation, destination
+reads and jumps. The source must be owned; existing loan-owner dependencies
+still constrain last-use transfer. The pass reuses decoded flows and block
+boundaries, moving only pure scalar reads (not calls or checks). Scalar lexical
+ranges can start earlier to cover the new instruction point; no managed
+lifetime is extended. See [measurements](../benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
+Parser branch and scope fixups now use direct indexed `FieldReplace` updates
+instead of manually detaching and reinstalling their arrays. Interpolation
+reads the source through its current state, avoiding a long-lived loan of
+an earlier arena owner. Expression parsing records the constructor kind
+before advancing. Semantic resolution still updates a separate local arena
+and preserves the original parsed snapshot for specialization and errors.
+See the [matched measurements](../benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
+Name-based primary parsing now commits recognized two-part qualified calls,
+so recursive argument parsing does not retain the old arena for speculative
+fallback. Ambiguous three-part paths still fall back to ordinary field parsing.
+The repeated parser regression through 256 blocks has zero CoW copies;
+malformed committed calls preserve the specific syntax error instead of
+reporting an unsupported string method.
+See [measurements](../benchmarks/ownership/README.md#committed-qualified-primary-parsing).
+The verification of elaborated MIR shares decoded flow facts with liveness.
+Branch-specific last-use drops now split taken edges as needed (fallthrough
+cleanup stays inline), and unused owned parameters drop at entry without
+repeating the prologue on backedges. These are value-liveness proofs, not lexical scope proofs.
+
+Lexical lifetime metadata is now preserved independently of last-use liveness.
+Each logical slot has a function-relative half-open source-node interval; each
+MIR instruction retains its source point through pruning, elaboration and edge
+splitting. Lowering maps only typed arena nodes and conversion slots to logical
+MIR IDs, retaining original source-relative lexical ranges and instruction
+points.
+`--scope-drops input.sirius output.c` (or
+`--compile-modules-scope-drops source-root Entry output.c`) inserts conditional
+`Clear` operations when an edge leaves a managed slot's interval, including
+loop backedges and break/continue. Return still transfers its result and
+cleans the frame. Inline aggregates release managed children, not wrappers.
+This mode is experimental and replaces (rather than combines with) default
+borrow inference and last-use optimization; temporaries
+conservatively inherit lexical ranges. Physical slots are not reused yet.
+See the [lexical-drop measurements](../benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
+See the [edge-drop study](../benchmarks/ownership/README.md#experimental-edge-drops-december-3).
+See the [ownership measurements](../benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
+peak-buffer reductions are substantial, but compiler time increased in the
+initial same-source comparison. The historical experiments preceded call
+transfers and the switch to default last-use optimization; the
+[last-use transfer study](../benchmarks/ownership/README.md#experimental-last-use-transfers-december-3)
+measures subsequent retain/release reductions.
+
+## IR, verification and testing
+
+It lowers the checked flat syntax arena to typed per-function IR
+used by C generation (`./sirius input.sirius output.c`).
+AST nodes store `NodeKind` enum values, with exhaustive matches in semantic
+analysis and lowering. IR instructions are labeled unions with exhaustive
+matches in C emission.
+C emission normally assigns one dense physical cell per typed, non-borrowed
+logical slot, grouped by scalar/pointer storage family or exact inline aggregate
+type. Source lowering omits untyped arena holes; eliminated loan slots and
+sparse hand-written MIR still allocate no C storage. `--reuse-slots` and
+`--compile-modules-reuse-slots` enable experimental lifetime-based reuse after
+borrow inference and last-use drops/transfers. Backward CFG liveness (including
+owner dependencies) and forward may-ownership at block boundaries extend
+instruction-use/definition/consume intervals. The allocator assigns disjoint
+intervals to compatible cells, checks the resulting mapping, and retains
+logical MIR IDs. It includes conditional `Clear` writes even when their logical
+slot may be empty, and keeps possibly occupied roots until they are cleared or
+transferred. Borrowed slots reuse compatible non-owning cells in a disjoint
+storage group range, using the same verified intervals and owner dependencies.
+They are never initialized or cleaned as owning roots. In both last-use
+layouts the final verifier tracks all possibly owned slots and supplies a
+sparse cleanup plan. C omits `Clear` for a proven-empty slot and releases only
+possibly occupied slots at each return, excluding the transferred result.
+Whole-slot result writes that are definitely empty (including consumed
+receivers reset before result storage) bypass overwrite-release helpers.
+Possible ownership at a join or backedge still requires replacement cleanup;
+field replacements and explicit drops are unchanged. The verifier also
+marks possibly owned but not definitely initialized slots at conditional
+releases or replacements. Only storage groups containing such a slot need
+entry zeroing; all other cells are written before any read of their contents.
+Reuse keeps owning and borrowed cells separate and excludes overlapping
+possibly owned intervals; consuming operations reset their old cells.
+Logical MIR cleanup lists remain complete and verified. Conservative and
+scope-drop emission retain full-frame zeroing and cleanup. Final verification shares
+decoded flow information with interval construction; only interval envelopes
+and sparse emission plans survive verification. Boundary extrema are computed
+with packed-bitset sweeps and the first-fit search is grouped by compatible
+storage. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
+sizes but adds compilation time; see the
+[frame measurements](../benchmarks/frames/README.md).
+`tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,
+multiple returns, joins, backedges, conditional clears and borrow dependencies,
+including sequential/overlapping borrowed projections and mixed C types.
+The emitter verifies slot bounds, jump targets, initialization on every
+incoming path and return placement before execution or emission.
+`IR.prepare_emission` validates the canonical type table at the raw MIR
+boundary, then reuses that unchanged table throughout ownership elaboration,
+borrow inference, last-use or lexical drops and final emission verification.
+Function signatures, bodies and borrow maps are still checked at their
+existing boundaries. Standalone public verifier and analysis entry points
+validate their own input tables; there is no public flag to skip validation.
+Decoded flows pack up to three small input or consumed slot IDs into a word
+in `FlowSlots`; longer lists or IDs outside the packed range share existing
+operand arrays or spill to full-width storage. Direct occurrences precede
+all implicit owner reads, with ordering and duplicates preserved. No new
+program slot limit, verifier boundary or generated-program layout is introduced.
+Local names
+are resolved through scoped dictionaries. Straight-line IR uses a linear
+verification pass; control flow uses a worklist and initialization facts at
+each instruction. Facts are bitsets with one `i64` word per 64 slots; joins
+intersect words. CFG storage still grows with instructions times slot words.
+Native frame and ownership benchmarks track changes during the rewrite.
+C output is assembled as fragments and joined once. Lowering removes unreachable
+block markers after exits and remaps jumps before verification. The existing
+checked representation and flat IR are not yet the full target HIR/MIR. A
+conservative ownership elaboration pass expands borrowed `ArrayAppend` and
+`DictInsert` into `DupInit` of the buffer reference and `ArrayAppendTake` or
+`DictInsertTake`. Take consumes only its receiver; the remaining operands are
+borrowed and the result is owned. The C emitter clears the consumed cell before
+storing the result, including when input and destination are the same slot.
+Control-flow verification removes consumed slots from definite availability,
+then adds the destination; any later use must have a new definition on every
+incoming path. The pass remaps branches, jumps, short-circuit and optional-default
+targets, and verifies both the raw and expanded programs. The earlier conservative
+elaboration preserved all 27 baseline counters in all 21 configurations. Direct
+source-level transfers now eliminate clones in all five unshared accumulation
+fixtures (see below). No aggregate wrapper reference counting is introduced. All six
+typed copy instructions elaborate to `Clear` and `DupInit`, and `Move`
+expands to `Clear` and `MoveInit`. Strict `Drop` applies
+to strings, buffers and inline aggregates. A move consumes its source without
+retaining it (self-move is the identity); a drop releases managed children and
+invalidates its slot. Both clear consumed storage when applicable. Explicit
+`Clear` releases any old value and zeroes the cell, even when it is already
+empty; unlike strict `Drop`, it does not require definite availability.
+`DupInit` borrows its source and writes into an empty destination, while
+`MoveInit` consumes its source and writes into an empty destination. These
+initialization operations emit direct C assignments rather than store helpers
+with implicit release. Self-copy and self-move are verified identities. Distinct
+owned slots may alias a buffer; clearing one does not invalidate the other's
+credit. The verifier tracks possible initialization by union at CFG joins and
+loops, in addition to definite availability by intersection, and rejects an
+initialization if its destination might be occupied. An init immediately
+preceded by an unbypassable clearing operation has a local emptiness proof;
+the may-fact matrix only tracks destinations that need a CFG proof. Fresh update-receiver
+slots use `DupInit` without a preceding `Clear`, since every path consumes
+that temporary before revisiting its definition. Constructors, calls, other
+result operations and parameter initialization still use the old store contract.
+Source lowering recognizes a narrow set of direct transfers before elaboration:
+fresh array/dictionary literals and fresh record constructor results move into
+bindings; fresh managed constructor arguments are explicitly dropped after construction
+(conservative mode retains them first; last-use mode can absorb the drops). Ordinary length, index and get operations borrow their
+variable receiver directly. A plain whole-binding assignment `v = v.append(x)`
+or `v = v.insert(k, x)` evaluates its arguments and then emits a same-slot
+`ArrayAppendTake`/`DictInsertTake`. Identical inline record paths, e.g.
+`state.child.items = state.child.items.append(x)`, use
+`FieldUpdate(record, path, kind, key, value, takes)`. The explicit
+`FieldUpdateKind` selects `FieldAppend`, `FieldInsert` or `FieldReplace`;
+append has no key operand (`key = -1` is the canonical unused field).
+Append and insert consume and restore the child buffer in one instruction.
+Replacement uses an i64 index and passes the field cell directly to the
+same checked runtime set helpers as `ArraySet`. Lowering recognizes the
+reverse record writebacks of `state.child.items[!i] = value` and outer
+writeback of `state.nodes[!i].field = value`, preserving earlier checked
+reads and compound/RHS evaluation order. The verifier checks the record
+path, leaf container and operand types, and definite parent initialization.
+The parent remains owned. No record reference count or partial-ownership
+runtime flag is needed. Paths not matching the verified field-only prefix,
+conversions of the receiver path, chained append/insert updates, nonself
+append/insert assignments and persistent iteration snapshots retain
+conservative lowering. Argument expressions run
+before the update, and other genuine or temporary aliases still trigger the
+runtime uniqueness check. All five unshared benchmark fixtures have zero
+clones and copied elements at all three sizes. The four plain-container cases
+also have zero receiver-buffer retains; aggregate field reads remain owned.
+Both shared cases retain their original clone/copied counts. The default pass
+adds general last-use moves, aggregate transfers and earlier drops, including
+managed indexed extraction from a dead receiver. Field-array replacement
+reuses this analysis to move a dead replacement credit at position two.
+See [matched measurements](../benchmarks/ownership/README.md#checked-field-replacement-december-4).
+Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
+extra result slot or return-specific `Dup`. Before borrow inference all managed
+slots own their values; afterward the explicit borrow map excludes non-owning
+parameters and projections from cleanup. A return ends
+that control-flow path, so the terminator transfers its existing credit,
+clears its cell, and releases the listed slots (including independent aliases).
+The verifier requires the canonical ascending list of all owned managed
+slots, including the emptied result cell for managed results, and definite
+availability of the return operand. This covers partially initialized and
+already consumed slots: the conservative emitter uses zero/null representations
+for empty cells so release helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
+and stable-owner proofs cannot establish a loan. Inline records/optionals/unions have no runtime
+ownership flags or reference counts. The conservative emitter maps the verified full cleanup list onto physical
+owning cells. The last-use emitter instead consumes a sparse cleanup plan
+from the final verifier, whose may-initialization mask covers every owning
+slot. The verifier collects the plan only after CFG convergence (or directly
+in straight-line code). A possibly owned slot is never omitted merely because
+it is dead to value liveness. Physical reuse retains the same conservative
+intervals, including explicit clears; roots remaining at a return cannot
+share a physical cell. The same plan provides ordered instruction indices
+for whole-slot initialization without an overwrite release. The plan also
+identifies possible-only ownership at a remaining release site: the emitter
+zeros that slot's entire compatible storage group on entry. Other groups
+need no entry writes. Unwritten storage is distinct from a written empty
+representation and is never read by the specialized emission. The MIR
+verifier and conservative emission keep their existing contracts.
+See `tests/test_rewrite_ownership_ir.py` and
+[ownership benchmarks](../benchmarks/ownership/README.md).
+Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.
+The flat expression arena stores a logical start before the right operand and
+a final copy after it; one conditional-copy IR instruction skips that operand.
+Both operands are type-checked even when the left value decides the result.
+`elif` chains reuse nested branch markers and are parsed iteratively.
+First-class range values are not yet supported. Range
+loops lower to scalar copies, comparisons, increments and existing branches;
+they do not allocate an array of elements.
+It does not implement the removed compiler's artifact formats or CLI.
+
+`python tests/test_rewrite_compiler.py` builds the rewrite natively,
+checks invalid inputs and generated C against explicit expectations. Run the complete native suite with `python tools/test_all.py`.
+`python tools/benchmark_rewrite_compiler.py` measures a small supported program;
+its results do not represent full compiler performance.
+Use `--bindings 1000` to exercise many distinct local names. In a historical measurement of this
+workload (not rerun for the current snapshot), replacing linear name scans with dictionary lookup reduced median
+rewrite compilation time from 0.065 s to 0.057 s (five runs each). This includes
+the entire current compilation slice and process startup, not just lookup.
+After adding branches and verification, this workload measured 0.063 s with
+the linear verification path (0.274 s using the general CFG analysis).

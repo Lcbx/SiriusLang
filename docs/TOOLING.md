@@ -1,0 +1,112 @@
+# Build, test and audit tooling
+
+Run these commands from the repository root. Python 3.10+ and a C11 toolchain (Clang or GCC) are required; Python is orchestration only. The CLI examples use a POSIX shell; Windows uses `.exe` binaries and its own environment-variable syntax.
+
+## Test configuration
+
+The regression runner and individual suites require Python assertions (`-O` and
+`PYTHONOPTIMIZE` are rejected). Select an executable C compiler with `--cc` or
+`CC` (an executable name on PATH or an explicit path, not a command with flags).
+For example:
+
+```sh
+python tools/test_all.py --cc gcc
+python tools/test_all.py --compiler ./sirius --match '*ownership*'
+python tools/build_compiler.py --cc clang
+```
+
+`--compiler` (or `SIRIUS_COMPILER` for standalone tests) selects the compiler
+used for both source fixtures and internal Sirius drivers. The historical
+`SIRIUS_REWRITE_COMPILER` environment variable remains a fallback. Override
+built drivers are isolated to the test process rather than reused from the
+persistent cache. The clean-tree bootstrap test intentionally ignores the
+Sirius override so it still verifies the committed seed independently.
+The build and seed-regeneration commands always use the committed seed.
+
+For **compiler-process ARC auditing** (as distinct from auditing generated
+programs), use:
+
+```sh
+python tools/test_all.py --audit-compiler
+python tools/generate_bootstrap.py --audit-compiler --check
+python tools/build_compiler.py --audit-compiler --output sirius-audit
+python tools/test_all.py --audit-compiler --compiler ./sirius-audit
+```
+
+The audited build links both the seed/current compiler and every bootstrap
+generation with `SIRIUS_ARC_AUDIT`. The runner selects the audited compiler
+through the same override mechanism for source fixtures and internal driver
+compilation; the clean-tree bootstrap remains independent but uses audited
+generations in this mode. A standalone suite can select an already audited
+binary using `SIRIUS_COMPILER` and `SIRIUS_COMPILER_AUDIT=1`. The harness
+requires a clean audit completion marker on every registered compiler command,
+including expected compile errors (exit 1) and usage/I/O errors (exit 2).
+Missing markers, credit errors, leaks, crashes and panics fail the suite rather
+than masquerading as expected diagnostics. Ordinary compiler builds and
+fixture runtime choices are unchanged. Override binaries must support the
+current audit completion protocol; older binaries must be rebuilt.
+
+This mode checks tracked heap credit transitions and zero live ARC objects at
+normal process exit. It also supports independent heap-edge scans at generated
+function boundaries. Enable a scan at the first entry and then every N entries
+or returns by setting `SIRIUS_ARC_AUDIT_EDGE_INTERVAL=N` (unset or 0 disables
+scans; 1 checks every boundary). For example, on a POSIX shell:
+
+```sh
+SIRIUS_ARC_AUDIT_EDGE_INTERVAL=100000 python tools/generate_bootstrap.py --audit-compiler --check
+SIRIUS_ARC_AUDIT_EDGE_INTERVAL=100000 SIRIUS_ARC_AUDIT_EDGE_REPORT=1 ./sirius-audit --compile-modules src main output.c
+```
+
+The optional edge report writes the checkpoint count to stderr on clean exit;
+use it for direct invocations, not suites with exact diagnostic assertions.
+Scanners count actual buffer references in arrays and dictionaries, recursively
+through records, present optionals and active union alternatives. They check
+that every child is tracked and has at least as many credits as incoming heap
+edges. Exact equality including live physical stack roots remains open; this
+is not a general memory-safety sanitizer. Frequent whole-heap scans are costly,
+so use interval 1 for small tests and sample compiler-sized workloads.
+
+`tools/test_support.py` provides shared subprocess and runtime-build helpers;
+`tools/build_support.py` checks that successful compiler invocations produce
+fresh, nonempty C. Native runtime objects are cached by toolchain, build recipe,
+source, headers and flags (plain, ARC-audited and profiled variants remain
+separate). Test-specific outputs, diagnostics and ownership counters remain
+in the individual suites.
+
+## Alternate ownership modes
+
+The default compiler enables inferred borrowing and last-use transfers. For differential checks use `--conservative-ownership`, `--scope-drops` or `--reuse-slots` before the single-file input and output arguments, or their `--compile-modules-*` counterparts for linked modules. `--early-drops` is an alias for the default. See [compiler internals](COMPILER_INTERNALS.md) for the exact pass selection and constraints.
+
+## Native runtime boundary
+
+The compiler seed, compiler and IR drivers use the same runtime. The rewrite C emitter includes `sirius_rewrite_runtime.h` and calls `s_rewrite_init`
+in native `main`; link generated C with `runtime/sirius_rewrite_runtime.c`
+relative to the repository root. See
+[runtime/README.md](../runtime/README.md).
+
+## Bootstrap and compiler I/O
+
+The committed `bootstrap/compiler.c` builds independently of the removed compiler. The seed-built compiler compiles the complete module graph rooted at `src/main.sirius`, and subsequent generations reproduce the committed C. The clean-tree test copies only the seed, sources, runtime and Python orchestration into an empty directory, verifies the fixed point and executes a generated CoW snapshot program.
+
+```sh
+python tools/build_compiler.py
+python tools/generate_bootstrap.py --check
+python tests/test_rewrite_bootstrap.py
+```
+
+Regenerate the seed (omit `--check`) after compiler source changes. The compiler and its generated programs use `arguments()`, `read_text(string)` and `write_text(string, string)` for command-line arguments and text I/O. See [runtime contracts](../runtime/README.md) for ownership and byte-oriented behavior.
+
+The Linux fixed point has been verified with Clang and GCC; the prior compiler-process credit-audit regression run passed all 61 then-existing scripts on Linux/Clang. The subsequent recursive heap-edge scanner was verified with focused ownership tests and a sampled audited Clang fixed point. Exact physical-root reconciliation and current Windows validation remain open. Do not treat historical test counts as a fresh full-suite result.
+
+## Benchmarks
+
+Run from the root (use `--help` for configuration):
+
+```sh
+python tools/benchmark_rewrite_lexer.py
+python tools/benchmark_rewrite_compiler.py
+python tools/benchmark_rewrite_ownership.py
+python tools/benchmark_rewrite_frames.py
+```
+
+The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.

@@ -1,0 +1,551 @@
+# Implemented language subset
+
+This reference describes the active native compiler, not the full [language design](../LANGUAGE_DESIGN.md). Source and regression tests establish behavior; [TODO.md](../TODO.md) tracks gaps. Commands and code paths in prose are relative to the repository root. See the [README](../README.md) for a quick start.
+
+## Design targets versus current implementation
+
+| Area | Current compiler | Design target |
+| --- | --- | --- |
+| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
+| Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
+| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
+| Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
+| Dictionaries | Native runtime, `i64`/`string` keys, hash-slot iteration | Library implementation over buffers, structural hashable keys, fixed seed and insertion order (§6.5, §7.6, §10) |
+| Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
+| Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
+| Functions | Direct calls, bounded module specialization | Noncapturing first-class functions, pure functional callbacks with transitive effect checks, structural constraints (§5.5, §6.4) |
+| Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
+
+This table is a gap inventory, not a commitment to implement everything before
+self-compilation. `Any`, runtime reflection, general pointers and GPU execution
+are non-goals. Do not assume that old compiler artifact formats or every old
+language extension must be restored. Proposed features and open decisions in
+§14 are not settled guarantees.
+
+## Source modules and specialization
+
+Source-module loading and initial linking live in
+[`src/modules.sirius`](../src/modules.sirius), [`src/semantic.sirius`](../src/semantic.sirius)
+and [`src/lower.sirius`](../src/lower.sirius). `import Path.Module alias Local`
+resolves modules under `source-root/Path/Module.sirius`. Acyclic dependencies
+are checked in source order and linked dependency-first. Private declarations
+are not visible through aliases; exported function signatures, record types,
+record constructors, enum types, union aliases and integer constants can be referred to from the
+importing module where supported. Types share one canonical descriptor table;
+function IDs are stable in traversal/source order, not dictionary order.
+The source-module CLI is:
+
+```sh
+./sirius --check-modules source-root Entry
+./sirius --compile-modules source-root Entry generated.c
+```
+
+For example, `import Util alias U` permits `U.make(3)` and a
+`let value: U.Box = U.Box(3)` for an exported record `Box`.
+Exported enum and tagged-union aliases use three-part names for labels:
+`U.Color.Red()`, `U.Value.Number(U.Number(3))`,
+`U.Color.index(U.Color.Red())`, and match arms such as
+`(U.Value.Number | U.Value.Word)(n, text)` when their payload binder types
+agree. Index expressions also accept bare module-qualified labels such as
+`U.Color.index(U.Red)` and `U.Value.index(U.Number)`, with no runtime payload
+construction. This subset requires the receiver and label qualifiers to name
+the same defining module (different aliases are allowed), and a two-part
+union label must refer to an exported record constructor. Local value bindings
+still shadow the argument's import alias. General cross-module label resolution
+and three-part bare label arguments are not implemented. A public union's private record alternatives remain matchable via
+`U.Value.Alternative`, but private record *constructors* are not exported.
+Direct enum calls such as `U.Red()` are also supported when exactly one
+exported enum declaration in `U` has that label. Multiple public declarations
+with the same label are ambiguous, even if structurally identical; use
+`U.Color.Red()` to disambiguate. Private enums do not contribute direct labels.
+The defining module's alias environment is retained for generic specializations.
+The existing parser restrictions on intrinsic method spellings in two-part
+calls still apply. Direct module-qualified patterns (`U.Red`, `U.Number(n)`)
+resolve exported enum labels and record constructors, including grouped and
+mixed two-/three-part patterns. Enum labels must be unambiguous and compatible
+with the scrutinee type; record alternatives must have the matching label and
+compatible payload shape, even when ignoring the payload. Private record
+alternatives still require the public union's three-part name when qualified.
+Imported positional match bindings use the declaring module's constructor
+field order; canonical descriptor field order is never substituted.
+Imported function calls are statically checked (including nested and
+transitive dependencies); exported functions may accept and return records,
+arrays, optionals and dictionaries. C emission, ownership and CoW are shared
+with the single-file compiler. The original two-argument single-file CLI is
+unchanged, and deliberately rejects sources that contain imports.
+
+Module-level `let` supports the bootstrap subset of compile-time integer
+constants: signed decimal `i64` literals, references to previously declared
+local constants, and qualified references to exported constants in dependencies.
+For example, `export let LIMIT = 32` exposes `U.LIMIT` to importers of `U`.
+Functions (including generic specializations) see constants in their defining
+module; local bindings shadow them. Integer values are lowered into ordinary
+IR constants, without runtime globals or initialization. Unused declarations
+are checked too. General initializer expressions, non-integer constants,
+annotations and forward constant references are not supported yet; `let A = B | C`
+continues to declare a union alias in this subset.
+
+The module-linking path supports a first stage of **generic specialization**:
+parameters may omit their type annotations and the result may be omitted when
+it has a statically determined result rule. For example:
+
+```sirius
+# Utility.sirius
+export def identity(value)
+	return value
+export def length(values)
+	return len(values)
+```
+
+A result may be inferred from a returned parameter (including an imported or
+local forwarding call), an integer/string/Boolean literal, `len`, a comparison,
+string formatting or string predicates, integer operators, or an addition whose
+left operand has an inferable result rule. Parameter-dependent results can also
+follow checked index reads (`values[!0]`, including dictionaries) and record
+fields (`box.items[!0].name`) across multiple levels. Inferred projection
+paths carry field **names**, not physical field offsets, and can be composed
+through local or imported forwarding calls. Immutable local bindings can
+carry these rules across several declarations (`let item = box.items[!0]`;
+`return item.name`). Inference follows source order and respects conditional,
+match-arm, and loop scopes, including shadowed names. For parameter-dependent results,
+the caller's concrete argument type determines the result type *before*
+checking the caller; every instantiated body is checked against that type.
+Invalid projected types are diagnosed rather than treated as unspecified
+results. Inference also works through forward local function declarations.
+Multiple return paths must agree for each instantiated type. Mutable
+aliases, explicitly annotated local bindings (which can perform conversions),
+local aggregate literals without an inferable rule, and optional/unchecked
+index reads (`values[?0]`) still require an explicit `-> Type` in these
+cases. Cyclic inferred-result dependencies without an anchored
+rule are also rejected; annotate a return type to break the cycle. `main`
+still requires the explicit signature `main() -> i64`.
+
+An instance is cached by defining function identity and canonical concrete
+argument types; recursive calls of the same signature reuse the instance.
+Template bodies are checked in their defining module's scope, including private
+helpers and types. The linker removes unused templates before IR verification
+and C emission. A conservative limit of 128 new instances per linked program
+rejects runaway polymorphic recursion. Generated C is deterministic, and
+managed values retain ARC and CoW semantics. See
+[`tests/test_rewrite_generics.py`](../tests/test_rewrite_generics.py) and
+[`tests/test_rewrite_inferred_generics.py`](../tests/test_rewrite_inferred_generics.py).
+
+This is **not** general return type inference: arbitrary derived values and
+result-dependent recursive inference remain deferred, as do generic
+specialization in the two-argument single-file CLI, source-to-source re-exports,
+and some constructor/type forms. Even unused generic functions with omitted
+results must have a resolvable result rule, but their full bodies are not
+checked until instantiated; ordinary concrete functions continue
+to be checked eagerly. Modules must form an acyclic graph. See
+[`tests/test_rewrite_modules.py`](../tests/test_rewrite_modules.py),
+[`tests/test_rewrite_linked_modules.py`](../tests/test_rewrite_linked_modules.py),
+and [`tests/test_rewrite_imported_unions.py`](../tests/test_rewrite_imported_unions.py).
+
+## Lexer and executable subset
+
+The lexer uses compact integer kinds derived from
+`TokenKind.index(label)`. These indices are internal to the rewrite, not
+compatible with the removed compiler's serialized codes. Token positions are
+byte offsets. Test with `python tests/test_rewrite_lexer.py`.
+For paired native lexer timings run `python tools/benchmark_rewrite_lexer.py`;
+this does not measure end-to-end compilation.
+
+The current compiler requires one entry `def main() -> i64`. Function bodies accept integer
+expressions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `<<`, `>>`, unary `-`, and parentheses), `let` and `var`
+bindings, assignments (`=`, `+=`, `-=`, `*=`, `/=`), integer `print`,
+`if`/`elif`/`else`, `while`, early `return`,
+`break`, `continue`, `condition else return value` (also `break`/`continue`),
+and `for i in start..end`. Guards evaluate the condition once and evaluate the
+exit only when it is false. They reuse ordinary branch and exit nodes.
+
+## Enums, unions, matching and equality
+
+Payload-free enums support ordered labels and a dedicated scalar tag type:
+
+```sirius
+enum Color
+	Red
+	Green
+	Blue
+
+def main() -> i64
+	let red = Red()                  # Color.Red() also works
+	let green = Color.Green()
+	let index = Color.index(green)   # 1: declaration order
+	let fixed = Color.index(Red)     # 0: label without construction
+	print(index)
+	print(fixed)
+	return 0
+```
+
+Enums have canonical structural types based on their *ordered* label sequences.
+Matching sequences are compatible; reordering labels changes the type. Bare
+constructors must identify an unambiguous label. Equality (`==`, `!=`), function
+parameters/results, record fields, arrays, dictionaries, optionals and CoW
+snapshots are supported. Unlike integers, enums cannot be used in arithmetic
+or printed implicitly; use `.index` for an explicit integer representation.
+The rewrite compiler sources use direct label calls with typed contexts,
+including typed local bindings before enum reassignment for compatibility
+with the original bootstrap. This does not change payload-bearing union
+construction.
+Record-based labeled unions support ordered alternatives and explicit
+`Union.Label(record)` construction:
+
+```sirius
+rec Meters(value: i64)
+rec Feet(value: i64)
+let Distance = Meters | Feet
+
+def main() -> i64
+	let first: Distance = Distance.Meters(Meters(7))
+	let second = Distance.Feet(Feet(8))
+	print(Distance.index(first))   # 0
+	print(Distance.index(second))  # 1
+	return 0
+```
+
+The stored tag is the label's **declaration-order index**, even when record
+payloads have identical structural types. Payloads are owned inline with the
+tagged value, with retain/release for managed fields. Unions work as function
+parameters/results, optional payloads, array elements and dictionary values;
+copying preserves value semantics and CoW. Union descriptors are canonical for
+the same ordered sequence of label names and payload types. Record-to-union injection is contextual: typed bindings, function arguments,
+returns, optional construction, array literals/append/indexed updates,
+dictionary inserts, and record fields accept a matching payload. A direct
+constructor such as `Feet(5)` chooses its declared label even when another
+variant has the same structural payload type; a stored record can be injected
+only when **exactly one** alternative has its shape. Ambiguous stored records
+produce an error instead of arbitrarily choosing a tag. Already-tagged unions
+cannot be relabeled by an implicit or explicit conversion.
+
+Record and union aliases resolve in declaration order, so records may contain
+previously declared union aliases (`rec Holder(value: Distance)`). Forward or
+cyclic references remain invalid. Contextually typed array literals accept
+mixed union variants, including nested literals, while untyped literals stay
+homogeneous. Converted records are copied into explicit typed union slots;
+ARC, branch targets and CoW snapshots are preserved in native output.
+Direct `.index` calls also accept contextually injected constructor expressions,
+but not stored untagged records (even when their shape uniquely matches).
+`tests/test_rewrite_contextual_unions.py` covers success and failure cases.
+Already-constructed `Array[T]`, `Optional[T]`, and `Dict[K,T]` values can be
+contextually rewrapped to the corresponding union-containing aggregate when
+every recursively mapped record type has **exactly one** compatible union
+alternative. For example:
+
+```sirius
+rec Number(value: i64)
+rec Word(value: string)
+let Item = Number | Word
+
+def main() -> i64
+	let raw = [Word("first"), Word("second")]
+	let tagged: Array[Item] = raw
+	print(Item.index(tagged[!0]))  # 1
+	return 0
+```
+
+For a changed array/dictionary element type, conversion allocates a **new**
+collection and recursively converts its elements; it is not a constant-time
+CoW pointer cast. Optionals recursively convert their present payload and
+preserve absence. Live or borrowed sources are copied; last-use owned sources
+may move children without changing any observable snapshot. Nested arrays, dictionaries, and optionals may be rewrapped, but
+structurally ambiguous stored records and already-tagged unions cannot be
+relabeled. Distinct dictionary key types cannot be coerced. The typed
+`RewrapValue` IR instruction is checked before code emission and uses
+generated C helpers with owned results. Setting `take_input = true` requires
+a distinct, managed, owned source with no surviving uses or loans. The runtime
+uniqueness check applies at each nested collection; the private whole-buffer
+release helpers require all stored credits to have moved and are never used on
+shared storage. `tests/test_rewrite_aggregate_rewrap.py` and
+`tests/test_rewrite_rewrap_take.py` cover these operations with ARC and
+invalid-program checks.
+`==` and `!=` compare records, optionals, enums and unions structurally:
+records compare corresponding canonical fields, unions compare both their
+label and payload, and optionals distinguish absent from present values.
+Nested arrays and dictionaries currently compare their contents (dictionary
+insertion order is irrelevant), without copying or consuming owned payloads.
+Direct array and dictionary comparison remains disallowed. Nested dictionary
+equality is a current implementation extension relative to §6.5 of the design;
+its intended status needs clarification before broadening it. Ordered comparisons of
+these aggregate types are rejected. `tests/test_rewrite_equality.py` exercises
+native semantics, invalid programs and ARC; `tests/drivers/equality_ir_test_driver.sirius`
+checks typed instruction verification.
+
+Exhaustive `match` is supported for enums and record-based unions:
+
+```sirius
+rec Meters(value: i64)
+rec Feet(value: i64)
+let Distance = Meters | Feet
+
+def length(value: Distance) -> i64
+	match value
+		Meters(n)
+			return n
+		Feet(n)
+			return n * 2
+```
+
+Arms are checked by **label**, not by structural record shape, and every
+alternative must appear exactly once. Positional binders follow each record's
+constructor field order (the compiler maps them to canonical field storage),
+are immutable and local to their arm, and own managed payload snapshots.
+A bare tag ignores the payload. The scrutinee is evaluated once; unmatched
+runtime tags trap rather than falling through. `match` also supports enum
+labels without payload binders. A tag-only group, `Meters | Feet`, shares one
+body even when the payload shapes differ. To bind fields across alternatives,
+use a parenthesized group: `(Meters | Feet)(n)`. The checker verifies the
+binding count for **each** alternative, requires corresponding binder types to
+be identical, and resolves canonical field offsets separately for each label.
+The shared body runs once for the selected tag and its managed binders own
+CoW-safe snapshots. `(Meters)(n)` and `(Red | Green)()` are also accepted;
+`Meters(n) | Feet(n)` is not a supported grouped pattern spelling.
+Patterns may qualify alternatives with an existing type name, for example
+`Distance.Meters(n)` or `(Distance.Meters | Distance.Feet)(n)`. The checker
+requires that the qualifier describe the scrutinee's canonical enum/union
+type; structurally equivalent type aliases are accepted. Qualified and bare
+references to the same tag count as duplicates, including across grouped arms.
+Shared binders retain the same positional and ownership rules. Imported
+`Alias.Union.Label` and `Alias.Enum.Label` work with linked source modules,
+including shared bindings for qualified union alternatives. Only exported type
+aliases are accessible; a public union can nevertheless be destructured when
+its underlying record declarations are private. Nested field patterns and
+wildcard/default arms remain unsupported.
+`python tests/test_rewrite_unions.py` covers the native subset and ARC;
+`tests/drivers/union_ir_test_driver.sirius` checks type/IR verification.
+`python tests/test_rewrite_enums.py` checks enum native execution, invalid
+sources and ARC; `tests/drivers/enum_ir_test_driver.sirius` checks enum typed IR invariants.
+
+## Functions, optionals and records
+
+The compiler supports multiple functions with annotated parameters
+and results (`i64`, `bool`, `string`, `Optional[T]` for executable payload types, record types, and
+recursively composed `Array[T]` annotations over supported element types). It collects all signatures
+before checking bodies, so direct calls, forward calls and mutual recursion work
+natively. Parameters are immutable locals; functions have
+separate scopes and typed slot storage. Checked calls retain resolved function
+IDs and result types. The verifier checks call signatures, returns and definite
+initialization in every function, including unused helpers. Arguments evaluate
+once in source order. C declarations precede definitions. The default ownership pipeline infers borrowed and consuming managed parameters.
+Borrowed arguments do not add a credit; ordinary consuming calls retain an
+argument or transfer an eligible dead argument, at most once per slot. The
+callee initializes its parameter slots directly. Call results transfer
+ownership to the caller. Duplicate declarations, invalid arguments and mismatched
+returns fail during checking.
+`main` must remain `main() -> i64`; definitions of the builtins `len`, `str`,
+`print` and `eprint` are reserved. Calls are currently expressions; standalone
+call statements are not yet supported. Checked IR carries a shared `IR.TypeTable`:
+type IDs index canonical descriptors, and an `Optional` descriptor contains its
+payload type ID. Interning reuses equivalent types, including nested optionals;
+there is no separate `OptionalI64` kind or optional bit in a type ID. Verification
+checks descriptor/cache consistency and rejects invalid or cyclic payload links.
+The compiler consults descriptors to select type-specific optional storage.
+Executable optionals can contain scalars, strings, records, arrays, dictionaries
+and nested optionals. Present optional values own their payload: copying, calls,
+returns, unwrapping and defaults retain managed contents, while overwrites and
+returns release them. Explicit optional constructors use `T?(value)` for a present
+`Optional[T]` and `T?()` for an absent one, where `T` is a supported type
+expression: `i64?(5)`, `Binding?()`, `Array[string]?(names)` or
+`Optional[i64]?(i64?())` for `Some(None)`. They evaluate the payload exactly
+once, require its type to match `T`, and preserve ownership across calls and
+aggregate updates. `Optional[T]` remains the type annotation syntax; `T?`
+without a constructor call is not yet valid in annotations. `items[?index]` and `dict[?key]`
+return `Optional[T]` without trapping; `items[!index]` and `dict[!key]`
+remain checked and trap when missing. Optional values can also be stored
+inside records, arrays and dictionaries, including as nested optionals. Record
+descriptors contain canonical fields; `Array[i64]` and `Array[string]`
+have canonical element descriptors. Dictionary descriptors are canonical for `i64` or `string` keys and any supported acyclic value type.
+Run `python tests/test_rewrite_frontend.py` and
+`python tests/test_rewrite_functions.py` from the repository root for checking,
+native execution, string snapshots and ARC coverage.
+`python tests/test_rewrite_types.py` covers canonicalization, malformed tables,
+type-table snapshots and optional IDs that differ from the default table,
+including native execution, C emission and ARC auditing.
+
+`rec` declarations support `i64`, `bool`, `string`, previously declared
+record types, and recursively composed arrays of these types as fields, positional
+construction, field reads, local bindings/assignment, and function parameters
+and results. Declarations may appear after their uses. Constructors evaluate
+arguments in declaration order; canonical layouts sort fields by name. Different
+record names and declaration orders share a type when their field names and types
+match. Concrete annotations require matching field sets, as in the original
+compiler. A `var` record binding supports direct field assignment (`p.field = x`)
+and compound field updates (`+=`, `-=`, `*=`, `/=`) for the existing field
+types. The root must be a mutable local, not a function parameter or `let`.
+Field/index paths such as `outer.inner.text`, `outer.inner.values[!i]` and
+`records[!i].inner.text` update copied intermediate values and write them back
+to the root. Index expressions are evaluated once; compound assignments read
+the selected element before evaluating the right-hand side. Fields are updated in the
+binding's owned record slot, with retain/release for replaced strings, arrays, and
+nested record values. Other copies retain their previous values. Nested
+records, strings and arrays preserve snapshots across copies, calls,
+reassignment, loops and early returns. C emission uses typed structs and the
+existing string/array retain/release operations. IR verification checks constructors, field indices,
+copy and update types and initialization. Nested records must refer to earlier
+declarations (cycles and forward references are not supported).
+Recursive or forward record references, record literals, constructor bodies,
+and direct record formatting remain unimplemented.
+`python tests/test_rewrite_records.py` covers native behavior,
+canonical aliases, constructor order, invalid records and managed-field ARC.
+
+## Arrays and dictionaries
+
+`Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
+`bool`, `string`, a previously declared record, or another supported array
+type (for example, `Array[Array[Token]]`). Nonempty
+literals (`[1, 2]`), `Array[T]()` for explicitly typed empty arrays, annotations, function
+parameters and results, `len(array)`, `.append(value)`, checked `[!index]`
+reads, `for item in array`, and mutable local indexed updates (`a[!i] = value`,
+`a[!i] += value`, etc.) work through the native backend. Negative indices count
+from the end for both checked `[!index]` and optional `[?index]` reads.
+An empty literal `[]` takes its element type from an expected array type in an
+annotated binding, reassignment to a mutable array binding, typed return,
+typed function argument, record constructor, nested contextually typed array
+literal, explicit optional payload, or
+collection method argument (`.append([])` on `Array[Array[T]]` and
+`.insert(key, [])` on `Dict[K, Array[T]]`). The resolved receiver supplies
+the argument context before checking its literal, including nested array
+literals and contextual union elements. This works for chained calls and
+specialized generic bodies, and the original contexts also work for imported
+signatures and constructors. Unconstrained `[]` is rejected; there is no
+default element type. Plain reassignment uses the existing binding type,
+including in shadowed scopes and specialized generic bodies; this does not
+yet propagate context from field or indexed assignment targets.
+Out-of-range optional reads return `None` while checked reads and writes trap. Array iteration snapshots
+its receiver once and binds an immutable element on each iteration. Copies and
+function parameters preserve prior values through reference counting and CoW.
+`Array[string]` supports inferred nonempty literals (`["a", "b"]`),
+`Array[string]()` empty construction, annotations, function calls, iteration,
+checked reads and value-preserving append/set operations. Generated C uses the
+existing generic `S_Array` storage with copy/drop callbacks derived from the
+canonical element descriptor; `Array[i64]` keeps its specialized `S_Array_i64`
+representation. C emission derives managed element copy/drop and reads
+from the canonical element descriptor instead of enumerating nesting depths.
+Arrays of records use `S_Array` with layout-specific copy/drop callbacks. They support
+records containing `i64`, `bool`, `string`, primitive-element array fields, and
+record-valued fields, positional literals, `Array[RecordName]()` construction, snapshots, append, checked indexing,
+assignment of whole elements, iteration, parameters and results. Record-array
+reads return owned record values; CoW updates do not mutate other copies.
+Mutable arrays also support `tokens[!index].field = value` and compound
+field updates on record elements. The index is evaluated once; the element
+is read as a value, updated, and written back through the array CoW path.
+Generated C retains and releases array values across copies,
+function calls and returns.
+
+`Dict[K,V]` supports `i64` and `string` keys, recursively composed record,
+array and dictionary values, empty `Dict[K,V]()` construction, `.insert(key,
+value)` returning a new dictionary, `len(dict)` and checked `dict[!key]` reads.
+Checked reads trap on missing keys; `.get(key)` and `[?key]` instead return `Optional[V]`
+for any supported dictionary value type, including managed records and nested
+aggregates. Generic native dictionary storage retains/drops managed keys and
+values and uses CoW when an earlier snapshot exists. Dictionaries can be passed
+to functions and embedded in records or arrays. `for key in dict` iterates
+over keys (not values), with owned string keys and a stable snapshot of the
+source dictionary even if a mutable binding is subsequently reassigned.
+Iteration order currently follows hash slots and is not specified; do not rely on
+it for deterministic output. This is a known gap against the insertion-order,
+fixed-seed dictionary target (§7.6, §10). Dictionary literals are not yet implemented.
+Run `python tests/test_rewrite_dictionaries.py`
+and `python tests/test_rewrite_optionals.py` for ARC, snapshots, missing-key
+behavior, invalid types and managed defaults.
+
+An unconstrained empty literal `[]` is rejected; use `Array[T]()` or
+a supported expected-type context described above. Array-valued fields in records can be constructed, read,
+replaced and recursively updated, including paths such as
+`state.nodes[!i].right = target` and `forest.trees[!i][!j].text = value`.
+Generated C reuses generic array copy/drop callbacks. Direct array formatting and general
+array methods remain unsupported. Run `python tests/test_rewrite_nested_text_arrays.py` for two-level managed string array ARC and CoW coverage. Run `python tests/test_rewrite_arrays.py` for integer-array regressions
+and direct array IR verification, and `python tests/test_rewrite_managed_arrays.py`
+for string-element native execution, ARC auditing, invalid program
+rejection and bounds traps. `python tests/test_rewrite_record_arrays.py`
+exercises record elements, including managed fields, CoW, invalid operands,
+function calls, loops and bounds traps.
+`python tests/test_rewrite_nested_updates.py` covers indexed record-field
+updates, compound operators, snapshots, invalid targets, and bounds traps.
+`python tests/test_rewrite_recursive_updates.py` covers arbitrary paths through
+supported record and array fields, including ARC, invalid types and bounds.
+`python tests/test_rewrite_nested_arrays.py` covers two-level integer arrays, nested CoW updates, record fields, functions, invalid programs, bounds and ARC.
+`python tests/test_rewrite_arbitrary_nesting.py` covers deeper arrays,
+boolean elements, arrays of records, recursive assignment, invalid types,
+checked bounds and audited native ownership.
+`python tests/test_rewrite_record_array_fields.py` covers array-of-record
+fields in nested records and arrays, CoW updates, invalid programs, and ARC.
+`python tests/test_rewrite_composed_records.py` covers array-valued record
+fields, records in arrays, calls, aliases, CoW, ARC, invalid types, and bounds traps.
+`python tests/test_rewrite_nested_records.py` checks nested record construction,
+field reads/replacement, copied snapshots, function frames and bounds traps.
+The `tests/test_rewrite_arrays.py` suite preserves integer-array regressions, while
+`tests/drivers/array_ir_test_driver.sirius` verifies integer, string, nested integer and record-array IR.
+
+## Control flow, strings and arithmetic
+
+Ranges are ascending and
+half-open and bind an immutable local `i`. Bound expressions are evaluated
+before iteration; for compatibility with the existing compiler, a bare mutable
+upper-bound name remains live (use `end + 0` to snapshot its value).
+`continue` advances the range counter before retesting. Every reachable exit
+path must return a value matching the function's declared result.
+String literals, `string` annotations, bindings, assignment, `+`/`+=`,
+comparisons, `len(string)` (UTF-8 byte length), and printing are supported.
+`str` formats integers (including minimum `i64`), booleans (`true`/`false`),
+strings (unchanged), and `Optional[i64]` (`Some(value)`/`None`).
+`eprint` writes integers, booleans and strings to stderr
+with a newline, using the same ownership rules as `print`.
+Both lower to `Output(input, type, stderr)`; the C emitter chooses the specialized
+runtime function.
+Single/double quotes and escapes `\n`, `\t`, `\r`, `\\`, `\"`, `\'`, `\0`
+work; embedded NUL bytes retain their length. Native string slots own runtime
+references, release overwritten values, and are cleaned up on every return.
+IR verification rejects mixing string and scalar storage. String `.slice(start,
+end)`, `.starts_with(prefix)` and `.ends_with(suffix)` support chaining on any
+string expression. Slice offsets are bytes and must satisfy
+`0 <= start <= end <= len(text)`; empty slices and empty prefixes/suffixes work.
+The current byte-oriented runtime does not establish the design’s validated
+UTF-8 and code-point-boundary invariants (§9, D22).
+`separator.join(Array[string])` assembles strings in one runtime operation,
+preserving UTF-8 bytes and embedded NULs; an empty array produces an empty
+string. The separator is inserted only between elements.
+`python tests/test_rewrite_join.py` covers native execution, managed
+argument ownership, CoW, malformed calls and byte behavior.
+String `.byte_at(index)` and `.find(needle)` return `Optional[i64]`; inferred
+or annotated optional bindings support copying and assignment. `optional or fallback`
+evaluates its fallback only on absence, including when a present payload is zero
+or false; fallback must have the optional payload's type.
+Byte indices outside the string return absence; search returns the first byte
+offset, with zero for an empty needle. Postfix `optional!` unwraps or traps on
+absence. `let value = optional else return expression` (also `var`) unwraps
+on success and evaluates the return expression only on absence. The new binding
+is visible after the statement; its annotation describes the unwrapped payload type.
+`f"...${expression}..."` and `f'...${expression}...'` evaluate embedded
+expressions once from left to right and insert their `str` representation.
+Nested interpolation, quoted strings and ordinary expressions work inside `${}`;
+`\${` escapes the marker. Other braces/dollars and ordinary strings stay literal.
+Expressions retain the surrounding scope and original source positions. Strings
+remain single-line, without inline format specifiers. Interpolation lowers to
+formatting and ordinary string concatenation, with the same ownership rules.
+The typed lowering pass fuses nested string additions within a single expression
+(including interpolation) into `StringConcatMany` with at least three operands.
+Leaf expressions still run left to right, and optional defaults remain lazy.
+The runtime borrows the evaluated strings and allocates one result byte buffer;
+no managed operand array is allocated. Two-operand additions retain their
+binary implementation, and separate statements are not fused.
+Direct optional printing remains unsupported.
+`str(Optional[T])` is currently available only for `T = i64`. The general
+recursive formatting contract in §9 is a target, not implemented yet.
+Scalar-only C
+programs need no string slots.
+Boolean literals, bindings, `not`, printing, and scalar comparisons can
+supply conditions. Nested blocks have local scopes.
+Integer addition, subtraction, multiplication and negation wrap modulo 2^64.
+Division truncates toward zero; remainder has the numerator's sign. Both trap
+on a zero divisor or minimum `i64` divided by `-1`, including remainder.
+Shifts require counts from 0 through 63; left shifts wrap and right shifts
+zero-fill, including for negative integers. Generated C uses unsigned shifts.
+Compound assignments to local names reuse variable reads, arithmetic and
+ordinary assignment; mutability checks and arithmetic traps apply unchanged.
+`%=` and bitwise compound assignments remain unsupported.
+Field/index paths through supported types accept `=`, `+=`,
+`-=`, `*=`, and `/=`.
+Integer literals must fit in the positive `i64` range; in particular, a literal spelling of the
+minimum `i64` is not yet supported. The compiler checks names, duplicate
+bindings and mutability.
