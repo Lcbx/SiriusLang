@@ -1,0 +1,283 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cc": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+  "flags": [
+    "-std=c11",
+    "-O0",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-pedantic",
+    "-Wno-unused-function"
+  ],
+  "compiler_sha256": "0a5bba3ff4a69589866386aed6ebdf8e6eaaec718743f8da88a1ccee631742fe",
+  "runtime_sha256": "70e79b1a1a01c4702557298b655c25ef050d431adff7fda3fbce5f0019528af8",
+  "runtime_header_sha256": "59045c63c89c01588c50cae51759eb58d925aec0529cee98429255faa7f1e611",
+  "probe_sha256": "54b19df7445f8d942dfc95e95bb471f0f2d3a8479d047499da706e49dede92a4",
+  "modes": {
+    "default": {
+      "c_sha256": "e608f58a9c4313d4195143e9f4ecffc03f9dcb4b624243accb2ffd6a49696f98",
+      "touched_extent_bytes": [
+        2754584,
+        2754584,
+        2754584
+      ],
+      "capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "2048": "SIGSEGV",
+        "4096": "fixed point"
+      },
+      "largest_static_frames": [
+        {
+          "function": "f159",
+          "bytes": 223816,
+          "kind": "static"
+        },
+        {
+          "function": "f177",
+          "bytes": 160008,
+          "kind": "static"
+        },
+        {
+          "function": "f156",
+          "bytes": 122680,
+          "kind": "static"
+        },
+        {
+          "function": "f200",
+          "bytes": 108184,
+          "kind": "static"
+        },
+        {
+          "function": "f71",
+          "bytes": 107512,
+          "kind": "static"
+        },
+        {
+          "function": "f161",
+          "bytes": 77896,
+          "kind": "static"
+        },
+        {
+          "function": "f252",
+          "bytes": 69832,
+          "kind": "static"
+        },
+        {
+          "function": "f155",
+          "bytes": 62600,
+          "kind": "static"
+        },
+        {
+          "function": "f131",
+          "bytes": 49544,
+          "kind": "static"
+        },
+        {
+          "function": "f119",
+          "bytes": 46504,
+          "kind": "static"
+        }
+      ]
+    },
+    "reuse-slots": {
+      "c_sha256": "f02f4fdbb66e7043449e98aded67c18f21c18847b0f55fd008d3ac8138ec9c18",
+      "touched_extent_bytes": [
+        1341480,
+        1341480,
+        1341480
+      ],
+      "capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "2048": "fixed point",
+        "4096": "fixed point"
+      },
+      "largest_static_frames": [
+        {
+          "function": "f159",
+          "bytes": 109928,
+          "kind": "static"
+        },
+        {
+          "function": "f177",
+          "bytes": 72200,
+          "kind": "static"
+        },
+        {
+          "function": "f200",
+          "bytes": 64376,
+          "kind": "static"
+        },
+        {
+          "function": "f156",
+          "bytes": 59576,
+          "kind": "static"
+        },
+        {
+          "function": "f71",
+          "bytes": 52136,
+          "kind": "static"
+        },
+        {
+          "function": "f161",
+          "bytes": 30312,
+          "kind": "static"
+        },
+        {
+          "function": "f252",
+          "bytes": 29160,
+          "kind": "static"
+        },
+        {
+          "function": "f155",
+          "bytes": 27800,
+          "kind": "static"
+        },
+        {
+          "function": "f119",
+          "bytes": 26968,
+          "kind": "static"
+        },
+        {
+          "function": "f206",
+          "bytes": 24856,
+          "kind": "static"
+        }
+      ]
+    },
+    "combined-drops": {
+      "c_sha256": "842e69b4b20c6c7bda0ff8b022d50da4042dd78114c410707718deb5fcc892ab",
+      "touched_extent_bytes": [
+        2754584,
+        2754584,
+        2754584
+      ],
+      "capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "2048": "SIGSEGV",
+        "4096": "fixed point"
+      },
+      "largest_static_frames": [
+        {
+          "function": "f159",
+          "bytes": 223816,
+          "kind": "static"
+        },
+        {
+          "function": "f177",
+          "bytes": 160008,
+          "kind": "static"
+        },
+        {
+          "function": "f156",
+          "bytes": 122680,
+          "kind": "static"
+        },
+        {
+          "function": "f200",
+          "bytes": 108184,
+          "kind": "static"
+        },
+        {
+          "function": "f71",
+          "bytes": 107512,
+          "kind": "static"
+        },
+        {
+          "function": "f161",
+          "bytes": 77896,
+          "kind": "static"
+        },
+        {
+          "function": "f252",
+          "bytes": 69832,
+          "kind": "static"
+        },
+        {
+          "function": "f155",
+          "bytes": 62600,
+          "kind": "static"
+        },
+        {
+          "function": "f131",
+          "bytes": 49544,
+          "kind": "static"
+        },
+        {
+          "function": "f119",
+          "bytes": 46504,
+          "kind": "static"
+        }
+      ]
+    },
+    "combined-reuse": {
+      "c_sha256": "060bdc99825a78c7eac4b61ee6ee1c2dc4f43d37c6e071362b6842294391b932",
+      "touched_extent_bytes": [
+        1341480,
+        1341480,
+        1341480
+      ],
+      "capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "2048": "fixed point",
+        "4096": "fixed point"
+      },
+      "largest_static_frames": [
+        {
+          "function": "f159",
+          "bytes": 109928,
+          "kind": "static"
+        },
+        {
+          "function": "f177",
+          "bytes": 72200,
+          "kind": "static"
+        },
+        {
+          "function": "f200",
+          "bytes": 64376,
+          "kind": "static"
+        },
+        {
+          "function": "f156",
+          "bytes": 59576,
+          "kind": "static"
+        },
+        {
+          "function": "f71",
+          "bytes": 52136,
+          "kind": "static"
+        },
+        {
+          "function": "f161",
+          "bytes": 30312,
+          "kind": "static"
+        },
+        {
+          "function": "f252",
+          "bytes": 29160,
+          "kind": "static"
+        },
+        {
+          "function": "f155",
+          "bytes": 27800,
+          "kind": "static"
+        },
+        {
+          "function": "f119",
+          "bytes": 26968,
+          "kind": "static"
+        },
+        {
+          "function": "f206",
+          "bytes": 24856,
+          "kind": "static"
+        }
+      ]
+    }
+  }
+}

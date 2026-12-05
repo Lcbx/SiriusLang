@@ -23,12 +23,14 @@
 typedef struct S_ArcAuditNode {
     uintptr_t address;
     size_t credits, incoming, refcount_offset;
+    uint64_t identity;
     S_ArcAuditScan scan;
     struct S_ArcAuditNode *next, *previous, *hash_next;
 } S_ArcAuditNode;
 static S_ArcAuditNode *s_arc_audit_objects;
 static S_ArcAuditNode **s_arc_audit_buckets;
 static size_t s_arc_audit_capacity, s_arc_audit_count;
+static uint64_t s_arc_audit_next_identity;
 static S_ArcAuditFrame *s_arc_audit_frames;
 typedef struct S_ArcAuditGlobalRoot {
     const void *slot;
@@ -146,12 +148,21 @@ void s_arc_audit_new(const void *object, size_t refcount_offset) {
         s_arc_audit_fail("invalid allocation credit");
     S_ArcAuditNode *node = malloc(sizeof(*node));
     if (!node) s_arc_audit_fail("out of memory");
+    if (s_arc_audit_next_identity == UINT64_MAX) s_arc_audit_fail("allocation identity overflow");
     *node = (S_ArcAuditNode){.address = (uintptr_t)object, .credits = 1,
+        .identity = ++s_arc_audit_next_identity,
         .refcount_offset = refcount_offset, .next = s_arc_audit_objects};
     if (s_arc_audit_objects) s_arc_audit_objects->previous = node;
     s_arc_audit_objects = node;
     *s_arc_audit_find(object) = node;
     s_arc_audit_count++;
+}
+/* Observational only: a loan never acquires an ARC credit. Allocation
+   identity survives relocation, but not release and reuse of an address. */
+uint64_t s_arc_audit_identity(const void *object) {
+    if (!object) return 0;
+    S_ArcAuditNode *node = s_arc_audit_capacity ? *s_arc_audit_find(object) : NULL;
+    return node ? node->identity : 0;
 }
 void s_arc_audit_retain(const void *object, size_t actual) {
     if (!object) return;

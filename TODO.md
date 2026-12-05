@@ -236,13 +236,31 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   storage for temporary leader marks. Matched C is unchanged; reallocations
   fall by 5.8--6.4%, with mixed timing results. See [partition measurements](benchmarks/ownership/README.md#shared-initialization-partitions-december-5).
   Keep policy promotion evidence-gated; do not retain full-flow caches.
-  Next, investigate independent loan provenance checks and physical stack
-  measurements before promoting any ownership policy.
+  Independent native loan observation now has an experimental generated-C
+  probe: allocation identities, snapshots of managed field references,
+  physical source-cell write epochs and transitive borrowed-cell epochs.
+  It detects balanced ARC faults (wrong live borrowed value, changed root,
+  parent/owner reuse, freed object and address reuse); six fixtures in six
+  modes and matched compiler fixed points pass. This is tooling, not a
+  complete proof: the expected origin is derived from the emitted assignment,
+  C write-pattern coverage is format-dependent, borrowed parameters lack a
+  caller-origin token, and lexical exits without a physical write are not
+  observed. Next, carry independent logical loan IDs, origins and lexical
+  invalidations into native audit metadata, including cross-call provenance.
+  See [native loan probe](runtime/README.md#experimental-native-loan-probe).
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the
   default unless stack pressure or measured benefit warrants a change.
-  Check Windows and constrained stack limits during bootstrap validation.
+  Actual stack-write measurements now show a substantial benefit: on the
+  full Linux/Clang 17 compiler fixed point, reuse reduces touched extent from
+  2,754,584 to 1,341,480 bytes at -O0 and from 1,297,544 to 37,864 at -O2.
+  Combined cleanup alone does not change either extent. Main-thread limit
+  experiments corroborate the difference (see
+  [physical stack measurements](benchmarks/frames/README.md#physical-native-stack-measurements-december-5)).
+  Keep policies opt-in pending logical loan/call provenance, sparse-init
+  checks and Windows/other toolchain validation. Slot reuse has a distinct
+  measured benefit; do not tie its promotion to combined cleanup.
 - Address remaining initialization/overwrite, consumption and borrow correctness
   gaps found by these audits. Runtime helper cleanup follows verified contracts.
   Records, optionals and unions remain inline; only shared backing buffers use

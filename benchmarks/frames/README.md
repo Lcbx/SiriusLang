@@ -677,3 +677,58 @@ Native R3/R4 and a fresh legacy-seed-built rewrite emit identical
 `1c404644eba7c1f0429b5b4c2689c4627793c18c0765d5737d71a213e2e1e471`).
 Full regression suite, Windows, optimized C builds and the whole-compiler
 shadow-root ARC audit remain untested.
+
+
+## Physical native stack measurements (December 5)
+
+[O0 report](stack-linux-clang17-O0.json) and
+[O2 report](stack-linux-clang17-O2.json). Linux x86-64, Clang 17, strict C11.
+This separate benchmark compiles the matched complete compiler graph under
+four policies, then runs the ordinary generated bodies (no ARC or logical
+frame instrumentation) on a 16 MiB private pthread stack. The stack is painted
+with a deterministic byte pattern before thread creation and protected by a
+lower guard page. After join, the lowest changed byte gives the extent of
+observed stack writes from the top. This includes the wrapper, pthread and
+runtime/library activity; it is a lower bound on touched extent (writes may
+match the paint), not the maximum stack-pointer excursion, committed pages,
+RSS or a theoretical bound. Clang's `-fstack-usage` additionally reports static
+individual native frames. All successful translations reproduce the expected
+mode-specific C byte for byte.
+
+| Policy | -O0 touched bytes | -O2 touched bytes | Largest -O0 static frame | Largest -O2 static frame |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 2,754,584 | 1,297,544 | 223,816 | 113,288 |
+| Slot reuse | 1,341,480 | 37,864 | 109,928 | 6,520 |
+| Combined drops | 2,754,584 | 1,297,544 | 223,816 | 113,288 |
+| Combined reuse | 1,341,480 | 37,864 | 109,928 | 6,520 |
+
+Three identical repetitions per policy/optimization. Slot reuse reduces the
+observed extent by 51.3% at -O0 and 97.1% at -O2. The largest frame in both
+dense modes and in reused -O0 is f159; reused -O2 peaks at f252. The frame
+IDs are tied to the recorded emitted C. Combined scope/last-use cleanup alone
+has no effect on the observed peak. These results establish a benefit for
+physical reuse separately from any combined cleanup policy; the optimizing C
+backend can also exploit the much smaller physical arrays. They do not measure
+translation speed or establish that a given other platform has the same stack
+behavior.
+
+The same binaries additionally run directly on the process's main thread with
+`RLIMIT_STACK` set to 512, 2048 and 4096 KiB (core dumps disabled). At -O0 both
+dense modes receive SIGSEGV at 512/2048 KiB and reproduce the fixed point at
+4096; reused modes receive SIGSEGV at 512 and reproduce it at 2048/4096. At
+-O2 both dense modes receive SIGSEGV at 512 and succeed at 2048/4096; reused
+modes reproduce the fixed point at all three limits. SIGSEGV at a small limit
+is consistent with stack exhaustion, not a standalone proof of its cause.
+
+Reproduce from the root (Linux x86-64/aarch64; Clang tested):
+
+```sh
+python tools/build_compiler.py --output .build/stack-compiler
+python tools/benchmark_rewrite_stack.py --compiler .build/stack-compiler --optimization 0 --json .build/stack-O0.json
+python tools/benchmark_rewrite_stack.py --compiler .build/stack-compiler --optimization 2 --json .build/stack-O2.json
+```
+
+Keep the default unchanged until native loan provenance and ordinary sparse
+initialization are better covered, and validate Windows and another native
+backend before broad promotion. No compiler-source or seed changes are needed
+for this measurement.

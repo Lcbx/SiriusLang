@@ -99,6 +99,8 @@ void s_arc_audit_relocate(uintptr_t previous, const void *object);
 typedef void (*S_ArcAuditVisit)(const void *child, void *context);
 typedef void (*S_ArcAuditScan)(const void *object, S_ArcAuditVisit visit, void *context);
 void s_arc_audit_watch(const void *object, S_ArcAuditScan scan);
+/* Zero for null or unregistered addresses; never dereferences object. */
+uint64_t s_arc_audit_identity(const void *object);
 void s_arc_audit_check_edges(void);
 void s_arc_audit_check_roots(const void *const *roots, size_t count);
 /* Typed ranges describe initialized, owning physical cells. Scanners inspect

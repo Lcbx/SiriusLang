@@ -87,6 +87,52 @@ The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;
 there is no compatibility requirement for the old compiler.
 
+## Experimental native loan probe
+
+The ARC ledger now assigns a nonzero monotonic identity to each registered
+allocation, preserved by relocation and never reused on release. The audit-only
+`s_arc_audit_identity` lookup does not dereference the address or change credits.
+Ordinary builds retain the same runtime layout and code.
+
+`tools/instrument_rewrite_loans.py` adds an opt-in observer to a temporary copy
+of generated C; it does not change compiler emission, MIR or the bootstrap.
+Use it with `SIRIUS_ARC_AUDIT`, including both the runtime and generated C:
+
+```sh
+python tools/instrument_rewrite_loans.py bootstrap/compiler.c .build/loan.c
+clang -std=c11 -O0 -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/loan.c runtime/sirius_rewrite_runtime.c -lm -o .build/loan
+SIRIUS_ARC_AUDIT_MIR_INTERVAL=2000000 SIRIUS_ARC_AUDIT_REPORT=1 .build/loan --compile-modules src main .build/loan-output.c
+cmp bootstrap/compiler.c .build/loan-output.c
+python tests/test_rewrite_loan_audit.py
+```
+
+The observer uses generated type scanners to capture exact ordered managed
+reference occurrences (address and allocation identity), including nulls and
+aliases, in the source projection at a borrowed definition. It then verifies
+that the actual borrowed cell matches the snapshot. Each observed read checks
+both source and value, physical owning-cell write epochs, and transitive
+borrowed-parent definition epochs. It checks only inline managed fields, never
+dereferences the managed allocation itself, and does not add ownership credits.
+Known generated assignments, store helpers, array setters and releases advance
+source-cell epochs. Dead loans are not scanned at unrelated checkpoints.
+Failures exit with status 87 and a function/label/cell diagnostic. The native
+fixture test uses every-MIR ARC reconciliation alongside loan observation.
+
+This is deliberately an investigation tool, not an independent proof of the
+MIR's logical origin: expected source expressions come from emitted C, so an
+incorrect origin already present in that C can be accepted. Pattern coverage
+is specific to the current generated-C format, and is not an exhaustive C
+write analysis. A reused physical borrowed cell has no logical-slot identity;
+borrowed parameters begin a local origin at the copied C parameter rather than
+carrying a caller-origin token. A lexical exit with no emitted write is not
+observed, and scalar payload differences, arbitrary native mutations and
+unexecuted paths are outside coverage. The probe shares the ARC allocation
+registry and type scanners, so it is independent of credit reconciliation,
+not of all runtime metadata. Do not treat successful checks as proof of
+ordinary sparse initialization or promote a policy on their basis alone.
+The next step is independently emitted logical origin/lifetime metadata and
+call-boundary tokens, retaining separate dynamic allocation identity checks.
+
 ## Consuming collection operands
 
 `ArrayAppendTake` and `DictInsertTake` consume the receiver and normally borrow
