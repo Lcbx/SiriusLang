@@ -1957,39 +1957,50 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 					blank[!(words + word)] = blank[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
 			finished = flow.next < 0
 		return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes, entry_zeros))
+	# Keep dataflow rows only at block entries. Interior instructions have
+	# exactly one predecessor, so transfer through them in a local state.
+	# Replay each reachable block after convergence for instruction-level
+	# diagnostics and cleanup facts, in the original instruction order.
+	let boundaries = block_boundaries(flows)
+	let starts = boundaries.starts
+	let blocks = len(starts) - 1
 	var incoming = Array[Array[i64]]()
 	var reached = Array[bool]()
-	for i in 0..count
+	for b in 0..blocks
 		incoming = incoming.append(blank)
 		reached = reached.append(false)
 	reached[!0] = true
 	var queue = [0]
 	var cursor = 0
 	while cursor < len(queue)
-		let index = queue[!cursor]
+		let b = queue[!cursor]
 		cursor += 1
-		let flow = flows[!index]
-		var outgoing = incoming[!index]
-		for flow_operand in 0..slot_count(flow.consumed)
-			let consumed_slot = slot_at(flow.consumed, flow_operand)
-			let word = consumed_slot / INTEGER_BITS
-			let bit = 1 << (consumed_slot % INTEGER_BITS)
-			outgoing[!word] = outgoing[!word] - (outgoing[!word] & bit)
-			if checks_empty and (may_mask[!word] & bit) != 0
-				outgoing[!(words + word)] = outgoing[!(words + word)] - (outgoing[!(words + word)] & bit)
-		if flow.dst >= 0
-			let word = flow.dst / INTEGER_BITS
-			outgoing[!word] = outgoing[!word] | (1 << (flow.dst % INTEGER_BITS))
-			if checks_empty and (may_mask[!word] & (1 << (flow.dst % INTEGER_BITS))) != 0
-				outgoing[!(words + word)] = outgoing[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
+		var outgoing = incoming[!b]
+		let end = starts[!b + 1]
+		for i in starts[!b]..end
+			let flow = flows[!i]
+			for flow_operand in 0..slot_count(flow.consumed)
+				let consumed_slot = slot_at(flow.consumed, flow_operand)
+				let word = consumed_slot / INTEGER_BITS
+				let bit = 1 << (consumed_slot % INTEGER_BITS)
+				outgoing[!word] = outgoing[!word] - (outgoing[!word] & bit)
+				if checks_empty and (may_mask[!word] & bit) != 0
+					outgoing[!(words + word)] = outgoing[!(words + word)] - (outgoing[!(words + word)] & bit)
+			if flow.dst >= 0
+				let word = flow.dst / INTEGER_BITS
+				outgoing[!word] = outgoing[!word] | (1 << (flow.dst % INTEGER_BITS))
+				if checks_empty and (may_mask[!word] & (1 << (flow.dst % INTEGER_BITS))) != 0
+					outgoing[!(words + word)] = outgoing[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
+		let terminal = flows[!end - 1]
 		for edge in 0..2
-			var successor = flow.next
+			var successor = terminal.next
 			if edge == 1
-				successor = flow.other
+				successor = terminal.other
 			if successor < 0
 				continue
 			if successor >= count
 				return invalid_body("path falls off program")
+			successor = boundaries.ids[!successor]
 			var changed = not reached[!successor]
 			if changed
 				incoming[!successor] = outgoing
@@ -2010,38 +2021,52 @@ def verify_decoded_plan(program: Program, parameters: Array[i64], table: TypeTab
 				incoming[!successor] = merged
 			if changed
 				queue = queue.append(successor)
-	for i in 0..count
-		if not reached[!i]
+	for b in 0..blocks
+		if not reached[!b]
 			return invalid_body("unreachable instruction")
-		let flow = flows[!i]
-		if checks_empty and flow.requires_empty and initialized(incoming[!i], words * INTEGER_BITS + flow.dst)
-			return invalid_body("initialization requires empty destination")
-		for flow_operand in 0..slot_count(flow.inputs)
-			let input = slot_at(flow.inputs, flow_operand)
-			if input >= 0 and not initialized(incoming[!i], input)
-				return invalid_body("undefined input slot")
-		if collect
-			# Only whole-slot writes use this proof; mutation has no dst.
-			if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
-				if not initialized(incoming[!i], words * INTEGER_BITS + flow.dst) or contains_flow_slot(flow.consumed, flow.dst)
-					initial_writes = initial_writes.append(i)
-				elif not initialized(incoming[!i], flow.dst)
-					# Replacement reads old storage on paths that may never have written it.
-					entry_zeros = entry_zeros.append(flow.dst)
-			if slot_count(flow.inputs) == 0 and slot_count(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
-				if not checks_empty or not initialized(incoming[!i], words * INTEGER_BITS + slot_at(flow.consumed, 0))
-					empty_clears = empty_clears.append(i)
-				elif not initialized(incoming[!i], slot_at(flow.consumed, 0))
-					entry_zeros = entry_zeros.append(slot_at(flow.consumed, 0))
-			if flow.next < 0 and slot_count(flow.inputs) != 0
-				var transferred = -1
-				if slot_count(flow.consumed) != 0
-					transferred = slot_at(flow.consumed, 0)
-				let owners = return_owners(incoming[!i], words, transferred, checks_empty)
-				for slot in owners
-					if not initialized(incoming[!i], slot)
-						entry_zeros = entry_zeros.append(slot)
-				returns = returns.append(owners)
+		var state = incoming[!b]
+		for i in starts[!b]..starts[!b + 1]
+			let flow = flows[!i]
+			if checks_empty and flow.requires_empty and initialized(state, words * INTEGER_BITS + flow.dst)
+				return invalid_body("initialization requires empty destination")
+			for flow_operand in 0..slot_count(flow.inputs)
+				let input = slot_at(flow.inputs, flow_operand)
+				if input >= 0 and not initialized(state, input)
+					return invalid_body("undefined input slot")
+			if collect
+				# Only whole-slot writes use this proof; mutation has no dst.
+				if checks_empty and flow.dst >= 0 and not flow.requires_empty and initialized(may_mask, flow.dst)
+					if not initialized(state, words * INTEGER_BITS + flow.dst) or contains_flow_slot(flow.consumed, flow.dst)
+						initial_writes = initial_writes.append(i)
+					elif not initialized(state, flow.dst)
+						# Replacement reads old storage on paths that may never have written it.
+						entry_zeros = entry_zeros.append(flow.dst)
+				if slot_count(flow.inputs) == 0 and slot_count(flow.consumed) == 1 and Instruction.index(program.instructions[!i]) == Instruction.index(Clear)
+					if not checks_empty or not initialized(state, words * INTEGER_BITS + slot_at(flow.consumed, 0))
+						empty_clears = empty_clears.append(i)
+					elif not initialized(state, slot_at(flow.consumed, 0))
+						entry_zeros = entry_zeros.append(slot_at(flow.consumed, 0))
+				if flow.next < 0 and slot_count(flow.inputs) != 0
+					var transferred = -1
+					if slot_count(flow.consumed) != 0
+						transferred = slot_at(flow.consumed, 0)
+					let owners = return_owners(state, words, transferred, checks_empty)
+					for slot in owners
+						if not initialized(state, slot)
+							entry_zeros = entry_zeros.append(slot)
+					returns = returns.append(owners)
+			for flow_operand in 0..slot_count(flow.consumed)
+				let consumed_slot = slot_at(flow.consumed, flow_operand)
+				let word = consumed_slot / INTEGER_BITS
+				let bit = 1 << (consumed_slot % INTEGER_BITS)
+				state[!word] = state[!word] - (state[!word] & bit)
+				if checks_empty and (may_mask[!word] & bit) != 0
+					state[!(words + word)] = state[!(words + word)] - (state[!(words + word)] & bit)
+			if flow.dst >= 0
+				let word = flow.dst / INTEGER_BITS
+				state[!word] = state[!word] | (1 << (flow.dst % INTEGER_BITS))
+				if checks_empty and (may_mask[!word] & (1 << (flow.dst % INTEGER_BITS))) != 0
+					state[!(words + word)] = state[!(words + word)] | (1 << (flow.dst % INTEGER_BITS))
 	return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes, entry_zeros))
 
 # Remove unreachable structural markers after early exits, remapping targets.
@@ -2438,7 +2463,7 @@ def block_boundaries(flows: Array[Flow]) -> BlockBoundaries
 		if flow.next != i + 1 or flow.other >= 0
 			if i + 1 < count
 				leaders[!i + 1] = true
-			if flow.next >= 0
+			if flow.next >= 0 and flow.next < count
 				leaders[!flow.next] = true
 			if flow.other >= 0
 				leaders[!flow.other] = true

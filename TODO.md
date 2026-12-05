@@ -226,10 +226,14 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   after CFG compaction. All verified output is unchanged on the matched
   graph, with modest observed translation improvements. See
   [analysis reuse measurements](benchmarks/ownership/README.md#sharing-ownership-analysis-december-5).
-  Keep independent verification of transformed bodies. Further full-flow
-  caching requires evidence of a benefit; profile initialization verification
-  and allocation churn before attempting another cache. Keep policy promotion
-  evidence-gated.
+  Keep independent verification of transformed bodies. Initialization
+  verification now retains incoming must/may facts only at block entries and
+  replays each block for exact instruction diagnostics and cleanup planning.
+  Matched translation improves in all three measured modes and copies far
+  fewer i64 elements; see [initialization measurements](benchmarks/ownership/README.md#block-based-initialization-verification-december-5).
+  Next, investigate sharing this partition with subsequent loan/liveness
+  verification at the same unchanged CFG boundary; do not retain full-flow
+  caches without a measured benefit. Keep policy promotion evidence-gated.
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the

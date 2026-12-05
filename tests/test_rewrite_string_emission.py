@@ -79,7 +79,7 @@ def main() -> i64
             bodies = re.split(r'(?m)^static inline [^\n]+ f\d+\([^\n]*\) \{\n', code)[1:]
             assert len(bodies) == 3, (mode, len(bodies))
             for function in bodies:
-                labels = re.findall(r'(?m)^L(\d+):;', function)
+                labels = re.findall(r'(?m)^S_MIR_LABEL\((\d+)\);$', function)
                 assert labels and list(map(int, labels)) == list(range(len(labels))), (mode, labels)
             compile_rewrite_c(cc, generated, binary, audit)
             result = run_command([binary], capture_output=True, timeout=30)

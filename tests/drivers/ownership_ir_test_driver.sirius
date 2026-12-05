@@ -188,6 +188,22 @@ def main() -> i64
 	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, [], IR.NoTransfer()), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0, false), IR.ArrayLength(2, 63), IR.Return(0)], wide)
 	if not invalid(high_cfg)
 		return 14
+	# The longer predecessor introduces a may fact only after the join
+	# has been visited. Replay must reject an interior init, not just the
+	# first instruction of a block. Exercise the sign bit in that fact.
+	let late_may = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Constant(3, 0), IR.Branch(3, 6), IR.Nop(), IR.Jump(10), IR.Branch(3, 8), IR.Jump(8), IR.MakeArray(63, [], IR.NoTransfer()), IR.Jump(10), IR.Nop(), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
+	if IR.verify_module(late_may) != "main: initialization requires empty destination"
+		return 32
+	# Clearing at the interior instruction makes the following init legal.
+	# The first clear can own a value, the second is definitely empty;
+	# sparse cleanup must also record the conditional slot's entry zero.
+	let replay = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Constant(3, 0), IR.Branch(3, 6), IR.Nop(), IR.Jump(10), IR.Branch(3, 8), IR.Jump(8), IR.MakeArray(63, [], IR.NoTransfer()), IR.Jump(10), IR.Nop(), IR.Clear(63), IR.Clear(63), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
+	let layout = IR.verify_emission_layout(replay, false, true)
+	if layout.error != ""
+		return 33
+	let cleanup = layout.cleanups[!0]
+	if len(cleanup.empty_clears) != 1 or cleanup.empty_clears[!0] != 12 or len(cleanup.entry_zeros) != 1 or cleanup.entry_zeros[!0] != 63
+		return 34
 	if not invalid_initialization(table)
 		return 27
 	if not invalid_values(table)

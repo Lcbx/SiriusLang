@@ -189,4 +189,10 @@ def main() -> i64
 		return 103
 	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 1, 0]), IR.StringLength(2, 0), IR.Return(2)], 3, "undefined input slot")
 		return 104
+	# A terminal conditional can fall off the body even though its taken
+	# target is valid. Partition construction must not index that sentinel.
+	if not check([IR.Constant(0, 0), IR.Branch(0, 3), IR.Return(0), IR.Branch(0, 2)], 1, "path falls off program")
+		return 105
+	if not check([IR.Constant(0, 0), IR.Jump(2), IR.Return(0), IR.Branch(0, 2)], 1, "unreachable instruction")
+		return 106
 	return 0

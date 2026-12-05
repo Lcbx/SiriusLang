@@ -2557,3 +2557,39 @@ For shared partitions: default 2.667/2.625, 2.669/2.587, 2.691/2.650;
 combined 3.703/3.713, 3.808/3.755, 3.810/4.077; reuse
 4.559/4.666, 4.673/4.488, 4.713/4.485. These timings are indicative,
 not statistical speedup guarantees. No persistent MIR metadata is added.
+
+
+## Block-based initialization verification (December 5)
+
+Matched full compiler translation using ordinary Clang `-O0` compiler
+binaries (old/new generated C built against the same runtime), three
+alternating runs per version, on the unchanged preceding source graph.
+Each mode emits byte-identical C before and after the change.
+
+| Mode | Baseline median (s) | Block verifier median (s) | Reduction |
+| --- | ---: | ---: | ---: |
+| Default | 2.919 | 2.469 | 15.4% |
+| Combined drops | 4.160 | 3.656 | 12.1% |
+| Combined reuse | 4.968 | 4.293 | 13.6% |
+
+Raw before/after times (seconds): default 2.902/2.469, 2.919/2.459,
+2.925/2.601; combined 4.134/3.656, 4.213/3.714, 4.160/3.603; reuse
+4.968/4.390, 4.951/4.293, 4.995/4.292. These are small-sample medians.
+
+Separate compiler-process ownership-profile runs (`-DSIRIUS_OWNERSHIP_PROFILE
+-DSIRIUS_OWNERSHIP_PEAK`):
+
+| Mode | Allocation calls before/after | i64 clones before/after | i64 elements copied before/after |
+| --- | ---: | ---: | ---: |
+| Default | 5,680,148 / 5,517,276 | 584,270 / 418,038 | 16,884,675 / 8,073,435 |
+| Combined drops | 6,509,401 / 6,197,732 | 993,811 / 677,226 | 31,149,898 / 13,675,711 |
+| Combined reuse | 6,542,419 / 6,230,750 | 1,145,941 / 829,356 | 37,219,555 / 19,745,368 |
+
+Realloc calls rise from 224,692 to 233,878 (default), 288,593 to 302,370
+(combined), and 319,312 to 333,089 (reuse). Peak live ARC buffer counts
+remain 45,664, 40,781 and 40,781 respectively. These are whole compiler
+process counters, not measurements of verifier-only allocations or RSS.
+The retained state is one incoming row per basic block instead of one per
+instruction; transfers are replayed after convergence. Straight-line
+verification is unchanged. The new partition is currently computed locally;
+sharing it with subsequent analyses is a separate potential optimization.

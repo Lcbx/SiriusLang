@@ -256,9 +256,14 @@ all implicit owner reads, with ordering and duplicates preserved. No new
 program slot limit, verifier boundary or generated-program layout is introduced.
 Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
-verification pass; control flow uses a worklist and initialization facts at
-each instruction. Facts are bitsets with one `i64` word per 64 slots; joins
-intersect words. CFG storage still grows with instructions times slot words.
+verification pass; control flow uses a worklist with initialization facts
+stored only at basic-block entries. Facts are bitsets with one `i64` word per
+64 slots; joins intersect definite facts and union tracked possible facts.
+Within a block, transfers update a local state. After convergence, a forward
+replay verifies each instruction and derives the same sparse cleanup plan in
+instruction order. The retained fact matrix grows with block count times slot
+words rather than instruction count times slot words; CFG coordinates are
+still per instruction. See [initialization measurements](../benchmarks/ownership/README.md#block-based-initialization-verification-december-5).
 Native frame and ownership benchmarks track changes during the rewrite.
 C output is assembled as fragments and joined once. Lowering removes unreachable
 block markers after exits and remaps jumps before verification. The existing
