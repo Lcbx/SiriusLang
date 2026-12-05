@@ -109,10 +109,13 @@ def main():
         fault.write_text('def main() -> i64\n\tlet text = "audit"\n\tprint(text)\n\treturn 0\n', encoding='utf-8')
         run_list([compiler, '--conservative-ownership', fault, generated], check=True)
         code = generated.read_text(encoding='utf-8')
-        match = re.search(r'store_string\(&([a-zA-Z_]+\[\d+\]), s_string_from_bytes\([^\n]+\);\ngoto L(\d+);\nL\2:;\n(s_arc_audit_mir_checkpoint\((\d+), \2\);)', code)
+        match = re.search(r'store_string\(&([a-zA-Z_]+\[\d+\]), s_string_from_bytes\([^\n]+\);\ngoto L(\d+);\n(S_MIR_LABEL\(\2\);)', code)
         assert match, code
-        cell, label, check, function = match.groups()
-        bad = code[:match.start(3)] + f's_string_retain({cell});\n{check}\ns_string_release({cell});' + code[match.end(3):]
+        cell, label, check = match.groups()
+        function = re.findall(r'S_MIR_FUNCTION\((\d+)\)', code[:match.start()])[-1]
+        # Expand the label macro at just this site to insert a fault after
+        # the jump target but before the exact check.
+        bad = code[:match.start(3)] + f'L{label}:;\ns_string_retain({cell});\ns_arc_audit_mir_checkpoint(s_mir_function_id, {label});\ns_string_release({cell});' + code[match.end(3):]
         generated.write_text(bad, encoding='utf-8')
         compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
         boundary = run_audit(binary, 0, roots=1)

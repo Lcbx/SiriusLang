@@ -23,6 +23,7 @@ from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, SOURCE
 FUNCTION = re.compile(r'^static inline [^\n]+?\bf(\d+)\([^\n]*\) \{\n', re.M)
 MAIN = re.compile(r'^int main\(int argc, char \*\*argv\) \{.*\}\n?$', re.M)
 DECL = re.compile(r'^([^\n]+?)\b(v|[dsab]|[rou]\d+)\[(\d+)\]( = \{0\})?; \(void\)\2;\n', re.M)
+MIR_FUNCTION = re.compile(r'^S_MIR_FUNCTION\((\d+)\)\n')
 BORROW_DECL = re.compile(r'^([^\n]+?)\b(borrowed\d+); \(void\)&\2;\n', re.M)
 # Accept exactly the generated release helpers, never arbitrary C calls.
 RELEASE = r'(s_dict_release|s_array_release|s_array_i64_release|s_string_release|release_[ROU]\d+)'
@@ -97,6 +98,12 @@ def instrument(code, sample_every):
         end = matches[number + 1].start() if number + 1 < len(matches) else main.start()
         body = code[match.end():end]
         offset = 0
+        # Compact MIR checkpoints declare their diagnostic function ID before
+        # physical storage. Accept pre-compaction C for historical comparisons.
+        if marker := MIR_FUNCTION.match(body):
+            if int(marker[1]) != number:
+                raise ValueError(f'f{number}: incorrect MIR diagnostic function ID')
+            offset = marker.end()
         groups = {}
         zero_cells = 0
         borrowed = set()

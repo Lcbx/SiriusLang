@@ -115,7 +115,8 @@ def main():
         # Malformed ranges and duplicate visits must not be accepted.
         changed = CLEAN.sub(lambda m: m[0].replace('i < ' + m[2], 'i < 99999999'), code, count=1)
         duplicate = CLEAN.sub(lambda m: m[0] * 2, code, count=1)
-        for malformed in (changed, duplicate):
+        wrong_id = code.replace('S_MIR_FUNCTION(0)', 'S_MIR_FUNCTION(999)', 1)
+        for malformed in (changed, duplicate, wrong_id):
             assert malformed != code
             try:
                 instrument(malformed, 2)

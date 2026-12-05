@@ -42,7 +42,8 @@ The committed C seed and compiler/IR drivers link this same runtime.
   scanners, CoW clones preserve them, and runtime-built string arrays also
   register them. A collection with copy/drop callbacks must be configured by
   the time a checkpoint runs; a NULL scanner explicitly denotes a leaf cell.
-  Scans reject untracked children and insufficient incoming credits.
+  Scans reject untracked children and insufficient incoming credits. An enabled
+  edge interval with no executed checkpoints fails normal-exit auditing.
 - `SIRIUS_ARC_AUDIT_ROOT_INTERVAL=N` enables exact reconciliation of heap
   edges and physical owning frame roots at the same function boundaries.
   `SIRIUS_ARC_AUDIT_ROOT_REPORT=1` reports exact checkpoint counts. A frame
@@ -72,7 +73,9 @@ The committed C seed and compiler/IR drivers link this same runtime.
   states, validate borrowed-pointer lifetimes independently or prove ordinary
   sparse initialization correct. Ordinary builds compile out scanner metadata,
   audit-only initialization and checkpoints, though emitted C includes the
-  checkpoint macros.
+  checkpoint macros. `S_MIR_FUNCTION` declares the diagnostic function ID
+  once and `S_MIR_LABEL` combines each branch target with its checkpoint.
+  Edge, root and MIR intervals share sampling logic but retain independent counts.
 
 The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;

@@ -59,6 +59,8 @@ SIRIUS_ARC_AUDIT_EDGE_INTERVAL=100000 SIRIUS_ARC_AUDIT_EDGE_REPORT=1 ./sirius-au
 
 The optional edge report writes the checkpoint count to stderr on clean exit;
 use it for direct invocations, not suites with exact diagnostic assertions.
+All enabled intervals must execute at least one checkpoint on normal exit;
+do not export them globally for mixed runtime-only regression probes.
 Scanners count actual buffer references in arrays and dictionaries, recursively
 through records, present optionals and active union alternatives. They check
 that every child is tracked and has at least as many credits as incoming heap
@@ -93,7 +95,8 @@ for suites with runtime-only probes. The MIR checker counts owning roots;
 borrowed-pointer validity remains a separate property. Frequent whole-heap
 scans are costly, so use interval 1 for small tests and sample compiler-sized
 workloads. All instruction checkpoints compile out of ordinary binaries,
-but their calls increase generated C size.
+but their macros increase generated C size. The emitter combines each label
+and checkpoint as `S_MIR_LABEL(n)` with one `S_MIR_FUNCTION(id)` per function.
 
 `tools/test_support.py` provides shared subprocess and runtime-build helpers;
 `tools/build_support.py` checks that successful compiler invocations produce

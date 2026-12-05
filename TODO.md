@@ -166,7 +166,10 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   retain/release pair passes function-boundary auditing but fails the exact
   intermediate scan with function/label diagnostics. Sampled Linux/Clang
   compiler self-compilation reproduces the seed. Ordinary executable code has
-  no checkpoint calls; generated C grows to describe every boundary.
+  no checkpoint calls; generated C grows to describe every boundary. Compact
+  label macros now share a function ID declaration, reducing the bootstrap from
+  6,870,667 to 4,836,834 bytes. Edge/root/MIR sampling uses shared logic and
+  each enabled interval rejects zero executed checkpoints on normal exit.
 - Continue validating lexical scope drops, last-use transfers, transitive
   loans and CFG exits on broader workloads. Exact counts do not validate
   borrowed-pointer provenance or lifetime independently, or detect all

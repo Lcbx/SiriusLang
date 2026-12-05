@@ -835,7 +835,7 @@ def indexed_take_statement(table: IR.TypeTable, types: Array[i64], names: Array[
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool) -> string
 	let program = function.body
 	let names = layout.names
-	var lines = [declaration(function, id, table) + " {\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
+	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	var cleanup = ""
 	var cleanup_known = false
 	var clear_index = 0
@@ -848,7 +848,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	var label = "0"
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
-		lines = lines.append("L" + label + ":;\ns_arc_audit_mir_checkpoint(" + str(id) + ", " + label + ");\n")
+		lines = lines.append("S_MIR_LABEL(" + label + ");\n")
 		var fallthrough = true
 		let initialize = sparse and write_index < len(plan.initial_writes) and plan.initial_writes[!write_index] == index
 		if initialize

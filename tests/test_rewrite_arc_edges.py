@@ -98,6 +98,12 @@ def main():
                 result = run_list([binary])
             assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'3\n5\n'), result
             assert re.search(rb'\b6 edge checkpoints\b', result.stderr), result
+        # Requesting edge scans from runtime-only instrumentation must fail,
+        # just as missing root/MIR instrumentation does.
+        compile_c(cache.cc, generated, binary, runtime)
+        with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_EDGE_INTERVAL': '1'}):
+            result = run_list([binary])
+        assert result.returncode == 86 and b'no edge checkpoints' in result.stderr, result
         code = generated.read_text(encoding='utf-8')
         box = re.search(r's_array_arc_audit_elements\([^,]+, scan_item_(\d+)\);', code).group(1)
         probe = root / 'probe.c'
