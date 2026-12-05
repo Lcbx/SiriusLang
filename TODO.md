@@ -148,11 +148,16 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   missing credits, missing registrations and verify exact counts with explicit
   roots across array/dictionary clones. These checks only establish the heap
   edge lower bound when roots are not supplied.
-- Next: independently enumerate live physical frame roots, including borrowed
-  slots, transfers across calls and sparse/reused physical storage. Reconcile
-  the exact credit count with the existing heap-edge scans at stable boundaries.
-  Runtime transition checks, heap edge lower bounds and zero outstanding
-  credits alone do not establish this invariant.
+- Done (physical-root layer, sampled): typed physical storage ranges enumerate
+  owned frame roots and reuse the recursive heap cell scanners. Borrowed cells
+  are excluded, shared physical slots counted once, and sparse audit cells
+  initialized empty. Exact reconciliation at function entry/return covers
+  transferred arguments and returns. Seven fixtures pass at every boundary
+  in conservative, default, scope-drop and reused-slot modes; omission and
+  duplication of root ranges fail only the exact check. Sampled Linux/Clang
+  compiler self-compilation reaches the native fixed point. Remaining: broader
+  exact-audit coverage, normal sparse-initialization validation and Windows.
+  The audit does not prove correctness between checkpoints.
 - Validate the interaction of lexical scope drops, last-use transfers,
   transitive loans and CFG exits. Keep scope drops opt-in until their combined
   behavior is verified; retain conservative emission for differential tests.
@@ -1149,15 +1154,14 @@ Open:
   interface fingerprints (D31); convention changes introducing caller copies
   should be diagnosable (D3). No uniqueness polymorphism is introduced.
   Fingerprints remain two-level (interface versus implementation).
-- [ ] **Physical ownership roots in ARC auditing.** Extend auditing to actual
-  physical roots, reusing the implemented recursive inline cell scanners.
-  Heap-edge enumeration and sampled compiler checkpoints are implemented;
-  exact root reconciliation must track live owning cells without scanning
-  uninitialized, borrowed or inactive reused storage. Run audited compiler
-  workloads in addition to generated-program tests. Measure
-  before/after accumulation counts and, where feasible, self-compilation
-  time/memory; revert optimizations that do not improve their intended
-  workload.
+- [x] **Physical ownership roots in ARC auditing (sampled boundaries).**
+  Typed physical ranges reuse recursive inline cell scanners to reconcile
+  ARC credits exactly with heap edges and owning roots, including nested
+  frames and reused storage. Audit-only zero initialization avoids scanning
+  uninitialized managed cells. Focused fixtures cover all four emission
+  modes; sampled full compiler self-compilation passes on Linux/Clang.
+  Broader ownership-mode validation, ordinary sparse initialization and
+  cross-platform coverage remain P1 tasks.
 
 Exit check: emitter ownership policy is represented and checked in MIR for the
 supported subset; unshared accumulation no longer clones on every update; shared

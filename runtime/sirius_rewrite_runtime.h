@@ -99,14 +99,21 @@ typedef void (*S_ArcAuditScan)(const void *object, S_ArcAuditVisit visit, void *
 void s_arc_audit_watch(const void *object, S_ArcAuditScan scan);
 void s_arc_audit_check_edges(void);
 void s_arc_audit_check_roots(const void *const *roots, size_t count);
-/* Active MIR frames expose owned register slots (not copies of their values).
-   Transfers clear the caller slot before entering a callee. No threading yet. */
+/* Typed ranges describe initialized, owning physical cells. Scanners inspect
+   the actual cells; borrowed cells must not appear. Storage and descriptors
+   must outlive the registered frame. */
+typedef struct S_ArcAuditRootRange {
+    const void *cells;
+    size_t count, stride;
+    S_ArcAuditScan scan;
+} S_ArcAuditRootRange;
 typedef struct S_ArcAuditFrame {
     struct S_ArcAuditFrame *previous;
-    const void *const *slots;
+    const S_ArcAuditRootRange *ranges;
     size_t count;
 } S_ArcAuditFrame;
-void s_arc_audit_frame_enter(S_ArcAuditFrame *frame, const void *const *slots, size_t count);
+bool s_arc_audit_roots_enabled(void);
+void s_arc_audit_frame_enter(S_ArcAuditFrame *frame, const S_ArcAuditRootRange *ranges, size_t count);
 void s_arc_audit_frame_leave(S_ArcAuditFrame *frame);
 void s_arc_audit_check_frames(void);
 void s_arc_audit_global_root(const void *slot);

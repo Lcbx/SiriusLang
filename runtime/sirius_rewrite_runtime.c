@@ -44,6 +44,7 @@ static S_ArcAuditGlobalRoot *s_arc_audit_globals;
 static bool s_arc_audit_started;
 static bool s_arc_audit_terminating;
 static size_t s_arc_audit_edge_interval, s_arc_audit_edge_remaining, s_arc_audit_edge_checks;
+static size_t s_arc_audit_root_interval, s_arc_audit_root_remaining, s_arc_audit_root_checks;
 static void s_arc_audit_fail(const char *problem) {
     fprintf(stderr, "Sirius ARC audit: %s\n", problem);
     fflush(stderr);
@@ -87,6 +88,8 @@ static void s_arc_audit_report(void) {
     /* A fatal process exit has no live caller to return ownership to. */
     if (s_arc_audit_terminating) return;
     if (s_arc_audit_frames) s_arc_audit_fail("ARC frames left on normal exit");
+    if (s_arc_audit_root_interval && !s_arc_audit_root_checks)
+        s_arc_audit_fail("no exact root checkpoints");
     size_t objects = 0, credits = 0;
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
         objects++;
@@ -100,23 +103,29 @@ static void s_arc_audit_report(void) {
     free(s_arc_audit_buckets);
     if (getenv("SIRIUS_ARC_AUDIT_EDGE_REPORT"))
         fprintf(stderr, "Sirius ARC audit: %zu edge checkpoints\n", s_arc_audit_edge_checks);
+    if (getenv("SIRIUS_ARC_AUDIT_ROOT_REPORT"))
+        fprintf(stderr, "Sirius ARC audit: %zu exact root checkpoints\n", s_arc_audit_root_checks);
     if (getenv("SIRIUS_ARC_AUDIT_REPORT")) fputs("Sirius ARC audit: clean exit\n", stderr);
+}
+static size_t s_arc_audit_interval(const char *name) {
+    const char *interval = getenv(name);
+    if (!interval || !*interval) return 0;
+    char *end;
+    errno = 0;
+    uintmax_t value = strtoumax(interval, &end, 10);
+    if (*interval < '0' || *interval > '9' || *end || errno || value > SIZE_MAX)
+        s_arc_audit_fail("invalid ARC checkpoint interval");
+    return (size_t)value;
 }
 void s_arc_audit_begin(void) {
     if (s_arc_audit_started) return;
     if (atexit(s_arc_audit_report)) s_arc_audit_fail("cannot register final report");
     s_arc_audit_started = true;
-    const char *interval = getenv("SIRIUS_ARC_AUDIT_EDGE_INTERVAL");
-    if (interval && *interval) {
-        char *end;
-        errno = 0;
-        uintmax_t value = strtoumax(interval, &end, 10);
-        if (*interval < '0' || *interval > '9' || *end || errno || value > SIZE_MAX)
-            s_arc_audit_fail("invalid edge checkpoint interval");
-        s_arc_audit_edge_interval = (size_t)value;
-        s_arc_audit_edge_remaining = 1; /* check the first boundary too */
-    }
+    s_arc_audit_edge_interval = s_arc_audit_interval("SIRIUS_ARC_AUDIT_EDGE_INTERVAL");
+    s_arc_audit_root_interval = s_arc_audit_interval("SIRIUS_ARC_AUDIT_ROOT_INTERVAL");
+    s_arc_audit_edge_remaining = s_arc_audit_root_remaining = 1;
 }
+bool s_arc_audit_roots_enabled(void) { return s_arc_audit_root_interval != 0; }
 void s_arc_audit_new(const void *object, size_t actual) {
     s_arc_audit_begin();
     s_arc_audit_reserve();
@@ -176,10 +185,19 @@ void s_arc_audit_check_edges(void) {
         if (node->credits < node->incoming) s_arc_audit_fail("heap child credits missing");
 }
 void s_arc_audit_edge_checkpoint(void) {
-    if (!s_arc_audit_edge_interval || --s_arc_audit_edge_remaining) return;
-    s_arc_audit_check_edges();
-    s_arc_audit_edge_checks++;
-    s_arc_audit_edge_remaining = s_arc_audit_edge_interval;
+    bool roots = s_arc_audit_root_interval && !--s_arc_audit_root_remaining;
+    bool edges = s_arc_audit_edge_interval && !--s_arc_audit_edge_remaining;
+    if (roots) {
+        if (!s_arc_audit_frames) s_arc_audit_fail("missing generated ARC frame");
+        s_arc_audit_check_frames();
+        s_arc_audit_root_checks++;
+        s_arc_audit_root_remaining = s_arc_audit_root_interval;
+    }
+    if (edges) {
+        if (!roots) s_arc_audit_check_edges();
+        s_arc_audit_edge_checks++;
+        s_arc_audit_edge_remaining = s_arc_audit_edge_interval;
+    }
 }
 void s_arc_audit_check_roots(const void *const *roots, size_t count) {
     if (!roots && count) s_arc_audit_fail("invalid root list");
@@ -188,10 +206,16 @@ void s_arc_audit_check_roots(const void *const *roots, size_t count) {
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
         if (node->credits != node->incoming) s_arc_audit_fail("heap root/child credit mismatch");
 }
-void s_arc_audit_frame_enter(S_ArcAuditFrame *frame, const void *const *slots, size_t count) {
-    if (!frame || (!slots && count)) s_arc_audit_fail("invalid ARC frame");
+void s_arc_audit_frame_enter(S_ArcAuditFrame *frame, const S_ArcAuditRootRange *ranges, size_t count) {
+    if (!frame || (!ranges && count)) s_arc_audit_fail("invalid ARC frame");
+    for (size_t i = 0; i < count; ++i) {
+        const S_ArcAuditRootRange *range = &ranges[i];
+        if (!range->cells || !range->scan || !range->stride || !range->count ||
+            range->count > SIZE_MAX / range->stride)
+            s_arc_audit_fail("invalid ARC root range");
+    }
     frame->previous = s_arc_audit_frames;
-    frame->slots = slots;
+    frame->ranges = ranges;
     frame->count = count;
     s_arc_audit_frames = frame;
 }
@@ -212,11 +236,10 @@ void s_arc_audit_check_frames(void) {
     s_arc_audit_check_edges();
     for (const S_ArcAuditFrame *frame = s_arc_audit_frames; frame; frame = frame->previous) {
         for (size_t i = 0; i < frame->count; ++i) {
-            /* Slots may contain S_String* or S_MirRecord*. Read their common
-               object-pointer representation without aliasing through void**. */
-            const void *root = NULL;
-            memcpy(&root, frame->slots[i], sizeof(root));
-            s_arc_audit_visit(root, NULL);
+            const S_ArcAuditRootRange *range = &frame->ranges[i];
+            const unsigned char *cells = range->cells;
+            for (size_t j = 0; j < range->count; ++j)
+                range->scan(cells + j * range->stride, s_arc_audit_visit, NULL);
         }
     }
     for (const S_ArcAuditGlobalRoot *root = s_arc_audit_globals; root; root = root->next) {

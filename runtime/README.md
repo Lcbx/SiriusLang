@@ -42,11 +42,23 @@ The committed C seed and compiler/IR drivers link this same runtime.
   scanners, CoW clones preserve them, and runtime-built string arrays also
   register them. A collection with copy/drop callbacks must be configured by
   the time a checkpoint runs; a NULL scanner explicitly denotes a leaf cell.
-  Scans reject untracked children and insufficient incoming credits. They do
-  not prove exact root/edge equality without independent stack enumeration.
-  Checkpoints are outside runtime helpers so that intermediate transfers and
-  temporary cells are not mistaken for stable heap states. Ordinary builds
-  compile out scanner metadata and checkpoint calls.
+  Scans reject untracked children and insufficient incoming credits.
+- `SIRIUS_ARC_AUDIT_ROOT_INTERVAL=N` enables exact reconciliation of heap
+  edges and physical owning frame roots at the same function boundaries.
+  `SIRIUS_ARC_AUDIT_ROOT_REPORT=1` reports exact checkpoint counts. A frame
+  describes each managed owning storage group by its address, cell count,
+  stride and typed recursive scanner. Borrowed storage is excluded; reused
+  cells are enumerated once. In sparse emission modes, root auditing alone
+  initializes all managed owning cells to empty before parameter assignment,
+  so unwritten storage is never read. Transfers clear caller cells before
+  the callee registers its owned parameters; return checkpoints precede
+  result transfer and frame removal. Both intervals can be enabled; when
+  due together the exact scan includes the heap scan. Exact mode rejects
+  missing generated frames, unmatched frame exits and zero checkpoints on
+  normal exit. Generated C and runtime must both define `SIRIUS_ARC_AUDIT`.
+  These checks are outside runtime helpers; they do not audit transient
+  states or prove ordinary sparse initialization correct. Ordinary builds
+  compile out scanner metadata, audit-only initialization and checkpoints.
 
 The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;

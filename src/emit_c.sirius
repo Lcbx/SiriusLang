@@ -493,6 +493,38 @@ def audit_scanner(table: IR.TypeTable, type: i64) -> string
 		return "NULL"
 	return "scan_item_" + str(type)
 
+# Root ranges describe physical owning storage, never logical aliases. The
+# pointer groups share a C type even when their logical descriptors differ.
+# Sparse normal builds keep their original initialization behavior. Root
+# audit mode initializes the otherwise unwritten managed cells to empty.
+def audit_frame_setup(function: IR.Function, table: IR.TypeTable, layout: SlotLayout, sparse: bool) -> string
+	var ranges = Array[string]()
+	var zeros = Array[string]()
+	for group in 1..SLOT_AGGREGATE_BASE + len(table.entries)
+		let count = layout.counts[!group]
+		if count == 0
+			continue
+		var type = group - SLOT_AGGREGATE_BASE
+		if group < SLOT_AGGREGATE_BASE
+			for candidate in function.types
+				if IR.has_managed_children(table, candidate) and storage_group(table, candidate) == group
+					type = candidate
+					break
+		if not IR.has_managed_children(table, type)
+			continue
+		let prefix = storage_prefix(table, group)
+		let size = str(count)
+		ranges = ranges.append("{&" + prefix + ", " + size + ", sizeof(" + prefix + "[0]), " + audit_scanner(table, type) + "}")
+		if sparse
+			zeros = zeros.append("for (size_t i = 0; i < " + size + "; ++i) " + prefix + "[i] = (" + c_type(type, table) + "){0};\n")
+	var lines = ["#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame audit_frame;\n"]
+	var data = "NULL"
+	if len(ranges) > 0
+		lines = lines.append("const S_ArcAuditRootRange audit_ranges[] = {" + ", ".join(ranges) + "};\n")
+		data = "audit_ranges"
+	lines = lines.append("if (s_arc_audit_roots_enabled()) {\n" + "".join(zeros) + "s_arc_audit_frame_enter(&audit_frame, " + data + ", " + str(len(ranges)) + ");\n}\n#endif\n")
+	return "".join(lines)
+
 def audit_scan_child(table: IR.TypeTable, type: i64, cell: string) -> string
 	if not IR.has_managed_children(table, type)
 		return ""
@@ -803,7 +835,7 @@ def indexed_take_statement(table: IR.TypeTable, types: Array[i64], names: Array[
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool) -> string
 	let program = function.body
 	let names = layout.names
-	var lines = [declaration(function, id, table) + " {\n", layout.declarations]
+	var lines = [declaration(function, id, table) + " {\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	var cleanup = ""
 	var cleanup_known = false
 	var clear_index = 0
@@ -1312,7 +1344,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.Return
 				return ""
 			IR.ReturnTake(input, slots)
-				lines = lines.append("s_arc_audit_edge_checkpoint();\n")
+				lines = lines.append("s_arc_audit_edge_checkpoint();\n#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);\n#endif\n")
 				let type = function.result
 				lines = lines.append("{ " + c_type(type, table) + "result = " + names[!input] + ";\n")
 				if IR.ownership_type(table, type)

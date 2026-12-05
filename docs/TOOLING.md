@@ -62,9 +62,23 @@ use it for direct invocations, not suites with exact diagnostic assertions.
 Scanners count actual buffer references in arrays and dictionaries, recursively
 through records, present optionals and active union alternatives. They check
 that every child is tracked and has at least as many credits as incoming heap
-edges. Exact equality including live physical stack roots remains open; this
-is not a general memory-safety sanitizer. Frequent whole-heap scans are costly,
-so use interval 1 for small tests and sample compiler-sized workloads.
+edges. To check exact equality including physical frame roots, use the
+separate root interval (same sampling convention):
+
+```sh
+SIRIUS_ARC_AUDIT_ROOT_INTERVAL=100000 python tools/generate_bootstrap.py --audit-compiler --check
+SIRIUS_ARC_AUDIT_ROOT_INTERVAL=100000 SIRIUS_ARC_AUDIT_ROOT_REPORT=1 ./sirius-audit --compile-modules src main output.c
+python tests/test_rewrite_arc_roots.py
+```
+
+The root interval requires generated C and runtime compiled with
+`SIRIUS_ARC_AUDIT`; do not set it globally for mixed runtime-only regression
+probes. Exact scans exclude borrowed cells and enumerate reused cells once.
+Audit-only initialization of otherwise unwritten sparse managed cells avoids
+invalid reads, but is not a test of ordinary sparse initialization. The mode
+is not a general memory-safety sanitizer or a proof between checkpoints.
+Frequent whole-heap scans are costly, so use interval 1 for small tests and
+sample compiler-sized workloads.
 
 `tools/test_support.py` provides shared subprocess and runtime-build helpers;
 `tools/build_support.py` checks that successful compiler invocations produce
@@ -96,7 +110,7 @@ python tests/test_rewrite_bootstrap.py
 
 Regenerate the seed (omit `--check`) after compiler source changes. The compiler and its generated programs use `arguments()`, `read_text(string)` and `write_text(string, string)` for command-line arguments and text I/O. See [runtime contracts](../runtime/README.md) for ownership and byte-oriented behavior.
 
-The Linux fixed point has been verified with Clang and GCC; the prior compiler-process credit-audit regression run passed all 61 then-existing scripts on Linux/Clang. The subsequent recursive heap-edge scanner was verified with focused ownership tests and a sampled audited Clang fixed point. Exact physical-root reconciliation and current Windows validation remain open. Do not treat historical test counts as a fresh full-suite result.
+The Linux fixed point has been verified with Clang and GCC; the prior compiler-process credit-audit regression run passed all 61 then-existing scripts on Linux/Clang. The subsequent recursive heap-edge scanner was verified with focused ownership tests and a sampled audited Clang fixed point. Exact physical-root reconciliation has since passed focused four-mode tests and a sampled audited Clang self-hosting fixed point. Current Windows validation and broader exact-audit coverage remain open. Do not treat historical test counts as a fresh full-suite result.
 
 ## Benchmarks
 
