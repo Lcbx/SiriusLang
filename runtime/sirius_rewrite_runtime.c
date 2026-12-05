@@ -354,6 +354,20 @@ static void s_ownership_report(void) {
 #define OWN(statement) ((void)0)
 #endif
 
+/* Private typed credit transitions. The argument is a non-NULL local
+   pointer (no side effects); each managed type keeps its own layout.
+   Keep the counter update paired with the audit hook even in -O0 builds,
+   without adding another call to the hot retain/release paths. Destruction
+   and type-specific profiling are the caller's responsibility. */
+#define ARC_RETAIN(object) do { \
+    ++(object)->refcount; \
+    s_arc_audit_retain((object), (object)->refcount); \
+} while (0)
+#define ARC_RELEASE_LAST(object) ( \
+    --(object)->refcount, \
+    s_arc_audit_release((object), (object)->refcount), \
+    (object)->refcount == 0)
+
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     if (n > (SIZE_MAX - sizeof(S_Array_i64)) / sizeof(int64_t)) s_panic("array too large");
     OWN(s_ownership.alloc_calls++; s_ownership.i64_new++);
@@ -366,11 +380,11 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     return a;
 }
 S_Array_i64 *s_array_i64_retain(S_Array_i64 *a) {
-    if (a) { OWN(s_ownership.i64_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); }
+    if (a) { OWN(s_ownership.i64_retain++); ARC_RETAIN(a); }
     return a;
 }
 void s_array_i64_release(S_Array_i64 *a) {
-    if (a) { OWN(s_ownership.i64_release++); --a->refcount; s_arc_audit_release(a, a->refcount); if (!a->refcount) { OWN(s_ownership.i64_free++); free(a); } }
+    if (a) { OWN(s_ownership.i64_release++); if (ARC_RELEASE_LAST(a)) { OWN(s_ownership.i64_free++); free(a); } }
 }
 S_Optional_i64 s_array_i64_get(const S_Array_i64 *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return (S_Optional_i64){false, 0};
@@ -431,11 +445,11 @@ S_String *s_string_from_utf8(const char *str) {
     return s_string_from_bytes(str, strlen(str));
 }
 S_String *s_string_retain(S_String *s) {
-    if (s) { OWN(s_ownership.string_retain++); s->refcount++; s_arc_audit_retain(s, s->refcount); }
+    if (s) { OWN(s_ownership.string_retain++); ARC_RETAIN(s); }
     return s;
 }
 void s_string_release(S_String *s) {
-    if (s) { OWN(s_ownership.string_release++); --s->refcount; s_arc_audit_release(s, s->refcount); if (!s->refcount) { OWN(s_ownership.string_free++); free(s); } }
+    if (s) { OWN(s_ownership.string_release++); if (ARC_RELEASE_LAST(s)) { OWN(s_ownership.string_free++); free(s); } }
 }
 S_String *s_string_concat(const S_String *a, const S_String *b) {
     if (a->length > SIZE_MAX - b->length - sizeof(S_String) - 1) s_panic("string too large");
@@ -527,9 +541,9 @@ S_Dict_i64_i64 *s_dict_i64_i64_new(void) {
     if (!m->entries) s_panic("out of memory");
     return m;
 }
-S_Dict_i64_i64 *s_dict_i64_i64_retain(S_Dict_i64_i64 *m) { if (m) { m->refcount++; s_arc_audit_retain(m, m->refcount); } return m; }
+S_Dict_i64_i64 *s_dict_i64_i64_retain(S_Dict_i64_i64 *m) { if (m) { ARC_RETAIN(m); } return m; }
 void s_dict_i64_i64_release(S_Dict_i64_i64 *m) {
-    if (m) { --m->refcount; s_arc_audit_release(m, m->refcount); if (!m->refcount) { free(m->entries); free(m); } }
+    if (m) { if (ARC_RELEASE_LAST(m)) { free(m->entries); free(m); } }
 }
 static size_t s_map_slot(const S_Dict_i64_i64 *m, int64_t key) {
     size_t index = (size_t)s_hash_i64(key) & (m->capacity - 1);
@@ -781,7 +795,7 @@ S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy
         s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
     return a;
 }
-S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); a->refcount++; s_arc_audit_retain(a, a->refcount); } return a; }
+S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); ARC_RETAIN(a); } return a; }
 static void s_array_destroy(S_Array *a, const void *moved) {
     OWN(s_ownership.array_free++);
     if (a->drop) for (size_t i=0; i<a->length; i++) {
@@ -790,13 +804,14 @@ static void s_array_destroy(S_Array *a, const void *moved) {
     }
     free(a->data); free(a);
 }
-void s_array_release(S_Array *a) {
+/* moved is NULL for a normal release, or the address of the one value
+   transferred out of unique storage. Count the receiver credit exactly once. */
+static inline void s_array_release_except(S_Array *a, const void *moved) {
     if (!a) return;
     OWN(s_ownership.array_release++);
-    --a->refcount; s_arc_audit_release(a, a->refcount);
-    if (a->refcount) return;
-    s_array_destroy(a, NULL);
+    if (ARC_RELEASE_LAST(a)) s_array_destroy(a, moved);
 }
+void s_array_release(S_Array *a) { s_array_release_except(a, NULL); }
 bool s_array_is_unique(const S_Array *owned) { return owned && owned->refcount == 1; }
 void s_array_release_moved(S_Array *owned) {
     if (!s_array_is_unique(owned)) s_panic("release of non-unique moved array");
@@ -814,9 +829,7 @@ bool s_array_get_take(S_Array *owned, int64_t i, void *out) {
     if (owned->refcount == 1) {
         memcpy(out, item, owned->size);
         /* Final credit: destroy the buffer without dropping the moved value. */
-        OWN(s_ownership.array_release++);
-        --owned->refcount; s_arc_audit_release(owned, owned->refcount);
-        s_array_destroy(owned, item);
+        s_array_release_except(owned, item);
     } else {
         s_elem_copy(owned->copy, out, item, owned->size);
         s_array_release(owned);
@@ -990,7 +1003,7 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     s_dict_rehash(d, 8);
     return d;
 }
-S_Dict *s_dict_retain(S_Dict *d) { if (d) { OWN(s_ownership.dict_retain++); d->refcount++; s_arc_audit_retain(d, d->refcount); } return d; }
+S_Dict *s_dict_retain(S_Dict *d) { if (d) { OWN(s_ownership.dict_retain++); ARC_RETAIN(d); } return d; }
 static void s_dict_destroy(S_Dict *d, const void *moved) {
     OWN(s_ownership.dict_free++);
     DICT_PROFILE(if (!d->length) s_dict_profile.empty_releases++);
@@ -1004,13 +1017,14 @@ static void s_dict_destroy(S_Dict *d, const void *moved) {
     }
     free(d->entries); free(d);
 }
-void s_dict_release(S_Dict *d) {
+/* moved is NULL for a normal release, or the address of the one value
+   transferred out of unique storage. Count the receiver credit exactly once. */
+static inline void s_dict_release_except(S_Dict *d, const void *moved) {
     if (!d) return;
     OWN(s_ownership.dict_release++);
-    --d->refcount; s_arc_audit_release(d, d->refcount);
-    if (d->refcount) return;
-    s_dict_destroy(d, NULL);
+    if (ARC_RELEASE_LAST(d)) s_dict_destroy(d, moved);
 }
+void s_dict_release(S_Dict *d) { s_dict_release_except(d, NULL); }
 static S_GEntry *s_dict_slot(const S_Dict *d, const void *key, uint64_t hash) {
     size_t slot = (size_t)hash & (d->capacity-1);
     DICT_PROFILE(s_dict_profile.slot_calls++);
@@ -1113,9 +1127,7 @@ bool s_dict_get_take(S_Dict *owned, const void *key, void *out) {
     if (owned->refcount == 1) {
         memcpy(out, item, owned->vsize);
         /* Final credit: destroy the buffer without dropping the moved value. */
-        OWN(s_ownership.dict_release++);
-        --owned->refcount; s_arc_audit_release(owned, owned->refcount);
-        s_dict_destroy(owned, item);
+        s_dict_release_except(owned, item);
     } else {
         s_elem_copy(owned->vcopy, out, item, owned->vsize);
         s_dict_release(owned);

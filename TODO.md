@@ -175,9 +175,14 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   Union payloads and non-consuming record construction reuse the same helpers.
   The unchanged previous compiler graph emits byte-identical C; mixed-field
   record copies and CoW snapshots are covered by exhaustive MIR auditing.
-  Next: consolidate runtime credit transitions, preserving destruction paths
-  and profiling counts; independently compare live reference counts with the
-  shadow ledger at checkpoints.
+- Done (runtime maintenance): common private credit-transition macros pair
+  updates with audit hooks for all managed buffer families. Ordinary release
+  and unique consuming extraction share typed release paths for arrays and
+  dictionaries. Tests cover null slots, shared misses, repeated children,
+  single-value extraction and whole-container transfer with exact profiling
+  totals unchanged.
+  Next: independently compare live reference counts with the shadow ledger
+  at checkpoints.
 - Continue validating lexical scope drops, last-use transfers, transitive
   loans and CFG exits on broader workloads. Exact counts do not validate
   borrowed-pointer provenance or lifetime independently, or detect all

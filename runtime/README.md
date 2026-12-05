@@ -120,6 +120,18 @@ receiver and install the new result only after the call. Checked reads panic
 on a miss; optional reads leave an absent result. No CoW clone or partial
 ownership state is needed.
 
+## Reference-credit transitions
+
+The runtime pairs retain and decrement operations with their shadow-audit
+hooks using two private macros, `ARC_RETAIN` and `ARC_RELEASE_LAST`. They
+accept non-null, side-effect-free local pointers to the existing typed
+buffers; no common object header is required. Each type retains its own
+profiling and destruction policy. Generic arrays and dictionaries route
+ordinary release and unique consuming extraction through one typed
+`release_except` path: the moved cell, if any, is excluded from destruction.
+Whole-container rewrap still requires uniqueness and suppresses all child
+drops before consuming the last credit. Null slots remain no-ops.
+
 ## Ownership profiling
 
 `SIRIUS_OWNERSHIP_PROFILE` enables optional whole-process counters for active

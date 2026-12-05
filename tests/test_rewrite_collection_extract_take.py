@@ -37,7 +37,19 @@ def main():
         compile_rewrite_c(cc, DRIVERS / 'collection_extract_take_runtime.c', binary, audit)
         result = run(binary)
         assert (result.stdout, result.stderr) == (b'', b''), result
-        print('PASS runtime: unique/shared callbacks, duplicate child pointers, all keys dropped and misses', flush=True)
+        # Exercise the same paths with profiling and require exact credit totals,
+        # including null slots, shared misses and complete rewrap transfers.
+        compile_rewrite_c(cc, DRIVERS / 'collection_extract_take_runtime.c', binary, profile)
+        result = run(binary)
+        assert not result.stdout, result
+        counts = parse_profile(result.stderr)
+        expected = {key: 0 for key in counts}
+        expected.update(alloc_calls=18,
+                        array_new=3, array_retain=2, array_release=5, array_free=3,
+                        dict_new=3, dict_retain=2, dict_release=5, dict_free=3,
+                        string_new=2, string_retain=19, string_release=21, string_free=2)
+        assert counts == expected, (counts, expected)
+        print('PASS runtime: exact counters, null/shared misses, duplicate children and full moves', flush=True)
         measurements = []
         for flags in (['--conservative-ownership'], [], ['--reuse-slots']):
             run(compiler, *flags, DRIVERS / 'collection_extract_take.sirius', generated)
