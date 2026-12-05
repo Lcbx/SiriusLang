@@ -231,9 +231,13 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   replays each block for exact instruction diagnostics and cleanup planning.
   Matched translation improves in all three measured modes and copies far
   fewer i64 elements; see [initialization measurements](benchmarks/ownership/README.md#block-based-initialization-verification-december-5).
-  Next, investigate sharing this partition with subsequent loan/liveness
-  verification at the same unchanged CFG boundary; do not retain full-flow
-  caches without a measured benefit. Keep policy promotion evidence-gated.
+  Share initialization partitions with loan verification, last-use analysis
+  and physical intervals at the same unchanged CFG boundary. Reuse block-ID
+  storage for temporary leader marks. Matched C is unchanged; reallocations
+  fall by 5.8--6.4%, with mixed timing results. See [partition measurements](benchmarks/ownership/README.md#shared-initialization-partitions-december-5).
+  Keep policy promotion evidence-gated; do not retain full-flow caches.
+  Next, investigate independent loan provenance checks and physical stack
+  measurements before promoting any ownership policy.
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the

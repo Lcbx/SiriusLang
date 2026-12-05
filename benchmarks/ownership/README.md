@@ -2593,3 +2593,41 @@ The retained state is one incoming row per basic block instead of one per
 instruction; transfers are replayed after convergence. Straight-line
 verification is unchanged. The new partition is currently computed locally;
 sharing it with subsequent analyses is a separate potential optimization.
+
+
+## Shared initialization partitions (December 5)
+
+Full compiler translation on the unchanged preceding compiler source graph,
+Clang `-O0`, three alternating runs per version. Both experiments produce
+byte-identical C in default, combined-drops and combined-reuse modes.
+Each experiment has its own matched baseline.
+
+| Mode | Baseline (s) | Sharing alone (s) | Baseline (s) | Sharing + scratch reuse (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 2.562 | 2.583 | 2.627 | 2.557 |
+| Combined drops | 3.418 | 3.513 | 3.561 | 3.582 |
+| Combined reuse | 4.237 | 4.194 | 4.168 | 4.181 |
+
+Raw before/after times (seconds) for sharing alone: default
+2.580/2.600, 2.486/2.583, 2.562/2.529; combined 3.581/3.615,
+3.397/3.362, 3.418/3.513; reuse 4.214/4.191, 4.278/4.194,
+4.237/4.422. For sharing + scratch reuse: default 2.627/2.557,
+2.723/2.557, 2.586/2.565; combined 3.561/3.582, 3.605/3.643,
+3.458/3.562; reuse 4.168/4.144, 4.131/4.243, 4.325/4.181.
+Timing improvements are not established across all modes.
+
+Separate whole-process ownership profiles for the final candidate
+(`-DSIRIUS_OWNERSHIP_PROFILE -DSIRIUS_OWNERSHIP_PEAK`):
+
+| Mode | Allocation calls before/after | Reallocation calls before/after |
+| --- | ---: | ---: |
+| Default | 5,532,557 / 5,529,293 | 234,087 / 220,496 |
+| Combined drops | 6,216,163 / 6,212,192 | 302,629 / 283,790 |
+| Combined reuse | 6,249,418 / 6,244,705 | 333,350 / 312,036 |
+
+The i64 clone and copied-element counts are identical within each mode.
+Keep the combined change for the smaller scratch allocation workload and
+single partition at each unchanged CFG boundary, not a general speedup claim.
+Decode failures bypass partition construction; straight-line verification
+without a later partition consumer also bypasses it. Compaction rebuilds the
+partition. Module-wide inference still does not retain a partition cache.
