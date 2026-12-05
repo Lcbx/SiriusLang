@@ -732,3 +732,74 @@ Keep the default unchanged until native loan provenance and ordinary sparse
 initialization are better covered, and validate Windows and another native
 backend before broad promotion. No compiler-source or seed changes are needed
 for this measurement.
+
+
+## Slot reuse promotion assessment
+
+[Raw cross-toolchain report](slot-promotion-linux-clang17-gcc14.json),
+December 6, 2026. Linux x86-64, Clang 17 and GCC 14.2, strict C11, ordinary
+(non-ARC-instrumented) current 279-function compiler graph. The reference
+compiler emitted dense and reused C independently; the dense C matches the
+committed bootstrap byte for byte. No source or runtime changes.
+
+The runner builds both layouts at `-O0` and `-O2`, then times serial
+translations with **both** output policies on each executable. This separates
+host layout from the cost of requesting reused output. Two measured runs per
+combination (32 translations total), reversing build/output order on the
+second round. Every run reproduced the corresponding reference C. Build time
+is excluded; the Linux wrapper uses direct main-thread execution for timed
+runs. Timings are descriptive, not confidence intervals.
+
+| C toolchain | Optimization | Dense host → dense C | Reused host → dense C | Dense host → reused C | Reused host → reused C |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Clang 17 | -O0 | 2.574 s | 2.600 s | 3.314 s | 3.286 s |
+| Clang 17 | -O2 | 0.484 s | 0.477 s | 0.631 s | 0.636 s |
+| GCC 14 | -O0 | 1.928 s | 1.887 s | 2.514 s | 2.592 s |
+| GCC 14 | -O2 | 0.546 s | 0.528 s | 0.683 s | 0.673 s |
+
+Same requested output: host-layout timing differences are at most 3.3%,
+with no established speedup. Same-policy fixed points are 23–34% slower
+with reuse. This is a compilation-cost tradeoff, not a runtime slowdown of
+programs in general. Requesting reuse adds layout analysis as well as changing
+the emitted body; profile the incremental final liveness, may-ownership,
+interval and coloring phases before selecting an optimization.
+
+For each of the eight builds, a separate same-policy fixed point runs on the
+painted 16 MiB stack from the earlier measurement. This is one watermark
+sample per build, not a repeated estimate or a formal maximum. The reference
+output is verified for each probe. GCC frame reports include dynamic,bounded
+frames; do not describe them all as static.
+
+| Toolchain | Optimization | Dense touched bytes | Reused touched bytes | Reduction | Largest reported dense / reused frame (bytes) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Clang 17 | -O0 | 2,751,656 | 1,340,104 | 51.3% | 223,816 / 109,928 |
+| Clang 17 | -O2 | 1,299,016 | 38,456 | 97.0% | 113,288 / 7,048 |
+| GCC 14 | -O0 | 1,687,832 | 276,312 | 83.6% | 135,008 / 31,072 |
+| GCC 14 | -O2 | 1,421,440 | 48,992 | 96.6% | 115,136 / 13,040 |
+
+The same binaries were retained for the separate main-thread stack-limit
+phase (512, 1024, 4096 KiB). All eight reproduce their fixed points at 4096.
+At both smaller limits, all dense builds and Clang -O0 reuse receive SIGSEGV;
+Clang -O2 reuse and both GCC reuse builds reproduce the fixed point. This
+corroborates the watermark without claiming that every SIGSEGV is independently
+diagnosed stack exhaustion. Linux is not evidence of Windows stack behavior.
+
+The targeted GCC regression run used the same -O0 reused host with direct
+execution and passed all 19 selected scripts (ARC, borrow provenance and
+operand faults, independent occupancy, slot layout, collection and field
+transfers, repeated operands and CoW). The complete suite was not rerun.
+
+Reproduce from the root (the initial measured run used two repeats; stack
+limits were checked afterwards on the identical binaries):
+
+```sh
+python tools/build_compiler.py --output .build/promotion-compiler
+python tools/benchmark_rewrite_slot_promotion.py --compiler .build/promotion-compiler --cc clang --cc gcc --repeats 2 --jobs 4 --stack-limit-kib 512 --stack-limit-kib 1024 --stack-limit-kib 4096 --json .build/promotion.json
+```
+
+The runner also accepts one toolchain, one optimization level, and native
+Windows execution without Linux stack measurements. Windows has not been
+run; the linker stack reservation follows the existing build tooling. No
+promotion in this patch: the memory advantage is substantial across the two
+Linux toolchains, but there is still a measurable emission-cost penalty and
+no native Windows evidence. Combined cleanup remains independent.

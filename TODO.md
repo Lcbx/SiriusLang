@@ -297,13 +297,18 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   Combined cleanup alone does not change either extent. Main-thread limit
   experiments corroborate the difference (see
   [physical stack measurements](benchmarks/frames/README.md#physical-native-stack-measurements-december-5)).
-  Keep policies opt-in pending Windows validation and broader independent
-  effect coverage (including common-mode dense/reused emission faults).
-  Reused-cell occupancy, static operand checking, ordinary MSan runs and
-  logical loan/call auditing provide complementary bounded evidence. Recheck
-  current native stack/time and fixed points on supported toolchains before
-  promotion; slot reuse has a distinct measured benefit and must not be tied
-  to combined cleanup.
+  The current cross-toolchain [promotion assessment](benchmarks/frames/README.md#slot-reuse-promotion-assessment)
+  passes eight native host builds (Clang 17/GCC 14, -O0/-O2, dense/reused)
+  and both output policies on every build. Reuse reduces observed stack-write
+  extent by 51–97% across these builds, but same-policy translation is
+  23–34% slower; changing host layout at identical output policy changes the
+  measured medians by at most 3.3%. Keep dense default for now: profile the
+  incremental interval/liveness, may-ownership and coloring costs before
+  optimizing them, and obtain native Windows correctness using the new runner
+  plus separate native stack-limit evidence. Reused-cell occupancy, static operand checks,
+  ordinary MSan and logical loan/call auditing are complementary bounded
+  evidence, not a proof against common-mode emitter faults. Slot reuse has a
+  distinct measured benefit and must not be tied to combined cleanup.
 - Address remaining initialization/overwrite, consumption and borrow correctness
   gaps found by these audits. Runtime helper cleanup follows verified contracts.
   Records, optionals and unions remain inline; only shared backing buffers use
@@ -1466,10 +1471,16 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   another 81 borrowed cells on the later 202-function graph, with unchanged
   owning cells. Investigate remaining forward/backward fact costs, interval
   holes or per-block interference only if new measurements justify it.
-  Linux sampled stack mappings shrink, but
-  verify actual stack high-water usage and default platform stack limits: 1 MiB Linux trials still fail for both
-  layouts, and Windows is not yet validated. Audit physical roots on the full
-  self-compilation workload before enabling by default.
+  Native stack-write measurements and constrained-stack fixed points now
+  corroborate the benefit. At 512 KiB Linux, optimized reused Clang/GCC and
+  unoptimized reused GCC reproduce the current fixed point, while their dense
+  counterparts fail at that limit; unoptimized reused Clang still fails at
+  1 MiB. All eight builds pass at 4 MiB. See the current
+  [promotion assessment](benchmarks/frames/README.md#slot-reuse-promotion-assessment)
+  for the matched timing matrix. Exact physical roots and independent loan
+  and slot occupancy have been audited on compiler workloads in earlier
+  tasks; Windows validation and the emission-time overhead remain promotion
+  gates.
 - [ ] **Escape analysis** for backing allocations. Start with function-local
   temporaries of known size and lifetime, and propagate escape through returns,
   aggregate fields, collection elements and calls (including recursive calls and

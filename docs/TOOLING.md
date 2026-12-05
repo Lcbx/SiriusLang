@@ -229,6 +229,19 @@ python tools/benchmark_rewrite_lexer.py
 python tools/benchmark_rewrite_compiler.py
 python tools/benchmark_rewrite_ownership.py
 python tools/benchmark_rewrite_frames.py
+# Compare dense and reused compiler hosts on the same output policies:
+python tools/build_compiler.py --output .build/promotion-compiler
+python tools/benchmark_rewrite_slot_promotion.py --compiler .build/promotion-compiler --cc clang --cc gcc --repeats 3 --json .build/promotion.json
 ```
+
+The promotion runner builds each host at `-O0` and `-O2` (select with
+`--optimization`), checks both requested output layouts byte for byte, and
+runs serial timings after parallel builds. On Linux x86-64/aarch64 it also
+records stack-write extent and compiler frame reports; repeat
+`--stack-limit-kib` to request constrained main-thread runs (e.g. 512, 1024,
+4096). For Windows use a native compiler executable and the available C
+compiler(s), without Linux stack-limit flags; the runner uses the project
+linker stack reservation and omits the pthread watermark. Windows execution
+has not yet been validated. See the [promotion assessment](../benchmarks/frames/README.md#slot-reuse-promotion-assessment).
 
 The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
