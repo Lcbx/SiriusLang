@@ -848,7 +848,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	var label = "0"
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
-		lines = lines.append("L" + label + ":;\n")
+		lines = lines.append("L" + label + ":;\ns_arc_audit_mir_checkpoint(" + str(id) + ", " + label + ");\n")
 		var fallthrough = true
 		let initialize = sparse and write_index < len(plan.initial_writes) and plan.initial_writes[!write_index] == index
 		if initialize

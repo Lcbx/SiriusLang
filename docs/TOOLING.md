@@ -77,8 +77,23 @@ probes. Exact scans exclude borrowed cells and enumerate reused cells once.
 Audit-only initialization of otherwise unwritten sparse managed cells avoids
 invalid reads, but is not a test of ordinary sparse initialization. The mode
 is not a general memory-safety sanitizer or a proof between checkpoints.
-Frequent whole-heap scans are costly, so use interval 1 for small tests and
-sample compiler-sized workloads.
+For more granular exact checks, use the independent MIR interval. It checks
+before prepared MIR instructions (including edge-split cleanup blocks) and
+reports the generated function and label on failure. It enables frame-root
+registration without requiring the function-boundary root interval:
+
+```sh
+python tests/test_rewrite_arc_mir.py
+SIRIUS_ARC_AUDIT_MIR_INTERVAL=2000000 python tools/generate_bootstrap.py --audit-compiler --check
+SIRIUS_ARC_AUDIT_MIR_INTERVAL=2000000 SIRIUS_ARC_AUDIT_MIR_REPORT=1 ./sirius-audit --compile-modules src main output.c
+```
+
+As for the function-root interval, do not export the MIR interval globally
+for suites with runtime-only probes. The MIR checker counts owning roots;
+borrowed-pointer validity remains a separate property. Frequent whole-heap
+scans are costly, so use interval 1 for small tests and sample compiler-sized
+workloads. All instruction checkpoints compile out of ordinary binaries,
+but their calls increase generated C size.
 
 `tools/test_support.py` provides shared subprocess and runtime-build helpers;
 `tools/build_support.py` checks that successful compiler invocations produce

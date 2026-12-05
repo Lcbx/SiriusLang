@@ -158,9 +158,22 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   compiler self-compilation reaches the native fixed point. Remaining: broader
   exact-audit coverage, normal sparse-initialization validation and Windows.
   The audit does not prove correctness between checkpoints.
-- Validate the interaction of lexical scope drops, last-use transfers,
-  transitive loans and CFG exits. Keep scope drops opt-in until their combined
-  behavior is verified; retain conservative emission for differential tests.
+- Done (MIR checkpoint layer): independently sampled exact scans run before
+  prepared MIR instructions, including split CFG edges and after call results
+  have been stored. Twelve fixtures (including lexical exits,
+  transitive borrowing, consuming updates and snapshots) pass interval 1
+  and interval 7 in all four emission modes. A deliberately balanced extra
+  retain/release pair passes function-boundary auditing but fails the exact
+  intermediate scan with function/label diagnostics. Sampled Linux/Clang
+  compiler self-compilation reproduces the seed. Ordinary executable code has
+  no checkpoint calls; generated C grows to describe every boundary.
+- Continue validating lexical scope drops, last-use transfers, transitive
+  loans and CFG exits on broader workloads. Exact counts do not validate
+  borrowed-pointer provenance or lifetime independently, or detect all
+  missing initialization in ordinary sparse builds. Scope drops and default
+  borrow inference/last-use optimization are currently separate policies;
+  investigate composing them before enabling both. Keep scope drops opt-in
+  and retain conservative emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the
   default unless stack pressure or measured benefit warrants a change.
@@ -1160,8 +1173,10 @@ Open:
   frames and reused storage. Audit-only zero initialization avoids scanning
   uninitialized managed cells. Focused fixtures cover all four emission
   modes; sampled full compiler self-compilation passes on Linux/Clang.
-  Broader ownership-mode validation, ordinary sparse initialization and
-  cross-platform coverage remain P1 tasks.
+  Exact prepared-MIR checkpoints now extend this coverage to stable
+  intermediate states (see P1). Broader ownership-mode validation, ordinary
+  sparse initialization, borrowed-pointer validity and cross-platform
+  coverage remain P1 tasks.
 
 Exit check: emitter ownership policy is represented and checked in MIR for the
 supported subset; unshared accumulation no longer clones on every update; shared

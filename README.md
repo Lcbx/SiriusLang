@@ -90,7 +90,7 @@ python tools/test_all.py --audit-compiler
 python tools/generate_bootstrap.py --audit-compiler --check
 ```
 
-Auditing checks reference credits and leaks on normal process exit. Optional sampled ownership-graph scans reconcile ARC credits with actual heap edges and owning physical frame roots. For compiler overrides, audit intervals, alternate ownership modes and benchmarks, see [build, test and audit tooling](docs/TOOLING.md) and [runtime contracts](runtime/README.md).
+Auditing checks reference credits and leaks on normal process exit. Optional sampled ownership-graph scans reconcile ARC credits with actual heap edges and owning physical frame roots at function or prepared MIR instruction boundaries. For compiler overrides, audit intervals, alternate ownership modes and benchmarks, see [build, test and audit tooling](docs/TOOLING.md) and [runtime contracts](runtime/README.md).
 
 ## Documentation
 

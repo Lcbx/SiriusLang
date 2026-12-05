@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Exact ARC ownership checks at stable prepared MIR instruction boundaries."""
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_list
+from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import DRIVERS
+from test_rewrite_arc_roots import INLINE_SOURCE
+from test_rewrite_arc_edges import SOURCE
+
+# Transitive loans cross both branches; the old snapshot must survive a
+# consuming writeback on one path. Scope exits include continue, break and
+# return. The final nested result transfers managed fields to the caller.
+COMBINED = '''rec Leaf(values: Array[i64], label: string)
+rec Tree(leaf: Leaf)
+def observe(tree: Tree, flag: bool) -> i64
+\tlet leaf = tree.leaf
+\tlet values = leaf.values
+\tlet label = leaf.label
+\tif flag
+\t\treturn len(values)
+\treturn len(label)
+def transform(tree: Tree, stop: bool) -> Tree
+\tvar result = tree
+\tfor i in 0..4
+\t\tlet leaf = result.leaf
+\t\tlet view = leaf.values
+\t\tif i == 1
+\t\t\tcontinue
+\t\tif stop and i == 3
+\t\t\tbreak
+\t\tresult.leaf.values = result.leaf.values.append(i)
+\t\tprint(len(view))
+\t\tprint(observe(result, i % 2 == 0))
+\treturn result
+def main() -> i64
+\tlet original = Tree(Leaf([7], "old"))
+\tlet changed = transform(original, true)
+\tprint(len(original.leaf.values))
+\tprint(len(changed.leaf.values))
+\tlet longer = transform(changed, false)
+\tprint(len(changed.leaf.values))
+\tprint(len(longer.leaf.values))
+\treturn 0
+'''
+
+
+def run_audit(binary, interval, *, roots=0):
+    with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_MIR_INTERVAL': str(interval),
+                                'SIRIUS_ARC_AUDIT_MIR_REPORT': '1',
+                                'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': str(roots),
+                                'SIRIUS_ARC_AUDIT_EDGE_INTERVAL': '0'}):
+        return run_list([binary])
+
+
+def count(result):
+    match = re.search(rb'(\d+) MIR root checkpoints', result.stderr)
+    assert match, result
+    return int(match[1])
+
+
+def main():
+    cache = BuildCache(require_cc())
+    compiler = compiler_override() or cache.rewrite_compiler()
+    runtime = cache.runtime(ARC_FLAGS)
+    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'])
+    with tempfile.TemporaryDirectory(prefix='sirius-arc-mir-') as td:
+        root = Path(td)
+        generated, binary = root / 'generated.c', executable_path(root / 'program')
+        source, inline, combined = (root / name for name in ('source.sirius', 'inline.sirius', 'combined.sirius'))
+        for path, text in ((source, SOURCE), (inline, INLINE_SOURCE), (combined, COMBINED)):
+            path.write_text(text, encoding='utf-8')
+        fixtures = ((source, b'3\n5\n'), (inline, b'1\nhello\nhello\n'),
+                    (combined, b'1\n2\n2\n3\n1\n3\n3\n4\n4\n5\n5\n3\n3\n6\n'),
+                    (DRIVERS / 'call_take.sirius', b'129\n129\n130\n260\n134\n'),
+                    (DRIVERS / 'multi_take.sirius', b'129\n129\n129\n130\n130\n'),
+                    (DRIVERS / 'borrows_cfg.sirius', b'5120\n2\n3\n23\n22\n22\n86\n'),
+                    (DRIVERS / 'borrowed_slots.sirius', b'24\n72\n126\n23\n'),
+                    (DRIVERS / 'scope_drops.sirius', b'11\n22\n11\n22\n11\n22\n8\nleft\n8\n6\n9\n1\n1\n2\n'),
+                    (DRIVERS / 'edge_drops.sirius', b'1\n1\n2\n2\n1\n1\n10\n10\n20\n9\n2\n7\n2\n1\n2\n42\n'),
+                    (DRIVERS / 'field_take.sirius', b'PASS field replacement takes\n'),
+                    (DRIVERS / 'collection_extract_take.sirius', b'PASS collection extract takes\n'),
+                    (DRIVERS / 'collection_update_take.sirius', b'PASS collection update takes\n'))
+        for fixture, expected in fixtures:
+            for flags in modes:
+                run_list([compiler, *flags, fixture, generated], check=True)
+                compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
+                result = run_audit(binary, 1)
+                assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), (fixture, flags, result)
+                total = count(result)
+                assert total > 1, result
+                # The first instruction is always checked, followed by every Nth.
+                sampled = run_audit(binary, 7, roots=11)
+                assert (sampled.returncode, normalize_newlines(sampled.stdout)) == (0, expected), (fixture, flags, sampled)
+                assert count(sampled) == (total - 1) // 7 + 1, sampled
+            print(f'PASS every MIR instruction and sampling: {fixture.name}, all four modes', flush=True)
+
+        # An extra retain/release pair changes neither final credits nor
+        # function-boundary counts. At an intermediate stable instruction
+        # boundary, however, the extra credit has no physical owner.
+        fault = root / 'fault.sirius'
+        fault.write_text('def main() -> i64\n\tlet text = "audit"\n\tprint(text)\n\treturn 0\n', encoding='utf-8')
+        run_list([compiler, '--conservative-ownership', fault, generated], check=True)
+        code = generated.read_text(encoding='utf-8')
+        match = re.search(r'store_string\(&([a-zA-Z_]+\[\d+\]), s_string_from_bytes\([^\n]+\);\ngoto L(\d+);\nL\2:;\n(s_arc_audit_mir_checkpoint\((\d+), \2\);)', code)
+        assert match, code
+        cell, label, check, function = match.groups()
+        bad = code[:match.start(3)] + f's_string_retain({cell});\n{check}\ns_string_release({cell});' + code[match.end(3):]
+        generated.write_text(bad, encoding='utf-8')
+        compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
+        boundary = run_audit(binary, 0, roots=1)
+        assert (boundary.returncode, normalize_newlines(boundary.stdout), count(boundary)) == (0, b'audit\n', 0), boundary
+        exact = run_audit(binary, 1)
+        assert exact.returncode == 86 and b'heap root/child credit mismatch' in exact.stderr, exact
+        assert f'at f{function} L{label} (prepared MIR)'.encode() in exact.stderr, exact
+        print('PASS transient extra credit invisible at function boundaries, detected at MIR label', flush=True)
+        generated.write_text(code, encoding='utf-8')
+        compile_c(cache.cc, generated, binary, runtime)
+        result = run_audit(binary, 1)
+        assert result.returncode == 86 and b'no MIR root checkpoints' in result.stderr, result
+        print('PASS MIR audit rejects runtime-only instrumentation', flush=True)
+
+
+if __name__ == '__main__':
+    main()

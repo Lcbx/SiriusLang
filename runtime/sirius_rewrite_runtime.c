@@ -45,7 +45,13 @@ static bool s_arc_audit_started;
 static bool s_arc_audit_terminating;
 static size_t s_arc_audit_edge_interval, s_arc_audit_edge_remaining, s_arc_audit_edge_checks;
 static size_t s_arc_audit_root_interval, s_arc_audit_root_remaining, s_arc_audit_root_checks;
+static size_t s_arc_audit_mir_interval, s_arc_audit_mir_remaining, s_arc_audit_mir_checks;
+static bool s_arc_audit_in_mir_check;
+static size_t s_arc_audit_mir_function, s_arc_audit_mir_instruction;
 static void s_arc_audit_fail(const char *problem) {
+    if (s_arc_audit_in_mir_check)
+        fprintf(stderr, "Sirius ARC audit: at f%zu L%zu (prepared MIR)\n",
+                s_arc_audit_mir_function, s_arc_audit_mir_instruction);
     fprintf(stderr, "Sirius ARC audit: %s\n", problem);
     fflush(stderr);
     _Exit(86);
@@ -90,6 +96,8 @@ static void s_arc_audit_report(void) {
     if (s_arc_audit_frames) s_arc_audit_fail("ARC frames left on normal exit");
     if (s_arc_audit_root_interval && !s_arc_audit_root_checks)
         s_arc_audit_fail("no exact root checkpoints");
+    if (s_arc_audit_mir_interval && !s_arc_audit_mir_checks)
+        s_arc_audit_fail("no MIR root checkpoints");
     size_t objects = 0, credits = 0;
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
         objects++;
@@ -105,6 +113,8 @@ static void s_arc_audit_report(void) {
         fprintf(stderr, "Sirius ARC audit: %zu edge checkpoints\n", s_arc_audit_edge_checks);
     if (getenv("SIRIUS_ARC_AUDIT_ROOT_REPORT"))
         fprintf(stderr, "Sirius ARC audit: %zu exact root checkpoints\n", s_arc_audit_root_checks);
+    if (getenv("SIRIUS_ARC_AUDIT_MIR_REPORT"))
+        fprintf(stderr, "Sirius ARC audit: %zu MIR root checkpoints\n", s_arc_audit_mir_checks);
     if (getenv("SIRIUS_ARC_AUDIT_REPORT")) fputs("Sirius ARC audit: clean exit\n", stderr);
 }
 static size_t s_arc_audit_interval(const char *name) {
@@ -123,9 +133,10 @@ void s_arc_audit_begin(void) {
     s_arc_audit_started = true;
     s_arc_audit_edge_interval = s_arc_audit_interval("SIRIUS_ARC_AUDIT_EDGE_INTERVAL");
     s_arc_audit_root_interval = s_arc_audit_interval("SIRIUS_ARC_AUDIT_ROOT_INTERVAL");
-    s_arc_audit_edge_remaining = s_arc_audit_root_remaining = 1;
+    s_arc_audit_mir_interval = s_arc_audit_interval("SIRIUS_ARC_AUDIT_MIR_INTERVAL");
+    s_arc_audit_edge_remaining = s_arc_audit_root_remaining = s_arc_audit_mir_remaining = 1;
 }
-bool s_arc_audit_roots_enabled(void) { return s_arc_audit_root_interval != 0; }
+bool s_arc_audit_roots_enabled(void) { return s_arc_audit_root_interval != 0 || s_arc_audit_mir_interval != 0; }
 void s_arc_audit_new(const void *object, size_t actual) {
     s_arc_audit_begin();
     s_arc_audit_reserve();
@@ -198,6 +209,20 @@ void s_arc_audit_edge_checkpoint(void) {
         s_arc_audit_edge_checks++;
         s_arc_audit_edge_remaining = s_arc_audit_edge_interval;
     }
+}
+/* The label precedes a complete prepared-MIR instruction. All predecessor
+   transfers, clears and edge drops have completed, including call results.
+   Never enter this checker in the middle of a multi-step C instruction. */
+void s_arc_audit_mir_checkpoint(size_t function, size_t instruction) {
+    if (!s_arc_audit_mir_interval || --s_arc_audit_mir_remaining) return;
+    s_arc_audit_mir_function = function;
+    s_arc_audit_mir_instruction = instruction;
+    s_arc_audit_in_mir_check = true;
+    if (!s_arc_audit_frames) s_arc_audit_fail("missing generated ARC frame");
+    s_arc_audit_check_frames();
+    s_arc_audit_in_mir_check = false;
+    s_arc_audit_mir_checks++;
+    s_arc_audit_mir_remaining = s_arc_audit_mir_interval;
 }
 void s_arc_audit_check_roots(const void *const *roots, size_t count) {
     if (!roots && count) s_arc_audit_fail("invalid root list");

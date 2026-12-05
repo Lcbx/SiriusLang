@@ -56,9 +56,23 @@ The committed C seed and compiler/IR drivers link this same runtime.
   due together the exact scan includes the heap scan. Exact mode rejects
   missing generated frames, unmatched frame exits and zero checkpoints on
   normal exit. Generated C and runtime must both define `SIRIUS_ARC_AUDIT`.
+- `SIRIUS_ARC_AUDIT_MIR_INTERVAL=N` enables exact reconciliation at the
+  first executed prepared-MIR instruction label and then every Nth label
+  (0 or unset disables it). This independently enables typed frame
+  registration and audit-only sparse initialization, even with the function
+  root interval disabled. Checkpoints run before each complete instruction,
+  after the preceding instruction's stores, transfers and clears, including
+  CFG edge drops and returned call results. The function and MIR label are
+  printed on a failed scan; the IDs refer to the prepared IR used for C
+  emission, not source line numbers. `SIRIUS_ARC_AUDIT_MIR_REPORT=1` reports
+  the executed scan count on normal exit; requesting checks but executing
+  none is an audit failure. Function-boundary and MIR sampling counters are
+  independent; enabling both may scan twice at adjacent boundaries.
   These checks are outside runtime helpers; they do not audit transient
-  states or prove ordinary sparse initialization correct. Ordinary builds
-  compile out scanner metadata, audit-only initialization and checkpoints.
+  states, validate borrowed-pointer lifetimes independently or prove ordinary
+  sparse initialization correct. Ordinary builds compile out scanner metadata,
+  audit-only initialization and checkpoints, though emitted C includes the
+  checkpoint macros.
 
 The initial fork intentionally retains inherited functions not yet used by the
 rewrite. Remove or redesign these when the corresponding ABI changes are made;

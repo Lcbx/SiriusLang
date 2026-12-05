@@ -121,6 +121,7 @@ void s_arc_audit_global_root(const void *slot);
 void s_array_arc_audit_elements(S_Array *array, S_ArcAuditScan scan);
 void s_dict_arc_audit_entries(S_Dict *dict, S_ArcAuditScan key, S_ArcAuditScan value);
 void s_arc_audit_edge_checkpoint(void);
+void s_arc_audit_mir_checkpoint(size_t function, size_t instruction);
 #else
 #define s_arc_audit_begin() ((void)0)
 #define s_arc_audit_new(object, actual) ((void)0)
@@ -134,6 +135,7 @@ void s_arc_audit_edge_checkpoint(void);
 #define s_array_arc_audit_elements(array, scan) ((void)0)
 #define s_dict_arc_audit_entries(dict, key, value) ((void)0)
 #define s_arc_audit_edge_checkpoint() ((void)0)
+#define s_arc_audit_mir_checkpoint(function, instruction) ((void)0)
 #endif
 
 /* Generic, type-specialized-by-the-compiler bootstrap collections.  The
