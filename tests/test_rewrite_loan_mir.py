@@ -91,6 +91,26 @@ def main():
         fails(audited.replace(correct, wrong, 1), 'borrowed reference provenance changed')
         print('PASS wrong live caller arguments escape ARC and C-derived probe, fail caller token check')
 
+        # The intended loan is still valid, but the actual ordinary C use
+        # names a different live loan. Native provenance checks alone do not
+        # observe which expression was evaluated.
+        from check_rewrite_loan_operands import check
+        reuse_plain = emit(fixture, '--combined-reuse', False)
+        reuse_audit = emit(fixture, '--combined-reuse')
+        correct = 'v[6] = s_string_length(borrowed3);'
+        wrong = correct.replace('borrowed3', 'borrowed4')
+        assert correct in reuse_plain and correct in reuse_audit
+        result = native(reuse_audit.replace(correct, wrong, 1))
+        assert result.returncode == 0 and normalize_newlines(result.stderr) == CLEAN, result
+        assert normalize_newlines(result.stdout) != b'24\n72\n126\n23\n', result
+        try:
+            check(reuse_plain.replace(correct, wrong, 1), reuse_audit)
+        except ValueError as exc:
+            assert 'borrowed operands differ' in str(exc), exc
+        else:
+            raise AssertionError('wrong actual borrowed operand accepted')
+        print('PASS wrong live ordinary operand escapes exact ARC and MIR runtime audit, fails static check')
+
         # Find two logical loan definitions assigned to the same physical cell.
         definitions = list(re.finditer(r'^loan_capture_logical\(&loan_(\d+), &(borrowed\d+), [^\n]+?;\n', audited, re.M))
         reused = next((a, b) for i, a in enumerate(definitions) for b in definitions[i+1:]

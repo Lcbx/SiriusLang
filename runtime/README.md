@@ -189,8 +189,32 @@ same references may also escape. It checks managed reference occurrences,
 not scalar equality or arbitrary C memory accesses. The external C probe
 remains useful for observing actual borrowed reads/writes. Neither is a proof
 of unexecuted paths or ordinary sparse initialization (exact ARC scans still
-initialize otherwise unwritten owning cells). Keep experimental policies
-opt-in until those gaps and platform validation are addressed.
+initialize otherwise unwritten owning cells).
+
+Two complementary tools check ordinary emission without executing the loan
+instrumentation. `tools/check_rewrite_loan_operands.py` compares separately
+emitted ordinary and `--loan-audit` C for the same graph and ownership mode.
+At each prepared MIR label it compares the set of actual borrowed cells with
+the MIR-derived logical reads mapped to physical cells, verifies exact borrow
+projections and parameter assignments, and rejects unexpected direct borrowed
+assignments. It also checks recognized owner-cell writes against expected
+physical epoch changes. This last check is one-way (sparse-elided clears can
+have an epoch change without an actual write) and excludes return cleanup.
+A substituted live string operand can pass both exact ARC and native MIR loan
+checks but fails this check. It is format-specific and trusts the shared
+physical mapping: it does not prove repeated operand positions, general
+memory effects, helper internals or initialized logical occupancy of a reused
+cell. Comments and literals are ignored, not interpreted as C accesses.
+
+`tests/test_rewrite_sparse_init.py` is an opt-in Linux x86-64 Clang
+MemorySanitizer test, compiling both generated C and the runtime without ARC.
+Twelve fixtures pass in six modes; ordinary default and combined-reuse
+compiler self-compilation also reproduce their C under MSan at `-O0`.
+Replacing the first initialization of an uninitialized string slot with a
+release-before-store helper passes exact ARC (frame zeroing masks the bug)
+but fails MSan. MSan observes executed uninitialized uses, not arbitrary
+wrong initialized values or unexecuted paths. Neither result promotes a
+policy. See [tooling commands](../docs/TOOLING.md#ordinary-emission-checks).
 
 ## Consuming collection operands
 

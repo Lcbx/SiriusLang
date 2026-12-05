@@ -156,7 +156,8 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   in conservative, default, scope-drop and reused-slot modes; omission and
   duplication of root ranges fail only the exact check. Sampled Linux/Clang
   compiler self-compilation reaches the native fixed point. Remaining: broader
-  exact-audit coverage, normal sparse-initialization validation and Windows.
+  exact-audit coverage and Windows. Ordinary sparse initialization now has
+  an independent opt-in MSan regression and full compiler checks (below).
   The audit does not prove correctness between checkpoints.
 - Done (MIR checkpoint layer): independently sampled exact scans run before
   prepared MIR instructions, including split CFG edges and after call results
@@ -255,11 +256,23 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   projections and swapped live call arguments
   pass the older C-derived probe and exact ARC but fail the new audit; injected
   stale logical reads after reuse and lexical exit also fail. It still trusts
-  the MIR effect/operand plan, physical layout mapping and ARC registry; an
-  incorrectly emitted ordinary use of a different valid cell or an
-  unmodeled write may escape. Keep both observers; next independently audit
-  actual operand/effect coverage and ordinary sparse initialization without
-  the ARC root audit's zeroing.
+  the MIR effect/operand plan, physical layout mapping and ARC registry.
+  A separate static checker now compares ordinary emitted C with independently
+  emitted loan annotations at each prepared MIR label: borrowed parameters,
+  projection definitions, borrowed operand sets and recognized direct owner
+  writes against expected epochs (one-way, excluding return cleanup). Both
+  compiler graphs pass (default: 78,974 instructions; combined reuse: 49,852;
+  each: 4,914 borrowed-read expectations and 1,499 borrow definitions).
+  A substituted live borrowed operand escapes exact ARC and MIR runtime
+  loan checks but fails this checker. It does not prove operand order,
+  repeated occurrences, general effects or the correctness of slot mapping.
+  A separate opt-in Linux/Clang MemorySanitizer test builds ordinary generated
+  C and runtime without ARC frame zeroing: twelve fixtures in six modes pass,
+  and default and combined-reuse compiler C fixed points pass. An incorrect
+  release-before-initialization store passes exact ARC but fails MSan.
+  Keep both native loan observers and the static checker; next validate
+  logical occupancy of reused cells independently of the shared layout map,
+  including stale but initialized values, and check Windows behavior.
   See [MIR-driven loan audit](runtime/README.md#experimental-mir-driven-loan-audit).
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
@@ -271,9 +284,10 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   Combined cleanup alone does not change either extent. Main-thread limit
   experiments corroborate the difference (see
   [physical stack measurements](benchmarks/frames/README.md#physical-native-stack-measurements-december-5)).
-  Keep policies opt-in pending independent emitted operand/effect coverage,
-  ordinary sparse-init checks and Windows validation. Logical loan/call
-  provenance now has an experimental native audit. Slot reuse has a distinct
+  Keep policies opt-in pending independent reused-cell occupancy and broader
+  effect coverage, and Windows validation. The static operand checker and
+  ordinary MSan runs provide additional bounded evidence; logical loan/call
+  provenance has an experimental native audit. Slot reuse has a distinct
   measured benefit; do not tie its promotion to combined cleanup.
 - Address remaining initialization/overwrite, consumption and borrow correctness
   gaps found by these audits. Runtime helper cleanup follows verified contracts.

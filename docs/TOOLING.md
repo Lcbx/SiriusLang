@@ -137,6 +137,41 @@ The external C-derived observer remains separately available. See the
 [runtime loan audit contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
 for coverage and limitations.
 
+## Ordinary emission checks
+
+Use the same compiler, input graph and ownership mode for both emissions.
+The static checker consumes the ordinary C and MIR-derived annotations from
+separate emissions; it never runs the annotated executable:
+
+```sh
+.build/sirius --compile-modules-combined-reuse src main .build/ordinary.c
+.build/sirius --loan-audit --compile-modules-combined-reuse src main .build/annotated.c
+python tools/check_rewrite_loan_operands.py .build/ordinary.c .build/annotated.c
+python tests/test_rewrite_loan_operands.py
+```
+
+This checks borrowed operand sets, definitions, parameters and recognized
+owner writes at instruction labels, not general C semantics or operand order.
+
+For initialization validation without ARC audit's managed-frame zeroing, use
+Clang with MemorySanitizer on Linux x86-64. The test compiles both ordinary C
+and the runtime at `-O0` with MSan and without `SIRIUS_ARC_AUDIT`. The opt-in
+fixture test uses a fixed low executable address (`-fno-pie -no-pie`) to
+avoid incompatible randomized PIE mappings in this environment. Failure to
+build or run MSan is a failure when explicitly enabled, not a silent skip.
+The ordinary regression runner skips this optional test unless requested.
+
+```sh
+SIRIUS_TEST_MSAN=1 python tests/test_rewrite_sparse_init.py
+SIRIUS_TEST_MSAN=1 SIRIUS_MSAN_SELF_HOST=1 python tests/test_rewrite_sparse_init.py
+```
+
+`SIRIUS_MSAN_CC` selects the Clang executable (default `clang`). The second
+command adds default and combined-reuse native self-compilation fixed points;
+it is slower than the fixture-only test. MSan does not establish that an
+already initialized cell contains the correct logical occupant. Do not use
+these instrumented executables for stack or performance measurements.
+
 ## Native runtime boundary
 
 The compiler seed, compiler and IR drivers use the same runtime. The rewrite C emitter includes `sirius_rewrite_runtime.h` and calls `s_rewrite_init`
