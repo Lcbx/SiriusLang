@@ -67,6 +67,18 @@ int main(int argc, char **argv) {
 '''
 
 
+def loan_fixtures(root):
+    combined, mixed = root / 'combined.sirius', root / 'mixed.sirius'
+    combined.write_text(COMBINED, encoding='utf-8')
+    mixed.write_text(MIXED_FIELDS, encoding='utf-8')
+    return ((DRIVERS / 'borrows.sirius', b'320\n5\n2\n3\n3\n4\n'),
+            (DRIVERS / 'borrows_cfg.sirius', b'5120\n2\n3\n23\n22\n22\n86\n'),
+            (DRIVERS / 'borrowed_slots.sirius', b'24\n72\n126\n23\n'),
+            (combined, b'1\n2\n2\n3\n1\n3\n3\n4\n4\n5\n5\n3\n3\n6\n'),
+            (mixed, b'old\n1\n1\n1\nold\nold\n9\nnew\n2\n2\n2\n'),
+            (DRIVERS / 'call_take.sirius', b'129\n129\n130\n260\n134\n'))
+
+
 def main():
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -76,15 +88,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-loan-') as td:
         root = Path(td)
         generated, modified, binary = root / 'generated.c', root / 'probe.c', executable_path(root / 'program')
-        combined, mixed = root / 'combined.sirius', root / 'mixed.sirius'
-        combined.write_text(COMBINED, encoding='utf-8')
-        mixed.write_text(MIXED_FIELDS, encoding='utf-8')
-        fixtures = ((DRIVERS / 'borrows.sirius', b'320\n5\n2\n3\n3\n4\n'),
-                    (DRIVERS / 'borrows_cfg.sirius', b'5120\n2\n3\n23\n22\n22\n86\n'),
-                    (DRIVERS / 'borrowed_slots.sirius', b'24\n72\n126\n23\n'),
-                    (combined, b'1\n2\n2\n3\n1\n3\n3\n4\n4\n5\n5\n3\n3\n6\n'),
-                    (mixed, b'old\n1\n1\n1\nold\nold\n9\nnew\n2\n2\n2\n'),
-                    (DRIVERS / 'call_take.sirius', b'129\n129\n130\n260\n134\n'))
+        fixtures = loan_fixtures(root)
         env = dict(os.environ, SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
         for fixture, expected in fixtures:
             for mode in modes:

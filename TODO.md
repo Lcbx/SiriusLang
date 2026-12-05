@@ -245,9 +245,22 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   complete proof: the expected origin is derived from the emitted assignment,
   C write-pattern coverage is format-dependent, borrowed parameters lack a
   caller-origin token, and lexical exits without a physical write are not
-  observed. Next, carry independent logical loan IDs, origins and lexical
-  invalidations into native audit metadata, including cross-call provenance.
-  See [native loan probe](runtime/README.md#experimental-native-loan-probe).
+  observed. The opt-in `--loan-audit` emission path now derives expected loan
+  origins and direct borrowed reads from verified MIR; it carries separate
+  logical scope and physical-cell epochs, checks executed CFG successors and
+  uses caller-origin tokens for direct borrowed parameters (including
+  recursion). Seven fixtures in six modes pass exact ARC plus loan audit on
+  Clang and GCC; the combined-reuse compiler reproduces its expected C with
+  the loan audit and 810 sampled exact MIR-root checkpoints. Wrong emitted
+  projections and swapped live call arguments
+  pass the older C-derived probe and exact ARC but fail the new audit; injected
+  stale logical reads after reuse and lexical exit also fail. It still trusts
+  the MIR effect/operand plan, physical layout mapping and ARC registry; an
+  incorrectly emitted ordinary use of a different valid cell or an
+  unmodeled write may escape. Keep both observers; next independently audit
+  actual operand/effect coverage and ordinary sparse initialization without
+  the ARC root audit's zeroing.
+  See [MIR-driven loan audit](runtime/README.md#experimental-mir-driven-loan-audit).
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the
@@ -258,8 +271,9 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   Combined cleanup alone does not change either extent. Main-thread limit
   experiments corroborate the difference (see
   [physical stack measurements](benchmarks/frames/README.md#physical-native-stack-measurements-december-5)).
-  Keep policies opt-in pending logical loan/call provenance, sparse-init
-  checks and Windows/other toolchain validation. Slot reuse has a distinct
+  Keep policies opt-in pending independent emitted operand/effect coverage,
+  ordinary sparse-init checks and Windows validation. Logical loan/call
+  provenance now has an experimental native audit. Slot reuse has a distinct
   measured benefit; do not tie its promotion to combined cleanup.
 - Address remaining initialization/overwrite, consumption and borrow correctness
   gaps found by these audits. Runtime helper cleanup follows verified contracts.

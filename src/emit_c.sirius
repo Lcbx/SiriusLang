@@ -863,10 +863,124 @@ def tag_membership(value: string, tags: Array[i64]) -> string
 		tests = tests.append(value + " == UINT64_C(" + str(tag) + ")")
 	return " || ".join(tests)
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool) -> string
+# The audit plan is logical; map each physical cell to a single generation
+# counter, even when other (untracked) logical slots share that cell.
+rec LoanLayout(epochs: Array[i64], declarations: string, error: string)
+
+def loan_scope(slot: i64) -> string
+	return "&loan_scope_" + str(slot)
+
+def loan_cell(layout: LoanLayout, slot: i64) -> string
+	let epoch = layout.epochs[!slot]
+	if epoch < 0
+		return "NULL"
+	return "&loan_cell_" + str(epoch)
+
+def loan_probe(function: IR.Function, slot: i64) -> string
+	if IR.borrow_owner(function.borrows, slot) < 0
+		return "NULL"
+	return "&loan_" + str(slot)
+
+def loan_layout(function: IR.Function, names: Array[string], plan: IR.LoanAuditPlan) -> LoanLayout
+	if len(plan.tracked) == 0
+		return LoanLayout([], "", "")
+	var cells = Dict[string, i64]()
+	var declarations = ["LoanFlow loan_flow = {-1, 0, -1}; int64_t loan_previous; (void)&loan_previous;\n"]
+	for slot in 0..len(names)
+		if not plan.tracked[!slot]
+			continue
+		let name = names[!slot]
+		if name == ""
+			return LoanLayout([], "", "unmaterialized audit slot")
+		declarations = declarations.append("uint64_t loan_scope_" + str(slot) + " = 0;\n")
+		if IR.borrow_owner(function.borrows, slot) >= 0
+			declarations = declarations.append("LoanProbe loan_" + str(slot) + " = {0};\n")
+		if (cells.get(name) or -1) < 0
+			cells = cells.insert(name, slot)
+			declarations = declarations.append("uint64_t loan_cell_" + str(slot) + " = 0;\n")
+	var epochs = Array[i64]()
+	for name in names
+		epochs = epochs.append(cells.get(name) or -1)
+	return LoanLayout(epochs, "".join(declarations), "")
+
+def loan_location(id: i64, point: string) -> string
+	return "loan_at(\"f" + str(id) + " " + point + "\");\n"
+
+# Capture from the MIR projection, never from the emitted assignment text.
+def loan_definition(function: IR.Function, table: IR.TypeTable, names: Array[string], layout: LoanLayout, site: IR.LoanSite) -> string
+	let dst = site.dst
+	let source = site.source
+	var projection = names[!source]
+	for field in site.path
+		projection += ".f" + str(field)
+	var owner = "NULL"
+	if IR.borrow_owner(function.borrows, source) < 0
+		owner = loan_cell(layout, source)
+	return "loan_capture_logical(" + loan_probe(function, dst) + ", &" + names[!dst] + ", &" + projection + ", " + audit_scanner(table, function.types[!dst]) + ", " + loan_probe(function, source) + ", " + owner + ", " + loan_cell(layout, dst) + ", " + loan_scope(dst) + ", " + loan_scope(source) + ");\n"
+
+def loan_parameters(function: IR.Function, id: i64, table: IR.TypeTable, names: Array[string], layout: LoanLayout) -> string
+	var slots = Array[i64]()
+	for slot in 0..len(function.parameters)
+		if IR.borrow_owner(function.borrows, slot) >= 0
+			slots = slots.append(slot)
+	if len(slots) == 0
+		return ""
+	var lines = [loan_location(id, "entry"), "LoanCall *loan_incoming = loan_call_accept(" + str(id) + ", " + str(len(slots)) + ");\n"]
+	for index in 0..len(slots)
+		let slot = slots[!index]
+		lines = lines.append(loan_location(id, "parameter " + str(slot)))
+		lines = lines.append("loan_call_parameter(" + loan_probe(function, slot) + ", &loan_incoming->tokens[" + str(index) + "], &" + names[!slot] + ", &p" + str(slot) + ", " + audit_scanner(table, function.types[!slot]) + ", " + loan_cell(layout, slot) + ", " + loan_scope(slot) + ");\n")
+	return "".join(lines)
+
+def loan_before(function: IR.Function, id: i64, table: IR.TypeTable, names: Array[string], layout: LoanLayout, step: IR.LoanStep, pc: i64) -> string
+	let label = "L" + str(pc)
+	var lines = [loan_location(id, label), "loan_previous = loan_flow_step(&loan_flow, " + str(pc) + ", " + str(step.next) + ", " + str(step.other) + ");\n"]
+	for edge in step.exits
+		lines = lines.append("if (loan_previous == " + str(edge.source) + ") loan_write(" + loan_scope(edge.slot) + ");\n")
+	for slot in step.reads
+		lines = lines.append(loan_location(id, label + " logical read " + str(slot)))
+		lines = lines.append("loan_check(" + loan_probe(function, slot) + ");\n")
+	var written = Array[i64]()
+	for slot in step.writes
+		let epoch = layout.epochs[!slot]
+		if epoch >= 0 and not IR.contains_slot(written, epoch)
+			lines = lines.append("loan_write(" + loan_cell(layout, slot) + ");\n")
+			written = written.append(epoch)
+	let args = step.site.arguments
+	if len(args) != 0
+		lines = lines.append("{ LoanProbe loan_tokens[" + str(len(args)) + "] = {0};\n")
+		for index in 0..len(args)
+			let slot = args[!index].slot
+			lines = lines.append(loan_location(id, label + " argument " + str(args[!index].position) + " from slot " + str(slot)))
+			let cell = "&" + names[!slot]
+			var owner = "NULL"
+			if IR.borrow_owner(function.borrows, slot) < 0
+				owner = loan_cell(layout, slot)
+			lines = lines.append("loan_capture_logical(&loan_tokens[" + str(index) + "], " + cell + ", " + cell + ", " + audit_scanner(table, function.types[!slot]) + ", " + loan_probe(function, slot) + ", " + owner + ", NULL, NULL, " + loan_scope(slot) + ");\n")
+		lines = lines.append("LoanCall loan_outgoing = {" + str(step.site.target) + ", " + str(len(args)) + ", loan_tokens};\nloan_call_begin(&loan_outgoing);\n")
+	return "".join(lines)
+
+def loan_after(function: IR.Function, id: i64, table: IR.TypeTable, names: Array[string], layout: LoanLayout, step: IR.LoanStep, pc: i64) -> string
+	if step.site.dst >= 0
+		return loan_location(id, "L" + str(pc) + " logical definition " + str(step.site.dst) + " from slot " + str(step.site.source)) + loan_definition(function, table, names, layout, step.site)
+	if len(step.site.arguments) != 0
+		return loan_location(id, "L" + str(pc) + " return from call") + "loan_call_end(&loan_outgoing); }\n"
+	return ""
+
+def loan_cleanup(function: IR.Function) -> string
+	var lines = Array[string]()
+	for slot in 0..len(function.borrows)
+		if function.borrows[!slot] >= 0
+			lines = lines.append("loan_finish(" + loan_probe(function, slot) + ");\n")
+	return "".join(lines)
+
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout) -> string
 	let program = function.body
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
+	let auditing = len(audit.steps) != 0
+	if auditing
+		lines = lines.append(loan.declarations)
 	var cleanup = ""
 	var cleanup_known = false
 	var clear_index = 0
@@ -875,11 +989,15 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	# Parameters use the inferred convention; borrowed cells are not cleaned.
 	for i in 0..len(function.parameters)
 		lines = lines.append(names[!i] + " = p" + str(i) + ";\n")
+	if auditing
+		lines = lines.append(loan_parameters(function, id, table, names, loan))
 	lines = lines.append("s_arc_audit_edge_checkpoint();\ngoto L0;\n")
 	var label = "0"
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
 		lines = lines.append("S_MIR_LABEL(" + label + ");\n")
+		if auditing
+			lines = lines.append(loan_before(function, id, table, names, loan, audit.steps[!index], index))
 		var fallthrough = true
 		let initialize = sparse and write_index < len(plan.initial_writes) and plan.initial_writes[!write_index] == index
 		if initialize
@@ -1372,6 +1490,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.Return
 				return ""
 			IR.ReturnTake(input, slots)
+				if auditing
+					lines = lines.append(loan_cleanup(function))
 				lines = lines.append("s_arc_audit_edge_checkpoint();\n#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);\n#endif\n")
 				let type = function.result
 				lines = lines.append("{ " + c_type(type, table) + "result = " + names[!input] + ";\n")
@@ -1390,6 +1510,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(cleanup)
 				lines = lines.append("return result; }\n")
 				fallthrough = false
+		if auditing
+			lines = lines.append(loan_after(function, id, table, names, loan, audit.steps[!index], index))
 		if fallthrough or index + 1 < len(program.instructions)
 			label = str(index + 1)
 		if fallthrough
@@ -1397,13 +1519,15 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool) -> Result
+export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool) -> Result
 	let prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
 	let module = prepared.module
 	let verified = prepared.layout
 	if verified.error != ""
 		return Result("", verified.error, module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
+	if loan_audit
+		lines = lines.append("#include \"loan_probe.h\"\n")
 	var has_strings = false
 	for function in module.functions
 		if IR.function_has_strings(function)
@@ -1440,7 +1564,16 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 		let layout = slot_layout(function, module.type_table, intervals, reuse, plan, early_drops)
 		if len(layout.names) != len(function.types)
 			return Result("", function.name + ": invalid physical slot layout", module.line)
-		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops)
+		var audit = IR.LoanAuditPlan([], [], "")
+		var loan = LoanLayout([], "", "")
+		if loan_audit
+			audit = IR.loan_audit_plan(function, module.functions, module.type_table)
+			if audit.error != ""
+				return Result("", function.name + ": " + audit.error, module.line)
+			loan = loan_layout(function, layout.names, audit)
+			if loan.error != ""
+				return Result("", function.name + ": " + loan.error, module.line)
+		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)
@@ -1448,22 +1581,22 @@ def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool)
 	return Result("".join(lines), "", 0)
 
 export def emit(raw: IR.Module) -> Result
-	return emit_mode(raw, true, false, false)
+	return emit_mode(raw, true, false, false, false)
 
 export def emit_reuse(raw: IR.Module) -> Result
-	return emit_mode(raw, true, false, true)
+	return emit_mode(raw, true, false, true, false)
 
 export def emit_conservative(raw: IR.Module) -> Result
-	return emit_mode(raw, false, false, false)
+	return emit_mode(raw, false, false, false, false)
 
 export def emit_early_drops(raw: IR.Module) -> Result
 	return emit(raw)
 
 export def emit_scope_drops(raw: IR.Module) -> Result
-	return emit_mode(raw, false, true, false)
+	return emit_mode(raw, false, true, false, false)
 
 export def emit_combined(raw: IR.Module, reuse: bool) -> Result
-	return emit_mode(raw, true, true, reuse)
+	return emit_mode(raw, true, true, reuse, false)
 
 export def compile(source: string) -> Result
 	return emit(Lower.lower(source))

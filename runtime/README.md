@@ -128,10 +128,69 @@ carrying a caller-origin token. A lexical exit with no emitted write is not
 observed, and scalar payload differences, arbitrary native mutations and
 unexecuted paths are outside coverage. The probe shares the ARC allocation
 registry and type scanners, so it is independent of credit reconciliation,
-not of all runtime metadata. Do not treat successful checks as proof of
-ordinary sparse initialization or promote a policy on their basis alone.
-The next step is independently emitted logical origin/lifetime metadata and
-call-boundary tokens, retaining separate dynamic allocation identity checks.
+not of all runtime metadata. Retain the external probe as a complementary
+observer of actual emitted C reads and writes.
+
+## Experimental MIR-driven loan audit
+
+The compiler also accepts an explicit `--loan-audit` prefix before any native
+emission mode (single-file or linked modules). It builds the audit plan from
+final verified logical MIR, before using the physical layout to emit checks.
+Ordinary emission does not build the plan, include the probe header, or emit
+any of these checks. This audit variant requires `SIRIUS_ARC_AUDIT` in the
+runtime and generated C, and `tools/loan_probe.h` on the include path:
+
+```sh
+python tools/build_compiler.py --output .build/sirius
+.build/sirius --loan-audit --combined-reuse tests/drivers/loan_scopes.sirius .build/loan-mir.c
+clang -std=c11 -O0 -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/loan-mir.c runtime/sirius_rewrite_runtime.c -lm -o .build/loan-mir
+SIRIUS_ARC_AUDIT_MIR_INTERVAL=1 SIRIUS_ARC_AUDIT_REPORT=1 .build/loan-mir
+python tests/test_rewrite_loan_mir.py
+```
+
+The logical plan independently decodes direct borrowed reads, writes,
+consumption, in-place mutation, the expected source and field path of each
+loan definition, borrowed argument positions, CFG successors and lexical
+exits on each edge. C emission maps these facts to actual storage. Each
+logical loan has its own snapshot and generation; all occupants of a tracked
+physical cell share a write epoch, including logical slots that are not loan
+sources themselves. Logical scope epochs are separate from physical epochs:
+leaving the scope of an old occupant must not invalidate a different active
+occupant. The executed predecessor/label pair is checked against the MIR CFG,
+then the corresponding lexical invalidations run before the next instruction.
+Loan checks run before instruction effects; definitions capture the expected
+projection and compare the actual copied managed references after the store.
+
+For direct calls, the caller captures a non-owning token for every borrowed
+parameter in parameter order, from the intended logical argument (with its
+own parent loan or physical owner epoch). The callee accepts a pending frame
+with the correct function ID and token count, verifies its actual C parameter
+against the token and links its own loan to that token. The frame is consumed
+at entry, so recursive calls can supply new frames. Tokens remain alive in
+the caller until the call returns; they are checked and freed afterwards.
+This adds no ownership credits. The current pending frame and ARC registry
+are single-threaded; they are not a concurrent ABI.
+
+The two observers share the native allocation identity registry, type scanners
+and snapshot implementation. Fault injection demonstrates that a wrong
+emitted nested field and swapped live borrowed arguments can pass both exact
+ARC and the C-derived probe but fail the MIR-driven audit. The latter also
+rejects stale logical reads after physical reuse, reads injected after a real
+lexical exit without an overwrite, and executed CFG edges absent from MIR.
+Diagnostics report status 87 and the prepared function/PC (plus logical slot,
+argument position or parameter where applicable).
+
+This is independent of the C assignment expression and ARC credit balance,
+not an independent implementation of MIR semantics or slot layout. It trusts
+the prepared MIR, decoded effect/operand metadata, shared layout mapping and
+ARC registry. A wrong actual ordinary C operand can still escape if the
+expected operand remains valid; unmodeled native writes that preserve the
+same references may also escape. It checks managed reference occurrences,
+not scalar equality or arbitrary C memory accesses. The external C probe
+remains useful for observing actual borrowed reads/writes. Neither is a proof
+of unexecuted paths or ordinary sparse initialization (exact ARC scans still
+initialize otherwise unwritten owning cells). Keep experimental policies
+opt-in until those gaps and platform validation are addressed.
 
 ## Consuming collection operands
 

@@ -2,6 +2,18 @@
 
 Detailed implementation notes for the active self-hosted compiler. Source and tests are authoritative. Paths and commands in prose are relative to the repository root. For build and audit commands see [tooling](TOOLING.md); for runtime ownership contracts see [runtime](../runtime/README.md). Historical measurements are identified by their benchmark links and are not current performance guarantees.
 
+## Native logical loan auditing (experimental)
+
+`--loan-audit` requests a `LoanAuditPlan` from final verified MIR before native
+emission. `ir.sirius` records direct borrowed reads, logical writes/consumes,
+projection origins, borrowed call positions, successors and lexical edge
+exits; `emit_c.sirius` maps physical cell generations independently of the
+logical loan and scope IDs. The audit checks expected source projections and
+caller-origin snapshots against actual copied references, with no added
+ownership credits. Ordinary emission does not construct the plan or emit
+these checks. See [runtime contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
+for dynamic checks, fault coverage and the remaining independence gaps.
+
 ## Typed C ownership helpers
 
 The C emitter uses `ownership_helper` as the common retain/release helper-name

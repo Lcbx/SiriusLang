@@ -35,6 +35,9 @@ def test_fresh_output(root):
 
     for command in ([compiler, source, output],
                     [compiler, '--reuse-slots', source, output],
+                    [compiler, '--loan-audit', source, output],
+                    [compiler, '--loan-audit', '--reuse-slots', source, output],
+                    [compiler, '--loan-audit', '--compile-modules-combined-reuse', root, 'Main', output],
                     [compiler, '--compile-modules-scope-drops', root, 'Main', output],
                     [compiler, '--combined-drops', source, output],
                     [compiler, '--compile-modules-combined-reuse', root, 'Main', output]):

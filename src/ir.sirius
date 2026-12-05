@@ -3861,6 +3861,102 @@ export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, r
 		return PreparedEmission(module, VerifiedLayout([], [], phase + verified.error))
 	return prepared
 
+# Audit-only facts decoded from the final verified logical body, not from
+# emitted C. They remain independent of physical slot assignment.
+export rec LoanArgument(position: i64, slot: i64)
+export rec LoanSite(dst: i64, source: i64, path: Array[i64], target: i64, arguments: Array[LoanArgument])
+export rec LoanExit(source: i64, slot: i64)
+export rec LoanStep(reads: Array[i64], writes: Array[i64], exits: Array[LoanExit], site: LoanSite, next: i64, other: i64)
+export rec LoanAuditPlan(tracked: Array[bool], steps: Array[LoanStep], error: string)
+
+def loan_site(instruction: Instruction, functions: Array[Function]) -> LoanSite
+	match instruction
+		BorrowCopy(dst, source)
+			return LoanSite(dst, source, [], -1, [])
+		BorrowField(dst, source, field)
+			return LoanSite(dst, source, [field], -1, [])
+		BorrowPath(dst, source, path)
+			return LoanSite(dst, source, path, -1, [])
+		Call(dst, target, arguments, takes)
+			var inputs = Array[LoanArgument]()
+			for position in 0..len(arguments)
+				if borrow_owner(functions[!target].borrows, position) >= 0
+					inputs = inputs.append(LoanArgument(position, arguments[!position]))
+			return LoanSite(-1, -1, [], target, inputs)
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake
+			return LoanSite(-1, -1, [], -1, [])
+
+# Only used by explicit loan-audit emission. Do not retain or redecode full
+# flows in the ordinary compiler pipeline. Writes include untracked slots:
+# a different logical occupant may overwrite a tracked physical cell.
+export def loan_audit_plan(function: Function, functions: Array[Function], table: TypeTable) -> LoanAuditPlan
+	let body = function.body
+	var tracked = Array[bool]()
+	for slot in 0..body.slots
+		tracked = tracked.append(false)
+	var any = false
+	for slot in 0..body.slots
+		let owner = borrow_owner(function.borrows, slot)
+		if owner >= 0
+			tracked[!slot] = true
+			tracked[!owner] = true
+			any = true
+	var sites = Array[LoanSite]()
+	for instruction in body.instructions
+		let site = loan_site(instruction, functions)
+		for argument in site.arguments
+			tracked[!argument.slot] = true
+			any = true
+		sites = sites.append(site)
+	if not any
+		return LoanAuditPlan([], [], "")
+	let decoded = decode_body(body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return LoanAuditPlan([], [], decoded.error)
+	var exits = Array[Array[LoanExit]]()
+	for instruction in body.instructions
+		exits = exits.append([])
+	let lexical = body.lexical
+	if len(lexical.points) != 0
+		var starts = Array[Array[i64]]()
+		var ends = Array[Array[i64]]()
+		for point in 0..lexical.end + 1
+			starts = starts.append([])
+			ends = ends.append([])
+		for slot in 0..body.slots
+			if tracked[!slot]
+				let range = lexical.ranges[!slot]
+				starts[!range.start] = starts[!range.start].append(slot)
+				ends[!range.end] = ends[!range.end].append(slot)
+		let boundaries = LexicalBoundaries(starts, ends)
+		for pc in 0..len(decoded.flows)
+			let flow = decoded.flows[!pc]
+			for target in [flow.next, flow.other]
+				if target < 0 or target >= len(decoded.flows)
+					continue
+				for slot in scope_edge_slots(lexical, boundaries, lexical.points[!pc], lexical.points[!target])
+					exits[!target] = exits[!target].append(LoanExit(pc, slot))
+	var steps = Array[LoanStep]()
+	for pc in 0..len(decoded.flows)
+		let flow = decoded.flows[!pc]
+		var reads = Array[i64]()
+		for operand in 0..flow.direct_inputs
+			let slot = slot_at(flow.inputs, operand)
+			if borrow_owner(function.borrows, slot) >= 0 and not contains_slot(reads, slot)
+				reads = reads.append(slot)
+		var writes = Array[i64]()
+		if flow.dst >= 0
+			writes = writes.append(flow.dst)
+		let mutated = mutation_slot(body.instructions[!pc])
+		if mutated >= 0 and not contains_slot(writes, mutated)
+			writes = writes.append(mutated)
+		for operand in 0..slot_count(flow.consumed)
+			let slot = slot_at(flow.consumed, operand)
+			if not contains_slot(writes, slot)
+				writes = writes.append(slot)
+		steps = steps.append(LoanStep(reads, writes, exits[!pc], sites[!pc], flow.next, flow.other))
+	return LoanAuditPlan(tracked, steps, "")
+
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field
 # indices, tags, type IDs, function IDs and literal values are not slots.

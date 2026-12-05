@@ -1,0 +1,27 @@
+rec Box(text: string, values: Array[i64])
+
+def leaf(box: Box, n: i64) -> i64
+	if n == 0
+		return len(box.text)
+	return leaf(box, n - 1) + 1
+
+def twice(x: string, y: string) -> i64
+	return len(x) * 10 + len(y)
+
+def scoped(box: Box, flag: bool) -> i64
+	var n = 0
+	for i in 0..3
+		if flag
+			let text = box.text
+			n += twice(text, text)
+		else
+			let text = box.text
+			n += len(text)
+	return n
+
+def main() -> i64
+	let box = Box("abc", [1, 2])
+	print(leaf(box, 4))
+	print(scoped(box, true))
+	print(scoped(box, false))
+	return 0

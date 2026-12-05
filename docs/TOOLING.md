@@ -112,6 +112,31 @@ in the individual suites.
 
 The default compiler enables inferred borrowing and last-use transfers. For differential checks use `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` or `--combined-reuse` before the single-file input and output arguments, or their `--compile-modules-*` counterparts for linked modules. `--early-drops` is an alias for the default. The two combined modes run lexical cleanup before the default ownership passes, then remove verified-empty clears before final layout; the latter also enables physical slot reuse. They remain experimental. See [compiler internals](COMPILER_INTERNALS.md) for the exact pass selection and constraints.
 
+## MIR-driven borrowed-reference auditing
+
+Prefix any emission command with `--loan-audit` to generate additional
+logical loan, lexical edge, physical generation and caller-token checks.
+The generated audit C must be compiled with `SIRIUS_ARC_AUDIT` and the tools
+include directory. The regular `--audit-compiler` build option alone enables
+only ARC auditing, not these loan checks. For an audited compiler using the
+experimental combined reuse policy:
+
+```sh
+python tools/build_compiler.py --output .build/sirius
+.build/sirius --loan-audit --compile-modules-combined-reuse src main .build/loan-compiler.c
+clang -std=c11 -O0 -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/loan-compiler.c runtime/sirius_rewrite_runtime.c -lm -o .build/loan-compiler
+SIRIUS_ARC_AUDIT_MIR_INTERVAL=2000000 SIRIUS_ARC_AUDIT_REPORT=1 .build/loan-compiler --compile-modules-combined-reuse src main .build/rebuilt.c
+.build/sirius --compile-modules-combined-reuse src main .build/expected.c
+cmp .build/expected.c .build/rebuilt.c
+python tests/test_rewrite_loan_mir.py
+```
+
+Use interval 1 for small audited programs; loan checks themselves are not
+sampled. Do not use instrumented binaries for stack or performance benchmarks.
+The external C-derived observer remains separately available. See the
+[runtime loan audit contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
+for coverage and limitations.
+
 ## Native runtime boundary
 
 The compiler seed, compiler and IR drivers use the same runtime. The rewrite C emitter includes `sirius_rewrite_runtime.h` and calls `s_rewrite_init`
