@@ -79,6 +79,7 @@ def main():
         result = run([direct])
         assert (result.stdout, result.stderr) == (b'', b''), result
         print('PASS exact edge plans, stable source origins, shadow/iteration lifetimes, malformed metadata')
+        print('PASS compact empty clears at entry and branch targets; preserve maybe-owned joins/backedges and shrink slot intervals')
         # Source-invalid lexical access remains an error in the opt-in mode.
         source.write_text('def main() -> i64\n\tif true\n\t\tlet x = [1]\n\treturn len(x)\n', encoding='utf-8')
         result = run_command([str(compiler), '--scope-drops', str(source), str(root / 'bad.c')], capture_output=True, timeout=240)

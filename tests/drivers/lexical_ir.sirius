@@ -20,9 +20,60 @@ def same_points(a: Array[i64], b: Array[i64]) -> bool
 			return false
 	return true
 
+# Empty clears at entry and branch targets may disappear, but an owning
+# predecessor at a join (including a loop backedge) must retain its clear.
+def compact_test() -> i64
+	let types = [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_I64]
+	let code: Array[IR.Instruction] = [IR.Clear(2), IR.Constant(0, 0), IR.Branch(0, 5), IR.StringConstant(1, "live"), IR.Jump(5), IR.Clear(2), IR.Clear(2), IR.Clear(1), IR.Clear(1), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
+	let ranges = [IR.Lifetime(0, 11), IR.Lifetime(0, 11), IR.Lifetime(0, 11), IR.Lifetime(0, 11)]
+	let body = IR.Program(code, len(types), "", 42, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 11))
+	let module = IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+	let old = IR.verify_emission_layout(module, true, true)
+	if old.error != "" or not same_points(old.cleanups[!0].empty_clears, [0, 5, 6, 8])
+		print(old.error)
+		return 18
+	let expected: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Branch(0, 4), IR.StringConstant(1, "live"), IR.Jump(4), IR.Clear(1), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
+	for mode in 0..2
+		let result = IR.compact_emission_layout(module, mode == 1)
+		if result.layout.error != ""
+			print(result.layout.error)
+			return 19
+		let actual = result.module.functions[!0].body
+		if len(actual.instructions) != len(expected) or not same_ranges(actual.lexical.ranges, ranges) or not same_points(actual.lexical.points, [1, 2, 3, 4, 7, 9, 10]) or actual.line != 42
+			return 20
+		for j in 0..len(expected)
+			if actual.instructions[!j] != expected[!j]
+				return 21
+		if len(result.layout.cleanups[!0].empty_clears) != 0 or not same_points(result.layout.cleanups[!0].entry_zeros, [1])
+			return 22
+		if mode == 1 and (old.intervals[!0][!2].last <= 0 or result.layout.intervals[!0][!2] != IR.SlotInterval(0, 0))
+			return 23
+	let loop: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Clear(1), IR.Clear(1), IR.Branch(0, 6), IR.StringConstant(1, "loop"), IR.Jump(1), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
+	let loop_body = IR.plain_program(loop, 3, "", 0)
+	let loop_module = IR.Module([IR.owned_function("main", loop_body, [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
+	let result = IR.compact_emission_layout(loop_module, true)
+	if result.layout.error != ""
+		print(result.layout.error)
+		return 24
+	let actual = result.module.functions[!0].body.instructions
+	let expected_loop: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Clear(1), IR.Branch(0, 5), IR.StringConstant(1, "loop"), IR.Jump(1), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
+	if len(actual) != len(expected_loop)
+		return 25
+	for j in 0..len(expected_loop)
+		if actual[!j] != expected_loop[!j]
+			return 25
+	var invalid = module
+	invalid.functions[!0].body.instructions[!0] = IR.Clear(0)
+	if IR.compact_emission_layout(invalid, true).layout.error == ""
+		return 26
+	return 0
+
 # Exact source-point ranges and private cleanup trampolines, including a
 # Jump with cleanup and a shared successor that must bypass another edge's.
 def main() -> i64
+	let compact_error = compact_test()
+	if compact_error != 0
+		return compact_error
 	let i = IR.TYPE_I64
 	let t = IR.TYPE_STRING
 	let b = IR.TYPE_BOOL
@@ -127,21 +178,22 @@ def main() -> i64
 	if IR.verify_module(scoped_source) != ""
 		print(IR.verify_module(scoped_source))
 		return 11
-	# Both passes must actually run: retain scope-edge Clears in logical
-	# MIR, add last-use Drops, and infer a read-only parameter loan.
+	# Both passes must run; compare their uncompressed result with the
+	# final prepared body, which removes exactly the proven-empty clears.
+	let before = IR.drop_dead_values(IR.infer_borrows(scoped))
+	let before_layout = IR.verify_emission_layout(before, false, true)
+	if before_layout.error != "" or len(before_layout.cleanups[!0].empty_clears) == 0
+		return 27
 	for mode in 0..2
 		let combined = IR.prepare_emission(raw, true, true, mode == 1)
 		if combined.layout.error != "" or IR.verify_module(combined.module) != ""
 			print(combined.layout.error)
 			return 14
-		var clears = 0
 		var drops = 0
 		for instruction in combined.module.functions[!0].body.instructions
-			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Clear)
-				clears += 1
 			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Drop)
 				drops += 1
-		if clears == 0 or drops == 0
+		if drops == 0 or len(combined.layout.cleanups[!0].empty_clears) != 0 or len(combined.module.functions[!0].body.instructions) != len(before.functions[!0].body.instructions) - len(before_layout.cleanups[!0].empty_clears)
 			return 15
 		let prepared = IR.prepare_emission(lowered, true, true, mode == 1)
 		if prepared.layout.error != "" or IR.verify_module(prepared.module) != ""

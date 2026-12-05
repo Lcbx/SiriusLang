@@ -2173,34 +2173,91 @@ export rec SlotInterval(first: i64, last: i64)
 # the sparse cleanup plan alongside the interval envelopes.
 export rec VerifiedLayout(intervals: Array[Array[SlotInterval]], cleanups: Array[CleanupPlan], error: string)
 
+export rec PreparedEmission(module: Module, layout: VerifiedLayout)
+
 export def verify_module_layout(module: Module, reuse: bool) -> VerifiedLayout
 	return verify_emission_layout(module, reuse, reuse)
 
 export def verify_emission_layout(module: Module, reuse: bool, sparse: bool) -> VerifiedLayout
-	return check_emission_layout(module, reuse, sparse, true)
+	return check_emission_layout(module, reuse, sparse, true, false).layout
 
-def check_emission_layout(module: Module, reuse: bool, sparse: bool, check_types: bool) -> VerifiedLayout
+# A verified empty Clear falls through to the next surviving instruction.
+# Preserve logical slots and source-relative lifetime ranges.
+def compact_clear_function(function: Function, empty_clears: Array[i64]) -> Function
+	let body = function.body
+	var targets = Array[i64]()
+	var cursor = 0
+	var size = 0
+	for pc in 0..len(body.instructions)
+		targets = targets.append(size)
+		if cursor < len(empty_clears) and empty_clears[!cursor] == pc
+			cursor += 1
+		else
+			size += 1
+	var code = Array[Instruction]()
+	var points = Array[i64]()
+	cursor = 0
+	for pc in 0..len(body.instructions)
+		if cursor < len(empty_clears) and empty_clears[!cursor] == pc
+			cursor += 1
+			continue
+		let instruction = body.instructions[!pc]
+		match instruction
+			Branch(input, target)
+				code = code.append(Branch(input, targets[!target]))
+			Jump(target)
+				code = code.append(Jump(targets[!target]))
+			ShortCircuit(dst, input, target, when_true)
+				code = code.append(ShortCircuit(dst, input, targets[!target], when_true))
+			OptionalDefault(dst, input, target)
+				code = code.append(OptionalDefault(dst, input, targets[!target]))
+			OptionalDefaultTake(dst, input, target)
+				code = code.append(OptionalDefaultTake(dst, input, targets[!target]))
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap
+				code = code.append(instruction)
+		if len(body.lexical.points) != 0
+			points = points.append(body.lexical.points[!pc])
+	return Function(function.name, Program(code, body.slots, body.error, body.line, Lexical(body.lexical.ranges, points, body.lexical.end)), function.parameters, function.result, function.types, function.borrows)
+
+# Verified entry for ownership-elaborated modules. Rebuild emission facts
+# in the compact instruction coordinates.
+export def compact_emission_layout(module: Module, reuse: bool) -> PreparedEmission
+	return check_emission_layout(module, reuse, true, true, true)
+
+def check_emission_layout(module: Module, reuse: bool, sparse: bool, check_types: bool, compact: bool) -> PreparedEmission
 	let signature_error = verify_module_signatures(module, check_types)
 	if signature_error != ""
-		return VerifiedLayout([], [], signature_error)
+		return PreparedEmission(module, VerifiedLayout([], [], signature_error))
 	var intervals = Array[Array[SlotInterval]]()
 	var cleanups = Array[CleanupPlan]()
-	for function in module.functions
-		let decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table, function.borrows)
+	var functions = module.functions
+	for id in 0..len(module.functions)
+		var function = module.functions[!id]
+		var decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table, function.borrows)
 		var slots = Array[i64]()
 		if sparse
 			slots = ownership_slots(module.type_table, function.types, function.borrows)
-		let checked = verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse)
+		var checked = verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse)
 		if checked.error != ""
-			return VerifiedLayout([], [], function.name + ": " + checked.error)
-		let loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
+			return PreparedEmission(module, VerifiedLayout([], [], function.name + ": " + checked.error))
+		var loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
 		if loan_error != ""
-			return VerifiedLayout([], [], function.name + ": " + loan_error)
+			return PreparedEmission(module, VerifiedLayout([], [], function.name + ": " + loan_error))
+		if compact and len(checked.cleanup.empty_clears) != 0
+			function = compact_clear_function(function, checked.cleanup.empty_clears)
+			decoded = decode_body(function.body, function.types, function.parameters, function.result, module.functions, module.type_table, function.borrows)
+			checked = verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse)
+			if checked.error != ""
+				return PreparedEmission(module, VerifiedLayout([], [], function.name + ": compact clears: " + checked.error))
+			loan_error = verify_borrows(function.body, function.parameters, function.borrows, decoded.flows)
+			if loan_error != ""
+				return PreparedEmission(module, VerifiedLayout([], [], function.name + ": compact clears: " + loan_error))
+			functions[!id] = function
 		if reuse
 			intervals = intervals.append(decoded_slot_intervals(function, decoded.flows, module.type_table))
 		if sparse
 			cleanups = cleanups.append(checked.cleanup)
-	return VerifiedLayout(intervals, cleanups, "")
+	return PreparedEmission(Module(functions, module.entry, module.type_table, module.error, module.line), VerifiedLayout(intervals, cleanups, ""))
 
 export def verify_module(module: Module) -> string
 	return verify_module_layout(module, false).error
@@ -3720,8 +3777,6 @@ def drop_dead_values_checked(module: Module, check_types: bool) -> Module
 # at the raw MIR boundary, then recheck signatures, bodies and borrow maps at
 # their existing boundaries. The unchecked-type paths are private: callers
 # of individual passes still validate their own (possibly modified) table.
-export rec PreparedEmission(module: Module, layout: VerifiedLayout)
-
 export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, reuse: bool) -> PreparedEmission
 	let error = verify_module(raw)
 	if error != ""
@@ -3735,7 +3790,8 @@ export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, r
 			module = drop_dead_values_checked(module, false)
 	if module.error != ""
 		return PreparedEmission(module, VerifiedLayout([], [], "ownership elaboration: " + module.error))
-	let verified = check_emission_layout(module, reuse, early_drops, false)
+	let prepared = check_emission_layout(module, reuse, early_drops, false, early_drops and scope_drops)
+	let verified = prepared.layout
 	if verified.error != ""
 		var phase = "ownership elaboration: "
 		if early_drops
@@ -3743,7 +3799,7 @@ export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, r
 		elif scope_drops
 			phase = "scope drops: "
 		return PreparedEmission(module, VerifiedLayout([], [], phase + verified.error))
-	return PreparedEmission(module, verified)
+	return prepared
 
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field

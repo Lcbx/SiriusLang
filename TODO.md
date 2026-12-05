@@ -196,9 +196,15 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   the latter enables slot reuse. Existing exhaustive MIR and frame-root
   fixtures pass in both. The five focused ownership workloads show no gain
   over default on retain counts, clones or peak buffers; combined C is larger.
-  Keep the default unchanged. Next investigate eliminating redundant scope
-  clears (including their interval constraints) without weakening verified
-  conditional cleanup at joins, and measure compiler cost before promotion.
+  Keep the default unchanged. Combined modes now compact verified-empty
+  clears before interval allocation, remap source points and all control
+  targets, and re-verify the rewritten bodies. Direct MIR tests retain
+  possibly owned clears at joins and loop headers. Sparse reused layout
+  skips typed non-parameter slots with no verified physical uses, instead
+  of allocating overlapping entry cells for them. See
+  [compaction measurements](benchmarks/ownership/README.md#compacting-redundant-clears-december-5).
+  Next investigate remaining empty edge trampolines and Nops, and reduce
+  lexical metadata/analysis costs before considering promotion.
   Retain conservative and scope-only emission for differential tests.
 - Validate physical slot reuse against the same ownership roots, CFG/lifetime
   facts and actual stack high-water measurements. Keep dense layout as the
@@ -1120,9 +1126,11 @@ Open:
   [measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
   Keep scope drops opt-in: metadata increases compiler memory/time even in
   normal mode. The experimental combined policies now compose lexical cleanup
-  with borrowing and last-use drops. P1: reduce redundant scope clears and
-  metadata costs if measurements justify it; compare combined and default
-  compilation costs and stack reuse on compiler-sized workloads. Liveness now includes transitive borrow-owner dependencies;
+  with borrowing and last-use drops and remove proven-empty clears before
+  physical slot allocation. P1: investigate redundant edge trampolines and
+  borrowed-clear Nops, and reduce lexical metadata/analysis costs if
+  measurements justify it; compare combined and default policies before
+  promotion. Liveness now includes transitive borrow-owner dependencies;
   those facts now drive experimental physical slot reuse (8A); reuse them for
   the parallel-region rule (§8.1).
 - [ ] **Last-use transfers (default; remaining coverage and audit open).**

@@ -110,7 +110,7 @@ in the individual suites.
 
 ## Alternate ownership modes
 
-The default compiler enables inferred borrowing and last-use transfers. For differential checks use `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` or `--combined-reuse` before the single-file input and output arguments, or their `--compile-modules-*` counterparts for linked modules. `--early-drops` is an alias for the default. The two combined modes run lexical cleanup before the default ownership passes; the latter also enables physical slot reuse. They remain experimental. See [compiler internals](COMPILER_INTERNALS.md) for the exact pass selection and constraints.
+The default compiler enables inferred borrowing and last-use transfers. For differential checks use `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` or `--combined-reuse` before the single-file input and output arguments, or their `--compile-modules-*` counterparts for linked modules. `--early-drops` is an alias for the default. The two combined modes run lexical cleanup before the default ownership passes, then remove verified-empty clears before final layout; the latter also enables physical slot reuse. They remain experimental. See [compiler internals](COMPILER_INTERNALS.md) for the exact pass selection and constraints.
 
 ## Native runtime boundary
 

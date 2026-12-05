@@ -2382,3 +2382,40 @@ reproduce a 3,632,375-byte fixed point, SHA-256
 `13c6c0f3334b21d346d390d96f346486d1fc928a197dd55e921cdf54bb7a4e61`. The previously documented legacy seed rejection has
 not been addressed; the full regression suite, compiler-process ARC audit and
 Windows validation remain outstanding.
+
+## Compacting redundant clears (December 5)
+
+Matched compilation of the previous compiler's unchanged source graph, using
+ARC-audited compilers and `benchmark_rewrite_frames.instrument` to count
+physical storage group declarations:
+
+| Mode / metric | Before | Final |
+| --- | ---: | ---: |
+| Default C bytes | 4,824,836 | 4,824,836 |
+| Combined C bytes | 5,421,328 | 4,909,988 |
+| Combined MIR labels | 95,052 | 78,321 |
+| Combined dense cells | 49,524 | 49,524 |
+| Combined-reuse C bytes | 5,295,926 | 4,746,885 |
+| Combined-reuse cells | 13,997 | 4,047 |
+| Combined-reuse managed cells | 5,500 | 2,034 |
+| Combined-reuse maximum cells per function | 1,582 | 285 |
+
+Default C is byte-identical. Cell counts exclude separately declared borrowed
+cells and do not measure bytes or dynamic stack high-water. Removing empty
+clears alone initially increased reused cells to 21,476 because unused typed
+locals all acquired overlapping entry intervals. Omitting nonparameter cells
+without verified physical uses fixes this regression. Parameters and sparse
+cleanup storage are still materialized as required.
+
+Three interleaved timing runs per version before the allocator correction
+showed combined-mode median compilation time increasing from 13.567 to
+14.323 s, and combined-reuse from 16.481 to 17.822 s. This includes the
+additional verification; final allocator timings were not measured under
+controlled conditions. No compilation-speed improvement is claimed.
+
+Final validation: 78 exhaustive MIR and 42 exact frame-root fixture/mode
+combinations; five selected audited regression scripts; the main native
+compiler suite in both combined modes. An independently audited generation-2
+bootstrap and a compiler built in combined-reuse mode reproduce default C
+byte-for-byte (743 sampled exact MIR checks during the latter self-compilation).
+The complete suite and GCC/Windows validation remain outstanding.

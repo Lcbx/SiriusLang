@@ -161,10 +161,18 @@ clears remain kills in liveness, not strict reads. Final verification checks
 availability, stable loans and sparse cleanup. `--combined-reuse` (linked
 modules: `--compile-modules-combined-reuse`) additionally uses verified physical
 slot reuse. The default pipeline is unchanged: both combined modes are opt-in.
-A conditional clear may be redundant after a last-use drop; the sparse cleanup
-plan can omit the corresponding C release but the MIR label and conservative
-interval still remain. Combined mode is for correctness validation, not a
-claimed performance improvement.
+Final sparse verification proves which `Clear` instructions see an empty
+slot on every incoming path. The combined modes now delete exactly those
+clears before layout, remap targets and source points, and verify the compact
+body again before computing physical intervals and cleanup plans. A clear
+with a possibly owning predecessor (including a loop backedge) stays.
+Sparse reused layouts also omit unreferenced typed non-parameter slots
+(the verified interval is `(0, 0)`). Parameters still have an entry store;
+possible cleanup roots and zero-initialization slots must have physical
+storage. The other modes retain their existing logical MIR and sparse
+emission policy.
+Combined modes remain experimental; see the
+[compaction measurements](../benchmarks/ownership/README.md#compacting-redundant-clears-december-5).
 See the [lexical-drop measurements](../benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
 See the [edge-drop study](../benchmarks/ownership/README.md#experimental-edge-drops-december-3).
 See the [ownership measurements](../benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and

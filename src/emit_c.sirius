@@ -143,6 +143,16 @@ def slot_group(function: IR.Function, table: IR.TypeTable, slot: i64, owning_gro
 		return owning_groups + group
 	return group
 
+# An interval at point zero only is also the sentinel for unreferenced
+# locals. Parameters still need their entry store. Sparse reuse has no
+# full-frame cleanup, so a non-parameter with no physical uses needs no cell.
+def materialized_slot(function: IR.Function, slot: i64, intervals: Array[IR.SlotInterval], sparse_reuse: bool) -> bool
+	if function.types[!slot] == IR.NO_TYPE
+		return false
+	if sparse_reuse and slot >= len(function.parameters)
+		return intervals[!slot] != IR.SlotInterval(0, 0)
+	return true
+
 def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.SlotInterval], reuse: bool, plan: IR.CleanupPlan, sparse: bool) -> SlotLayout
 	let owning_groups = SLOT_AGGREGATE_BASE + len(table.entries)
 	var counts = Array[i64]()
@@ -191,7 +201,7 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 		if reuse
 			slot = order[!position]
 		let type = function.types[!slot]
-		if type == IR.NO_TYPE
+		if not materialized_slot(function, slot, intervals, sparse and reuse)
 			continue
 		if not reuse and IR.borrow_owner(function.borrows, slot) >= 0
 			let name = "borrowed" + str(slot)
@@ -251,7 +261,7 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 		for slot in order
 			let color = assignments[!slot]
 			if color < 0
-				if function.types[!slot] != IR.NO_TYPE
+				if materialized_slot(function, slot, intervals, sparse and reuse)
 					return SlotLayout([], "", [])
 				continue
 			let interval = intervals[!slot]
@@ -264,7 +274,13 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 	# Other reads are definite inputs or read storage reset by a consume.
 	var zero_groups = Array[i64]()
 	if sparse
+		for owners in plan.returns
+			for slot in owners
+				if names[!slot] == ""
+					return SlotLayout([], "", [])
 		for slot in plan.entry_zeros
+			if names[!slot] == ""
+				return SlotLayout([], "", [])
 			let group = slot_group(function, table, slot, owning_groups)
 			if not IR.contains_slot(zero_groups, group)
 				zero_groups = zero_groups.append(group)

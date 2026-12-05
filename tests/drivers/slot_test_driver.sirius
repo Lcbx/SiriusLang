@@ -51,4 +51,24 @@ def main() -> i64
 		return 3
 	if not write_text(args[!2], reused.code)
 		return 4
+	# Typed but unreferenced non-parameters must not all occupy point zero.
+	var unused = module
+	var cleared = Array[IR.Instruction]()
+	for slot in 110..126
+		unused.functions[!1].types[!slot] = IR.TYPE_STRING
+		cleared = cleared.append(IR.Clear(slot))
+	let unused_reused = Emit.emit_reuse(unused)
+	if unused_reused.error != "" or unused_reused.code != reused.code
+		eprint(unused_reused.error)
+		return 5
+	# The original main is straight-line, so prepend entry Clears without
+	# changing branch targets. They must disappear before reuse allocation.
+	for instruction in body.instructions
+		cleared = cleared.append(instruction)
+	unused.functions[!1].body.instructions = cleared
+	let compacted = Emit.emit_combined(unused, true)
+	let combined = Emit.emit_combined(module, true)
+	if compacted.error != "" or combined.error != "" or compacted.code != combined.code
+		eprint(compacted.error + combined.error)
+		return 6
 	return 0
