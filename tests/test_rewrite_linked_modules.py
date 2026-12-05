@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
 """Cross-module exported calls/types, ownership, visibility and source diagnostics."""
-import subprocess
-import os
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
+from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, SOURCE, RUNTIME, RUNTIME_C
 
 
 def run(args):
-    return subprocess.run(args, capture_output=True, timeout=75)
+    return run_command(args, capture_output=True, timeout=75)
 
 
 def main() -> None:
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('rewrite-linked-modules-v3', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('rewrite-linked-modules-v3', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-linked-') as tmp:
         root = Path(tmp)
         out = root / 'generated.c'

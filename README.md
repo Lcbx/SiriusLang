@@ -28,6 +28,34 @@ Run `python tools/build_compiler.py` to build the current source graph,
 `python tools/generate_bootstrap.py --check` verifies the independent seed;
 omit `--check` to regenerate after source changes. The legacy implementation, runtime and tooling have been removed.
 
+### Test configuration
+
+The regression runner and individual suites require Python assertions (`-O` and
+`PYTHONOPTIMIZE` are rejected). Select an executable C compiler with `--cc` or
+`CC` (an executable name on PATH or an explicit path, not a command with flags).
+For example:
+
+```sh
+python tools/test_all.py --cc gcc
+python tools/test_all.py --compiler ./sirius --match '*ownership*'
+python tools/build_compiler.py --cc clang
+```
+
+`--compiler` (or `SIRIUS_COMPILER` for standalone tests) selects the compiler
+used for both source fixtures and internal Sirius drivers. The historical
+`SIRIUS_REWRITE_COMPILER` environment variable remains a fallback. Override
+built drivers are isolated to the test process rather than reused from the
+persistent cache. The clean-tree bootstrap test intentionally ignores the
+Sirius override so it still verifies the committed seed independently.
+The build and seed-regeneration commands always use the committed seed.
+
+`tools/test_support.py` provides shared subprocess and runtime-build helpers;
+`tools/build_support.py` checks that successful compiler invocations produce
+fresh, nonempty C. Native runtime objects are cached by toolchain, build recipe,
+source, headers and flags (plain, ARC-audited and profiled variants remain
+separate). Test-specific outputs, diagnostics and ownership counters remain
+in the individual suites.
+
 ### Native runtime boundary
 
 The compiler seed, compiler and IR drivers use the same runtime. The rewrite C emitter includes `sirius_rewrite_runtime.h` and calls `s_rewrite_init`

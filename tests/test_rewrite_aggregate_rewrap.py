@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 """Rewrap already built typed aggregates without losing value/ARC semantics."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import run_command, build_runtime
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 
 
 def run(*arguments):
-    return subprocess.run([str(item) for item in arguments], capture_output=True, timeout=90)
+    return run_command([str(item) for item in arguments], capture_output=True, timeout=90)
 
 
 def sirius(program):
@@ -240,18 +239,15 @@ def main() -> i64
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('rewrite-aggregate-rewrap', ENTRY, extra_modules=MODULES)
-    if not override:
-        verifier = cache.rewrite_driver('rewrite-aggregate-rewrap-ir', DRIVERS / 'rewrap_ir_test_driver.sirius', extra_modules=MODULES)
-        result = run(verifier)
-        assert result.returncode == 0 and not result.stdout and not result.stderr, ('verifier', result)
-        print('PASS rewrap IR verifier', flush=True)
+    compiler = cache.rewrite_driver('rewrite-aggregate-rewrap', ENTRY, extra_modules=MODULES)
+    verifier = cache.rewrite_driver('rewrite-aggregate-rewrap-ir', DRIVERS / 'rewrap_ir_test_driver.sirius', extra_modules=MODULES)
+    result = run(verifier)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, ('verifier', result)
+    print('PASS rewrap IR verifier', flush=True)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, output, binary = (root / name for name in ('example.sirius', 'compiled.c', 'example'))
         for name, program, expected in VALID:
             source.write_text(sirius(program), encoding='utf-8')

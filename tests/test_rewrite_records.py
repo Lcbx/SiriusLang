@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """Check flat structural records, typed value copies and managed-field ownership."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import build_runtime, run_list as run
 
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from build_support import BuildCache, execute, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, compile_rewrite_c
 
 
-def run(command):
-	return subprocess.run(command, capture_output=True, timeout=60)
 
 
 def main() -> None:
@@ -81,10 +78,10 @@ def main() -> None:
 	with tempfile.TemporaryDirectory() as directory:
 		root = Path(directory)
 		audit_runtime = root / 'audit-runtime.o'
-		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audit_runtime)])
+		build_runtime(cache.cc, audit_runtime, '-DSIRIUS_ARC_AUDIT')
 		audited = executable_path(root / 'audited-ir')
 		rewrite_audit = root / 'rewrite-audit-runtime.o'
-		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(rewrite_audit)])
+		build_runtime(cache.cc, rewrite_audit, '-DSIRIUS_ARC_AUDIT')
 		compile_rewrite_c(cache.cc, verifier.parent / 'generated.c', audited, rewrite_audit)
 		result = run([str(audited)])
 		assert result.returncode == 0 and not result.stderr, result

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Source-module generic specializations: identity, caching, privacy and ARC."""
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES, RUNTIME
 
 
 def source(value: str) -> str:
@@ -131,7 +131,7 @@ INVALID = [
 
 
 def run(*args):
-    return subprocess.run([str(item) for item in args], capture_output=True, timeout=100)
+    return run_command([str(item) for item in args], capture_output=True, timeout=100)
 
 
 def main() -> None:
@@ -141,8 +141,7 @@ def main() -> None:
         directory = Path(temporary)
         generated = directory / 'program.c'
         runtime = directory / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         for number, (files, expected, count) in enumerate(VALID):
             for name, content in files.items():
                 (directory / f'{name}.sirius').write_text(source(content))

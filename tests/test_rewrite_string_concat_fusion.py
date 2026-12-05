@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Concat tree fusion, evaluation order, byte behavior and allocation counts."""
-import os
 import re
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import require_assertions, build_runtime
+require_assertions()
 from benchmark_rewrite_ownership import parse_profile
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 from test_rewrite_early_drops import run
 
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver(
+    compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     expected = ('a\nb\nc\nabc\nd\ne\nf\ndef\ng\nh\ng:h:7\né\0z\nsss\ns\n'
                 'xa0a1a2\nx\n<yes>\nno\n<no!?>\nab\n').encode('utf-8')
@@ -25,8 +25,7 @@ def main():
         root = Path(td)
         generated, runtime, src = (root / x for x in ('program.c', 'profile.o', 'compare.sirius'))
         binary = executable_path(root / 'program')
-        execute([cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-DSIRIUS_OWNERSHIP_PROFILE',
-                 '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cc, runtime, '-DSIRIUS_ARC_AUDIT', '-DSIRIUS_OWNERSHIP_PROFILE')
         for mode in ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops']):
             run([compiler, *mode, DRIVERS / 'string_concat_fusion.sirius', generated])
             code = generated.read_text(encoding='utf-8')

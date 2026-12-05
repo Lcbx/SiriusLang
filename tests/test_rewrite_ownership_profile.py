@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Validate counter semantics and native benchmark fixtures at small sizes."""
 import json
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from benchmark_rewrite_ownership import parse_profile
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
@@ -26,7 +25,7 @@ def main():
             execute([cc, *C_FLAGS, *flags, '-I', str(RUNTIME),
                      str(DRIVERS / 'ownership_profile.c'), str(RUNTIME_C),
                      *link_flags(cc), '-o', str(binary)])
-            result = subprocess.run([binary], capture_output=True, timeout=30)
+            result = run_command([binary], capture_output=True, timeout=30)
             assert result.returncode == 0 and not result.stdout, result
             if not profile:
                 assert not result.stderr, result
@@ -50,8 +49,7 @@ def main():
             assert int(old[b'clone']) == counts['dict_clone']
             assert int(old[b'cloned_entries']) == counts['dict_copied']
         print('PASS ownership profile: unique/shared runtime paths, legacy dictionary counter agreement', flush=True)
-        override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-        compiler = Path(override).resolve() if override else BuildCache(cc).rewrite_driver(
+        compiler = BuildCache(cc).rewrite_driver(
             'restart-compiler', ENTRY, extra_modules=MODULES)
         execute([sys.executable, str(ROOT / 'tools/benchmark_rewrite_ownership.py'),
                  '--compiler', str(compiler), '--sizes', '8', '16', '--repeats', '1',
@@ -71,25 +69,25 @@ def main():
         generated = root / 'updates.c'
         execute([str(compiler), str(DRIVERS / 'consuming_updates.sirius'), str(generated)])
         audited = root / 'audit.o'
-        execute([cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
+        build_runtime(cc, audited, '-DSIRIUS_ARC_AUDIT')
         compile_rewrite_c(cc, generated, binary, audited)
-        result = subprocess.run([binary], capture_output=True, timeout=30)
+        result = run_command([binary], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'PASS consuming updates\n', b''), result
         print('PASS consuming updates: argument reads, optional lookups, iteration snapshots, nonself/chained updates, managed elements', flush=True)
         execute([str(compiler), str(DRIVERS / 'field_updates.sirius'), str(generated)])
         compile_rewrite_c(cc, generated, binary, audited)
-        result = subprocess.run([binary], capture_output=True, timeout=30)
+        result = run_command([binary], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'0\nPASS field updates\n', b''), result
         print('PASS field updates: nested inline paths, generic/scalar containers, snapshots, sibling aliases, different roots, early returns, indexed fallback', flush=True)
         execute([str(compiler), str(DRIVERS / 'field_accumulation.sirius'), str(generated)])
         compile_rewrite_c(cc, generated, binary, audited)
-        result = subprocess.run([binary], capture_output=True, timeout=30)
+        result = run_command([binary], capture_output=True, timeout=30)
         expected = b'PASS field accumulation\n'
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
         profiled = root / 'profiled.o'
-        execute([cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profiled)])
+        build_runtime(cc, profiled, '-DSIRIUS_OWNERSHIP_PROFILE')
         compile_rewrite_c(cc, generated, binary, profiled)
-        result = subprocess.run([binary], capture_output=True, timeout=30)
+        result = run_command([binary], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), result
         counts = parse_profile(result.stderr)
         for kind in ('i64', 'array', 'dict'):

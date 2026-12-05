@@ -1,26 +1,23 @@
 #!/usr/bin/env python3
 """Exercise the rewrite compiler and generated C natively."""
-import subprocess
-import os
 import tempfile
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import build_runtime, run_list as run
 
-from build_support import BuildCache, C_FLAGS, compile_c, execute, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from build_support import BuildCache, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, compile_rewrite_c
 
 
-def run(args: list[str]) -> subprocess.CompletedProcess[bytes]:
-	return subprocess.run(args, capture_output=True, timeout=60)
 
 
 def main() -> None:
 	cache = BuildCache(require_cc())
 	modules = REWRITE_MODULES
-	compiler = Path(os.environ['SIRIUS_REWRITE_COMPILER']) if os.environ.get('SIRIUS_REWRITE_COMPILER') else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=modules)
+	compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=modules)
 	verifier = cache.rewrite_driver('restart-ir-verifier', DRIVERS / 'ir_test_driver.sirius', extra_modules=modules)
 	verified = run([str(verifier)])
 	assert verified.returncode == 0, verified
@@ -281,8 +278,7 @@ def main() -> None:
 		cases = interpolation_cases + [(body, expected, b'') for body, expected in valid] + io_cases
 		# Audit the generated ownership operations as well as the runtime itself.
 		audit_runtime = root / 'audit-runtime.o'
-		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-			'-c', str(RUNTIME_C), '-o', str(audit_runtime)])
+		build_runtime(cache.cc, audit_runtime, '-DSIRIUS_ARC_AUDIT')
 		for index, (body, expected, expected_error) in enumerate(cases):
 			source = root / 'input.sirius'
 			source.write_text('def main() -> i64\n\t' + body + '\n', encoding='utf-8')

@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """Deep record/array update paths: CoW snapshots, ARC, errors and bounds."""
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_list as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, compile_rewrite_c
 
 
-def run(command):
-    return subprocess.run([str(item) for item in command], capture_output=True, timeout=60)
 
 
 def main():
@@ -219,8 +217,7 @@ def main() -> i64
     with tempfile.TemporaryDirectory() as directory:
         directory = Path(directory)
         audit = directory / 'audit.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(audit)])
+        build_runtime(cache.cc, audit, '-DSIRIUS_ARC_AUDIT')
         source, generated, binary = (directory / n for n in ('input.sirius', 'output.c', 'program'))
         for i, (contents, expected) in enumerate(valid):
             source.write_text(contents, encoding='utf-8')

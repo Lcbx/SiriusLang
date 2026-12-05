@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
 """Separator join regressions: native and ARC-audited."""
-import subprocess
 import sys
 import tempfile
 import textwrap
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_list as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, compile_rewrite_c
 
 
 def source(code):
     return textwrap.dedent(code).replace('    ', '\t').strip() + '\n'
 
 
-def run(args):
-    return subprocess.run([str(x) for x in args], capture_output=True, timeout=60)
 
 
 def main():
@@ -61,8 +59,7 @@ def main() -> i64
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         audit = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(audit)])
+        build_runtime(cache.cc, audit, '-DSIRIUS_ARC_AUDIT')
         src, generated, binary = (root / x for x in ('source.sirius', 'generated.c', 'program'))
         for name, program, expected in valid:
             src.write_text(source(program), encoding='utf-8')

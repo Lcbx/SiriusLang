@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Default backward liveness: native results, ARC, CoW and peak live buffers."""
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from benchmark_rewrite_ownership import parse_profile
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
 
 
 def run(command):
-    return subprocess.run([str(x) for x in command], capture_output=True, check=True, timeout=240)
+    return run_command([str(x) for x in command], capture_output=True, check=True, timeout=240)
 
 
 def compare(compiler, cc, root, source, expected, audited, profiled):
@@ -39,14 +38,13 @@ def compare(compiler, cc, root, source, expected, audited, profiled):
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-early-drops-') as tmp:
         root = Path(tmp)
         audited, profiled = root / 'audit.o', root / 'profile.o'
         for path, flags in ((audited, ['-DSIRIUS_ARC_AUDIT']),
                             (profiled, ['-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK'])):
-            execute([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(path)])
+            build_runtime(cc, path, *flags)
         expected = b'16510\n6\nleft\nright\n34\nsome\nnone\ntrue\nboxbox\n'
         (before, peak_before), (after, peak_after) = compare(
             compiler, cc, root, DRIVERS / 'early_drops.sirius', expected, audited, profiled)
@@ -157,7 +155,7 @@ def main() -> i64
         # Invalid programs must fail before emission in every ownership mode.
         source.write_text('def main() -> i64\n\tlet a = [1]\n\treturn missing\n', encoding='utf-8')
         for flags in ([], ['--early-drops'], ['--conservative-ownership'], ['--scope-drops']):
-            result = subprocess.run([str(compiler), *flags, str(source), str(root / 'bad.c')],
+            result = run_command([str(compiler), *flags, str(source), str(root / 'bad.c')],
                                     capture_output=True, timeout=240)
             assert result.returncode == 1 and b'ERROR ' in result.stderr and not (root / 'bad.c').exists(), result
         print('PASS invalid source rejected in all ownership modes')

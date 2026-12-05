@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 """Inferred borrowed conventions and stable field projections."""
-import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from test_support import require_assertions, build_runtime
+require_assertions()
+from build_support import BuildCache, require_cc
 from project_paths import executable_path
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 from test_rewrite_early_drops import compare, run
 
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-borrows-') as tmp:
         root = Path(tmp)
         audited, profiled = root / 'audit.o', root / 'profile.o'
         for path, flags in ((audited, ['-DSIRIUS_ARC_AUDIT']),
                             (profiled, ['-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK'])):
-            execute([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(path)])
+            build_runtime(cc, path, *flags)
         expected = b'320\n5\n2\n3\n3\n4\n'
         (before, _), (after, _) = compare(compiler, cc, root, DRIVERS / 'borrows.sirius', expected, audited, profiled)
         assert after['i64_retain'] < before['i64_retain'], (before, after)

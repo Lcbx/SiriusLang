@@ -1,31 +1,27 @@
 #!/usr/bin/env python3
 """Check canonical optional descriptors, table validation and opaque type IDs."""
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import build_runtime, run_list as run
 
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, execute, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
 
 
-def run(command):
-	return subprocess.run(command, capture_output=True, timeout=60)
 
 
 def main() -> None:
 	cache = BuildCache(require_cc())
-	override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-	compiler = Path(override) if override else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=REWRITE_MODULES)
+	compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=REWRITE_MODULES)
 	with tempfile.TemporaryDirectory() as directory:
 		root = Path(directory)
 		audit_runtime = root / 'audit-runtime.o'
-		execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audit_runtime)])
+		build_runtime(cache.cc, audit_runtime, '-DSIRIUS_ARC_AUDIT')
 		# Audit the rewrite's own generated code and runtime, not the legacy
 		# seed's ownership implementation. R1 remains the default builder.
 		for module in REWRITE_MODULES:

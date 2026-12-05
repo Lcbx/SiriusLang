@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Descriptor-driven structural equality, nested collections, and ARC safety."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_args as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 
 
-def run(*args):
-    return subprocess.run([str(arg) for arg in args], capture_output=True, timeout=60)
 
 
 VALID = [
@@ -164,18 +161,15 @@ def sirius(source):
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('rewrite-equality', ENTRY, extra_modules=MODULES)
-    if not override:
-        verifier = cache.rewrite_driver('rewrite-equality-ir', DRIVERS / 'equality_ir_test_driver.sirius', extra_modules=MODULES)
-        result = run(verifier)
-        assert result.returncode == 0 and not result.stdout and not result.stderr, ('equality IR verifier', result)
-        print('PASS structural equality IR verification', flush=True)
+    compiler = cache.rewrite_driver('rewrite-equality', ENTRY, extra_modules=MODULES)
+    verifier = cache.rewrite_driver('rewrite-equality-ir', DRIVERS / 'equality_ir_test_driver.sirius', extra_modules=MODULES)
+    result = run(verifier)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, ('equality IR verifier', result)
+    print('PASS structural equality IR verification', flush=True)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, c_file, binary = (root / name for name in ('input.sirius', 'generated.c', 'program'))
         for name, program, expected in VALID:
             source.write_text(sirius(program), encoding='utf-8')

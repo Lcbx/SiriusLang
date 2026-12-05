@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Direct source argument slots, repeated transfer positions and evaluation order."""
-import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import require_assertions, build_runtime
+require_assertions()
 from benchmark_rewrite_ownership import parse_profile
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 from test_rewrite_early_drops import run
 
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver(
+    compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     source = DRIVERS / 'call_arguments.sirius'
     expected = b'30\n31\n11\n4\n7\n30\n8\n9\n30\n12\n12\n12\n'
@@ -26,7 +26,7 @@ def main():
         audited, profiled = root / 'audit.o', root / 'profile.o'
         for path, flags in ((audited, ['-DSIRIUS_ARC_AUDIT']),
                             (profiled, ['-DSIRIUS_ARC_AUDIT', '-DSIRIUS_OWNERSHIP_PROFILE'])):
-            execute([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(path)])
+            build_runtime(cc, path, *flags)
         generated = root / 'program.c'
         program = executable_path(root / 'program')
         measurements = []

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Byte-exact C literal emission and sequential/branch label regressions."""
-import os
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from test_support import run_command, build_runtime
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, compile_rewrite_c
 
 
 def quoted(value):
@@ -27,8 +26,7 @@ def c_literal(value):
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver(
+    compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     # Cover all ASCII bytes, all UTF-8 continuation bytes and each valid
     # leading byte. Invalid UTF-8 is deliberately not a source requirement.
@@ -70,10 +68,9 @@ def main() -> i64
         src, generated, audit = (root / x for x in ('input.sirius', 'generated.c', 'audit.o'))
         binary = executable_path(root / 'program')
         src.write_text(source, encoding='utf-8')
-        execute([cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(audit)])
+        build_runtime(cc, audit, '-DSIRIUS_ARC_AUDIT')
         for mode in ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops']):
-            subprocess.run([compiler, *mode, src, generated], check=True, timeout=60)
+            run_command([compiler, *mode, src, generated], check=True, timeout=60)
             code = generated.read_text(encoding='utf-8')
             for value in values:
                 assert c_literal(value) in code, (mode, repr(value))
@@ -85,11 +82,11 @@ def main() -> i64
                 labels = re.findall(r'(?m)^L(\d+):;', function)
                 assert labels and list(map(int, labels)) == list(range(len(labels))), (mode, labels)
             compile_rewrite_c(cc, generated, binary, audit)
-            result = subprocess.run([binary], capture_output=True, timeout=30)
+            result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), (mode, result)
         for literal in (r'"prefix\q"', r'f"prefix${7}\q"'):
             src.write_text('def main() -> i64\n\tprint(' + literal + ')\n\treturn 0\n', encoding='utf-8')
-            result = subprocess.run([compiler, src, generated], capture_output=True, timeout=30)
+            result = run_command([compiler, src, generated], capture_output=True, timeout=30)
             assert result.returncode == 1 and b'unsupported string escape' in result.stderr, result
     print('PASS byte-exact C literals, escapes, interpolation and labels; four ownership modes and ARC audit')
 

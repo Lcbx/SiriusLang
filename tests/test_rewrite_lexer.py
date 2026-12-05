@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Compare the rewrite lexer with existing golden and generated inputs."""
-import os
 import random
-import subprocess
 import tempfile
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command
 
-from build_support import BuildCache, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from rewrite_paths import MODULES as REWRITE_MODULES, DRIVERS
 def fixture_bytes(case: Path) -> bytes:
     data = normalize_newlines(case.read_bytes())
     if case.name == '08_crlf.sirius':
@@ -22,21 +21,30 @@ def fixture_bytes(case: Path) -> bytes:
 
 
 def run(command: list[str]) -> bytes:
-	result = subprocess.run(command, capture_output=True, timeout=30)
+	result = run_command(command, capture_output=True, timeout=30)
 	assert result.returncode == 0, (command, result.stderr)
 	return normalize_newlines(result.stdout)
 
 
+def golden_fixtures(root: Path):
+	fixtures = sorted((root / 'tests/lexer_fixtures').glob('*.sirius'))
+	goldens = set((root / 'tests/lexer_expected').glob('*.txt'))
+	required = {root / 'tests/lexer_expected' / (p.stem + '.txt') for p in fixtures}
+	assert fixtures and goldens == required, (required - goldens, goldens - required)
+	return fixtures
+
+
 def main() -> None:
+	fixtures = golden_fixtures(ROOT)
 	cache = BuildCache(require_cc())
 	driver = DRIVERS / 'lexer_test_driver.sirius'
 	new = cache.rewrite_driver('restart-lexer', driver, extra_modules=(REWRITE_MODULES[0],))
 	with tempfile.TemporaryDirectory() as directory:
 		root = Path(directory)
-		cases = [(p.name, fixture_bytes(p)) for p in sorted((ROOT / 'tests/lexer_fixtures').glob('*.sirius'))]
+		fixture_names = {p.name for p in fixtures}
+		cases = [(p.name, fixture_bytes(p)) for p in fixtures]
 		cases.append(('numbers', b'0 1 0.5 .5 1. 1..2 1e2 1E-2 1e+ 1e .1e3 0123\n'))
 		sources = sorted((ROOT / 'src').glob('*.sirius'))
-		source_names = {p.name for p in sources}
 		cases += [(p.name, p.read_bytes()) for p in sources]
 		rng = random.Random(49)
 		alphabet = b'0123456789.eE+-_ abc\n\t#()[]{}\'"\\\r'
@@ -46,7 +54,7 @@ def main() -> None:
 			fixture.write_bytes(data)
 			actual = run([str(new), str(fixture)])
 			golden = ROOT / 'tests/lexer_expected' / (Path(name).stem + '.txt')
-			if golden.is_file():
+			if name in fixture_names:
 				assert actual == normalize_newlines(golden.read_bytes()), name
 			assert actual == run([str(new), str(fixture)]), name
 		print(f'PASS rewrite lexer: {len(cases)} native cases')

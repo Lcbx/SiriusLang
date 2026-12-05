@@ -1,28 +1,26 @@
 #!/usr/bin/env python3
 """Conservative typed ownership elaboration, verifier kills and native ARC."""
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from benchmark_rewrite_ownership import parse_profile
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
 
 
 def run(command, expected=b''):
-    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=240)
+    result = run_command([str(x) for x in command], capture_output=True, timeout=240)
     assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
 
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-ownership-ir-') as tmp:
         root = Path(tmp)
         for path in MODULES:
@@ -41,8 +39,8 @@ def main():
         run([compiler, '--compile-modules', root, 'Main', driver_c])
         compile_rewrite_c(cache.cc, driver_c, driver, RUNTIME_C)
         run([driver, generated, direct, values, returns, overwrites], b'PASS ownership IR\n')
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profiled)])
+        build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
+        build_runtime(cache.cc, profiled, '-DSIRIUS_OWNERSHIP_PROFILE')
         for path, expected, clones in [(generated, b'1\n1\n', 1), (direct, b'2\n1\n', 0)]:
             code = path.read_text()
             assert 's_array_i64_append_take(receiver,' in code and 's_dict_insert(receiver,' in code
@@ -51,7 +49,7 @@ def main():
             compile_rewrite_c(cache.cc, path, program, audited)
             run([program], expected)
             compile_rewrite_c(cache.cc, path, program, profiled)
-            result = subprocess.run([program], capture_output=True, timeout=30)
+            result = run_command([program], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), result
             counts = parse_profile(result.stderr)
             assert counts['i64_clone'] == counts['dict_clone'] == clones, counts
@@ -59,7 +57,7 @@ def main():
         compile_rewrite_c(cache.cc, values, program, audited)
         run([program], b'old\nold\n')
         compile_rewrite_c(cache.cc, values, program, profiled)
-        result = subprocess.run([program], capture_output=True, timeout=30)
+        result = run_command([program], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'old\nold\n'), result
         counts = parse_profile(result.stderr)
         # Ten string retains from explicit copies, constructors and field reads.
@@ -73,7 +71,7 @@ def main():
         compile_rewrite_c(cache.cc, overwrites, program, audited)
         run([program], b'new\nnew\n')
         compile_rewrite_c(cache.cc, overwrites, program, profiled)
-        result = subprocess.run([program], capture_output=True, timeout=30)
+        result = run_command([program], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'new\nnew\n'), result
         counts = parse_profile(result.stderr)
         assert counts['string_new'] == counts['string_free'] == 3, counts
@@ -81,7 +79,7 @@ def main():
         compile_rewrite_c(cache.cc, returns, program, audited)
         run([program], b'left\nright\n')
         compile_rewrite_c(cache.cc, returns, program, profiled)
-        result = subprocess.run([program], capture_output=True, timeout=30)
+        result = run_command([program], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'left\nright\n'), result
         counts = parse_profile(result.stderr)
         # Two constructors, union + optional
@@ -97,7 +95,7 @@ def main():
         compile_rewrite_c(cache.cc, source, program, audited)
         run([program], expected)
         compile_rewrite_c(cache.cc, source, program, profiled)
-        result = subprocess.run([program], capture_output=True, timeout=30)
+        result = run_command([program], capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout)) == (0, expected), result
         counts = parse_profile(result.stderr)
         # Before direct return transfer: i64=23, array=8, dict=12, string=53

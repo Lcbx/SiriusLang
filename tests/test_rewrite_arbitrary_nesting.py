@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Arbitrary array nesting with native ARC/CoW, errors and bounds."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_list as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, compile_rewrite_c
 
 
-def run(cmd):
-    return subprocess.run([str(x) for x in cmd], capture_output=True, timeout=60)
 
 
 def sirius(code):
@@ -24,8 +21,7 @@ def sirius(code):
 def main():
     cache = BuildCache(require_cc())
     modules = REWRITE_MODULES
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver(
+    compiler = cache.rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=modules)
     valid = [('def main() -> i64\n'
       '    let rows = [[[1, 2]], [[3]]]\n'
@@ -115,8 +111,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, generated, binary = (root / item for item in ('source.sirius', 'generated.c', 'program'))
         for i, (content, expected) in enumerate(valid):
             source.write_text(sirius(content), encoding='utf-8')

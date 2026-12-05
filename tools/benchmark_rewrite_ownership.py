@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
+from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc, register_compiler, run_command
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import BENCHMARKS, ENTRY, MODULES, RUNTIME, RUNTIME_C
 
@@ -27,7 +27,7 @@ def digest(path):
 
 
 def run(command, timeout):
-    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=timeout)
+    result = run_command([str(x) for x in command], capture_output=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError(f'{command}: exit {result.returncode}\n{result.stderr.decode(errors="replace")}')
     return result
@@ -95,11 +95,11 @@ def main():
         parser.error('positive sizes/repeats/timeout and nonnegative audit size required')
     if max(*args.sizes, args.audit_size) > 2**32:
         parser.error('size would overflow the signed checksum')
-    cc = args.cc or require_cc()
+    cc = require_cc(args.cc)
     flags = tuple(f'-O{args.optimization}' if flag == '-O0' else flag for flag in C_FLAGS)
     if 'clang' in Path(cc).name:
         flags += ('-Wno-unused-function',)
-    compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_driver(
+    compiler = register_compiler(args.compiler.resolve()) if args.compiler else BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     rss_tool = Path('/usr/bin/time')
     if args.rss and (platform.system() != 'Linux' or not rss_tool.is_file()):

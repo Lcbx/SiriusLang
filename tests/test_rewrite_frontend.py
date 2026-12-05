@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Check declaration collection and typed calls independently of lowering."""
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command
 
-from build_support import BuildCache, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import MODULES as REWRITE_MODULES, DRIVERS
 
 
 def main() -> None:
@@ -95,12 +95,12 @@ def main() -> None:
 		for text, expected in valid:
 			source.write_text(text, encoding='utf-8')
 			for command in commands:
-				result = subprocess.run(command + [str(source)], capture_output=True, timeout=60)
+				result = run_command(command + [str(source)], capture_output=True, timeout=60)
 				assert result.returncode == 0 and normalize_newlines(result.stdout) == expected.encode() and not result.stderr, (text, result)
 		for text, message, line in invalid:
 			source.write_text(text, encoding='utf-8')
 			for command in commands:
-				result = subprocess.run(command + [str(source)], capture_output=True, timeout=60)
+				result = run_command(command + [str(source)], capture_output=True, timeout=60)
 				assert result.returncode == 1 and not result.stdout and result.stderr.startswith(f'ERROR {line}: '.encode()) and message.encode() in result.stderr, (text, result)
 	print(f'PASS rewrite frontend: {len(valid)} valid, {len(invalid)} invalid; native')
 

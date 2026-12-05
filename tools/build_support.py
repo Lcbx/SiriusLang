@@ -5,6 +5,7 @@ The compiler seed, runtime object and compiled Sirius test drivers are stored in
 .build/cache. Independent test fixtures still use isolated temporary directories.
 """
 import argparse
+import atexit
 import hashlib
 import os
 from pathlib import Path
@@ -53,38 +54,112 @@ def copy_binary(source: Path, output: Path) -> Path:
 	return output
 
 
-def require_cc() -> str:
-	cc = shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
-	if cc is None:
-		raise SystemExit('A C11 compiler (cc or gcc) is required')
-	return cc
+def resolve_executable(name: str | Path) -> Path:
+	"""Resolve PATH names and explicit paths without changing the invoked basename."""
+	found = shutil.which(os.fspath(name))
+	if found is None:
+		raise SystemExit(f'Executable not found or not executable: {name}')
+	return Path(os.path.abspath(found))
+
+
+def require_cc(requested: str | None = None) -> str:
+	"""Explicit selection wins over CC; a bad selection never silently falls back."""
+	requested = requested or os.environ.get('CC')
+	if requested:
+		return str(resolve_executable(requested))
+	for name in ('clang', 'cc', 'gcc'):
+		if shutil.which(name):
+			return str(resolve_executable(name))
+	raise SystemExit('A C11 compiler (clang, cc or gcc) is required')
+
+
+# Only registered compiler executables have the Sirius CLI. Native test drivers
+# can also take .c paths as inputs/outputs; never infer their protocol from a suffix.
+_compilers: set[Path] = set()
+_override_cache: tempfile.TemporaryDirectory | None = None
+
+
+def register_compiler(path: Path) -> Path:
+	path = Path(path).absolute()
+	_compilers.add(path.resolve())
+	return path
+
+
+def compiler_override() -> Path | None:
+	name = os.environ.get('SIRIUS_COMPILER') or os.environ.get('SIRIUS_REWRITE_COMPILER')
+	return register_compiler(resolve_executable(name)) if name else None
+
+
+_OWNERSHIP_OPTIONS = ('--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots')
+_MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for option in _OWNERSHIP_OPTIONS))
+
+
+def _emits_c(args: list[str]) -> bool:
+	return ((len(args) == 3 and not args[1].startswith('--'))
+		or (len(args) == 4 and args[1] in _OWNERSHIP_OPTIONS)
+		or (len(args) == 5 and args[1] in _MODULE_OPTIONS))
+
+
+def run_command(command, **kwargs):
+	"""Run a command; enforce fresh C output for registered Sirius compilations.
+
+	Retains subprocess.run's return/exception semantics for failing commands.
+	Module-check commands and unrelated native programs are not emissions.
+	"""
+	args = [os.fspath(arg) if isinstance(arg, os.PathLike) else str(arg) for arg in command]
+	cwd = Path(kwargs.get('cwd') or Path.cwd())
+	executable = cwd / args[0]
+	output = None
+	if executable.resolve() in _compilers and _emits_c(args):
+		output = cwd / args[-1]
+		# Every supported emission command takes its C output as the last argument.
+		# Avoid deleting any input if a caller accidentally aliases paths.
+		if any(output.resolve() == (cwd / arg).resolve() for arg in args[:-1]):
+			raise ValueError(f'Compiler output aliases an input: {output}')
+		output.unlink(missing_ok=True)
+	result = subprocess.run(args, **kwargs)
+	if output is not None and result.returncode == 0:
+		if not output.is_file() or output.stat().st_size == 0:
+			raise RuntimeError(f'Compiler reported success without producing nonempty C: {output}')
+	return result
 
 
 def execute(command: list[str]) -> subprocess.CompletedProcess[str]:
-	result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace')
+	result = run_command(command, capture_output=True, text=True, encoding='utf-8', errors='replace')
 	if result.returncode:
 		status = f'{result.returncode} (0x{result.returncode & 0xffffffff:08X})'
-		raise RuntimeError(f'Exit code {status}: {" ".join(command)}\n{result.stdout}{result.stderr}')
+		raise RuntimeError(f'Exit code {status}: {" ".join(map(str, command))}\n{result.stdout}{result.stderr}')
 	return result
+
+
+def override_cache_dir() -> Path:
+	# Overrides can be wrappers with changing dependencies or instrumentation.
+	# Do not reuse persistent driver artifacts across separate test processes.
+	global _override_cache
+	if _override_cache is None:
+		_override_cache = tempfile.TemporaryDirectory(prefix='sirius-override-drivers-')
+		atexit.register(_override_cache.cleanup)
+	return Path(_override_cache.name)
 
 
 class BuildCache:
 	def __init__(self, cc: str, rebuild: bool = False):
-		self.cc = cc
+		self.cc = cc = require_cc(cc)
 		self.rebuild = rebuild
 		if rebuild:
 			shutil.rmtree(BUILD, ignore_errors=True)
 		identity = execute([cc, '--version']).stdout.splitlines()[0]
 		stat = Path(cc).stat()
-		self.toolchain = f'{Path(cc).resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{identity}|{sys.platform}'
+		self.toolchain = f'{cc}|{Path(cc).resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{identity}|{sys.platform}'
 
 	def _artifact(self, category: str, inputs: tuple[bytes, ...], filename: str,
-		build: Callable[[Path, Path], None]) -> Path:
+		build: Callable[[Path, Path], None], *, cache_dir: Path = BUILD) -> Path:
 		hash_value = hashlib.sha256()
-		for value in (self.toolchain.encode(), category.encode(), repr((C_FLAGS, link_flags(self.cc))).encode(), *inputs):
+		for value in (self.toolchain.encode(), category.encode(), repr((C_FLAGS, link_flags(self.cc))).encode(),
+			Path(__file__).read_bytes(), (ROOT / 'tools/project_paths.py').read_bytes(), *inputs):
 			hash_value.update(len(value).to_bytes(8, 'big'))
 			hash_value.update(value)
-		folder = BUILD / category / hash_value.hexdigest()
+		folder = cache_dir / category / hash_value.hexdigest()
 		artifact = folder / filename
 		if artifact.is_file():
 			return artifact
@@ -107,12 +182,12 @@ class BuildCache:
 		return tuple(path.name.encode() + b'\0' + path.read_bytes()
 			for path in sorted(directory.glob('*.h')))
 
-	def runtime(self) -> Path:
+	def runtime(self, extra_flags: tuple[str, ...] = ()) -> Path:
 		directory = ROOT / 'runtime'
 		source = directory / 'sirius_rewrite_runtime.c'
-		inputs = (source.read_bytes(), *self._headers(directory))
+		inputs = (source.read_bytes(), repr(extra_flags).encode(), *self._headers(directory))
 		def build(output: Path, _: Path) -> None:
-			execute([self.cc, *C_FLAGS, '-I', str(directory), '-c', str(source), '-o', str(output)])
+			execute([self.cc, *C_FLAGS, *extra_flags, '-I', str(directory), '-c', str(source), '-o', str(output)])
 		return self._artifact('runtime', inputs, source.with_suffix('.o').name, build)
 
 	def rewrite_seed(self) -> Path:
@@ -122,8 +197,8 @@ class BuildCache:
 		runtime = self.runtime()
 		def build(output: Path, _: Path) -> None:
 			compile_c(self.cc, source, output, runtime, runtime_dir=directory)
-		return self._artifact('rewrite-seed', (source.read_bytes(), runtime.parent.name.encode()),
-			executable_path(Path('program')).name, build)
+		return register_compiler(self._artifact('rewrite-seed', (source.read_bytes(), runtime.parent.name.encode()),
+			executable_path(Path('program')).name, build))
 
 	def rewrite_compiler(self) -> Path:
 		"""Compile the current rewrite source graph with its own committed seed."""
@@ -137,15 +212,21 @@ class BuildCache:
 			generated = folder / 'generated.c'
 			execute([str(seed), '--compile-modules', str(root), 'main', str(generated)])
 			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime')
-		return self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build)
+		return register_compiler(self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build))
 
 	def rewrite_driver(self, category: str, source: Path, *, extra_modules: tuple[Path, ...] = ()) -> Path:
 		"""Build a rewrite test entry using current rewrite code and runtime only."""
+		override = compiler_override()
+		compiler = override or self.rewrite_compiler()
 		if source.resolve() == (ROOT / 'src/main.sirius').resolve():
-			return self.rewrite_compiler()
-		compiler = self.rewrite_compiler()
+			return compiler
+		names = ['main.sirius', *(path.name.casefold() for path in extra_modules)]
+		if len(names) != len(set(names)):
+			raise ValueError(f'Duplicate staged module names: {names}')
 		runtime = self.runtime()
-		inputs = (source.name.encode(), source.read_bytes(), compiler.parent.name.encode(),
+		compiler_key = (str(compiler).encode() + b'\0' + hashlib.sha256(compiler.read_bytes()).digest()
+			if override else compiler.parent.name.encode())
+		inputs = (source.name.encode(), source.read_bytes(), compiler_key,
 			runtime.parent.name.encode(),
 			*(path.name.encode() + b'\0' + path.read_bytes() for path in extra_modules))
 		def build(output: Path, folder: Path) -> None:
@@ -157,7 +238,8 @@ class BuildCache:
 			generated = folder / 'generated.c'
 			execute([str(compiler), '--compile-modules', str(root), 'Main', str(generated)])
 			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime')
-		return self._artifact('rewrite-driver-' + category, inputs, executable_path(Path('program')).name, build)
+		return self._artifact('rewrite-driver-' + category, inputs, executable_path(Path('program')).name, build,
+			cache_dir=override_cache_dir() if override else BUILD)
 
 
 def compile_c(cc: str, source: Path, output: Path, runtime: Path, *, runtime_dir: Path = ROOT / 'runtime') -> None:

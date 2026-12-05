@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Exhaustive native match over labeled unions and enums, with ARC auditing."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import run_command, build_runtime
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, compile_rewrite_c
 
 MODULES = REWRITE_MODULES
 
@@ -663,18 +662,16 @@ def sirius(program):
 
 
 def run(*items):
-    return subprocess.run([str(item) for item in items], capture_output=True, timeout=90)
+    return run_command([str(item) for item in items], capture_output=True, timeout=90)
 
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('rewrite-match', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('rewrite-match', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, c_file, binary = (root / name for name in ('test.sirius', 'generated.c', 'program'))
         for case, program, expected in VALID:
             source.write_text(sirius(program), encoding='utf-8')

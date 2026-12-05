@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Validate frame measurement against a native recursive, branched fixture."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from benchmark_rewrite_frames import CLEAN, RESULT, RESET, RETURN, instrument, parse_counts
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, compile_rewrite_c
 
 SOURCE = '''rec Box(text: string)
 
@@ -32,17 +31,16 @@ def main() -> i64
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-frame-test-') as tmp:
         root = Path(tmp)
         source = root / 'input.sirius'
         source.write_text(SOURCE, encoding='utf-8')
         generated = root / 'generated.c'
-        subprocess.run([str(compiler), str(source), str(generated)], check=True, timeout=240)
+        run_command([str(compiler), str(source), str(generated)], check=True, timeout=240)
         code = generated.read_text(encoding='utf-8')
         audited = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
+        build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
         for sample_every in (1, 2):
             profile, rows = instrument(code, sample_every)
             assert len(rows) == 3, rows
@@ -54,7 +52,7 @@ def main():
             path.write_text(profile, encoding='utf-8')
             binary = executable_path(root / 'program')
             compile_rewrite_c(cache.cc, path, binary, audited)
-            result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+            result = run_command([str(binary)], capture_output=True, check=True, timeout=30)
             assert normalize_newlines(result.stdout) == b'saved\nsaved\nsaved\n', result
             parse_counts(result.stderr, rows, sample_every)
             assert recursive['calls'] == recursive['returns'] == 6, recursive
@@ -76,12 +74,12 @@ def main():
         # The conservative mode still emits full-frame loops. Independently
         # exercise partial sparse ranges in the profiler by omitting the
         # already-reset result cell on the first recursive return.
-        subprocess.run([str(compiler), '--conservative-ownership', str(source), str(generated)], check=True, timeout=240)
+        run_command([str(compiler), '--conservative-ownership', str(source), str(generated)], check=True, timeout=240)
         code = generated.read_text(encoding='utf-8')
         profile, full_rows = instrument(code, 2)
         path.write_text(profile, encoding='utf-8')
         compile_rewrite_c(cache.cc, path, binary, audited)
-        result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+        result = run_command([str(binary)], capture_output=True, check=True, timeout=30)
         assert normalize_newlines(result.stdout) == b'saved\nsaved\nsaved\n', result
         parse_counts(result.stderr, full_rows, 2)
         for row in full_rows:
@@ -109,7 +107,7 @@ def main():
         profiled, rows = instrument(sparse, 2)
         path.write_text(profiled, encoding='utf-8')
         compile_rewrite_c(cache.cc, path, binary, audited)
-        result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+        result = run_command([str(binary)], capture_output=True, check=True, timeout=30)
         assert normalize_newlines(result.stdout) == b'saved\nsaved\nsaved\n', result
         parse_counts(result.stderr, rows, 2)
         assert rows[0]['cleanup_visits'] == recursive['cleanup_visits'] - 3, rows[0]

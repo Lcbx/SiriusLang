@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """Managed Optional[T] lookup, defaults, unwinding and ARC regressions."""
-import subprocess
-import os
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_args as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, compile_rewrite_c
 
 MODULES = REWRITE_MODULES
 
-def run(*args):
-    return subprocess.run([str(arg) for arg in args], capture_output=True, timeout=60)
 
 VALID = [
     ('explicit scalar optional construction', '''
@@ -409,12 +406,11 @@ TRAPS = [
 
 def main():
     cache = BuildCache(require_cc())
-    compiler = Path(os.environ['SIRIUS_REWRITE_COMPILER']) if os.environ.get('SIRIUS_REWRITE_COMPILER') else cache.rewrite_driver('rewrite-optionals', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('rewrite-optionals', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, generated, binary = (root / name for name in ('source.sirius', 'generated.c', 'program'))
         for name, program, expected in VALID:
             source.write_text(program.strip().replace('    ', '\t') + '\n')

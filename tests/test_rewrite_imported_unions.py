@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 """Qualified imported enum/union constructors and matches, native ARC/visibility."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
+from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C
 
 
 def run(*args):
-    return subprocess.run([str(arg) for arg in args], capture_output=True, timeout=90)
+    return run_command([str(arg) for arg in args], capture_output=True, timeout=90)
 
 
 def indent_source(source):
@@ -490,8 +489,7 @@ def main() -> i64
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('rewrite-imported-unions-v2', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('rewrite-imported-unions-v2', ENTRY, extra_modules=MODULES)
     runtime = RUNTIME_C
     with tempfile.TemporaryDirectory(prefix='rewrite-imported-unions-') as tmp:
         root = Path(tmp)

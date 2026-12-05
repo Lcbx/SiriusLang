@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure native lexer throughput; this is not an end-to-end benchmark."""
 import statistics
+import argparse
 import subprocess
 import tempfile
 import time
@@ -12,7 +13,10 @@ from rewrite_paths import BENCHMARKS, MODULES
 
 
 def main() -> None:
-	cache = BuildCache(require_cc())
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument('--cc', help='C compiler executable (default: CC or project selection)')
+	args = parser.parse_args()
+	cache = BuildCache(require_cc(args.cc))
 	lexer = cache.rewrite_driver('restart-lexer-bench', BENCHMARKS / 'lexer_bench.sirius',
 		extra_modules=(MODULES[0],))
 	with tempfile.TemporaryDirectory() as directory:
@@ -28,7 +32,8 @@ def main() -> None:
 				elapsed = time.perf_counter() - start
 				if expected is None:
 					expected = result.stdout
-				assert result.stdout == expected
+				if result.stdout != expected:
+					raise RuntimeError('Lexer output changed between runs')
 				if iteration:
 					times.append(elapsed)
 			print(f'{name}: current {statistics.median(times):.3f}s (median of 5)')

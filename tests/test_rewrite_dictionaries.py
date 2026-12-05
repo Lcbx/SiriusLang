@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Native dictionary regressions: CoW, managed elements, errors and ARC."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_list as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, compile_rewrite_c
 
 
-def run(command):
-    return subprocess.run([str(item) for item in command], capture_output=True, timeout=60)
 
 
 def sirius(code):
@@ -32,8 +29,7 @@ def sirius(code):
 def main():
     cache = BuildCache(require_cc())
     modules = REWRITE_MODULES
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=modules)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=modules)
     valid=[
     ('string keys and values', '''def main() -> i64
         let seed = Dict[string, string]()
@@ -115,8 +111,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, generated, binary = (root / name for name in ('source.sirius', 'generated.c', 'program'))
         for name, code, expected in valid:
             source.write_text(sirius(code), encoding='utf-8')

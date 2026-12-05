@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from rewrite_paths import SOURCE, DRIVERS, RUNTIME, RUNTIME_C
 
@@ -40,7 +41,7 @@ export def main() -> i64
 \treturn 0
 ''')
         def run(entry: str = 'Main') -> subprocess.CompletedProcess[str]:
-            return subprocess.run([str(driver), str(root), entry], capture_output=True,
+            return run_command([str(driver), str(root), entry], capture_output=True,
                 text=True, timeout=40)
         ok = run()
         assert (ok.returncode, ok.stdout, ok.stderr) == (0, 'Utils\nSub.Mid\nMain\n', ''), ok
@@ -52,7 +53,7 @@ export def main() -> i64
             '-I', str(RUNTIME), str(driver.parent / 'generated.c'),
             str(RUNTIME_C),
             *link_flags(cache.cc), '-o', str(audited)])
-        audit = subprocess.run([str(audited), str(root), 'Main'], capture_output=True,
+        audit = run_command([str(audited), str(root), 'Main'], capture_output=True,
             text=True, timeout=40)
         assert (audit.returncode, audit.stdout, audit.stderr) == (0, ok.stdout, ''), audit
         # A duplicate dependency is loaded once; private names are not exported.
@@ -77,7 +78,7 @@ export def main() -> i64
             result = run()
             assert result.returncode != 0 and expected in result.stderr, (label, result)
             if label == 'cycle':
-                audit_error = subprocess.run([str(audited), str(root), 'Main'],
+                audit_error = run_command([str(audited), str(root), 'Main'],
                     capture_output=True, text=True, timeout=40)
                 assert audit_error.returncode == 1 and 'cyclic source import' in audit_error.stderr \
                     and 'ARC audit' not in audit_error.stderr, audit_error

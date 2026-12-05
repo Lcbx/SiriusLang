@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Direct checked field-array replacement, order, CoW and managed credits."""
-import os
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from benchmark_rewrite_ownership import parse_profile
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 
 EXPECTED = b'71\n72\n4\n9\nfalse\nnew\nb!\n7\nnew\n4\nb!\n12\n'
 BOUNDS = '''rec Item(value: i64)
@@ -30,20 +29,19 @@ def main() -> i64
 
 
 def run(*args, check=True):
-    return subprocess.run([str(x) for x in args], capture_output=True,
+    return run_command([str(x) for x in args], capture_output=True,
                           check=check, timeout=120)
 
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver(
+    compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         audit, profile = root / 'audit.o', root / 'profile.o'
         for obj, flag in ((audit, '-DSIRIUS_ARC_AUDIT'), (profile, '-DSIRIUS_OWNERSHIP_PROFILE')):
-            execute([cc, *C_FLAGS, flag, '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(obj)])
+            build_runtime(cc, obj, flag)
         c, binary, source = root / 'generated.c', executable_path(root / 'program'), root / 'bounds.sirius'
         counts = []
         for flags in ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops']):

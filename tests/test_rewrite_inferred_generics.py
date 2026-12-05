@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Inferred linked-function results: concrete specializations, ARC and rejection."""
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES, RUNTIME
 
 
 def source(value: str) -> str:
@@ -324,7 +324,7 @@ INVALID.extend([
 
 
 def run(*args):
-    return subprocess.run([str(arg) for arg in args], capture_output=True, timeout=100)
+    return run_command([str(arg) for arg in args], capture_output=True, timeout=100)
 
 
 def main():
@@ -335,8 +335,7 @@ def main():
         root = Path(tmp)
         generated = root / 'generated.c'
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         for number, (files, expected, count) in enumerate(VALID):
             for name, text in files.items():
                 (root / f'{name}.sirius').write_text(source(text))

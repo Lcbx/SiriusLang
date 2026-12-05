@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Labeled record unions: tags, managed payload ownership, native C, and errors."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import run_command, build_runtime
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, compile_rewrite_c
 
 MODULES = REWRITE_MODULES
 
 
 def run(*items):
-    return subprocess.run([str(item) for item in items], capture_output=True, timeout=90)
+    return run_command([str(item) for item in items], capture_output=True, timeout=90)
 
 
 VALID = [
@@ -127,20 +126,16 @@ def sirius(program):
 
 
 def main():
-    # An override avoids rebuilding the large original compiler when available.
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
     cache = BuildCache(require_cc())
-    compiler = Path(override) if override else cache.rewrite_driver('rewrite-unions', ENTRY, extra_modules=MODULES)
-    if not override:
-        verifier = cache.rewrite_driver('rewrite-union-ir', DRIVERS / 'union_ir_test_driver.sirius', extra_modules=MODULES)
-        output = run(verifier)
-        assert output.returncode == 0 and not output.stdout and not output.stderr, ('union verifier', output)
-        print('PASS union typed IR verification', flush=True)
+    compiler = cache.rewrite_driver('rewrite-unions', ENTRY, extra_modules=MODULES)
+    verifier = cache.rewrite_driver('rewrite-union-ir', DRIVERS / 'union_ir_test_driver.sirius', extra_modules=MODULES)
+    output = run(verifier)
+    assert output.returncode == 0 and not output.stdout and not output.stderr, ('union verifier', output)
+    print('PASS union typed IR verification', flush=True)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, c_file, binary = (root / name for name in ('input.sirius', 'generated.c', 'program'))
         for name, program, expected in VALID:
             source.write_text(sirius(program), encoding='utf-8')

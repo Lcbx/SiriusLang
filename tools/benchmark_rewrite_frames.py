@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
+from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc, register_compiler, run_command
 from project_paths import executable_path
 from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, SOURCE
 
@@ -209,12 +209,13 @@ def sha(path):
 
 def run(command, timeout):
     start = time.perf_counter()
-    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=timeout, check=True)
+    result = run_command([str(x) for x in command], capture_output=True, timeout=timeout, check=True)
     return result, time.perf_counter() - start
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cc', help='C compiler executable (default: CC or project selection)')
     parser.add_argument('--reuse-slots', action='store_true', help='translate with the opt-in physical slot reuse policy')
     parser.add_argument('--generated', type=Path, help='existing full-graph rewrite-emitted C (otherwise build via R1)')
     parser.add_argument('--sample-every', type=int, default=256)
@@ -227,7 +228,7 @@ def main():
     args = parser.parse_args()
     if min(args.sample_every, args.repeats, args.timeout) <= 0 or args.sample_every > 2**31 - 1:
         parser.error('positive repeats and timeout, sample interval in 1..2147483647 required')
-    cc = require_cc()
+    cc = require_cc(args.cc)
     flags = [f'-O{args.optimization}' if x == '-O0' else x for x in C_FLAGS]
     if 'clang' in Path(cc).name:
         flags.append('-Wno-unused-function')
@@ -249,6 +250,7 @@ def main():
         output = root / 'out.c'
         expected = args.expected.resolve() if args.expected else generated
         def translate(binary):
+            register_compiler(binary)
             result, elapsed = run([binary, mode, args.source.resolve(), 'main', output], args.timeout)
             if result.stdout or output.read_bytes() != expected.read_bytes():
                 raise ValueError('compiler output differs from expected C')

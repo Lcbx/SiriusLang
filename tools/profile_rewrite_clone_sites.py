@@ -81,7 +81,7 @@ def main():
     parser.add_argument('generated_c', type=Path)
     parser.add_argument('program_args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    cc = args.cc or require_cc()
+    cc = require_cc(args.cc)
     source = args.generated_c.read_text(encoding='utf-8')
     lines = source.splitlines()
     program_args = args.program_args

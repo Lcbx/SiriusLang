@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Trivial generic array callbacks, CoW snapshots and recursive managed values."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from test_support import run_command, build_runtime
+from build_support import BuildCache, execute, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, compile_rewrite_c
 
 
 CASES = [
@@ -90,14 +89,12 @@ def main() -> i64
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver(
+    compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         audit = root / 'audit.o'
-        execute([cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(audit)])
+        build_runtime(cc, audit, '-DSIRIUS_ARC_AUDIT')
         source, generated = root / 'test.sirius', root / 'test.c'
         binary = executable_path(root / 'test')
         for i, (program, expected, managed, rewrap_managed) in enumerate(CASES):
@@ -118,7 +115,7 @@ def main():
                     assert ('copy_item_' in news[0]) == rewrap_managed, (i, news)
                     assert ('NULL, NULL)' in news[0]) != rewrap_managed, (i, news)
                 compile_rewrite_c(cc, generated, binary, audit)
-                result = subprocess.run([str(binary)], capture_output=True, timeout=30)
+                result = run_command([str(binary)], capture_output=True, timeout=30)
                 assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), (i, flags, result)
         print(f'PASS {len(CASES)} trivial/managed array cases in all three modes (ARC audited)')
 

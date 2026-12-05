@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
 """Payload-free enum tags: type safety, declaration order, aggregates, and ARC."""
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_args as run
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, compile_rewrite_c
 
 MODULES = REWRITE_MODULES
 
 
-def run(*args):
-    return subprocess.run([str(x) for x in args], capture_output=True, timeout=60)
 
 
 VALID = [
@@ -144,20 +141,17 @@ INVALID = [
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver(
+    compiler = cache.rewrite_driver(
         'rewrite-enums', ENTRY, extra_modules=MODULES)
-    if not override:
-        verifier = cache.rewrite_driver('rewrite-enum-ir',
-            DRIVERS / 'enum_ir_test_driver.sirius', extra_modules=MODULES)
-        result = run(verifier)
-        assert result.returncode == 0 and not result.stdout and not result.stderr, ('enum IR', result)
-        print('PASS enum typed IR verification', flush=True)
+    verifier = cache.rewrite_driver('rewrite-enum-ir',
+        DRIVERS / 'enum_ir_test_driver.sirius', extra_modules=MODULES)
+    result = run(verifier)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, ('enum IR', result)
+    print('PASS enum typed IR verification', flush=True)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(runtime)])
+        build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, c_file, binary = (root / x for x in ('input.sirius', 'program.c', 'program'))
         for name, program, expected in VALID:
             source.write_text(program, encoding='utf-8')

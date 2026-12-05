@@ -3,17 +3,17 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import compile_c, require_cc
+from test_support import run_command
+from build_support import compile_c, require_cc, register_compiler
 from project_paths import ROOT, executable_path, normalize_newlines
 
 
 def run(command, cwd, env):
-    result = subprocess.run([str(x) for x in command], cwd=cwd, env=env,
+    result = run_command([str(x) for x in command], cwd=cwd, env=env,
                             capture_output=True, timeout=180)
     assert result.returncode == 0, (command, result.stdout, result.stderr)
     return result
@@ -21,7 +21,7 @@ def run(command, cwd, env):
 
 def main():
     env = os.environ.copy()
-    for key in ('SIRIUS_REWRITE_COMPILER', 'PYTHONPATH'):
+    for key in ('SIRIUS_COMPILER', 'SIRIUS_REWRITE_COMPILER', 'PYTHONPATH'):
         env.pop(key, None)
     # Copy only active build inputs: no legacy compiler, runtime, runner or cache.
     with tempfile.TemporaryDirectory(prefix='rewrite-clean-bootstrap-') as td:
@@ -39,6 +39,7 @@ def main():
         run([sys.executable, tools / 'build_compiler.py', '--output', compiler], root, env)
         result = run([sys.executable, tools / 'generate_bootstrap.py', '--check'], root, env)
         assert b'fixed point' in result.stdout and seed.read_bytes() == original
+        register_compiler(compiler)
         generated = root / 'regenerated.c'
         run([compiler, '--compile-modules', root / 'src', 'main', generated], root, env)
         assert generated.read_bytes() == original
@@ -49,6 +50,7 @@ def main():
         compile_c(cc, generated, rebuilt, runtime / 'sirius_rewrite_runtime.c', runtime_dir=runtime)
         source = root / 'example.sirius'
         source.write_text('def main() -> i64\n\tvar a = [1, 2]\n\tlet saved = a\n\ta[!0] = 9\n\tprint(saved[!0])\n\tprint(a[!0])\n\treturn 0\n', encoding='utf-8')
+        register_compiler(rebuilt)
         program_c = root / 'example.c'
         run([rebuilt, source, program_c], root, env)
         program = executable_path(root / 'example')

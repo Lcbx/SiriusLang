@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """Check the rewrite's first Array[i64] runtime path and CoW ownership."""
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
-from project_paths import ROOT, normalize_newlines
-from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from test_support import build_runtime, run_args as invoke
+from build_support import BuildCache, require_cc
+from project_paths import normalize_newlines
+from rewrite_paths import ENTRY, MODULES as REWRITE_MODULES, DRIVERS, compile_rewrite_c
 
 
-def invoke(*command: object) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run([str(x) for x in command], capture_output=True, timeout=60)
 
 
 def main() -> None:
@@ -187,8 +185,7 @@ def main() -> i64
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         audit = base / 'audit-runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME),
-                 '-c', str(RUNTIME_C), '-o', str(audit)])
+        build_runtime(cache.cc, audit, '-DSIRIUS_ARC_AUDIT')
         source = base / 'input.sirius'
         output = base / 'output.c'
         binary = base / 'output'

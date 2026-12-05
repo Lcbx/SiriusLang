@@ -14,6 +14,8 @@ import sys
 from time import perf_counter
 
 from project_paths import ROOT
+from build_support import require_cc, resolve_executable
+from test_support import require_assertions
 
 GROUP_PATTERNS = {'rewrite': ('test_rewrite_*',)}  # compatibility with existing invocations
 
@@ -59,8 +61,11 @@ def run_script(path: Path, root: Path, timeout: float | None, *,
 
 
 def main():
+    require_assertions()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true')
+    parser.add_argument('--cc', help='C compiler executable (default: CC or project selection)')
+    parser.add_argument('--compiler', help='existing Sirius compiler for source and driver compilation')
     parser.add_argument('--group', action='append', choices=tuple(GROUP_PATTERNS), default=[])
     parser.add_argument('--match', action='append', default=[])
     parser.add_argument('--exclude', action='append', default=[])
@@ -76,11 +81,19 @@ def main():
         for path in scripts:
             print(path.name)
         return
+    env = os.environ.copy()
+    env['CC'] = require_cc(args.cc)
+    selected = args.compiler or env.get('SIRIUS_COMPILER') or env.get('SIRIUS_REWRITE_COMPILER')
+    if selected:
+        env['SIRIUS_COMPILER'] = str(resolve_executable(selected))
+        env.pop('SIRIUS_REWRITE_COMPILER', None)
+    print(f"C compiler: {env['CC']}", flush=True)
+    print(f"Sirius compiler: {env.get('SIRIUS_COMPILER', 'current sources')} (bootstrap suite always independent)", flush=True)
     failures = []
     for path in scripts:
         print(f'\n========== {path.name} ==========', flush=True)
         start = perf_counter()
-        code, timed_out = run_script(path, ROOT, args.timeout or None)
+        code, timed_out = run_script(path, ROOT, args.timeout or None, env=env)
         elapsed = perf_counter() - start
         status = 'timeout' if timed_out else code
         print(f'{"FAIL" if timed_out or code else "PASS"} {path.name} in {elapsed:.1f}s (status {status})', flush=True)

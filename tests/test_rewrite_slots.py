@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """Dense and reused C storage, including sparse typed MIR and ownership bounds."""
-import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from test_support import run_command, build_runtime
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
 from benchmark_rewrite_frames import instrument
 
 
 def run(command):
-    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=240)
+    result = run_command([str(x) for x in command], capture_output=True, timeout=240)
     assert result.returncode == 0 and not result.stderr, result
     return result
 
@@ -39,8 +38,7 @@ def check_layout(body, expected, returns):
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-slots-') as tmp:
         root = Path(tmp)
         for path in MODULES:
@@ -52,7 +50,7 @@ def main():
         reused = root / 'reused.c'
         program = executable_path(root / 'program')
         audited = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
+        build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
         run([compiler, '--compile-modules', root, 'Main', driver_c])
         compile_rewrite_c(cache.cc, driver_c, driver, RUNTIME_C)
         run([driver, generated, reused])
@@ -103,8 +101,7 @@ def main():
         # Compare identical ownership pipelines on representative source
         # fixtures, and measure ARC/CoW counts rather than just output.
         profile = root / 'profile.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK',
-                 '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(profile)])
+        build_runtime(cache.cc, profile, '-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK')
         for name in ('borrowed_slots', 'borrows_cfg', 'early_drops', 'edge_drops'):
             source = DRIVERS / (name + '.sirius')
             results = []
@@ -116,7 +113,7 @@ def main():
                 compile_rewrite_c(cache.cc, generated, program, audited)
                 output = run([program]).stdout
                 compile_rewrite_c(cache.cc, generated, program, profile)
-                result = subprocess.run([str(program)], capture_output=True, check=True, timeout=240)
+                result = run_command([str(program)], capture_output=True, check=True, timeout=240)
                 assert result.stdout == output
                 results.append((output, result.stderr))
             assert results[0] == results[1], (name, results)

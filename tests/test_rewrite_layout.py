@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import require_assertions
+require_assertions()
 
 from project_paths import ROOT
 from rewrite_paths import BENCHMARKS, DRIVERS, ENTRY, MODULES, REWRITE, SOURCE

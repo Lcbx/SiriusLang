@@ -105,6 +105,21 @@ Exit: focused ARC/CoW and invalid-MIR tests, parser/semantic regressions,
 matched clone/copy/time/RSS measurements, and a reproducible native fixed point.
 Do not expand this phase into speculative ownership opcode or storage changes.
 
+### Test infrastructure hardening (before P1)
+
+- Done: reject disabled Python assertions, resolve executable names through
+  PATH, require fresh nonempty emitted C, and require matching lexer goldens.
+- Done: common C compiler selection (`--cc`/`CC`), common Sirius compiler
+  override (`--compiler`/`SIRIUS_COMPILER`) for source and driver compilation,
+  with independent clean-tree bootstrap and process-local override drivers.
+- Done: shared regression command helpers and cached runtime object variants,
+  keyed by toolchain, recipe, sources, headers and flags. Regression checks
+  for the Python tooling itself cover negative cases and driver selection.
+- Remaining: systematic optimization/sanitizer configurations, full compiler
+  process ARC-audit mode, further harness and historical-name cleanup, and
+  unified benchmark metadata and output validation. Keep these changes focused
+  on reproducible correctness; do not make a new framework a prerequisite.
+
 ### P1 — Close ownership correctness gaps (6A, 8A)
 
 - Resolve the known compiler-process ARC credit failures and audit physical

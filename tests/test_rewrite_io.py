@@ -1,32 +1,30 @@
 #!/usr/bin/env python3
 """Rewrite-native CLI and file primitives, including ownership and ABI isolation."""
-import os
 from shutil import copyfile
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
-from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, DRIVERS, SOURCE, compile_rewrite_c
+from test_support import run_command, build_runtime
+from build_support import BuildCache, C_FLAGS, link_flags, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES, RUNTIME, DRIVERS, SOURCE, compile_rewrite_c
 
 
 def run(command):
-    return subprocess.run(command, capture_output=True, timeout=90)
+    return run_command(command, capture_output=True, timeout=90)
 
 
 def main():
     cache = BuildCache(require_cc())
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-io-') as tmp:
         root = Path(tmp)
         source, generated = root / 'Main.sirius', root / 'generated.c'
         binary = executable_path(root / 'program')
         audited = root / 'runtime.o'
-        execute([cache.cc, *C_FLAGS, '-DSIRIUS_ARC_AUDIT', '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(audited)])
+        build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
         source.write_text('''def read(path)
 	return read_text(path)
 def args()

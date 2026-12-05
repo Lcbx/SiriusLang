@@ -4,7 +4,7 @@ from itertools import zip_longest
 from pathlib import Path
 import sys
 
-from build_support import BuildCache, compile_c, execute
+from build_support import BuildCache, compile_c, execute, register_compiler
 from project_paths import ROOT, normalize_newlines
 
 
@@ -21,7 +21,7 @@ def generate_rewrite_fixed_point(cache: BuildCache, work: Path, *, max_generatio
 			return result, current
 		binary = work / (f'rewrite_generation_{generation}.exe' if sys.platform == 'win32' else f'rewrite_generation_{generation}')
 		compile_c(cache.cc, generated, binary, cache.runtime(), runtime_dir=ROOT / 'runtime')
-		current = binary
+		current = register_compiler(binary)
 		previous = result
 	raise AssertionError(f'Rewrite C did not reach a fixed point in {max_generations} generations')
 

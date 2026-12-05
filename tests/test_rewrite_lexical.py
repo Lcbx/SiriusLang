@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Lexical lifetime metadata, deterministic scope drops, native ARC and CoW."""
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from test_support import run_command, build_runtime
 from benchmark_rewrite_ownership import parse_profile
-from build_support import BuildCache, C_FLAGS, execute, require_cc
+from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
 
 
 def run(command):
-    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=240)
+    result = run_command([str(x) for x in command], capture_output=True, timeout=240)
     assert result.returncode == 0, (command, result.returncode, result.stdout, result.stderr)
     return result
 
@@ -41,14 +40,13 @@ def compare(compiler, cc, root, source, expected, audit, profile):
 
 def main():
     cc = require_cc()
-    override = os.environ.get('SIRIUS_REWRITE_COMPILER')
-    compiler = Path(override) if override else BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    compiler = BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-lexical-') as tmp:
         root = Path(tmp)
         audit, profile = root / 'audit.o', root / 'profile.o'
         for path, flags in ((audit, ['-DSIRIUS_ARC_AUDIT']),
                             (profile, ['-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK'])):
-            execute([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-c', str(RUNTIME_C), '-o', str(path)])
+            build_runtime(cc, path, *flags)
         expected = b'11\n22\n11\n22\n11\n22\n8\nleft\n8\n6\n9\n1\n1\n2\n'
         (normal, p0), (scoped, p1), (early, p2) = compare(
             compiler, cc, root, DRIVERS / 'scope_drops.sirius', expected, audit, profile)
@@ -83,7 +81,7 @@ def main():
         print('PASS exact edge plans, stable source origins, shadow/iteration lifetimes, malformed metadata')
         # Source-invalid lexical access remains an error in the opt-in mode.
         source.write_text('def main() -> i64\n\tif true\n\t\tlet x = [1]\n\treturn len(x)\n', encoding='utf-8')
-        result = subprocess.run([str(compiler), '--scope-drops', str(source), str(root / 'bad.c')], capture_output=True, timeout=240)
+        result = run_command([str(compiler), '--scope-drops', str(source), str(root / 'bad.c')], capture_output=True, timeout=240)
         assert result.returncode == 1 and not (root / 'bad.c').exists(), result
         print('PASS invalid escaped binding rejected')
 
