@@ -42,6 +42,12 @@ The committed C seed and compiler/IR drivers link this same runtime.
   scanners, CoW clones preserve them, and runtime-built string arrays also
   register them. A collection with copy/drop callbacks must be configured by
   the time a checkpoint runs; a NULL scanner explicitly denotes a leaf cell.
+  Before scanning child edges, every live object's physical reference count
+  is read from its registered field offset and compared with shadow credits.
+  This covers all five managed buffer families, including leaves and moved
+  allocations. The same check runs for exact root and MIR scans. It detects
+  unhooked count changes at checkpoints, not between them. The offset is
+  ledger metadata only; no common managed header or ordinary-build cost.
   Scans reject untracked children and insufficient incoming credits. An enabled
   edge interval with no executed checkpoints fails normal-exit auditing.
 - `SIRIUS_ARC_AUDIT_ROOT_INTERVAL=N` enables exact reconciliation of heap

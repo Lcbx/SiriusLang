@@ -64,7 +64,10 @@ do not export them globally for mixed runtime-only regression probes.
 Scanners count actual buffer references in arrays and dictionaries, recursively
 through records, present optionals and active union alternatives. They check
 that every child is tracked and has at least as many credits as incoming heap
-edges. To check exact equality including physical frame roots, use the
+edges. All heap, root and MIR scans independently re-read each live buffer's
+physical reference count and require equality with shadow credits; changes
+that bypass retain/release hooks can therefore be caught at checkpoints.
+To check exact equality including physical frame roots, use the
 separate root interval (same sampling convention):
 
 ```sh

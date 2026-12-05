@@ -181,8 +181,13 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   dictionaries. Tests cover null slots, shared misses, repeated children,
   single-value extraction and whole-container transfer with exact profiling
   totals unchanged.
-  Next: independently compare live reference counts with the shadow ledger
-  at checkpoints.
+- Done (physical refcount verification): all managed allocation sites register
+  their refcount field offset. Heap, root and MIR scans read the physical count
+  at the current object address and compare it with shadow credits, without
+  assuming a shared header or retaining stale pointers across realloc. Fault
+  probes cover unhooked increments/decrements and relocated nonzero offsets.
+  MIR fault injection restores the corrupted field before the next release,
+  demonstrating detection beyond transition and function-boundary checks.
 - Continue validating lexical scope drops, last-use transfers, transitive
   loans and CFG exits on broader workloads. Exact counts do not validate
   borrowed-pointer provenance or lifetime independently, or detect all

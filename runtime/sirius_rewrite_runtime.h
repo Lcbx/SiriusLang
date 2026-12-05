@@ -88,7 +88,9 @@ typedef struct S_Dict S_Dict;
    -DSIRIUS_ARC_AUDIT. Hooks are compiled away in regular builds. */
 #ifdef SIRIUS_ARC_AUDIT
 void s_arc_audit_begin(void);
-void s_arc_audit_new(const void *object, size_t actual);
+/* Register the offset of the physical size_t refcount field. The offset
+   remains valid when the object is relocated; no common header is required. */
+void s_arc_audit_new(const void *object, size_t refcount_offset);
 void s_arc_audit_retain(const void *object, size_t actual);
 void s_arc_audit_release(const void *object, size_t actual);
 void s_arc_audit_relocate(uintptr_t previous, const void *object);
@@ -128,7 +130,7 @@ void s_arc_audit_mir_checkpoint(size_t function, size_t instruction);
 #define S_MIR_LABEL(instruction) L##instruction:; s_arc_audit_mir_checkpoint(s_mir_function_id, instruction)
 #else
 #define s_arc_audit_begin() ((void)0)
-#define s_arc_audit_new(object, actual) ((void)0)
+#define s_arc_audit_new(object, refcount_offset) ((void)0)
 #define s_arc_audit_retain(object, actual) ((void)0)
 #define s_arc_audit_release(object, actual) ((void)0)
 #define s_arc_audit_relocate(previous, object) ((void)(previous))

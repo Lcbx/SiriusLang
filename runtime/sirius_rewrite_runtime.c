@@ -22,7 +22,7 @@
    This also detects objects leaked from unreachable cycles or dropped frames. */
 typedef struct S_ArcAuditNode {
     uintptr_t address;
-    size_t credits, incoming;
+    size_t credits, incoming, refcount_offset;
     S_ArcAuditScan scan;
     struct S_ArcAuditNode *next, *previous, *hash_next;
 } S_ArcAuditNode;
@@ -134,13 +134,20 @@ void s_arc_audit_begin(void) {
     s_arc_audit_edge.remaining = s_arc_audit_root.remaining = s_arc_audit_mir.remaining = 1;
 }
 bool s_arc_audit_roots_enabled(void) { return s_arc_audit_root.interval != 0 || s_arc_audit_mir.interval != 0; }
-void s_arc_audit_new(const void *object, size_t actual) {
+static size_t s_arc_audit_read_refcount(const void *object, size_t offset) {
+    size_t actual;
+    memcpy(&actual, (const unsigned char *)object + offset, sizeof(actual));
+    return actual;
+}
+void s_arc_audit_new(const void *object, size_t refcount_offset) {
     s_arc_audit_begin();
     s_arc_audit_reserve();
-    if (!object || actual != 1 || *s_arc_audit_find(object)) s_arc_audit_fail("invalid allocation credit");
+    if (!object || *s_arc_audit_find(object) || s_arc_audit_read_refcount(object, refcount_offset) != 1)
+        s_arc_audit_fail("invalid allocation credit");
     S_ArcAuditNode *node = malloc(sizeof(*node));
     if (!node) s_arc_audit_fail("out of memory");
-    *node = (S_ArcAuditNode){(uintptr_t)object, 1, 0, NULL, s_arc_audit_objects, NULL, NULL};
+    *node = (S_ArcAuditNode){.address = (uintptr_t)object, .credits = 1,
+        .refcount_offset = refcount_offset, .next = s_arc_audit_objects};
     if (s_arc_audit_objects) s_arc_audit_objects->previous = node;
     s_arc_audit_objects = node;
     *s_arc_audit_find(object) = node;
@@ -185,8 +192,16 @@ static void s_arc_audit_visit(const void *child, void *context) {
 }
 void s_arc_audit_check_edges(void) {
     /* Scan a stable heap state; no callbacks may retain/release/allocate. */
-    for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
+    for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
+        /* Re-read physical storage, independently of transition arguments.
+           Resolve the offset against the current address after relocation. */
+        size_t actual = s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset);
+        if (actual != node->credits) {
+            fprintf(stderr, "Sirius ARC audit: physical refcount %zu, shadow credits %zu\n", actual, node->credits);
+            s_arc_audit_fail("physical refcount mismatch");
+        }
         node->incoming = 0;
+    }
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
         if (node->scan) node->scan((const void *)node->address, s_arc_audit_visit, NULL);
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
@@ -374,7 +389,7 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     S_Array_i64 *a = malloc(sizeof(*a) + n * sizeof(int64_t));
     if (!a) s_panic("out of memory");
     a->refcount = 1;
-    s_arc_audit_new(a, a->refcount);
+    s_arc_audit_new(a, offsetof(S_Array_i64, refcount));
     a->length = a->capacity = n;
     if (n && values) memcpy(a->data, values, n * sizeof(int64_t));
     return a;
@@ -458,7 +473,7 @@ S_String *s_string_concat(const S_String *a, const S_String *b) {
     S_String *s = malloc(sizeof(*s) + n + 1);
     if (!s) s_panic("out of memory");
     s->refcount = 1;
-    s_arc_audit_new(s, s->refcount);
+    s_arc_audit_new(s, offsetof(S_String, refcount));
     s->length = n;
     memcpy(s->data, a->data, a->length);
     memcpy(s->data + a->length, b->data, b->length);
@@ -476,7 +491,7 @@ S_String *s_string_concat_many(size_t count, const S_String *const *parts) {
     S_String *out = malloc(sizeof(*out) + total + 1);
     if (!out) s_panic("out of memory");
     out->refcount = 1;
-    s_arc_audit_new(out, out->refcount);
+    s_arc_audit_new(out, offsetof(S_String, refcount));
     out->length = total;
     size_t offset = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -536,7 +551,7 @@ S_Dict_i64_i64 *s_dict_i64_i64_new(void) {
     if (!m) s_panic("out of memory");
     m->capacity = 8;
     m->refcount = 1;
-    s_arc_audit_new(m, m->refcount);
+    s_arc_audit_new(m, offsetof(S_Dict_i64_i64, refcount));
     m->entries = calloc(m->capacity, sizeof(*m->entries));
     if (!m->entries) s_panic("out of memory");
     return m;
@@ -581,7 +596,7 @@ S_Dict_i64_i64 *s_dict_i64_i64_insert(S_Dict_i64_i64 *m, int64_t key, int64_t va
         if (!result) s_panic("out of memory");
         *result = *m;
         result->refcount = 1;
-        s_arc_audit_new(result, result->refcount);
+        s_arc_audit_new(result, offsetof(S_Dict_i64_i64, refcount));
         if (m->capacity > SIZE_MAX / sizeof(*m->entries)) s_panic("map too large");
         result->entries = malloc(m->capacity * sizeof(*m->entries));
         if (!result->entries) s_panic("out of memory");
@@ -700,7 +715,7 @@ S_Optional_string s_read_text(const S_String *path) {
     OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
     S_String *s = malloc(sizeof(*s) + n + 1);
     if (!s) s_panic("out of memory");
-    s->refcount = 1; s_arc_audit_new(s, s->refcount); s->length = n;
+    s->refcount = 1; s_arc_audit_new(s, offsetof(S_String, refcount)); s->length = n;
     errno = 0;
     size_t r = fread(s->data, 1, n, f);
     int read_error = r == n ? 0 : (errno ? errno : EIO);
@@ -768,7 +783,7 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
     if (!size) s_panic("zero-sized array element");
     OWN(s_ownership.array_new++);
     S_Array *a = s_alloc(1, sizeof(*a));
-    a->refcount = 1; s_arc_audit_new(a, a->refcount); a->size = size; a->copy = copy; a->drop = drop;
+    a->refcount = 1; s_arc_audit_new(a, offsetof(S_Array, refcount)); a->size = size; a->copy = copy; a->drop = drop;
 #ifdef SIRIUS_ARC_AUDIT
     a->audit_configured = !copy && !drop;
     s_arc_audit_watch(a, s_array_arc_audit_scan);
@@ -993,7 +1008,7 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     if (vsize > SIZE_MAX - offset) s_panic("dictionary element too large");
     OWN(s_ownership.dict_new++);
     S_Dict *d = s_alloc(1, sizeof(*d));
-    d->refcount=1; s_arc_audit_new(d, d->refcount); d->ksize=ksize; d->vsize=vsize; d->value_offset=offset;
+    d->refcount=1; s_arc_audit_new(d, offsetof(S_Dict, refcount)); d->ksize=ksize; d->vsize=vsize; d->value_offset=offset;
     d->kcopy=kcopy; d->kdrop=kdrop; d->vcopy=vcopy; d->vdrop=vdrop;
     d->hash=hash; d->eq=eq;
 #ifdef SIRIUS_ARC_AUDIT
@@ -1053,7 +1068,7 @@ static S_Dict *s_dict_clone(S_Dict *d) {
     S_Dict *copy = s_alloc(1, sizeof(*copy));
     *copy = *d;
     copy->refcount = 1;
-    s_arc_audit_new(copy, copy->refcount);
+    s_arc_audit_new(copy, offsetof(S_Dict, refcount));
 #ifdef SIRIUS_ARC_AUDIT
     s_arc_audit_watch(copy, s_dict_arc_audit_scan);
 #endif
@@ -1181,7 +1196,7 @@ S_String *s_string_from_bytes(const char *bytes,size_t n) {
     if (n > SIZE_MAX-sizeof(S_String)-1) s_panic("string too long");
     OWN(s_ownership.string_new++);
     S_String *s=s_alloc(1,sizeof(*s)+n+1);
-    s->refcount=1; s_arc_audit_new(s, s->refcount); s->length=n;
+    s->refcount=1; s_arc_audit_new(s, offsetof(S_String, refcount)); s->length=n;
     if (n) memcpy(s->data,bytes,n);
     s->data[n]='\0';
     return s;
@@ -1220,7 +1235,7 @@ S_String *s_string_join(const S_String *sep,const S_Array *parts) {
     }
     OWN(s_ownership.string_new++);
     S_String *out=s_alloc(1,sizeof(*out)+total+1);
-    out->refcount=1;s_arc_audit_new(out, out->refcount);out->length=total;
+    out->refcount=1;s_arc_audit_new(out, offsetof(S_String, refcount));out->length=total;
     size_t offset=0;
     for (size_t i=0;i<parts->length;i++) {
         if (i) { memcpy(out->data+offset,sep->data,sep->length);offset+=sep->length; }

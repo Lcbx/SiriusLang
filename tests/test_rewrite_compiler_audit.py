@@ -19,7 +19,7 @@ from project_paths import ROOT, executable_path, normalize_newlines
 PROBE = r'''
 #include "sirius_rewrite_runtime.h"
 #include <string.h>
-typedef struct { const void *child; } ProbeOwner;
+typedef struct { const void *child; size_t refcount; } ProbeOwner;
 static void scan_owner(const void *object, S_ArcAuditVisit visit, void *context) {
     const ProbeOwner *owner = object;
     visit(owner->child, context);
@@ -33,6 +33,15 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "leak")) return 1;
     if (!strcmp(argv[1], "credit")) s_arc_audit_retain(a, 99);
     if (!strcmp(argv[1], "root")) s_arc_audit_check_roots(NULL, 0);
+    if (!strcmp(argv[1], "physical-high")) {
+        a->refcount++;
+        s_arc_audit_check_edges();
+    }
+    if (!strcmp(argv[1], "physical-low")) {
+        a->refcount--;
+        const void *roots[] = {a};
+        s_arc_audit_check_roots(roots, 1);
+    }
     S_Array_i64 *objects[1024];
     for (size_t i = 0; i < 1024; ++i) objects[i] = s_array_i64_make(0, NULL);
     for (size_t i = 0; i < 1024; ++i) {
@@ -42,21 +51,23 @@ int main(int argc, char **argv) {
     }
     /* Deterministic relocation and scanner preservation, independent of
        whether the platform allocator moves the growing array. */
-    int child = 0;
-    ProbeOwner old = {&child}, moved = old;
-    s_arc_audit_new(&child, 1);
-    s_arc_audit_retain(&child, 2);
-    s_arc_audit_new(&old, 1);
+    size_t child = 1;
+    ProbeOwner old = {&child, 1}, moved = old;
+    s_arc_audit_new(&child, 0);
+    s_arc_audit_retain(&child, ++child);
+    s_arc_audit_new(&old, offsetof(ProbeOwner, refcount));
     s_arc_audit_watch(&old, scan_owner);
     s_arc_audit_relocate((uintptr_t)&old, &moved);
+    old.refcount = 0; /* The scanner must not read the previous address. */
+    if (!strcmp(argv[1], "physical-moved")) moved.refcount++;
     const void *roots[1026];
     roots[1025] = &moved;
     roots[0] = a;
     for (size_t i = 0; i < 1024; ++i) roots[i + 1] = objects[i];
     s_arc_audit_check_roots(roots, 1026);
-    s_arc_audit_release(&moved, 0);
-    s_arc_audit_release(&child, 1);
-    s_arc_audit_release(&child, 0);
+    s_arc_audit_release(&moved, --moved.refcount);
+    s_arc_audit_release(&child, --child);
+    s_arc_audit_release(&child, --child);
     for (size_t i = 0; i < 1024; ++i) s_array_i64_release(objects[(i * 17) % 1024]);
     s_array_i64_release(a);
     return 2;
@@ -119,7 +130,10 @@ def main():
             assert run_list([probe, 'empty']).returncode == 0
         assert run_list([probe, 'clean']).returncode == 2
         for mode, expected in (('leak', 'live objects'), ('credit', 'retain credit mismatch'),
-                               ('root', 'heap root/child credit mismatch'), ('panic', 'probe panic')):
+                               ('root', 'heap root/child credit mismatch'), ('panic', 'probe panic'),
+                               ('physical-high', 'physical refcount 2, shadow credits 1'),
+                               ('physical-low', 'physical refcount 0, shadow credits 1'),
+                               ('physical-moved', 'physical refcount mismatch')):
             audit_rejects([probe, mode], expected)
         # An unaudited external compiler must not silently pass as audited.
         plain = BuildCache(cache.cc).rewrite_seed()

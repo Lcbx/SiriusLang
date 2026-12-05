@@ -159,6 +159,23 @@ def main():
         assert exact.returncode == 86 and b'heap root/child credit mismatch' in exact.stderr, exact
         assert f'at f{function} L{label} (prepared MIR)'.encode() in exact.stderr, exact
         print('PASS transient extra credit invisible at function boundaries, detected at MIR label', flush=True)
+        # Bypass both credit hooks entirely. Shadow credits and owning roots
+        # agree, but the physical count is temporarily wrong. Restore it
+        # before any normal release so transition-only checks cannot see it.
+        for change, restore, actual in (('++', '--', 2), ('--', '++', 0)):
+            bad = code[:match.start(3)] + (
+                f'L{label}:;\n{change}{cell}->refcount;\n'
+                f's_arc_audit_mir_checkpoint(s_mir_function_id, {label});\n'
+                f'{restore}{cell}->refcount;') + code[match.end(3):]
+            generated.write_text(bad, encoding='utf-8')
+            compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
+            boundary = run_audit(binary, 0, roots=1)
+            assert (boundary.returncode, normalize_newlines(boundary.stdout)) == (0, b'audit\n'), boundary
+            exact = run_audit(binary, 1)
+            assert exact.returncode == 86 and b'physical refcount mismatch' in exact.stderr, exact
+            assert f'physical refcount {actual}, shadow credits 1'.encode() in exact.stderr, exact
+            assert f'at f{function} L{label} (prepared MIR)'.encode() in exact.stderr, exact
+        print('PASS transient physical refcount corruption with unchanged shadow credits', flush=True)
         generated.write_text(code, encoding='utf-8')
         compile_c(cache.cc, generated, binary, runtime)
         result = run_audit(binary, 1)
