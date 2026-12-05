@@ -14,39 +14,37 @@ def managed_array(table: IR.TypeTable, type: i64) -> bool
 
 # Construct ownership operations from the element descriptor, rather than
 # enumerating combinations of array nesting depth and record layouts.
-def retain_value(table: IR.TypeTable, type: i64, value: string) -> string
+# Return the common typed ownership helper name. Trivial scalars have no
+# helper; inline aggregates keep their existing (possibly trivial) helpers.
+# Retain helpers return the same value after retaining its managed children.
+def ownership_helper(table: IR.TypeTable, type: i64, operation: string) -> string
 	if type == IR.TYPE_STRING
-		return "s_string_retain(" + value + ")"
+		return "s_string_" + operation
 	if IR.is_optional(table, type)
-		return "retain_O" + str(type) + "(" + value + ")"
+		return operation + "_O" + str(type)
 	if IR.is_dict(table, type)
-		return "s_dict_retain(" + value + ")"
+		return "s_dict_" + operation
 	if IR.is_record(table, type)
-		return "retain_R" + str(type) + "(" + value + ")"
+		return operation + "_R" + str(type)
 	if IR.is_union(table, type)
-		return "retain_U" + str(type) + "(" + value + ")"
+		return operation + "_U" + str(type)
 	if IR.is_array(table, type)
 		if managed_array(table, type)
-			return "s_array_retain(" + value + ")"
-		return "s_array_i64_retain(" + value + ")"
-	return value
+			return "s_array_" + operation
+		return "s_array_i64_" + operation
+	return ""
+
+def retain_value(table: IR.TypeTable, type: i64, value: string) -> string
+	let helper = ownership_helper(table, type, "retain")
+	if helper == ""
+		return value
+	return helper + "(" + value + ")"
 
 def release_value(table: IR.TypeTable, type: i64, value: string) -> string
-	if type == IR.TYPE_STRING
-		return "s_string_release(" + value + ")"
-	if IR.is_optional(table, type)
-		return "release_O" + str(type) + "(" + value + ")"
-	if IR.is_dict(table, type)
-		return "s_dict_release(" + value + ")"
-	if IR.is_record(table, type)
-		return "release_R" + str(type) + "(" + value + ")"
-	if IR.is_union(table, type)
-		return "release_U" + str(type) + "(" + value + ")"
-	if IR.is_array(table, type)
-		if managed_array(table, type)
-			return "s_array_release(" + value + ")"
-		return "s_array_i64_release(" + value + ")"
-	return "(void)" + value
+	let helper = ownership_helper(table, type, "release")
+	if helper == ""
+		return "(void)" + value
+	return helper + "(" + value + ")"
 
 def output(value: string, type: IR.OutputType, stderr: bool) -> string
 	var function = "s_print_"
@@ -360,6 +358,15 @@ def store_value(table: IR.TypeTable, type: i64, target: string, value: string, i
 		return "store_string(&" + target + ", " + value + ");\n"
 	return target + " = " + value + ";\n"
 
+# Record helpers discard retain's unchanged result and skip scalar fields.
+def record_field_ownership(table: IR.TypeTable, fields: Array[IR.RecordField], operation: string) -> string
+	var parts = Array[string]()
+	for i in 0..len(fields)
+		let helper = ownership_helper(table, fields[!i].type, operation)
+		if helper != ""
+			parts = parts.append(helper + "(value.f" + str(i) + ");\n")
+	return "".join(parts)
+
 def record_definition(table: IR.TypeTable, type: i64) -> string
 	var parts = Array[string]()
 	let name = "R" + str(type)
@@ -371,41 +378,9 @@ def record_definition(table: IR.TypeTable, type: i64) -> string
 		parts = parts.append(c_type(fields[!i].type, table) + "f" + str(i) + ";\n")
 	parts = parts.append("} " + name + ";\n")
 	parts = parts.append("static inline " + name + " retain_" + name + "(" + name + " value) {\n")
-	for i in 0..len(fields)
-		let field_type = fields[!i].type
-		if field_type == IR.TYPE_STRING
-			parts = parts.append("s_string_retain(value.f" + str(i) + ");\n")
-		elif IR.is_optional(table, field_type)
-			parts = parts.append("retain_O" + str(field_type) + "(value.f" + str(i) + ");\n")
-		elif IR.is_record(table, field_type)
-			parts = parts.append("retain_R" + str(field_type) + "(value.f" + str(i) + ");\n")
-		elif IR.is_union(table, field_type)
-			parts = parts.append("retain_U" + str(field_type) + "(value.f" + str(i) + ");\n")
-		elif IR.is_dict(table, field_type)
-			parts = parts.append("s_dict_retain(value.f" + str(i) + ");\n")
-		elif IR.is_array(table, field_type)
-			if managed_array(table, field_type)
-				parts = parts.append("s_array_retain(value.f" + str(i) + ");\n")
-			else
-				parts = parts.append("s_array_i64_retain(value.f" + str(i) + ");\n")
+	parts = parts.append(record_field_ownership(table, fields, "retain"))
 	parts = parts.append("return value; }\nstatic inline void release_" + name + "(" + name + " value) { (void)value;\n")
-	for i in 0..len(fields)
-		let field_type = fields[!i].type
-		if field_type == IR.TYPE_STRING
-			parts = parts.append("s_string_release(value.f" + str(i) + ");\n")
-		elif IR.is_optional(table, field_type)
-			parts = parts.append("release_O" + str(field_type) + "(value.f" + str(i) + ");\n")
-		elif IR.is_record(table, field_type)
-			parts = parts.append("release_R" + str(field_type) + "(value.f" + str(i) + ");\n")
-		elif IR.is_union(table, field_type)
-			parts = parts.append("release_U" + str(field_type) + "(value.f" + str(i) + ");\n")
-		elif IR.is_dict(table, field_type)
-			parts = parts.append("s_dict_release(value.f" + str(i) + ");\n")
-		elif IR.is_array(table, field_type)
-			if managed_array(table, field_type)
-				parts = parts.append("s_array_release(value.f" + str(i) + ");\n")
-			else
-				parts = parts.append("s_array_i64_release(value.f" + str(i) + ");\n")
+	parts = parts.append(record_field_ownership(table, fields, "release"))
 	parts = parts.append("}\nstatic inline void store_" + name + "(" + name + " *dst, " + name + " value) { release_" + name + "(*dst); *dst = value; }\n")
 	return "".join(parts)
 
@@ -422,12 +397,12 @@ def union_definition(table: IR.TypeTable, type: i64) -> string
 	lines = lines.append("static inline " + name + " retain_" + name + "(" + name + " value) {\nswitch (value.tag) {\n")
 	for i in 0..len(fields)
 		let payload = fields[!i].type
-		lines = lines.append("case " + str(i) + ": retain_R" + str(payload) + "(value.data.p" + str(i) + "); break;\n")
+		lines = lines.append("case " + str(i) + ": " + retain_value(table, payload, "value.data.p" + str(i)) + "; break;\n")
 	lines = lines.append("default: s_panic(\"invalid union tag\"); }\nreturn value; }\n")
 	lines = lines.append("static inline void release_" + name + "(" + name + " value) {\nswitch (value.tag) {\n")
 	for i in 0..len(fields)
 		let payload = fields[!i].type
-		lines = lines.append("case " + str(i) + ": release_R" + str(payload) + "(value.data.p" + str(i) + "); break;\n")
+		lines = lines.append("case " + str(i) + ": " + release_value(table, payload, "value.data.p" + str(i)) + "; break;\n")
 	lines = lines.append("default: s_panic(\"invalid union tag\"); } }\n")
 	lines = lines.append("static inline void store_" + name + "(" + name + " *dst, " + name + " value) { release_" + name + "(*dst); *dst = value; }\n")
 	return "".join(lines)
@@ -1044,7 +1019,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					var fields = Array[string]()
 					for input in inputs
 						fields = fields.append(names[!input])
-					lines = lines.append(store_named("store_R" + str(type), names[!dst], "retain_R" + str(type) + "(" + record_literal(type, fields) + ")", initialize))
+					lines = lines.append(store_named("store_R" + str(type), names[!dst], retain_value(table, type, record_literal(type, fields)), initialize))
 				else
 					let positions = IR.taken_positions(takes)
 					let fields = construction_values(table, function.types, names, inputs, positions)

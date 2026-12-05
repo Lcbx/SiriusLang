@@ -170,6 +170,14 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   label macros now share a function ID declaration, reducing the bootstrap from
   6,870,667 to 4,836,834 bytes. Edge/root/MIR sampling uses shared logic and
   each enabled interval rejects zero executed checkpoints on normal exit.
+- Done (emitter maintenance): one typed retain/release helper mapping and
+  shared record-field traversal replace separate ownership dispatch trees.
+  Union payloads and non-consuming record construction reuse the same helpers.
+  The unchanged previous compiler graph emits byte-identical C; mixed-field
+  record copies and CoW snapshots are covered by exhaustive MIR auditing.
+  Next: consolidate runtime credit transitions, preserving destruction paths
+  and profiling counts; independently compare live reference counts with the
+  shadow ledger at checkpoints.
 - Continue validating lexical scope drops, last-use transfers, transitive
   loans and CFG exits on broader workloads. Exact counts do not validate
   borrowed-pointer provenance or lifetime independently, or detect all

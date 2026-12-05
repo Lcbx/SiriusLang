@@ -52,6 +52,40 @@ def main() -> i64
 '''
 
 
+# Exercise every retain/release helper family in the same inline record,
+# including trivial nested records and a CoW clone of the outer array.
+MIXED_FIELDS = '''rec Empty()
+rec Plain(count: i64, flag: bool)
+rec Leaf(text: string)
+let Choice = Empty | Leaf
+rec Mixed(number: i64, flag: bool, label: string, ints: Array[i64], texts: Array[string], lookup: Dict[string,string], inner: Leaf, optional: Optional[string], choice: Choice, plain: Plain)
+def main() -> i64
+\tlet label = "old"
+\tlet leaf = Leaf(label)
+\tlet choice: Choice = leaf
+\tlet value = Mixed(7, true, label, [1], [label], Dict[string,string]().insert(label, label), leaf, string?(label), choice, Plain(9, false))
+\tvar values = [value]
+\tlet old = values
+\tvalues = values.append(value)
+\tvalues[!0].label = "new"
+\tvalues[!0].ints = values[!0].ints.append(2)
+\tvalues[!0].texts = values[!0].texts.append("new")
+\tvalues[!0].lookup = values[!0].lookup.insert("new", "new")
+\tprint(old[!0].label)
+\tprint(len(old[!0].ints))
+\tprint(len(old[!0].texts))
+\tprint(len(old[!0].lookup))
+\tprint(old[!0].inner.text)
+\tprint(old[!0].optional or "absent")
+\tprint(old[!0].plain.count)
+\tprint(values[!0].label)
+\tprint(len(values[!0].ints))
+\tprint(len(values[!0].texts))
+\tprint(len(values[!0].lookup))
+\treturn 0
+'''
+
+
 def run_audit(binary, interval, *, roots=0):
     with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_MIR_INTERVAL': str(interval),
                                 'SIRIUS_ARC_AUDIT_MIR_REPORT': '1',
@@ -74,11 +108,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-arc-mir-') as td:
         root = Path(td)
         generated, binary = root / 'generated.c', executable_path(root / 'program')
-        source, inline, combined = (root / name for name in ('source.sirius', 'inline.sirius', 'combined.sirius'))
-        for path, text in ((source, SOURCE), (inline, INLINE_SOURCE), (combined, COMBINED)):
+        source, inline, combined, mixed = (root / name for name in ('source.sirius', 'inline.sirius', 'combined.sirius', 'mixed.sirius'))
+        for path, text in ((source, SOURCE), (inline, INLINE_SOURCE), (combined, COMBINED), (mixed, MIXED_FIELDS)):
             path.write_text(text, encoding='utf-8')
         fixtures = ((source, b'3\n5\n'), (inline, b'1\nhello\nhello\n'),
                     (combined, b'1\n2\n2\n3\n1\n3\n3\n4\n4\n5\n5\n3\n3\n6\n'),
+                    (mixed, b'old\n1\n1\n1\nold\nold\n9\nnew\n2\n2\n2\n'),
                     (DRIVERS / 'call_take.sirius', b'129\n129\n130\n260\n134\n'),
                     (DRIVERS / 'multi_take.sirius', b'129\n129\n129\n130\n130\n'),
                     (DRIVERS / 'borrows_cfg.sirius', b'5120\n2\n3\n23\n22\n22\n86\n'),

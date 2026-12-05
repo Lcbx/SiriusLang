@@ -2,6 +2,17 @@
 
 Detailed implementation notes for the active self-hosted compiler. Source and tests are authoritative. Paths and commands in prose are relative to the repository root. For build and audit commands see [tooling](TOOLING.md); for runtime ownership contracts see [runtime](../runtime/README.md). Historical measurements are identified by their benchmark links and are not current performance guarantees.
 
+## Typed C ownership helpers
+
+The C emitter uses `ownership_helper` as the common retain/release helper-name
+mapping for value expressions and record-field traversal. Union payloads and
+non-consuming record construction use the same expression helpers. Trivial
+scalar fields need no calls; inline aggregates keep typed helpers that retain
+or release their managed children in field order. The retain operation returns
+the unchanged value; a record helper may discard that result. Ownership
+transfers and replacement stores are separate operations and preserve their
+existing evaluation and cleanup order.
+
 ## Default ownership optimization
 
 Native compilation runs ownership elaboration, inferred borrowing, identity-loan
