@@ -656,6 +656,43 @@ def main() -> i64
 ]
 
 
+# Verify every declared tag, not only members: unsorted intervals, holes,
+# boundary shifts (62/63/64), wide dense complements and wide sparse fallback.
+# Exercise both the scalar enum and the inline union representation.
+def membership_case(name, size, selected, *, union=False):
+    labels = [f'T{i}' for i in range(size)]
+    if union:
+        declarations = ''.join(f'rec {label}(value: i64)\n' for label in labels)
+        declarations += 'let Choice = ' + ' | '.join(labels) + '\n'
+        constructor = lambda label: f'Choice.{label}({label}(0))'
+    else:
+        declarations = 'enum Choice\n' + ''.join(f'    {label}\n' for label in labels)
+        constructor = lambda label: f'Choice.{label}()'
+    other = [i for i in range(size) if i not in selected]
+    group = lambda indices: ' | '.join(labels[i] for i in indices)
+    program = declarations + ('def classify(value: Choice) -> i64\n'
+        '    match value\n'
+        f'        {group(selected)}\n'
+        '            return 1\n'
+        f'        {group(other)}\n'
+        '            return 0\n'
+        'def main() -> i64\n')
+    program += ''.join(f'    print(classify({constructor(label)}))\n' for label in labels)
+    program += '    return 0\n'
+    expected = ''.join('1\n' if i in selected else '0\n' for i in range(size)).encode()
+    return name, program, expected
+
+
+VALID.extend([
+    membership_case('unsorted nonzero contiguous tags', 10, [5, 2, 4, 3]),
+    membership_case('bounded mask at bit 62', 68, [64, 2, 17, 63]),
+    membership_case('wide sparse fallback at bit 63', 70, [64, 1, 21, 63]),
+    membership_case('wide sparse fallback at bit 64', 70, [65, 1, 21, 64]),
+    membership_case('wide dense complement', 72, [i for i in reversed(range(2, 70)) if i not in (3, 32, 64)]),
+    membership_case('union payload tags with holes', 9, [8, 2, 6, 3], union=True),
+])
+
+
 def sirius(program):
     return '\n'.join('\t' * ((len(line) - len(line.lstrip(' '))) // 4) + line.lstrip(' ')
                      for line in program.splitlines()) + '\n'

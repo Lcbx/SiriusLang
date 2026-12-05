@@ -192,6 +192,13 @@ used by C generation (`./sirius input.sirius output.c`).
 AST nodes store `NodeKind` enum values, with exhaustive matches in semantic
 analysis and lowering. IR instructions are labeled unions with exhaustive
 matches in C emission.
+Grouped match tests (`TagAny`) operate on verified distinct, nonnegative tags.
+For groups of at least four tags, C emission uses an unsigned bounded range
+for contiguous tags, a guarded bit mask for a span of at most 63 positions,
+or a bounded complement for wide dense groups. Other groups keep equality
+chains. The bound also excludes out-of-range values before shifting; masks
+fit a positive Sirius `i64`. This does not change MIR, tag order or payload
+extraction. See the [matched measurements](../benchmarks/ownership/README.md#grouped-tag-tests-december-5).
 C emission normally assigns one dense physical cell per typed, non-borrowed
 logical slot, grouped by scalar/pointer storage family or exact inline aggregate
 type. Source lowering omits untyped arena holes; eliminated loan slots and

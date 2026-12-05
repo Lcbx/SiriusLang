@@ -212,6 +212,13 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   mutation-slot dispatch as a hot path; a cheap negative tag guard avoids
   exhaustive grouped matching for non-mutating instructions. See
   [mutation query measurements](benchmarks/ownership/README.md#fast-mutation-slot-query-december-5).
+  Grouped tag emission now chooses bounded ranges, guarded bit masks or dense
+  complements instead of long equality chains. On the matched compiler graph
+  24 affected expressions shrink by 87%; a focused native workload improves,
+  but full compiler translation does not. See
+  [grouped tag measurements](benchmarks/ownership/README.md#grouped-tag-tests-december-5).
+  Keep the specialized mutation guard: removing it after this change still
+  slows the matched compiler workload.
   The repeated decoder and initialization verifier remain the principal
   analysis candidates; investigate reuse of verified facts without weakening
   pass-boundary checks. Keep policy promotion evidence-gated.

@@ -823,6 +823,46 @@ def indexed_take_statement(table: IR.TypeTable, types: Array[i64], names: Array[
 		lookup = "if (!" + call + ") s_panic(\"" + error + "\");\n"
 	return opening + lookup + names[!input] + " = NULL;\n" + store_value(table, type, names[!dst], "value", initialize) + "}\n"
 
+# Grouped matches use verified, distinct nonnegative tags. The unsigned
+# offset rejects values below the first tag as well as values above the last.
+# Limit masks to 63 bits so their decimal literals fit a Sirius i64.
+def tag_membership(value: string, tags: Array[i64]) -> string
+	if len(tags) >= 4
+		var low = tags[!0]
+		var high = low
+		for tag in tags
+			if tag < low
+				low = tag
+			if tag > high
+				high = tag
+		let span = high - low
+		let offset = "(" + value + " - UINT64_C(" + str(low) + "))"
+		let bounds = offset + " <= UINT64_C(" + str(span) + ")"
+		if span + 1 == len(tags)
+			return bounds
+		if span < 63
+			var mask = 0
+			for tag in tags
+				mask = mask | (1 << (tag - low))
+			return bounds + " && ((UINT64_C(" + str(mask) + ") >> " + offset + ") & UINT64_C(1)) != 0"
+		# Wide dense groups are cheaper as a bounded complement. Allocate
+		# only when the number of exclusions is smaller than the group.
+		if span + 2 - len(tags) < len(tags)
+			var present = Array[bool]()
+			for i in 0..(span + 1)
+				present = present.append(false)
+			for tag in tags
+				present[!tag - low] = true
+			var tests = [bounds]
+			for i in 0..len(present)
+				if not present[!i]
+					tests = tests.append(value + " != UINT64_C(" + str(low + i) + ")")
+			return " && ".join(tests)
+	var tests = Array[string]()
+	for tag in tags
+		tests = tests.append(value + " == UINT64_C(" + str(tag) + ")")
+	return " || ".join(tests)
+
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool) -> string
 	let program = function.body
 	let names = layout.names
@@ -1257,10 +1297,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				var value = names[!input]
 				if IR.is_union(table, function.types[!input])
 					value = names[!input] + ".tag"
-				var tests = Array[string]()
-				for tag in tags
-					tests = tests.append(value + " == UINT64_C(" + str(tag) + ")")
-				lines = lines.append(names[!dst] + " = " + " || ".join(tests) + ";\n")
+				lines = lines.append(names[!dst] + " = " + tag_membership(value, tags) + ";\n")
 			IR.UnionField(dst, input, tag, field, take_input)
 				let type = function.types[!input]
 				let payload = IR.union_payload(table, type, tag)

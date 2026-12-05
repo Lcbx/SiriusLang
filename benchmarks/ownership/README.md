@@ -2488,3 +2488,42 @@ reject mutation of borrowed parameters but accept the corresponding owned
 receiver. More general grouped tag-test emission and reuse of decoder or
 verification results merit separate experiments; no correctness checks were
 removed in this change.
+
+
+## Grouped tag tests (December 5)
+
+The emitter now uses a range, guarded positive i64 mask (at most 63
+positions), or bounded complement for verified grouped matches of at least
+four tags. Wide sparse groups and smaller groups retain equality chains.
+On the preceding unchanged source graph, only 24 generated assignment
+lines change, from 41,931 to 5,408 characters excluding newlines (87.1%).
+
+Ordinary Clang `-O0` compiler binaries, three alternating runs per version:
+
+| Mode | Before C bytes | After C bytes | Before median (s) | After median (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 4,876,677 | 4,840,154 | 2.704 | 2.801 |
+| Combined drops | 4,033,870 | 3,997,347 | 3.829 | 3.868 |
+| Combined reuse | 3,867,548 | 3,831,032 | 4.430 | 4.533 |
+
+Raw before/after pairs: default 2.704/2.804, 2.801/2.801, 2.597/2.646;
+combined 3.829/3.850, 3.940/3.868, 3.753/3.899;
+reuse 4.392/4.587, 4.430/4.426, 4.489/4.533. Translation does not improve.
+
+The focused native program [grouped_tags.sirius](../grouped_tags.sirius)
+executes six million matches with three member and three nonmember tags.
+Compile it with each compiler, build the resulting C against the same
+runtime using `clang -std=c11 -O0 -Wno-unused-function -I runtime generated.c
+runtime/sirius_rewrite_runtime.c -lm -o program`, and run the binary. Both
+versions print `3000000`. C size falls from 12,537 to 10,667 bytes.
+Five alternating ordinary native runs (seconds): before 0.4256, 0.4219,
+0.4320, 0.4408, 0.4239; after 0.3045, 0.3133, 0.2972, 0.2980, 0.3282.
+Median 0.426 to 0.305 seconds (28.4% less time). Retain the emitter change
+for this generated-program benefit, not a compiler throughput claim.
+No optimized-C (`-O2`) performance conclusion is drawn.
+
+A separate candidate without the mutation-slot guard produced identical C
+on the unchanged graph, but its three-run medians were slower: 2.775 vs
+2.650 seconds default and 4.152 vs 3.862 combined drops. Keep the guard.
+The candidate without the guard was not merged. These small samples are
+indicative rather than statistical performance guarantees.
