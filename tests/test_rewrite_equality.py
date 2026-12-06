@@ -98,6 +98,36 @@ def main() -> i64
     print(left != different)
     return 0
 ''', b'true\ntrue\n'),
+    ('direct dictionaries, growth, replacement and snapshots', '''
+def main() -> i64
+    var a = Dict[i64, Array[string]]()
+    var b = Dict[i64, Array[string]]()
+    print(a == b)
+    for i in 0..96
+        a = a.insert(i, [str(i)])
+        let j = 95 - i
+        b = b.insert(j, [str(j)])
+    let saved = a
+    print(a == b)
+    a = a.insert(42, ["changed"])
+    print(a != b)
+    print(saved == b)
+    a = a.insert(42, ["42"])
+    print(a == b)
+    b = b.insert(96, ["new"])
+    print(a != b)
+    return 0
+''', b'true\ntrue\ntrue\ntrue\ntrue\ntrue\n'),
+    ('direct string-key dictionaries and missing keys', '''
+def main() -> i64
+    let a = Dict[string, i64]().insert("a", 1).insert("b", 2)
+    let b = Dict[string, i64]().insert("b", 2).insert("a", 1)
+    let c = Dict[string, i64]().insert("a", 1).insert("c", 2)
+    print(a == b)
+    print(a != c)
+    print(a == c)
+    return 0
+''', b'true\ntrue\nfalse\n'),
     ('array of union payload inside optional', '''
 rec A(text: string)
 rec B(number: i64)
@@ -147,8 +177,16 @@ def main() -> i64
     print([1] == [1])
     return 0
 ''', b'invalid comparison operands'),
-    ('direct dictionaries not supported', '''def main() -> i64
-    print(Dict[string, i64]() == Dict[string, i64]())
+    ('dictionary ordered comparison', '''def main() -> i64
+    print(Dict[string, i64]() < Dict[string, i64]())
+    return 0
+''', b'invalid comparison operands'),
+    ('dictionary value type mismatch', '''def main() -> i64
+    print(Dict[string, i64]() == Dict[string, bool]())
+    return 0
+''', b'invalid comparison operands'),
+    ('dictionary key type mismatch', '''def main() -> i64
+    print(Dict[string, i64]() == Dict[i64, i64]())
     return 0
 ''', b'invalid comparison operands'),
 ]

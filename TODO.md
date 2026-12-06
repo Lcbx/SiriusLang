@@ -1,6 +1,6 @@
 # Development priorities
 
-The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones and measurements remain in [the historical rewrite plan](docs/history/rewrite-plan.md) and the benchmark reports.
+The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones remain in the historical rewrite plan in pre-removal revisions; measurements remain in the benchmark reports.
 
 ## Compiler memory: measured work and deferred investigations
 
@@ -30,17 +30,18 @@ Ownership optimization must remain optional for correctness. Keep the conservati
 
 ## Observable language conformance
 
-- [ ] Implement insertion-ordered dictionaries, including replacement, growth, managed entries and iteration snapshots. Re-run dictionary ownership benchmarks after representation changes.
+- [ ] Extend `Dict` to structural hashable keys and eventually safe library buffers. Preserve order-independent mapping equality and snapshot iteration; do not require insertion order. Re-run dictionary ownership benchmarks after representation changes.
+- [ ] Defer `OrderedDict` until a concrete ordered-mapping use case and its equality/API decisions are settled (§6.5). Preserve insertion order across replacement, growth and CoW when implemented.
 - [ ] Enforce valid UTF-8 at construction, slicing and input boundaries; expand `str` to all supported types. Keep byte/code-point semantics distinct. D22's `u8` API remains proposed.
-- [ ] Reject composite equality that requires unsupported equality. Direct whole-array equality is proposed (D15), not accepted.
+- [ ] Reject composite equality that requires unsupported equality as new types are introduced. Direct whole-array equality is proposed (D15), not accepted; direct and nested `Dict` equality use the same mapping semantics.
 - [ ] Finish practical specialization/result inference, symbol-table migration if still needed, comparison and output operations; verify actual source and tests before extending the compiler-authoring subset.
 - [ ] Audit remaining syntax and core semantics: tab indentation/continuation, record spreading/deletion, computed fields, destructuring, methods, guaranteed self-tail recursion, union coercion and binder ordering, re-exports and compile-time constants. Extend general member calls and ordinary indexing with static bounds proofs.
 - [ ] Resolve proposals before implementation: multiple assignment (D8), generic syntax (D26), refutable bindings and nested patterns, optional matching and newtypes (D4/D14). No escaping closures; scoped captures remain a proposal (D2).
 
 ## Architecture for arrays, numerics and execution
 
-- [ ] Generalize canonical type descriptors and separate logical operations from physical layout. Review enum identity, boxed recursion (D9), layout and per-column reference counts (D12/D13) before representation changes.
-- [ ] Add integer widths, floating-point types, strict explicit conversions and correctly rounded decimal parsing. Preserve wrapping, traps, explicit FMA and deterministic reductions; no fast-math default. D16–D18 remain proposals.
+- [ ] Generalize canonical type descriptors and separate logical operations from physical layout. Comparison capabilities and C storage-family selection now have shared classifiers. Next separate explicit backend layout plans from logical descriptors, starting with array representations and ABI contracts. Review enum identity, boxed recursion (D9), layout and per-column reference counts (D12/D13) before representation changes.
+- [ ] Add integer widths, floating-point types, strict explicit conversions and correctly rounded decimal parsing. Preserve wrapping, traps, explicit FMA and deterministic reductions; no fast-math default. Revisit collection equality identity shortcuts before supporting non-reflexive floating-point values (NaN). D16–D18 remain proposals.
 - [ ] Static rank/dynamic shape, array projections and default SoA for records: start with flat primitive columns, then nested columns and gathers. Migrate dictionaries to safe Sirius-native buffer primitives when prerequisites exist.
 - [ ] Noncapturing first-class functions, contextual specialization and pure callbacks; then correct unfused `map`, `filter`, `generate`, reductions, broadcasting and library numerics. Evaluate fusion, SIMD and parallelism after semantics and reference tests are established. Thread confinement, flat parallel types and frozen `Shared[T]` depend on D5.
 - [ ] Implement the reference MIR interpreter and compile-time execution. Keep typed HIR/MIR verification and native semantics aligned; settle staging (D28), portable artifacts, module fingerprints, call adapters and FFI (D29–D33) before committing to a portable ABI. The original artifact formats are not a compatibility goal.

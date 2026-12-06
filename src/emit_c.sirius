@@ -7,32 +7,66 @@ let OPTIONAL_FORMAT_BUFFER_SIZE = 32
 
 export rec Result(code: string, error: string, line: i64)
 
-# `Array[i64]` retains the specialized runtime layout. Every other
-# executable array uses generic storage parameterized by its element type.
-def managed_array(table: IR.TypeTable, type: i64) -> bool
-	return IR.is_array(table, type) and IR.array_element(table, type) != IR.TYPE_I64
+# C representation families are backend policy, not logical type identity.
+# Bool uses a bool value in aggregates and parameters but a word in MIR slots.
+# The generic array family can hold trivial or managed elements.
+enum CStorage
+	CWord
+	CBoolean
+	CString
+	CIntegerArray
+	CGenericArray
+	CDictionary
+	CRecord
+	COptional
+	CUnion
 
-# Construct ownership operations from the element descriptor, rather than
-# enumerating combinations of array nesting depth and record layouts.
-# Return the common typed ownership helper name. Trivial scalars have no
-# helper; inline aggregates keep their existing (possibly trivial) helpers.
-# Retain helpers return the same value after retaining its managed children.
+def c_storage(table: IR.TypeTable, type: i64) -> CStorage
+	if not IR.valid_type(table, type)
+		return CWord()
+	match table.entries[!type].kind
+		IR.I64 | IR.Enum
+			return CWord()
+		IR.Bool
+			return CBoolean()
+		IR.String
+			return CString()
+		IR.Array
+			if table.entries[!type].payload == IR.TYPE_I64
+				return CIntegerArray()
+			return CGenericArray()
+		IR.Dictionary
+			return CDictionary()
+		IR.Record
+			return CRecord()
+		IR.Optional
+			return COptional()
+		IR.Union
+			return CUnion()
+
+def managed_array(table: IR.TypeTable, type: i64) -> bool
+	return c_storage(table, type) == CGenericArray()
+
+# Retain helpers return the same value after retaining managed children.
+# Trivial inline aggregates keep their existing (possibly trivial) helpers.
 def ownership_helper(table: IR.TypeTable, type: i64, operation: string) -> string
-	if type == IR.TYPE_STRING
-		return "s_string_" + operation
-	if IR.is_optional(table, type)
-		return operation + "_O" + str(type)
-	if IR.is_dict(table, type)
-		return "s_dict_" + operation
-	if IR.is_record(table, type)
-		return operation + "_R" + str(type)
-	if IR.is_union(table, type)
-		return operation + "_U" + str(type)
-	if IR.is_array(table, type)
-		if managed_array(table, type)
+	match c_storage(table, type)
+		CString
+			return "s_string_" + operation
+		COptional
+			return operation + "_O" + str(type)
+		CDictionary
+			return "s_dict_" + operation
+		CRecord
+			return operation + "_R" + str(type)
+		CUnion
+			return operation + "_U" + str(type)
+		CGenericArray
 			return "s_array_" + operation
-		return "s_array_i64_" + operation
-	return ""
+		CIntegerArray
+			return "s_array_i64_" + operation
+		CWord | CBoolean
+			return ""
 
 def retain_value(table: IR.TypeTable, type: i64, value: string) -> string
 	let helper = ownership_helper(table, type, "retain")
@@ -80,23 +114,25 @@ def c_bytes(value: string, escapes: string) -> string
 	return "\"" + "".join(parts) + "\""
 
 def c_type(type: i64, table: IR.TypeTable) -> string
-	if IR.is_dict(table, type)
-		return "S_Dict *"
-	if managed_array(table, type)
-		return "S_Array *"
-	if IR.is_array(table, type)
-		return "S_Array_i64 *"
-	if IR.is_record(table, type)
-		return "R" + str(type) + " "
-	if IR.is_union(table, type)
-		return "U" + str(type) + " "
-	if type == IR.TYPE_STRING
-		return "S_String *"
-	if IR.is_optional(table, type)
-		return "O" + str(type) + " "
-	if type == IR.TYPE_BOOL
-		return "bool "
-	return "uint64_t "
+	match c_storage(table, type)
+		CDictionary
+			return "S_Dict *"
+		CGenericArray
+			return "S_Array *"
+		CIntegerArray
+			return "S_Array_i64 *"
+		CRecord
+			return "R" + str(type) + " "
+		CUnion
+			return "U" + str(type) + " "
+		CString
+			return "S_String *"
+		COptional
+			return "O" + str(type) + " "
+		CBoolean
+			return "bool "
+		CWord
+			return "uint64_t "
 
 # Physical storage classes are not logical types. Scalars share uint64_t
 # slots, and each pointer family shares storage; inline aggregates require
@@ -111,17 +147,19 @@ let SLOT_AGGREGATE_BASE = 5
 rec SlotLayout(names: Array[string], declarations: string, counts: Array[i64])
 
 def storage_group(table: IR.TypeTable, type: i64) -> i64
-	if IR.is_dict(table, type)
-		return SLOT_DICT
-	if managed_array(table, type)
-		return SLOT_MANAGED_ARRAY
-	if IR.is_array(table, type)
-		return SLOT_ARRAY
-	if type == IR.TYPE_STRING
-		return SLOT_STRING
-	if IR.is_record(table, type) or IR.is_union(table, type) or IR.is_optional(table, type)
-		return SLOT_AGGREGATE_BASE + type
-	return SLOT_SCALAR
+	match c_storage(table, type)
+		CDictionary
+			return SLOT_DICT
+		CGenericArray
+			return SLOT_MANAGED_ARRAY
+		CIntegerArray
+			return SLOT_ARRAY
+		CString
+			return SLOT_STRING
+		CRecord | CUnion | COptional
+			return SLOT_AGGREGATE_BASE + type
+		CWord | CBoolean
+			return SLOT_SCALAR
 
 def storage_prefix(table: IR.TypeTable, group: i64) -> string
 	if group == SLOT_SCALAR
@@ -368,21 +406,23 @@ def store_named(helper: string, target: string, value: string, initialize: bool)
 def store_value(table: IR.TypeTable, type: i64, target: string, value: string, initialize: bool) -> string
 	if initialize
 		return target + " = " + value + ";\n"
-	if IR.is_optional(table, type)
-		return "store_O" + str(type) + "(&" + target + ", " + value + ");\n"
-	if IR.is_record(table, type)
-		return "store_R" + str(type) + "(&" + target + ", " + value + ");\n"
-	if IR.is_union(table, type)
-		return "store_U" + str(type) + "(&" + target + ", " + value + ");\n"
-	if IR.is_dict(table, type)
-		return "store_dict(&" + target + ", " + value + ");\n"
-	if IR.is_array(table, type)
-		if managed_array(table, type)
+	match c_storage(table, type)
+		COptional
+			return "store_O" + str(type) + "(&" + target + ", " + value + ");\n"
+		CRecord
+			return "store_R" + str(type) + "(&" + target + ", " + value + ");\n"
+		CUnion
+			return "store_U" + str(type) + "(&" + target + ", " + value + ");\n"
+		CDictionary
+			return "store_dict(&" + target + ", " + value + ");\n"
+		CGenericArray
 			return "store_managed_array(&" + target + ", " + value + ");\n"
-		return "store_array(&" + target + ", " + value + ");\n"
-	if type == IR.TYPE_STRING
-		return "store_string(&" + target + ", " + value + ");\n"
-	return target + " = " + value + ";\n"
+		CIntegerArray
+			return "store_array(&" + target + ", " + value + ");\n"
+		CString
+			return "store_string(&" + target + ", " + value + ");\n"
+		CWord | CBoolean
+			return target + " = " + value + ";\n"
 
 # Record helpers discard retain's unchanged result and skip scalar fields.
 def record_field_ownership(table: IR.TypeTable, fields: Array[IR.RecordField], operation: string) -> string

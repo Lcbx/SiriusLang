@@ -10,8 +10,8 @@ This reference describes the active native compiler, not the full [language desi
 | Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
-| Dictionaries | Native runtime, `i64`/`string` keys, hash-slot iteration | Library implementation over buffers, structural hashable keys, fixed seed and insertion order (§6.5, §7.6, §10) |
-| Equality | Direct array/dictionary equality rejected; nested dictionaries currently compare contents | No dictionary equality specified; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
+| Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
+| Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
 | Functions | Direct calls, bounded module specialization | Noncapturing first-class functions, pure functional callbacks with transitive effect checks, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
@@ -262,12 +262,10 @@ invalid-program checks.
 `==` and `!=` compare records, optionals, enums and unions structurally:
 records compare corresponding canonical fields, unions compare both their
 label and payload, and optionals distinguish absent from present values.
-Nested arrays and dictionaries currently compare their contents (dictionary
+Nested arrays and direct or nested dictionaries compare their contents (dictionary
 insertion order is irrelevant), without copying or consuming owned payloads.
-Direct array and dictionary comparison remains disallowed. Nested dictionary
-equality is a current implementation extension relative to §6.5 of the design;
-its intended status needs clarification before broadening it. Ordered comparisons of
-these aggregate types are rejected. `tests/test_rewrite_equality.py` exercises
+Direct array comparison remains disallowed. Ordered comparisons of these
+aggregate types are rejected. `tests/test_rewrite_equality.py` exercises
 native semantics, invalid programs and ARC; `tests/drivers/equality_ir_test_driver.sirius`
 checks typed instruction verification.
 
@@ -443,8 +441,8 @@ to functions and embedded in records or arrays. `for key in dict` iterates
 over keys (not values), with owned string keys and a stable snapshot of the
 source dictionary even if a mutable binding is subsequently reassigned.
 Iteration order currently follows hash slots and is not specified; do not rely on
-it for deterministic output. This is a known gap against the insertion-order,
-fixed-seed dictionary target (§7.6, §10). Dictionary literals are not yet implemented.
+it for deterministic output. This conforms to the unordered `Dict` design
+(§6.5, §7.6, §10). `OrderedDict` and dictionary literals are not implemented.
 Run `python tests/test_rewrite_dictionaries.py`
 and `python tests/test_rewrite_optionals.py` for ARC, snapshots, missing-key
 behavior, invalid types and managed defaults.

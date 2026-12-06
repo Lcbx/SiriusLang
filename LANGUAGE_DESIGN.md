@@ -1,6 +1,6 @@
 # Sirius — Language Design
 
-This document defines intended language semantics, syntax, guarantees and open decisions. It is not a feature inventory. See [implemented language subset](docs/LANGUAGE_SUBSET.md) for current behavior, [language implementation](LANGUAGE_IMPLEMENTATION.md) for compiler algorithms and representation proposals, and [TODO.md](TODO.md) for priorities. Proposed rules are not accepted until explicitly marked as such.
+This document defines intended language semantics, syntax, guarantees and open decisions. It is not a feature inventory. See [implemented language subset](docs/LANGUAGE_SUBSET.md) for current behavior, [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for compiler algorithms and representation proposals, and [TODO.md](TODO.md) for priorities. Proposed rules are not accepted until explicitly marked as such.
 
 ## 1. Summary
 
@@ -234,7 +234,7 @@ def factorial(n, acc = 1)
 ### 5.5 Evaluation, lambdas, and callbacks
 
 - Evaluation is strict (eager).
-- Higher-order functions (`map`, `reduce`, `filter`, and similar) specialize statically. Passing a lambda does not require heap allocation; implementation strategies are described in [implementation](LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
+- Higher-order functions (`map`, `reduce`, `filter`, and similar) specialize statically. Passing a lambda does not require heap allocation; implementation strategies are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Functions and lambdas are first-class values with concrete function types `Fn[parameters..., return]`, determined by parameter types and return type, not by implementation identity. Every `Fn` is pure (see Callback purity below). Lambda parameter types are specialized from a contextual `Fn` type where one exists; otherwise annotate them.
 - **Two kinds of function value (proposed, D2).**
   - A *function reference* is a named function or a noncapturing lambda. It is an unowned reference and can be stored in records and arrays, returned, and passed anywhere an `Fn` is expected.
@@ -351,7 +351,7 @@ def norm(p)
 
 `norm` works with any compatible record containing `x` and `y`.
 
-- Structural compatibility is checked at compile time. Functions specialize for concrete argument types; implementation-specific caching and layout specialization are described in [implementation](LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
+- Structural compatibility is checked at compile time. Functions specialize for concrete argument types; implementation-specific caching and layout specialization are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Constraints are named capabilities such as `Eq`, `Hash`, `Ord`, `Num`, and `Format`. They give early, readable errors and are satisfied **structurally**, by the existence of the required operations, with no `impl` declarations (provisional; section 14). `Format` means a type has `str` (section 9).
 - Optional annotations support recursion, interfaces, and numeric precision.
 - Users cannot override hashing or key equality (proposed, D10): keys are structural (6.5). `str` is customized by an ordinary overload `def str(this: T) -> string`, which interpolation and composite formatting use. Associated types are not planned for v1.
@@ -372,14 +372,17 @@ def __add__(a: {x: f32, y: f32}, b: {x: f32, y: f32})
 - Compiler-recognized primitives support optimized numerical lowering.
 - **Equality:** `==` and `!=` compare values of the same static type. Scalars use their usual comparisons (`f64` follows IEEE-754: NaN is unequal to itself, and signed zeros are equal). Records compare fields recursively, optionals compare presence then payload, and tagged unions compare the active label then payload. Nested arrays in records or optionals compare by length and elements. Comparison has no ownership or identity effect.
 - **Array equality (proposed, D15):** `Array[T] == Array[T]` is whole-value equality returning a scalar `bool`: equal lengths, then elementwise equality with the element rules above (so `[NaN] == [NaN]` is `false`). Elementwise comparison uses named functions (`equal`, `greater`, and so on).
-- **No equality for functions or dictionaries.** Insertion-ordered iteration makes dictionary order observable, so two dictionaries built in different orders are not interchangeable values. A composite comparison that would need either (for example a record containing a dictionary) is a compile-time error.
-- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, and tagged unions whose payloads are recursively such keys. Arrays, dictionaries, and functions are not keys. Hashes depend on values and union tags, never identities, and are implementation details, not stable serialized values. Key equivalence differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. Because iteration follows insertion order, the hash function is not observable (proposed, D23): it is an implementation choice behind a fixed seed. A fixed seed is not hash-flooding resistant; a seeded `Dict` constructor for untrusted keys is a possible later addition.
+- **Dictionary equality:** `Dict[K,V]` is an unordered mapping. Two dictionaries of the same type compare equal when they contain equivalent keys and equal corresponding values, regardless of insertion order or storage layout. Values compare recursively, as in records (including nested arrays). Key matching uses dictionary key equivalence, not ordinary `==`. Direct and nested dictionary comparison follow the same rule.
+- **Dictionary iteration:** `Dict` has no semantic insertion history. Iteration order is unspecified and may differ between equal mappings, implementations, or after updates. Iteration observes a snapshot of the value. For portable deterministic traversal, explicitly order the keys when they have an ordering, or use a collection that promises order.
+- **Ordered dictionaries:** a separate, deferred `OrderedDict[K,V]` uses the same key equivalence as `Dict` and preserves insertion order; replacement of an existing key keeps its position, while a newly inserted key appears at the end. Growth and CoW preserve that order. The order is part of the observable value. Its equality, deletion/reinsertion details and API are open; do not assume interchangeability with `Dict` or introduce implicit conversions. Implement as a library collection when there is a concrete need.
+- **No equality for functions.** A composite comparison requiring an unsupported equality (for example, a record containing a function) is a compile-time error.
+- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, and tagged unions whose payloads are recursively such keys. Arrays, dictionaries, and functions are not keys. Hashes depend on values and union tags, never identities, and are implementation details, not stable serialized values. Key equivalence differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. Hash algorithms and seed policy are implementation choices (D23). They cannot change lookup or equality; they may affect unspecified `Dict` iteration order, but not `OrderedDict` iteration. A fixed seed is not hash-flooding resistant; seeded hashing for untrusted keys remains an implementation/security decision.
 
 ### 6.6 Layout and recursive types
 
 Records are inline by default. Physical layout does not affect structural identity or value semantics. Layout annotations (provisional), including `@layout(aos)` for FFI and I/O, are separate from types.
 
-Recursive types are proposed (D9): recursion is through named declarations, not anonymous structural types. The defining module and name identify types within a recursive group. Cycle-closing edges are automatically boxed by a deterministic rule, with diagnostics identifying them; no override annotation in v1. The [boxing and layout strategy](LANGUAGE_IMPLEMENTATION.md#66-layout) is an implementation proposal.
+Recursive types are proposed (D9): recursion is through named declarations, not anonymous structural types. The defining module and name identify types within a recursive group. Cycle-closing edges are automatically boxed by a deterministic rule, with diagnostics identifying them; no override annotation in v1. The [boxing and layout strategy](docs/LANGUAGE_IMPLEMENTATION.md#66-layout) is an implementation proposal.
 
 ### 6.7 Handles instead of pointers
 
@@ -389,7 +392,7 @@ Recursive types are proposed (D9): recursion is through named declarations, not 
 
 ### 6.8 Type identity
 
-Type identity is structural across modules and execution modes (subject to the labeled-union and recursive-type rules). Ordinary values have no user-facing runtime type ID, reflection or dynamic typing. Canonical compiler descriptors are described in [implementation](LANGUAGE_IMPLEMENTATION.md#68-type-descriptors-compiler-internal).
+Type identity is structural across modules and execution modes (subject to the labeled-union and recursive-type rules). Ordinary values have no user-facing runtime type ID, reflection or dynamic typing. Canonical compiler descriptors are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#68-type-descriptors-compiler-internal).
 
 ## 7. Arrays and Numerics
 
@@ -422,11 +425,11 @@ Multi-index `a[i, j]` and partial indexing remain possible library extensions th
 
 ### 7.2 Arrays of records and column projection
 
-Arrays of records have ordinary array value semantics. Given `ps: Array[Particle]`, `ps.pos` projects an `Array[Vec2[f32]]`. A column update on a mutable root preserves other snapshots. Default SoA storage, per-column CoW, tagged-union and nested-array fallbacks are [implementation targets](LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). Layout is not observable except through explicit layout contracts and copy diagnostics.
+Arrays of records have ordinary array value semantics. Given `ps: Array[Particle]`, `ps.pos` projects an `Array[Vec2[f32]]`. A column update on a mutable root preserves other snapshots. Default SoA storage, per-column CoW, tagged-union and nested-array fallbacks are [implementation targets](docs/LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). Layout is not observable except through explicit layout contracts and copy diagnostics.
 
 ### 7.3 Small vectors
 
-`Vec2`, `Vec3`, `Vec4` and `Mat4` are ordinary records; no special SIMD register type is exposed. See [SIMD strategy](LANGUAGE_IMPLEMENTATION.md#73-two-kinds-of-simd).
+`Vec2`, `Vec3`, `Vec4` and `Mat4` are ordinary records; no special SIMD register type is exposed. See [SIMD strategy](docs/LANGUAGE_IMPLEMENTATION.md#73-two-kinds-of-simd).
 
 ### 7.4 Functional transformations and fusion
 
@@ -472,14 +475,14 @@ Functions accept compatible scalars or arrays. Reductions initially operate over
 - **Virtual lane width (proposed, D16):** 8 elements for every element type. A tail shorter than 8 is padded with the operation's identity, which for addition is `-0.0`, so `sum([-0.0])` is `-0.0`. The empty sum is `+0.0`.
 - FMA contraction is explicit, not automatic.
 - `@fast` opts a function out of these guarantees (proposed, D17). It applies per function, lexically. It drops only the reassociation and FMA-contraction constraints, never traps or integer wrapping, and an inlined callee keeps its own mode.
-- Hash tables use a fixed seed and iterate in insertion order.
+- `Dict` iteration order is unspecified, so computations, formatting, serialization and effects that depend on that order are outside the cross-implementation determinism guarantee. Use an explicit ordering or `OrderedDict` when order matters. `OrderedDict` preserves the insertion order of its input operations, not a canonical sorted order.
 - Decimal literals must parse to correctly rounded values in every execution mode.
 - When several elements of a vectorized or parallel operation trap, the failure at the lowest element index is reported (proposed, D4). The choice is deterministic.
-- Result: lockstep netcode, replays, and reproducible tests are possible.
+- Result: lockstep netcode, replays, and reproducible tests are possible when programs use deterministic operations and do not depend on unspecified collection order.
 
 ### 7.7 Execution independence
 
-Hardware selection, vector width and instruction selection do not alter the deterministic semantics above. See [CPU targeting](LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
+Hardware selection, vector width and instruction selection do not alter the deterministic semantics above. See [CPU targeting](docs/LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
 
 ## 8. Memory Model
 
@@ -487,19 +490,19 @@ Hardware selection, vector width and instruction selection do not alter the dete
 
 Values are independent; sharing and copy-on-write are invisible except through performance and diagnostics. Ordinary backing buffers use reference counting; inline aggregate values are not separately counted. A missed uniqueness proof is not a program error. Nested updates preserve value semantics whether or not a buffer can be reused.
 
-**Thread confinement (proposed, D5):** ordinary buffers are thread-confined. Parallel transformations initially accept only flat element, result and captured-value types with no managed children. Managed callback temporaries remain thread-local and cannot escape. Operations over managed types run sequentially with a performance diagnostic, not an error. Widening these rules is a separate decision. See [implementation strategy](LANGUAGE_IMPLEMENTATION.md#81-strategy-lenient-with-optional-strictness).
+**Thread confinement (proposed, D5):** ordinary buffers are thread-confined. Parallel transformations initially accept only flat element, result and captured-value types with no managed children. Managed callback temporaries remain thread-local and cannot escape. Operations over managed types run sequentially with a performance diagnostic, not an error. Widening these rules is a separate decision. See [implementation strategy](docs/LANGUAGE_IMPLEMENTATION.md#81-strategy-lenient-with-optional-strictness).
 
 ### 8.2 Deterministic lifetimes and regions
 
 Owned values use scope-based deterministic drop; there are no finalizers, so exact drop timing is not observable. No tracing GC is needed because values cannot form mutable shared cycles. Regions are compiler-internal allocation strategies, distinct from library pools (`Pool[T]`, §6.7).
 
-**Proposed (D21):** no exposed regions in v1. If exposed later, escape from a region copies into the enclosing allocator rather than rejecting the program; the certain-copy diagnostic applies (§8.4). Avoiding lifetime syntax is a goal, not a guarantee. Source syntax, escape through callees and parameter conventions remain open. See [region implementation proposals](LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
+**Proposed (D21):** no exposed regions in v1. If exposed later, escape from a region copies into the enclosing allocator rather than rejecting the program; the certain-copy diagnostic applies (§8.4). Avoiding lifetime syntax is a goal, not a guarantee. Source syntax, escape through callees and parameter conventions remain open. See [region implementation proposals](docs/LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
 
 ### 8.3 Parameter conventions
 
 Parameters are immutable in source. The compiler infers borrowed or consumed conventions without changing value semantics; consumption permits reuse when the caller gives up its value. Conventions belong in module interfaces (§11).
 
-**Proposed (D3, D31):** infer conventions per specialization, including recursive groups. `Fn` values have a fixed borrowed convention, with adapter copies when required. An edit that adds a caller copy should be diagnosable. Explicit exported convention annotations remain open. See [inference strategy](LANGUAGE_IMPLEMENTATION.md#83-parameter-conventions).
+**Proposed (D3, D31):** infer conventions per specialization, including recursive groups. `Fn` values have a fixed borrowed convention, with adapter copies when required. An edit that adds a caller copy should be diagnosable. Explicit exported convention annotations remain open. See [inference strategy](docs/LANGUAGE_IMPLEMENTATION.md#83-parameter-conventions).
 
 ### 8.4 In-place diagnostics
 
@@ -523,7 +526,7 @@ Controls:
 
 ### 8.5 Shared data
 
-`Shared[T]` is the opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](LANGUAGE_IMPLEMENTATION.md#85-shared-data).
+`Shared[T]` is the opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#85-shared-data).
 
 ## 9. Strings
 
@@ -555,7 +558,7 @@ let literal = f"Braces: {x}; marker: \${name}"
 
 **Planned contents**
 
-- Collections built on arrays: `Dict`, `Set`, `Deque`, `Heap`. Rank-1 `Array[T]` plays the role of Python's list. Iteration is insertion-ordered with a fixed hash seed; key rules are in 6.5.
+- Collections built on arrays: `Dict`, `Set`, `Deque`, `Heap`, and a deferred `OrderedDict`. Rank-1 `Array[T]` plays the role of Python's list. Only `OrderedDict` promises insertion order; dictionary key and equality rules are in 6.5.
 - `Std.Functional`: `fold` and friends (`count_if`, `any`, `all`, `find_index`, `partition`, `enumerate`, `map_with_context`), written as ordinary functions over loops.
 - `Std.Numeric` and math: matrices and vectors, quaternions, explicitly seeded deterministic random number generators, FFT, and linear algebra.
 - `Std.Filesystem`, I/O, time, and threading. Filesystem failures are returned as `Result`-style unions.
@@ -582,7 +585,7 @@ export def process(data)
 - Imports are initially acyclic and resolved independently of statement order. Structural records stay compatible across modules; generic specialization uses the defining declaration and canonical concrete types.
 - Module-level `let` bindings are evaluated at **compile time** and cause no runtime module initialization. Evaluation is pure by default (no I/O or FFI); effectful compile-time code requires an explicit per-package opt-in, and every compile-time result that reaches an exported signature or constant is part of the interface fingerprint (proposed, D28).
 
-**Separate compilation.** Module interfaces preserve exported types, signatures, layouts, inferred conventions and generic definitions needed for specialization. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. Artifact formats and ABI details are implementation work; see [language implementation](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+**Separate compilation.** Module interfaces preserve exported types, signatures, layouts, inferred conventions and generic definitions needed for specialization. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. Artifact formats and ABI details are implementation work; see [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
 ## 12. Python Familiarity
 
@@ -599,11 +602,11 @@ What Python users will expect, and what Sirius provides:
 
 Native compilation and eventual interpretation must share the same typed MIR value semantics. A simple unoptimized interpreter should serve as the reference for differential testing, and support a REPL. Native and interpreted code should eventually interoperate. Compile-time evaluation is pure by default with effectful code behind an explicit per-package opt-in (D28 proposed); syntax and staging remain open.
 
-The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
 ## 14. Open Decisions
 
-IDs (D1 to D33) are stable references. Each entry is either **Open** or carries a **Proposed** resolution. A proposal is not accepted until explicitly promoted; until then it is a scheduling input, not settled design. See [historical merge notes](docs/history/design-merge.md) for earlier decisions.
+IDs (D1 to D33) are stable references. The deferred `OrderedDict` equality and API decisions are recorded in §6.5. Each entry is either **Open** or carries a **Proposed** resolution. A proposal is not accepted until explicitly promoted; until then it is a scheduling input, not settled design. Earlier design merge notes are available in the pre-removal repository revisions.
 
 **Language semantics**
 
@@ -636,12 +639,12 @@ IDs (D1 to D33) are stable references. Each entry is either **Open** or carries 
 
 - **D19 Default of `warn`.** *Proposed (8.4):* always warn for certain copies of dynamic arrays in loops, otherwise above a per-package threshold (default 4 KiB). Open: the exact threshold mechanism.
 - **D20 Handles.** *Proposed (6.7):* 32-bit index plus 32-bit generation; `pool[!h]` panics and `pool[?h]` returns `Optional` on a stale handle.
-- **D21 Region API.** *Proposed (8.2):* regions are not exposed in v1. Open if they ever are: the `with ... as r` syntax, the escape rule (a copy into the enclosing allocator, reported as a certain-copy diagnostic, not a type error), and how region-allocated values pass through callees and parameter conventions. The shared immortal sentinel is a separate [implementation proposal](LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
+- **D21 Region API.** *Proposed (8.2):* regions are not exposed in v1. Open if they ever are: the `with ... as r` syntax, the escape rule (a copy into the enclosing allocator, reported as a certain-copy diagnostic, not a type error), and how region-allocated values pass through callees and parameter conventions. The shared immortal sentinel is a separate [implementation proposal](docs/LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
 
 **Strings and library**
 
 - **D22 Strings.** *Proposed (9):* validated UTF-8, byte-offset slicing, `Optional[u8]` from `byte_at`, raw bytes as `Array[u8]` with `from_utf8`, and Unicode beyond ASCII in `Std.Unicode.*`.
-- **D23 Dict hashing.** *Proposed (6.5):* the hash function is an implementation choice behind a fixed seed, invisible because iteration follows insertion order; no user-defined hashing.
+- **D23 Dict hashing.** *Proposed (6.5):* no user-defined hashing; algorithm and seed are implementation choices. Lookup and equality are independent of them, but `Dict` iteration is unspecified. `OrderedDict` iteration is insertion-ordered independently of hashing. Seed policy and collision resistance remain open.
 - **D24 Prelude contents.** *Proposed (10):* compiler-known names plus `abs`, `min`, `max`.
 
 **Syntax**
@@ -654,14 +657,14 @@ IDs (D1 to D33) are stable references. Each entry is either **Open** or carries 
 **Implementation and tooling**
 
 - **D29 MIR design.** Open: how SoA columns and `dup`/`drop` are represented; portable MIR formats and registration and dispatch ABIs.
-- **D30 Backends.** *Proposed ([backend requirements](LANGUAGE_IMPLEMENTATION.md#134-c-backend-requirements)):* C only until M2 and M3; the interpreter is the fast-iteration backend; Cranelift and LLVM only on evidence.
+- **D30 Backends.** *Proposed ([backend requirements](docs/LANGUAGE_IMPLEMENTATION.md#134-c-backend-requirements)):* C only until M2 and M3; the interpreter is the fast-iteration backend; Cranelift and LLVM only on evidence.
 - **D31 Separate compilation.** *Proposed (11):* two-level fingerprints, with conventions and layouts in the interface hash. Open: the exact interface format.
 - **D32 Packages and build tooling.** Open: build system, dependency format, and how per-package lint settings and the compile-time effect opt-in are declared.
 - **D33 FFI.** *Proposed:* v1 covers scalars, `@layout(aos)` records, and borrowed `Array[scalar]` as a pointer and length, with no callbacks and no ownership transfer across the boundary. Open: everything beyond that.
 
 ## 15. Future Improvements
 
-Long-term possibilities, **not an implementation priority order**. See [implementation directions](LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations) and the active [TODO.md](TODO.md).
+Long-term possibilities, **not an implementation priority order**. See [implementation directions](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations) and the active [TODO.md](TODO.md).
 
 **High priority**
 

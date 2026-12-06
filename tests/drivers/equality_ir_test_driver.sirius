@@ -21,4 +21,21 @@ def main() -> i64
 	let out_of_bounds = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 99, "=="), IR.Return(0)], [IR.TYPE_I64, table.id, IR.TYPE_BOOL])
 	if IR.verify_module(out_of_bounds) != "main: undefined input slot"
 		return 5
+	let dict = IR.intern_dict(table.table, IR.TYPE_STRING, IR.TYPE_I64)
+	let other = IR.intern_dict(dict.table, IR.TYPE_I64, IR.TYPE_I64)
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeDict(1), IR.MakeDict(2)]
+	let code = prefix.append(IR.ValueCompare(3, 1, 2, "==")).append(IR.Return(0))
+	let good_dict = entry(other.table, code, [IR.TYPE_I64, dict.id, dict.id, IR.TYPE_BOOL])
+	if IR.verify_module(good_dict) != "" or Emit.emit(good_dict).error != ""
+		return 6
+	let mismatch = entry(other.table, code, [IR.TYPE_I64, dict.id, other.id, IR.TYPE_BOOL])
+	if IR.verify_module(mismatch) != "main: invalid structural comparison"
+		return 7
+	let ordered = entry(other.table, prefix.append(IR.ValueCompare(3, 1, 2, "<")).append(IR.Return(0)), [IR.TYPE_I64, dict.id, dict.id, IR.TYPE_BOOL])
+	if IR.verify_module(ordered) != "main: invalid structural comparison operator"
+		return 8
+	let array = IR.find_array(other.table, IR.TYPE_I64)
+	let direct_array = entry(other.table, [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "=="), IR.Return(0)], [IR.TYPE_I64, array, IR.TYPE_BOOL])
+	if IR.verify_module(direct_array) != "main: invalid structural comparison"
+		return 9
 	return 0

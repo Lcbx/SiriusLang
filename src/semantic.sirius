@@ -1231,7 +1231,8 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			Parser.Compare
 				type = boolean
 				let op = name(parsed, node.token)
-				if IR.is_array(type_table, types[!node.left]) or IR.is_dict(type_table, types[!node.left]) or types[!node.left] != types[!node.right] or ((types[!node.left] == boolean or IR.is_enum(type_table, types[!node.left]) or IR.is_optional(type_table, types[!node.left]) or IR.is_record(type_table, types[!node.left]) or IR.is_union(type_table, types[!node.left])) and op != "==" and op != "!=")
+				let left = types[!node.left]
+				if IR.is_array(type_table, left) or left != types[!node.right] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
 					error = "invalid comparison operands"
 			Parser.Negate | Parser.Subtract | Parser.Multiply | Parser.Divide | Parser.Remainder | Parser.BitAnd | Parser.BitOr | Parser.ShiftLeft | Parser.ShiftRight
 				type = integer

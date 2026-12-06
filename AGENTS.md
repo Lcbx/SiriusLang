@@ -4,16 +4,15 @@
 
 - Active development is the self-hosted compiler in `src/`.
   `LANGUAGE_DESIGN.md` is authoritative for intended language semantics,
-  design goals and open decisions. Its Appendix B describes the original compiler,
-  not current implementation status.
+  design goals and open decisions, not current implementation status.
 - Inspect the active source and tests to establish actual behavior. Use
   `README.md` for orientation, `docs/LANGUAGE_SUBSET.md` for the supported
-  subset, `docs/COMPILER_INTERNALS.md` for implementation details, and `TODO.md` for active
-  priorities, and `docs/history/reusable.md` for selective reuse of the original compiler.
+  subset, `docs/LANGUAGE_IMPLEMENTATION.md` for implementation details, and `TODO.md`
+  for active priorities. Recover historical reuse notes from pre-removal revisions.
 - The original compiler, runtime, interpreter, seed and historical test tools
   have been removed. Recover their source from the pre-removal revision if
-  needed. `docs/history/` and the old standard-library sources are historical porting
-  references, not competing specifications. See `examples/README.md` for
+  needed. Historical documentation and the old standard-library sources are
+  porting references, not competing specifications. See `examples/README.md` for
   examples verified with the current compiler and those awaiting porting.
 
 ## Language direction
@@ -31,7 +30,10 @@ Target arrays have static rank, dynamic shape, CoW buffers and default SoA
 layout for records. Fusion, SIMD and parallelism preserve semantics; numerics
 are deterministic by default. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
-current ARC and array-of-struct storage are transitional. The target pipeline
+current ARC and array-of-struct storage are transitional. `Dict` has unordered
+mapping semantics and content equality; `OrderedDict` is a deferred separate
+collection. Do not promise deterministic traversal of ordinary dictionaries.
+The target pipeline
 is AST → typed HIR → specialization → typed MIR with explicit `dup`/`drop` → C11.
 MIR interpretation is a longer-term design target, not a rewrite prerequisite.
 

@@ -226,6 +226,12 @@ export def field_index(table: TypeTable, type: i64, name: string) -> i64
 			return i
 	return -1
 
+# Direct structural comparison is a logical operation, not a storage class.
+# Direct array comparison remains reserved (D15); nested array comparisons
+# are already supported by aggregate equality helpers.
+export def structural_comparison_type(table: TypeTable, type: i64) -> bool
+	return is_record(table, type) or is_union(table, type) or is_optional(table, type) or is_dict(table, type)
+
 # A stored record has no nominal constructor label. When converting a
 # previously built aggregate, only a uniquely matching union alternative may
 # be used; direct record constructors are handled contextually by the checker.
@@ -1521,7 +1527,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if not in_bounds(left, program.slots) or not in_bounds(right, program.slots)
 					return invalid_flow("undefined input slot")
 				if Instruction.index(instruction) == Instruction.index(ValueCompare)
-					if not typed or types[!left] != types[!right] or (not is_record(table, types[!left]) and not is_union(table, types[!left]) and not is_optional(table, types[!left]))
+					if not typed or types[!left] != types[!right] or not structural_comparison_type(table, types[!left])
 						return invalid_flow("invalid structural comparison")
 					if op != "==" and op != "!="
 						return invalid_flow("invalid structural comparison operator")

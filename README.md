@@ -56,7 +56,7 @@ The second command compiles the compiler's own source graph. The single-file CLI
 | Memory | Inline aggregates, reference-counted strings and collection buffers, inferred borrowing and consuming parameters, last-use transfers |
 | Execution | Native C11 generation, self-hosting and typed MIR verification |
 
-Important gaps: floating-point arithmetic, general first-class callbacks and generics, multidimensional/SoA arrays, numerical broadcasting and fusion, complete Unicode semantics, library-based dictionaries, and the MIR interpreter. Dictionary iteration currently follows hash slots, not insertion order. See [implemented language subset](docs/LANGUAGE_SUBSET.md) for syntax, precise restrictions and divergences from the design.
+Important gaps: floating-point arithmetic, general first-class callbacks and generics, multidimensional/SoA arrays, numerical broadcasting and fusion, complete Unicode semantics, library-based dictionaries, and the MIR interpreter. `Dict` is an unordered mapping with content equality; iteration currently follows hash slots and has no ordering guarantee. A distinct `OrderedDict` is deferred and not implemented. See [implemented language subset](docs/LANGUAGE_SUBSET.md) for syntax, precise restrictions and divergences from the design.
 
 ## Repository map
 
@@ -98,11 +98,11 @@ Auditing checks reference credits and leaks on normal process exit. Optional sam
 | --- | --- |
 | [LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md) | Intended language semantics, goals and open decisions |
 | [Implemented language subset](docs/LANGUAGE_SUBSET.md) | Current behavior, examples and implementation limits |
-| [Compiler internals](docs/COMPILER_INTERNALS.md) | Typed IR, ownership passes, borrowing, verification and physical slots |
+| [Language implementation](docs/LANGUAGE_IMPLEMENTATION.md) | Typed IR, ownership passes, borrowing, verification, physical layouts and implementation proposals |
 | [Build, test and audit tooling](docs/TOOLING.md) | CLI, compiler selection, bootstrap, auditing and profiling |
 | [Runtime contracts](runtime/README.md) | C ABI, ownership transfers and audit instrumentation |
 | [TODO.md](TODO.md) | Development priorities and evidence for remaining work |
 | [AGENTS.md](AGENTS.md) | Contributor and implementation directives |
-| [Historical documentation](docs/history/) | Original compiler feature inventory and reuse notes; not current specifications |
+| Historical documentation (pre-removal revisions) | Original compiler feature inventory and reuse notes; not current specifications |
 
 The design document is authoritative for intended semantics. The implementation and tests establish current behavior. Historical compiler documentation, examples and library sources should be used selectively as porting references, not as evidence of implemented features.

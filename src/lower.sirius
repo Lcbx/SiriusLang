@@ -592,7 +592,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				let type = checked.types[!node.left]
 				if type == IR.TYPE_STRING
 					instructions = instructions.append(IR.StringCompare(i, node.left, node.right, op))
-				elif IR.is_record(checked.type_table, type) or IR.is_union(checked.type_table, type) or IR.is_optional(checked.type_table, type)
+				elif IR.structural_comparison_type(checked.type_table, type)
 					instructions = instructions.append(IR.ValueCompare(i, node.left, node.right, op))
 				else
 					instructions = instructions.append(IR.Compare(i, node.left, node.right, op))
