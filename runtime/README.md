@@ -31,18 +31,24 @@ independent caller storage (leaving it unchanged on a miss). For proven
 single-field reads, `s_array_read_soa_column` copies one cell using the
 compiler-calculated packed byte prefix and width; those must denote an
 actual field of the static layout. It returns false on a miss without
-writing the destination. The common append, set, consuming get, retain/release and uniqueness operations
+writing the destination. `s_array_soa_column` additionally returns a borrowed
+read-only byte span and logical length; its caller supplies a verified prefix
+and width, and must keep the owner live and unchanged throughout use. Empty
+spans have NULL data. Fixed-size `memcpy` into a typed scalar avoids alignment
+and effective-type assumptions and permits C auto-vectorization. The emitted
+scalar helper calls `s_soa_column_index` for checked negative indexing before
+loading. The span may not survive growth, replacement, consumption or release;
+it is not a Sirius-level value. The common append, set, consuming get, retain/release and uniqueness operations
 preserve the layout. `s_array_at` rejects an in-range SoA read because there
 is no stable row address. A shared update copies all columns; unique growth
 moves columns from last to first after reallocating. Negative index
-normalization remains in generated C. Array header and actual payload bytes
+normalization remains in generated C or the inline span index helper. Array header and actual payload bytes
 participate in the existing memory counters. Constructor-lineage and escape
 report tooling do not yet describe SoA sites (escape-report emission is
 rejected with this mode).
 
 The group is reference-counted once. This deliberately does not implement
-independently counted columns, managed columns, column projection, SIMD or
-ranked arrays. See [grouped baseline](../benchmarks/memory/soa-grouped.md) and [single-field measurements](../benchmarks/memory/soa-column-reads.md).
+independently counted columns, managed columns, first-class column projection, automatic SIMD kernel lowering or ranked arrays. See [grouped baseline](../benchmarks/memory/soa-grouped.md) and [single-field measurements](../benchmarks/memory/soa-column-reads.md).
 
 ## Experimental static string ABI
 

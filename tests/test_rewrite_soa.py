@@ -100,7 +100,7 @@ def update(a: Array[Row]) -> Row
 	row.b += 1
 	return row
 def main() -> i64
-	let a = [Row(true, 23, Tag.Second(), -8), Row(false, 91, Tag.Second(), 77)]
+	let a = [Row(true, 23, Tag.Second(), -8), Row(true, 14, Tag.First(), 11), Row(false, 91, Tag.Second(), 77)]
 	print(read_flag(a))
 	print(read_word(a))
 	print(read_tag(a))
@@ -116,6 +116,8 @@ def main() -> i64
 FIELDS_EXPECTED = b'false\n23\n1\n-8\n15\ntrue\n23\n-8\ntrue\ntrue\n'
 BOUNDS = (
     'rec P(x: i64, b: bool)\ndef main() -> i64\n\tlet a = [P(1, true)]\n\tprint(a[!1].x)\n\treturn 0\n',
+    'rec P(x: i64, b: bool)\ndef main() -> i64\n\tlet a = [P(1, true)]\n\tprint(a[!-2].x)\n\treturn 0\n',
+    'rec P(x: i64, b: bool)\ndef main() -> i64\n\tlet a = Array[P]()\n\tprint(a[!0].x)\n\treturn 0\n',
     'rec P(x: i64, b: bool)\ndef main() -> i64\n\tvar a = [P(1, true)]\n\ta[!-2] = P(2, false)\n\treturn 0\n',
     'rec P(x: i64, b: bool)\ndef main() -> i64\n\tvar a = Array[P]()\n\ta[!0] = P(2, false)\n\treturn 0\n',
 )
@@ -125,6 +127,7 @@ BOUNDS = (
 # consuming extraction for a trivial record. The miss must also consume.
 RUNTIME_PROBE = r'''#include "sirius_rewrite_runtime.h"
 #include <assert.h>
+#include <string.h>
 typedef struct { bool a; uint64_t b; bool c; } Row;
 static const S_SoaField fields[] = {
     {offsetof(Row, a), sizeof(bool)}, {offsetof(Row, b), sizeof(uint64_t)},
@@ -154,6 +157,39 @@ int main(int argc, char **argv) {
     assert(!s_array_read_soa_column(saved, -1, sizeof(bool), sizeof word, &word) && word == 16);
     assert(!s_array_read_soa_column(saved, 17, sizeof(bool), sizeof word, &word) && word == 16);
     assert(s_array_read_soa_column(saved, 16, sizeof(bool) + sizeof(uint64_t), sizeof flag, &flag) && !flag);
+    /* Odd literal and cloned capacities are deliberately unaligned. */
+    Row literal[] = {{true, 23, false}, {false, 44, true}, {true, 61, false}};
+    S_Array *odd = s_array_make_soa(3, literal, &layout);
+    S_Array *empty = s_array_make_soa(0, NULL, &layout);
+    S_SoaColumn column = s_array_soa_column(empty, sizeof(bool), sizeof word);
+    assert(!column.data && !column.length);
+    s_array_release(empty);
+    column = s_array_soa_column(odd, sizeof(bool), sizeof word);
+    assert(column.length == 3 && column.data);
+    size_t index = s_soa_column_index(column, -3);
+    memcpy(&word, column.data + index * sizeof word, sizeof word);
+    assert(word == 23);
+    index = s_soa_column_index(column, -1);
+    memcpy(&word, column.data + index * sizeof word, sizeof word);
+    assert(word == 61);
+    S_Array *snapshot = s_array_retain(odd);
+    row.b = 99;
+    s_array_set_item_take(&odd, 1, &row);
+    /* Reacquire after mutation; both independently owned arrays still agree
+       with their respective logical values. */
+    column = s_array_soa_column(odd, sizeof(bool), sizeof word);
+    memcpy(&word, column.data + sizeof word, sizeof word);
+    assert(word == 99);
+    column = s_array_soa_column(snapshot, sizeof(bool), sizeof word);
+    memcpy(&word, column.data + sizeof word, sizeof word);
+    assert(word == 44);
+    odd = s_array_append_item_take(odd, &row);
+    column = s_array_soa_column(odd, sizeof(bool), sizeof word);
+    assert(column.length == 4);
+    memcpy(&word, column.data + 3 * sizeof word, sizeof word);
+    assert(word == 99);
+    s_array_release(snapshot);
+    s_array_release(odd);
     s_array_release_moved(saved);
     return 0;
 }
@@ -188,6 +224,8 @@ def main():
                         selected = set(re.findall(r'array_get_\d+_field_(\d+)\(', body))
                         assert selected == (set('0123') if soa else set()), (soa, policy, selected)
                         assert re.search(r'array_get_\d+\(', body), (soa, policy)
+                        assert ('s_array_soa_column(' in text) == soa
+                        assert ('s_soa_column_index(' in text) == soa
                     if soa and program == MIXED:
                         # Managed record, nested array and optional cells remain AoS.
                         assert 's_array_make(' in text and 'copy_item_' in text

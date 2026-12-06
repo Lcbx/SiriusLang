@@ -318,6 +318,9 @@ The lexer and small compiler workload are not full self-compilation benchmarks. 
 .build/sirius --experimental-soa input.sirius .build/soa.c
 cc -std=c11 -O2 -DSIRIUS_EXPERIMENTAL_SOA -I runtime .build/soa.c runtime/sirius_rewrite_runtime.c -lm -o .build/soa
 python tools/benchmark_rewrite_soa.py --cc clang --json .build/soa.json
+python tools/benchmark_soa_kernels.py --cc clang --json .build/soa-kernels.json
+# Optional host-specific ISA comparison (not portable output):
+python tools/benchmark_soa_kernels.py --cc clang --native --json .build/soa-kernels-native.json
 ```
 
 The SoA option comes before static-literal, audit and ownership options.

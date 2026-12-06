@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "cc": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "native": false,
+  "size": 262147,
+  "passes": 100,
+  "repeats": 7,
+  "kernel_sha256": "f27064bad5b76e183222c16e7890353f0ecedb32b5fa59e7c917cb91952a7833",
+  "driver_sha256": "0686b03178d1ba809101c71675e037357ec597717f2021e99593cebdb2e4c3b4",
+  "header_sha256": "57e58adffd8a6eaa01ee309cce2690f284485e38bee2654b8334f8092ab5abd0",
+  "runtime_sha256": "0cafde2895385a58c68ba6cd4cd2063d64fc3ac0a4b80e18915c396248d9d206",
+  "runtime_header_sha256": "ded50173d2e9d80bd7b8d17973c18236c5a98c74a579651c71e011fb9626bc98",
+  "variants": [
+    {
+      "mode": "scalar",
+      "flags": [
+        "-fno-vectorize",
+        "-fno-slp-vectorize"
+      ],
+      "vectorization_remarks": "",
+      "layouts": {
+        "aos": {
+          "add": [
+            0.016295,
+            0.016024,
+            0.016531,
+            0.015742,
+            0.016122,
+            0.015865,
+            0.016137
+          ],
+          "dot": [
+            0.009493,
+            0.009779,
+            0.012551,
+            0.009309,
+            0.008898,
+            0.009218,
+            0.009889
+          ],
+          "add_median": 0.016122,
+          "dot_median": 0.009493
+        },
+        "soa": {
+          "add": [
+            0.01403,
+            0.013133,
+            0.012262,
+            0.012313,
+            0.019784,
+            0.012709,
+            0.013447
+          ],
+          "dot": [
+            0.009863,
+            0.010228,
+            0.01013,
+            0.009786,
+            0.009887,
+            0.010123,
+            0.010632
+          ],
+          "add_median": 0.013133,
+          "dot_median": 0.010123
+        }
+      }
+    },
+    {
+      "mode": "auto",
+      "flags": [
+        "-Rpass=loop-vectorize"
+      ],
+      "vectorization_remarks": "benchmarks/numerics/soa_kernels.c:14:5: remark: vectorized loop (vectorization width: 2, interleaved count: 2) [-Rpass=loop-vectorize]\n   14 |     for (size_t i = 0; i < n; ++i) out[i] = load_word(x, i) + load_word(y, i);\n      |     ^\nbenchmarks/numerics/soa_kernels.c:23:5: remark: vectorized loop (vectorization width: 2, interleaved count: 2) [-Rpass=loop-vectorize]\n   23 |     for (size_t i = 0; i < n; ++i) total += load_word(x, i) * load_word(y, i);\n      |     ^\n",
+      "layouts": {
+        "aos": {
+          "add": [
+            0.020224,
+            0.015419,
+            0.015197,
+            0.016162,
+            0.015236,
+            0.017439,
+            0.018482
+          ],
+          "dot": [
+            0.011722,
+            0.009987,
+            0.009087,
+            0.009206,
+            0.009045,
+            0.009293,
+            0.009496
+          ],
+          "add_median": 0.016162,
+          "dot_median": 0.009293
+        },
+        "soa": {
+          "add": [
+            0.008032,
+            0.008123,
+            0.007556,
+            0.008095,
+            0.007063,
+            0.007817,
+            0.009287
+          ],
+          "dot": [
+            0.018813,
+            0.011841,
+            0.010831,
+            0.010382,
+            0.009577,
+            0.012514,
+            0.013314
+          ],
+          "add_median": 0.008032,
+          "dot_median": 0.011841
+        }
+      }
+    }
+  ],
+  "checksum": "1290924635323958392"
+}

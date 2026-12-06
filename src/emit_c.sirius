@@ -688,7 +688,7 @@ def array_item_helpers(table: IR.TypeTable, soa: bool) -> string
 			var prefix = "0"
 			for field in 0..len(table.entries[!element].fields)
 				let member = "value.f" + str(field)
-				parts = parts.append("static inline " + c + " array_get_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + c + "value = {0}; if (!s_array_read_soa_column(a, managed_array_index(a, i), " + prefix + ", sizeof(" + member + "), &" + member + ")) s_panic(\"index out of bounds\"); return value; }\n")
+				parts = parts.append("static inline " + c + " array_get_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + c + "value = {0}; S_SoaColumn column = s_array_soa_column(a, " + prefix + ", sizeof(" + member + ")); size_t index = s_soa_column_index(column, i); memcpy(&" + member + ", column.data + index * sizeof(" + member + "), sizeof(" + member + ")); return value; }\n")
 				prefix += " + sizeof(((" + c + "*)0)->f" + str(field) + ")"
 			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "value = {0}; if (!s_array_read_soa(a, managed_array_index(a, i), &value)) s_panic(\"index out of bounds\"); return value; }\n")
 		else

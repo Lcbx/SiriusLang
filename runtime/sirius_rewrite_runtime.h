@@ -187,6 +187,19 @@ bool s_array_read_soa(const S_Array *a, int64_t i, void *out);
 /* Compiler-validated packed column prefix and field width (not row offset).
    Copies exactly one cell; no addressable row or borrowed pointer escapes. */
 bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t width, void *out);
+/* Internal read-only borrow of a contiguous column. The compiler supplies
+   an actual field prefix/width. The owner must stay live and unchanged
+   (no growth, replacement, consumption or release) throughout the borrow.
+   No alignment or typed-lvalue guarantee; use fixed-size memcpy loads.
+   Empty spans have NULL data; never perform pointer arithmetic on them. */
+typedef struct { const unsigned char *data; size_t length; } S_SoaColumn;
+S_SoaColumn s_array_soa_column(const S_Array *a, size_t prefix, size_t width);
+static inline size_t s_soa_column_index(S_SoaColumn column, int64_t i) {
+    if (i < 0 && column.length <= INT64_MAX && i >= -(int64_t)column.length)
+        i += (int64_t)column.length;
+    if (i < 0 || (uint64_t)i >= column.length) s_panic("index out of bounds");
+    return (size_t)i;
+}
 #endif
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);

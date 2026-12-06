@@ -429,7 +429,7 @@ Arrays of records have ordinary array value semantics. Given `ps: Array[Particle
 
 ### 7.3 Small vectors
 
-`Vec2`, `Vec3`, `Vec4` and `Mat4` are ordinary records; no special SIMD register type is exposed. See [SIMD strategy](docs/LANGUAGE_IMPLEMENTATION.md#73-two-kinds-of-simd).
+`Vec2`, `Vec3`, `Vec4` and `Mat4` are ordinary records; no special SIMD register type is exposed. SoA primarily enables SIMD across independent array elements and fused numerical kernels, not just compact storage. Vectorization is a backend decision and must preserve wrapping arithmetic, observable traps and the default floating-point rules (7.6). See [SIMD strategy](docs/LANGUAGE_IMPLEMENTATION.md#73-two-kinds-of-simd).
 
 ### 7.4 Functional transformations and fusion
 

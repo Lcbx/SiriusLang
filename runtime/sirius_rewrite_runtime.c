@@ -1254,6 +1254,15 @@ bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t 
     memcpy(out, (const char *)a->data + prefix * a->capacity + (size_t)i * width, width);
     return true;
 }
+S_SoaColumn s_array_soa_column(const S_Array *a, size_t prefix, size_t width) {
+    if (!a) return (S_SoaColumn){NULL, 0};
+    if (!a->soa) s_panic("expected SoA array");
+    /* Like the scalar copy ABI, prefix/width identify a compiler-verified
+       field. The range check protects the payload, not arbitrary schemas. */
+    if (!width || prefix > a->size || width > a->size - prefix) s_panic("invalid SoA column");
+    if (!a->length) return (S_SoaColumn){NULL, 0};
+    return (S_SoaColumn){(const unsigned char *)a->data + prefix * a->capacity, a->length};
+}
 static S_Array *s_soa_clone(const S_Array *a) {
     S_Array *result = s_array_make_storage(a->length, a->size, NULL, NULL);
     result->soa = a->soa;
