@@ -1597,7 +1597,13 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   but only 2,560 peak payload bytes. Five sites account for 99.05% of the
   simultaneous 27.58 MiB generic payload peak: decoded Flow, three generations
   of Instruction arrays and lower-function two-i64 records. Inspect whole-
-  module snapshot lifetime and release superseded bodies/flows when safe;
+  module snapshot lifetime. The [flow lifetime experiment](benchmarks/memory/mir-lifetimes.md)
+  now releases each decoded Flow row after its borrow rewrite, after the
+  module-wide convention fixed point. On the matched preceding graph,
+  peak requested heap falls by 3.63 MiB (11.4%) with either eager or lazy
+  generic payload allocation; copy/resize volume is unchanged. The shared
+  local empty row adds one header and 291 retains. Next investigate safe
+  release of superseded raw/elaborated instruction bodies;
   independently investigate exact-size construction for decode_body, which
   knows its instruction count and accounts for 61.3 MB of resize-in requests.
   Attribute CoW to mutation sites before trying to reduce parser/Flow clones.

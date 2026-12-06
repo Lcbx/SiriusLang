@@ -2973,8 +2973,11 @@ def infer_borrows_checked(module: Module, check_types: bool) -> Module
 					conventions[!id][!arg] = true
 					changed = true
 	var functions = Array[Function]()
+	let empty_flow = Array[Flow]()
 	for id in 0..len(module.functions)
 		functions = functions.append(borrow_function(module.functions[!id], flows[!id], demands[!id], module.type_table))
+		# Conventions have converged; later functions never read this flow row.
+		flows[!id] = empty_flow
 	return Module(functions, module.entry, module.type_table, module.error, module.line)
 
 # Only drop a slot just read or defined on an ordinary fallthrough. The

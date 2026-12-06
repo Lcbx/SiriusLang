@@ -97,3 +97,7 @@ The subsequent [generic array site profile](array-sites.md) separates lazy
 payload allocation from the sentinel comparison, attributes the simultaneous
 payload peak and growth to constructor lineages, and identifies the
 whole-module MIR/decoded-flow snapshots as the next memory target.
+
+The [MIR flow lifetime experiment](mir-lifetimes.md) releases decoded rows
+after each borrow rewrite, reducing matched peak requested heap by 3.63 MiB
+without changing CoW copies or resize volume.
