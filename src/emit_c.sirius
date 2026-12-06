@@ -21,6 +21,22 @@ enum CStorage
 	COptional
 	CUnion
 
+# The current array ABI has two representations. Keep the selection shared
+# with value storage (including function parameters and physical slots).
+def array_storage(element: i64) -> CStorage
+	if element == IR.TYPE_I64
+		return CIntegerArray()
+	return CGenericArray()
+
+# A plan describes the cells of a verified array type, not a new logical type.
+# Sizes and alignment are computed by the target C compiler. Generic cells
+# can be trivial; managed_elements controls callbacks and audit registration.
+rec CArrayLayout(element: i64, storage: CStorage, managed_elements: bool)
+
+def array_layout(table: IR.TypeTable, type: i64) -> CArrayLayout
+	let element = table.entries[!type].payload
+	return CArrayLayout(element, array_storage(element), table.entries[!element].managed)
+
 def c_storage(table: IR.TypeTable, type: i64) -> CStorage
 	if not IR.valid_type(table, type)
 		return CWord()
@@ -32,9 +48,7 @@ def c_storage(table: IR.TypeTable, type: i64) -> CStorage
 		IR.String
 			return CString()
 		IR.Array
-			if table.entries[!type].payload == IR.TYPE_I64
-				return CIntegerArray()
-			return CGenericArray()
+			return array_storage(table.entries[!type].payload)
 		IR.Dictionary
 			return CDictionary()
 		IR.Record
@@ -511,9 +525,10 @@ def equality_definition(table: IR.TypeTable, type: i64) -> string
 			lines = lines.append("case " + str(i) + ": return " + equal_value(table, alternatives[!i].type, "a.data.p" + str(i), "b.data.p" + str(i)) + ";\n")
 		return "".join(lines) + "default: s_panic(\"invalid union tag\"); } }\n"
 	if IR.is_array(table, type)
-		let element = IR.array_element(table, type)
+		let layout = array_layout(table, type)
+		let element = layout.element
 		let name = "equal_A" + str(type)
-		if not managed_array(table, type)
+		if layout.storage == CIntegerArray()
 			return "static inline bool " + name + "(const S_Array_i64 *a, const S_Array_i64 *b) { if (a == b) return true; if (!a || !b || a->length != b->length) return false; for (size_t i = 0; i < a->length; ++i) if (a->data[i] != b->data[i]) return false; return true; }\n"
 		let c = c_type(element, table)
 		let left = "*(" + c + "const *)s_array_at(a, (int64_t)i)"
@@ -592,10 +607,10 @@ def audit_scan_definition(table: IR.TypeTable, type: i64) -> string
 		lines = lines.append("visit(*(" + c_type(type, table) + "const *)cell, context);\n")
 	return "".join(lines) + "}\n"
 
-def audit_array_registration(table: IR.TypeTable, element: i64, array: string) -> string
-	if not IR.has_managed_children(table, element)
+def audit_array_registration(layout: CArrayLayout, array: string) -> string
+	if not layout.managed_elements
 		return ""
-	return "s_array_arc_audit_elements(" + array + ", " + audit_scanner(table, element) + ");\n"
+	return "s_array_arc_audit_elements(" + array + ", scan_item_" + str(layout.element) + ");\n"
 
 def audit_dict_registration(table: IR.TypeTable, key: i64, value: i64, dict: string) -> string
 	return "s_dict_arc_audit_entries(" + dict + ", " + audit_scanner(table, key) + ", " + audit_scanner(table, value) + ");\n"
@@ -620,10 +635,15 @@ def value_definitions(table: IR.TypeTable) -> string
 
 # Only reference-bearing elements need runtime callbacks. Trivial elements
 # use the runtime's raw-byte copy path (not bytewise equality).
-def array_callbacks(table: IR.TypeTable, element: i64) -> string
-	if not IR.has_managed_children(table, element)
+def array_callbacks(layout: CArrayLayout) -> string
+	if not layout.managed_elements
 		return "NULL, NULL"
-	return "copy_item_" + str(element) + ", drop_item_" + str(element)
+	return "copy_item_" + str(layout.element) + ", drop_item_" + str(layout.element)
+
+# Generic constructors and rewraps agree on the C cell size and callbacks.
+# The packed i64 ABI has an implicit int64_t cell size and no callbacks.
+def array_item_abi(table: IR.TypeTable, layout: CArrayLayout) -> string
+	return "sizeof(" + c_type(layout.element, table) + "), " + array_callbacks(layout)
 
 # Generic arrays need a get helper per distinct element descriptor.
 def array_item_helpers(table: IR.TypeTable) -> string
@@ -631,10 +651,11 @@ def array_item_helpers(table: IR.TypeTable) -> string
 	for type in 0..len(table.entries)
 		if not managed_array(table, type) or not IR.runtime_type(table, type)
 			continue
-		let element = IR.array_element(table, type)
+		let layout = array_layout(table, type)
+		let element = layout.element
 		let c = c_type(element, table)
 		let name = str(element)
-		if IR.has_managed_children(table, element)
+		if layout.managed_elements
 			parts = parts.append("static inline void copy_item_" + name + "(void *dst, const void *src) { *(" + c + "*)dst = " + retain_value(table, element, "*(" + c + "const *)src") + "; }\n")
 			parts = parts.append("static inline void drop_item_" + name + "(void *item) { " + release_value(table, element, "*(" + c + "const *)item") + "; }\n")
 		parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "const *ptr = s_array_at(a, managed_array_index(a, i)); if (!ptr) s_panic(\"index out of bounds\"); return " + retain_value(table, element, "*ptr") + "; }\n")
@@ -694,13 +715,16 @@ def rewrap_definition(table: IR.TypeTable, source: i64, target: i64) -> string
 		let item = rewrap_expr(table, IR.optional_payload(table, source), IR.optional_payload(table, target), "value.value", "take")
 		return "static inline O" + str(target) + " " + name + "(" + argument + ") { O" + str(target) + " result = {0}; if (value.has_value) { result.has_value = true; result.value = " + item + "; } return result; }\n"
 	if IR.is_array(table, source) and IR.is_array(table, target)
-		let from_element = IR.array_element(table, source)
-		let to_element = IR.array_element(table, target)
+		# Supported nonidentity array rewraps are between generic cell layouts.
+		let from_layout = array_layout(table, source)
+		let to_layout = array_layout(table, target)
+		let from_element = from_layout.element
+		let to_element = to_layout.element
 		let c = c_type(from_element, table)
 		let converted = rewrap_expr(table, from_element, to_element, "*item", "move")
 		var lines = ["static inline S_Array *" + name + "(" + argument + ") {\n"]
-		lines = lines.append("S_Array *result = s_array_new(sizeof(" + c_type(to_element, table) + "), " + array_callbacks(table, to_element) + ");\n")
-		lines = lines.append(audit_array_registration(table, to_element, "result"))
+		lines = lines.append("S_Array *result = s_array_new(" + array_item_abi(table, to_layout) + ");\n")
+		lines = lines.append(audit_array_registration(to_layout, "result"))
 		lines = lines.append("bool move = take && s_array_is_unique(value);\nfor (size_t i = 0; i < s_array_length(value); ++i) {\n")
 		lines = lines.append(c + "const *item = s_array_at(value, (int64_t)i);\n")
 		lines = lines.append(c_type(to_element, table) + "converted = " + converted + ";\n")
@@ -814,8 +838,9 @@ def dict_insert_call(types: Array[i64], names: Array[string], key: i64, value: i
 def array_set_statement(table: IR.TypeTable, type: i64, target: string, index: string, item: string, take_item: bool) -> string
 	if take_item
 		return "s_array_set_item_take(&" + target + ", managed_array_index(" + target + ", signed_value(" + index + ")), &" + item + ");\n"
-	if managed_array(table, type)
-		if IR.array_element(table, type) == IR.TYPE_BOOL
+	let layout = array_layout(table, type)
+	if layout.storage == CGenericArray()
+		if layout.element == IR.TYPE_BOOL
 			return "{ bool array_item = " + item + " != 0; s_array_set(&" + target + ", managed_array_index(" + target + ", signed_value(" + index + ")), &array_item); }\n"
 		return "s_array_set(&" + target + ", managed_array_index(" + target + ", signed_value(" + index + ")), &" + item + ");\n"
 	return "s_array_i64_set(&" + target + ", array_index(" + target + ", signed_value(" + index + ")), signed_value(" + item + "));\n"
@@ -837,15 +862,17 @@ def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[s
 	lines = lines.append("{ " + c_type(type, table) + "receiver = " + target + "; " + target + " = NULL;\n")
 	if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert)
 		lines = lines.append(target + " = " + dict_insert_call(function.types, names, key, value, takes) + ";\n")
-	elif managed_array(table, type)
-		if len(takes) != 0
-			lines = lines.append(target + " = s_array_append_item_take(receiver, &" + names[!value] + ");\n")
-		elif IR.array_element(table, type) == IR.TYPE_BOOL
-			lines = lines.append("bool array_item = " + names[!value] + " != 0; " + target + " = s_array_append(receiver, &array_item);\n")
-		else
-			lines = lines.append(target + " = s_array_append(receiver, &" + names[!value] + ");\n")
 	else
-		lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
+		let layout = array_layout(table, type)
+		if layout.storage == CGenericArray()
+			if len(takes) != 0
+				lines = lines.append(target + " = s_array_append_item_take(receiver, &" + names[!value] + ");\n")
+			elif layout.element == IR.TYPE_BOOL
+				lines = lines.append("bool array_item = " + names[!value] + " != 0; " + target + " = s_array_append(receiver, &array_item);\n")
+			else
+				lines = lines.append(target + " = s_array_append(receiver, &" + names[!value] + ");\n")
+		else
+			lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
 	for position in takes
 		var take = value
 		if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert) and position == 1
@@ -1169,38 +1196,39 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(store_value(table, value_type, target, retain_value(table, value_type, expr), initialize))
 					lines = lines.append("}\n")
 			IR.MakeArray(dst, inputs, takes)
+				let array = array_layout(table, function.types[!dst])
+				let element = array.element
 				if not IR.has_transfers(takes)
-					let element = IR.array_element(table, function.types[!dst])
 					var items = Array[string]()
 					for input in inputs
 						var value = names[!input]
-						if not managed_array(table, function.types[!dst])
+						if array.storage == CIntegerArray()
 							value = "signed_value(" + names[!input] + ")"
 						items = items.append(value)
 					var data = "NULL"
 					if len(items) > 0
-						if managed_array(table, function.types[!dst])
+						if array.storage == CGenericArray()
 							data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
 						else
 							data = "(int64_t[]){" + ", ".join(items) + "}"
-					if managed_array(table, function.types[!dst])
-						lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ")", initialize))
-						lines = lines.append(audit_array_registration(table, element, names[!dst]))
+					if array.storage == CGenericArray()
+						lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + ", " + data + ", " + array_item_abi(table, array) + ")", initialize))
+						lines = lines.append(audit_array_registration(array, names[!dst]))
 					else
 						lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_make(" + str(len(items)) + ", " + data + ")", initialize))
 				else
 					let positions = IR.taken_positions(takes)
-					let element = IR.array_element(table, function.types[!dst])
 					let items = construction_values(table, function.types, names, inputs, positions)
 					let data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
-					lines = lines.append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", sizeof(" + c_type(element, table) + "), " + array_callbacks(table, element) + ");\n")
-					lines = lines.append(audit_array_registration(table, element, "constructed"))
+					lines = lines.append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", " + array_item_abi(table, array) + ");\n")
+					lines = lines.append(audit_array_registration(array, "constructed"))
 					for position in positions
 						let take = inputs[!position]
 						lines = lines.append(names[!take] + " = (" + c_type(element, table) + "){0};\n")
 					lines = lines.append(store_named("store_managed_array", names[!dst], "constructed", initialize) + "}\n")
 			IR.ArrayLength(dst, input)
-				if managed_array(table, function.types[!input])
+				let array = array_layout(table, function.types[!input])
+				if array.storage == CGenericArray()
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_length(" + names[!input] + ");\n")
 				else
 					lines = lines.append(names[!dst] + " = (uint64_t)" + names[!input] + "->length;\n")
@@ -1209,9 +1237,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(indexed_take_statement(table, function.types, names, dst, input, index, true, initialize))
 				else
 					let type = function.types[!dst]
-					let element = IR.optional_payload(table, type)
+					let array = array_layout(table, function.types[!input])
+					let element = array.element
 					let target = names[!dst]
-					if managed_array(table, function.types[!input])
+					if array.storage == CGenericArray()
 						let ptr = "s_array_at(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))"
 						lines = lines.append("{ " + c_type(element, table) + "const *item = " + ptr + "; O" + str(type) + " value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, element, "*item") + "; }\n")
 						lines = lines.append(store_value(table, type, target, "value", initialize))
@@ -1222,21 +1251,11 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				if take_input
 					lines = lines.append(indexed_take_statement(table, function.types, names, dst, input, index, false, initialize))
 				else
-					let element = IR.array_element(table, function.types[!input])
-					if managed_array(table, function.types[!input])
+					let array = array_layout(table, function.types[!input])
+					let element = array.element
+					if array.storage == CGenericArray()
 						let read = "array_get_" + str(element) + "(" + names[!input] + ", signed_value(" + names[!index] + "))"
-						if IR.is_record(table, element) or IR.is_optional(table, element) or IR.is_union(table, element)
-							lines = lines.append(store_value(table, element, names[!dst], read, initialize))
-						elif element == IR.TYPE_STRING
-							lines = lines.append(store_named("store_string", names[!dst], read, initialize))
-						elif IR.is_dict(table, element)
-							lines = lines.append(store_named("store_dict", names[!dst], read, initialize))
-						elif managed_array(table, element)
-							lines = lines.append(store_named("store_managed_array", names[!dst], read, initialize))
-						elif element == IR.TYPE_BOOL or IR.is_enum(table, element)
-							lines = lines.append(names[!dst] + " = " + read + ";\n")
-						else
-							lines = lines.append(store_named("store_array", names[!dst], read, initialize))
+						lines = lines.append(store_value(table, element, names[!dst], read, initialize))
 					else
 						lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")));\n")
 			IR.ArrayAppendTake(dst, input, item, take_item)
@@ -1248,10 +1267,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append(store_named("store_managed_array", names[!dst], "updated", initialize) + "}\n")
 				else
 					let type = function.types[!input]
-					let element = IR.array_element(table, type)
+					let array = array_layout(table, type)
 					lines = lines.append("{ " + c_type(type, table) + "receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
-					if managed_array(table, type)
-						if element == IR.TYPE_BOOL
+					if array.storage == CGenericArray()
+						if array.element == IR.TYPE_BOOL
 							lines = lines.append("bool array_item = " + names[!item] + " != 0; " + store_named("store_managed_array", names[!dst], "s_array_append(receiver, &array_item)", initialize))
 						else
 							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_append(receiver, &" + names[!item] + ")", initialize))
