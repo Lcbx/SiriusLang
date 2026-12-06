@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Direct primitive column updates, grouped CoW and nested writeback."""
+"""Direct primitive column updates, column CoW and nested writeback."""
 import os
 import re
 import sys
@@ -117,7 +117,7 @@ def main():
         for op, wanted in (('=', b'321\n'), ('+=', b'')):
             source.write_text('rec Row(mass: i64)\ndef rhs() -> i64\n\tprint(321)\n\treturn 9\ndef main() -> i64\n\tvar p = SoA[Row]()\n\tp.mass[!0] ' + op + ' rhs()\n\treturn 0\n', encoding='utf-8')
             execute(emit(), soa, expected=wanted, trap=True)
-    print('PASS direct SoA column writes, nested writeback, grouped CoW, bounds and native ownership modes')
+    print('PASS direct SoA column writes, nested writeback, column CoW, bounds and native ownership modes')
 
 if __name__ == '__main__':
     main()

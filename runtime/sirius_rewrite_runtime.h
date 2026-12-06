@@ -176,7 +176,7 @@ S_Array *s_array_profile_new(size_t site, size_t size, S_CopyElem copy, S_DropEl
 S_Array *s_array_profile_make(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_profile_make_take(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 #endif
-/* Experimental grouped primitive columns. Descriptors must have static
+/* Experimental independently counted primitive columns. Descriptors must have static
    lifetime; offsets and sizes are emitted using the target C ABI. */
 #ifdef SIRIUS_EXPERIMENTAL_SOA
 typedef struct { size_t offset, size; } S_SoaField;
@@ -184,18 +184,18 @@ typedef struct { size_t row_size, count; const S_SoaField *fields; } S_SoaLayout
 S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout);
 /* Gather a trivial record into an independent C cell. No borrowed row exists. */
 bool s_array_read_soa(const S_Array *a, int64_t i, void *out);
-/* Compiler-validated packed column prefix and field width (not row offset).
+/* Compiler-validated column index and field width (not row offset).
    Copies exactly one cell; no addressable row or borrowed pointer escapes. */
-bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t width, void *out);
+bool s_array_read_soa_field(const S_Array *a, int64_t i, size_t field, size_t width, void *out);
 /* Internal read-only borrow of a contiguous column. The compiler supplies
-   an actual field prefix/width. The owner must stay live and unchanged
+   an actual field index/width. The owner must stay live and unchanged
    (no growth, replacement, consumption or release) throughout the borrow.
    No alignment or typed-lvalue guarantee; use fixed-size memcpy loads.
    Empty spans have NULL data; never perform pointer arithmetic on them. */
 typedef struct { const unsigned char *data; size_t length; } S_SoaColumn;
-S_SoaColumn s_array_soa_column(const S_Array *a, size_t prefix, size_t width);
+S_SoaColumn s_array_soa_field(const S_Array *a, size_t field, size_t width);
 /* Checked signed index; RHS is an independent scalar cell. May replace *owned. */
-void s_array_set_soa_column(S_Array **owned, int64_t i, size_t prefix, size_t width, const void *value);
+void s_array_set_soa_field(S_Array **owned, int64_t i, size_t field, size_t width, const void *value);
 static inline size_t s_soa_column_index(S_SoaColumn column, int64_t i) {
     if (i < 0 && column.length <= INT64_MAX && i >= -(int64_t)column.length)
         i += (int64_t)column.length;
@@ -207,6 +207,7 @@ S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
 /* For a private consuming rewrap: test once, transfer every stored credit,
    then free the original storage without invoking element drop callbacks. */
+/* Uniqueness of the handle, not necessarily its SoA child buffers. */
 bool s_array_is_unique(const S_Array *owned);
 void s_array_release_moved(S_Array *owned);
 size_t s_array_length(const S_Array *a);

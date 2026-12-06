@@ -1,15 +1,15 @@
 # Numerical SoA experiments: contiguous column spans
 
 For the current explicit `SoA[T]` collection and measured row/column tradeoffs,
-see [explicit SoA](soa-explicit.md). The following records the earlier automatic
+see [explicit SoA](soa-explicit.md) and [independent column storage](soa-independent.md). The following records the earlier automatic
 layout experiments; their type identity and row-projection descriptions are historical.
 
 SIMD across independent elements is the principal motivation for contiguous
-columns. The current grouped SoA prototype is not yet a numerical kernel
+columns. The historical grouped SoA prototype was not yet a numerical kernel
 lowering implementation. These C11 kernels consume actual runtime array
 storage through the internal span API and serve as a differential reference.
 
-## Implementation
+## Implementation at the grouped baseline
 
 `S_SoaColumn` is a read-only borrowed byte span with logical length. The
 compiler supplies a packed field prefix and width from the verified layout.
@@ -107,7 +107,7 @@ python tools/benchmark_rewrite_soa.py --cc clang --before-compiler /path/to/prec
 
 Follow-up: the [emitted reduction experiment](soa-reduction.md) recognizes a narrow
 verified full-range modular reduction and acquires its span once. [Direct column writes](soa-column-writes.md) now avoid row gathers/scatters.
-Independent column CoW and first-class projections remain subsequent tasks.
+[Independent column CoW](soa-independent.md) is now implemented; first-class projections remain pending. The current C driver uses canonical field indices and the independently allocated columns. Historical timings and packed-prefix descriptions above are not measurements of that representation.
 Avoid adding general-purpose language-visible pointers to support these optimizations.
 
 ## Validation

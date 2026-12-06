@@ -35,8 +35,8 @@ int main(int argc, char **argv) {
     S_Array *soa = s_array_make_soa(n, rows, &layout);
     free(rows);
     const Row *a = s_array_at(aos, 0);
-    S_SoaColumn x = s_array_soa_column(soa, sizeof(bool), sizeof(uint64_t));
-    S_SoaColumn y = s_array_soa_column(soa, sizeof(bool) + sizeof(uint64_t), sizeof(uint64_t));
+    S_SoaColumn x = s_array_soa_field(soa, 1, sizeof(uint64_t));
+    S_SoaColumn y = s_array_soa_field(soa, 2, sizeof(uint64_t));
     assert(x.length == n && y.length == n);
     for (int k = 0; k < 2; ++k) {
         int kind = k ^ reverse;

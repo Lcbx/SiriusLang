@@ -312,7 +312,7 @@ See [slot analysis cost](../benchmarks/frames/README.md#slot-analysis-cost).
 
 The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
 
-## Experimental grouped SoA
+## Experimental SoA
 
 ```sh
 .build/sirius --experimental-soa input.sirius .build/soa.c
@@ -323,6 +323,7 @@ python tools/benchmark_soa_kernels.py --cc clang --json .build/soa-kernels.json
 python tools/benchmark_soa_kernels.py --cc clang --native --json .build/soa-kernels-native.json
 ```
 
-The SoA option comes before static-literal, audit and ownership options.
+Explicit `SoA[T]` does not require the compiler flag (only the native macro).
+The historical automatic-layout option comes before static-literal, audit and ownership options.
 Use the normal module-compile options after it for linked source graphs.
-`--escape-report` cannot be combined with it. See the [runtime contract](../runtime/README.md#experimental-grouped-soa).
+`--escape-report` cannot be combined with it. See the [runtime contract](../runtime/README.md#experimental-soa).

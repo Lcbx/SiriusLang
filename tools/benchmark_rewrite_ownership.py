@@ -21,6 +21,7 @@ FIELDS = {'alloc_calls', 'realloc_calls'} | {
     f'{kind}_{field}' for kind in KINDS for field in ('new', 'retain', 'release', 'free')
 } | {f'{kind}_{field}' for kind in KINDS[:-1] for field in ('clone', 'copied', 'grow')}
 
+SOA_FIELDS = {f'soa_{field}' for field in ('new', 'retain', 'release', 'free', 'clone', 'copied', 'copied_bytes', 'grow')}
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -46,9 +47,9 @@ def parse_profile(stderr):
         raise RuntimeError(f'expected exactly one ownership profile: {stderr!r}')
     pairs = [part.split('=', 1) for part in lines[0][len(prefix):].decode().split()]
     counts = {name: int(value) for name, value in pairs}
-    if counts.keys() != FIELDS or len(pairs) != len(counts) or min(counts.values()) < 0:
+    if set(counts) not in (FIELDS, FIELDS | SOA_FIELDS) or len(pairs) != len(counts) or min(counts.values()) < 0:
         raise RuntimeError(f'invalid profile fields: {counts}')
-    for kind in KINDS:
+    for kind in (*KINDS, *(('soa',) if SOA_FIELDS <= counts.keys() else ())):
         if counts[f'{kind}_new'] != counts[f'{kind}_free'] or (
             counts[f'{kind}_new'] + counts[f'{kind}_retain'] != counts[f'{kind}_release']
         ):

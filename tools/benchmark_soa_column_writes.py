@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare row gather/scatter with direct column writes; grouped SoA only."""
+"""Compare row and column updates, optionally linking a matched baseline runtime."""
 import argparse
 import json
 from pathlib import Path
@@ -46,38 +46,51 @@ def main():
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=8)
     p.add_argument('--repeats', type=int, default=9)
+    p.add_argument('--baseline-runtime', type=Path, help='directory containing the previous C runtime')
+    p.add_argument('--baseline-compiler', type=Path, help='compiler matching the baseline runtime')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
-    if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
+    if not 1 <= args.size <= 2**26 or not 0 <= args.passes <= 127 or args.repeats < 1:
         p.error('invalid benchmark dimensions')
     cc = require_cc(args.cc)
     compiler = BuildCache(cc).rewrite_compiler()
-    common = [cc, '-std=c11', '-O2', '-I', RUNTIME, '-DSIRIUS_EXPERIMENTAL_SOA']
+    if bool(args.baseline_runtime) != bool(args.baseline_compiler):
+        p.error('supply both baseline compiler and runtime')
+    runtimes = [('current', RUNTIME, compiler)]
+    if args.baseline_runtime:
+        runtimes.insert(0, ('baseline', args.baseline_runtime.resolve(), args.baseline_compiler.resolve()))
+    common = [cc, '-std=c11', '-O2', '-DSIRIUS_EXPERIMENTAL_SOA']
     report = dict(schema=1, cc=run([cc, '--version']).stdout.decode().splitlines()[0],
                   platform=platform.platform(), size=args.size, passes=args.passes, repeats=args.repeats,
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
-                  runtime_header_sha256=digest(RUNTIME / 'sirius_rewrite_runtime.h'), rows=[])
+                  runtime_header_sha256=digest(RUNTIME / 'sirius_rewrite_runtime.h'), rows=[],
+                  runtimes={name: {'runtime_sha256': digest(path / RUNTIME_C.name),
+                                   'header_sha256': digest(path / 'sirius_rewrite_runtime.h'),
+                                   'compiler_sha256': digest(binary)}
+                            for name, path, binary in runtimes})
     expected = f'{8*(args.size-1)+6*args.passes}\n'.encode()
     with tempfile.TemporaryDirectory(prefix='soa-column-writes-') as td:
         root = Path(td)
         variants = []
         for variant in ('aos-row', 'soa-row', 'soa-column'):
-            source, generated = root / f'{variant}.sirius', root / f'{variant}.c'
+            source = root / f'{variant}.sirius'
             source.write_text(program(args.size, args.passes, variant), encoding='utf-8')
-            run([compiler, source, generated])
-            text = generated.read_text()
-            # A generated helper definition alone is not proof of selection.
-            assert ('array_set_column_' in text and text.count('array_set_column_') > 3) == (variant == 'soa-column'), variant
-            binary = executable_path(root / variant)
-            profile = executable_path(root / (variant + '-profile'))
-            for path, defs in ((binary, []), (profile, [*PROFILE, *MEMORY])):
-                run([*common, *defs, generated, RUNTIME_C, *link_flags(cc), '-o', path])
-            result = run([profile])
-            assert normalize_newlines(result.stdout) == expected, (variant, result.stdout, expected)
-            row = dict(variant=variant, source_sha256=digest(source), generated_sha256=digest(generated),
-                       seconds=[], **checked_profile(result.stderr))
-            variants.append((binary, row))
-            report['rows'].append(row)
+            for name, runtime, translator in runtimes:
+                generated = root / f'{variant}-{name}.c'
+                run([translator, source, generated])
+                text = generated.read_text()
+                # A helper definition alone is not proof of selection.
+                assert ('array_set_column_' in text and text.count('array_set_column_') > 3) == (variant == 'soa-column'), (name, variant)
+                binary = executable_path(root / (variant + '-' + name))
+                profile = executable_path(root / (variant + '-' + name + '-profile'))
+                for path, defs in ((binary, []), (profile, [*PROFILE, *MEMORY])):
+                    run([*common, '-I', runtime, *defs, generated, runtime / RUNTIME_C.name, *link_flags(cc), '-o', path])
+                result = run([profile])
+                assert normalize_newlines(result.stdout) == expected, (variant, result.stdout, expected)
+                row = dict(variant=variant, runtime=name, source_sha256=digest(source), generated_sha256=digest(generated),
+                           seconds=[], **checked_profile(result.stderr))
+                variants.append((binary, row))
+                report['rows'].append(row)
         for j in range(args.repeats):
             # Rotate ordering rather than always putting one variant last.
             offset = j % len(variants)
@@ -88,7 +101,7 @@ def main():
                 assert normalize_newlines(r.stdout) == expected and not r.stderr
         for _, row in variants:
             row['median_seconds'] = statistics.median(row['seconds'])
-            print(row['variant'], row['median_seconds'], row['memory']['peak'], flush=True)
+            print(row['runtime'], row['variant'], row['median_seconds'], row['memory']['peak'], flush=True)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 

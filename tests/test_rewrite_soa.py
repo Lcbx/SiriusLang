@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differential grouped primitive-column storage, under all ownership modes."""
+"""Differential primitive-column storage, under all ownership modes."""
 import os
 import re
 import sys
@@ -152,19 +152,19 @@ int main(int argc, char **argv) {
     assert(s_array_read_soa(saved, 16, &row) && row.b == 16);
     bool flag = false;
     uint64_t word = 0;
-    assert(s_array_read_soa_column(saved, 16, 0, sizeof flag, &flag) && flag);
-    assert(s_array_read_soa_column(saved, 16, sizeof(bool), sizeof word, &word) && word == 16);
-    assert(!s_array_read_soa_column(saved, -1, sizeof(bool), sizeof word, &word) && word == 16);
-    assert(!s_array_read_soa_column(saved, 17, sizeof(bool), sizeof word, &word) && word == 16);
-    assert(s_array_read_soa_column(saved, 16, sizeof(bool) + sizeof(uint64_t), sizeof flag, &flag) && !flag);
-    /* Odd literal and cloned capacities are deliberately unaligned. */
+    assert(s_array_read_soa_field(saved, 16, 0, sizeof flag, &flag) && flag);
+    assert(s_array_read_soa_field(saved, 16, 1, sizeof word, &word) && word == 16);
+    assert(!s_array_read_soa_field(saved, -1, 1, sizeof word, &word) && word == 16);
+    assert(!s_array_read_soa_field(saved, 17, 1, sizeof word, &word) && word == 16);
+    assert(s_array_read_soa_field(saved, 16, 2, sizeof flag, &flag) && !flag);
+    /* Odd literal and cloned capacities exercise non-vector-multiple tails. */
     Row literal[] = {{true, 23, false}, {false, 44, true}, {true, 61, false}};
     S_Array *odd = s_array_make_soa(3, literal, &layout);
     S_Array *empty = s_array_make_soa(0, NULL, &layout);
-    S_SoaColumn column = s_array_soa_column(empty, sizeof(bool), sizeof word);
+    S_SoaColumn column = s_array_soa_field(empty, 1, sizeof word);
     assert(!column.data && !column.length);
     s_array_release(empty);
-    column = s_array_soa_column(odd, sizeof(bool), sizeof word);
+    column = s_array_soa_field(odd, 1, sizeof word);
     assert(column.length == 3 && column.data);
     size_t index = s_soa_column_index(column, -3);
     memcpy(&word, column.data + index * sizeof word, sizeof word);
@@ -177,28 +177,28 @@ int main(int argc, char **argv) {
     s_array_set_item_take(&odd, 1, &row);
     /* Reacquire after mutation; both independently owned arrays still agree
        with their respective logical values. */
-    column = s_array_soa_column(odd, sizeof(bool), sizeof word);
+    column = s_array_soa_field(odd, 1, sizeof word);
     memcpy(&word, column.data + sizeof word, sizeof word);
     assert(word == 99);
-    column = s_array_soa_column(snapshot, sizeof(bool), sizeof word);
+    column = s_array_soa_field(snapshot, 1, sizeof word);
     memcpy(&word, column.data + sizeof word, sizeof word);
     assert(word == 44);
     odd = s_array_append_item_take(odd, &row);
-    column = s_array_soa_column(odd, sizeof(bool), sizeof word);
+    column = s_array_soa_field(odd, 1, sizeof word);
     assert(column.length == 4);
     memcpy(&word, column.data + 3 * sizeof word, sizeof word);
     assert(word == 99);
-    /* Direct scalar update clones a shared group once, then stores in-place.
+    /* Direct scalar update detaches a shared handle and the selected column.
        Sibling fields and the previous snapshot retain their values. */
     S_Array *previous = s_array_retain(odd);
     word = 1234;
-    s_array_set_soa_column(&odd, -1, sizeof(bool), sizeof word, &word);
+    s_array_set_soa_field(&odd, -1, 1, sizeof word, &word);
     assert(odd != previous && s_array_is_unique(odd));
     assert(s_array_read_soa(odd, 3, &row) && row.b == 1234);
     assert(s_array_read_soa(previous, 3, &row) && row.b == 99);
     S_Array *identity = odd;
     flag = !row.a;
-    s_array_set_soa_column(&odd, -1, 0, sizeof flag, &flag);
+    s_array_set_soa_field(&odd, -1, 0, sizeof flag, &flag);
     assert(odd == identity);
     assert(s_array_read_soa(odd, 3, &row) && row.a == flag && row.b == 1234);
     assert(s_array_read_soa(previous, 3, &row) && row.a != flag && row.b == 99);
@@ -239,7 +239,7 @@ def main():
                         selected = set(re.findall(r'array_get_\d+_field_(\d+)\(', body))
                         assert selected == (set('0123') if soa else set()), (soa, policy, selected)
                         assert re.search(r'array_get_\d+\(', body), (soa, policy)
-                        assert ('s_array_soa_column(' in text) == soa
+                        assert ('s_array_soa_field(' in text) == soa
                         assert ('s_soa_column_index(' in text) == soa
                     if soa and program == MIXED:
                         # Managed record, nested array and optional cells remain AoS.

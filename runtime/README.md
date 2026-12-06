@@ -10,52 +10,58 @@ cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 
 The committed C seed and compiler/IR drivers link this same runtime.
 
-## Experimental grouped SoA
+## Experimental SoA
 
 Explicit `SoA[Record]` requires compiling generated C and the runtime with
 `-DSIRIUS_EXPERIMENTAL_SOA`. It is a distinct logical type; ordinary `Array`
-remains AoS and can coexist with SoA in the same program. The historical
-`--experimental-soa` flag (before other emission options) is retained only for
-differential benchmarks. The grouped storage ABI is not the independent-column
-target. Whole-row extraction gathers, and append/replacement scatter fields;
-`rows.field[!i]` uses dedicated scalar column reads and writes on mutable roots.
+remains AoS. The historical `--experimental-soa` emission flag is retained
+only for differential benchmarks. Row extraction gathers, and row append or
+replacement scatters fields; `rows.field[!i]` reads or writes a single cell.
 
-The runtime adds one static-layout pointer to the opaque generic header in
-this build. A null layout denotes ordinary AoS. Eligible records have only
-flat primitive fields (`i64`, `bool`, enum), so a group has no element ARC
-callbacks or child edges. The descriptor must have static lifetime and
-contains nonoverlapping C field offsets/sizes in declaration order. The
-payload packs each column contiguously, using the sum of field sizes rather
-than `sizeof(record)` per capacity cell. No direct C lvalue or aligned typed
-column pointer is promised; reads and writes use `memcpy`.
+The opaque `S_Array` handle owns a table of independently counted primitive
+column buffers (one per flat `i64`, `bool` or enum field). The handle itself
+is still counted. Copying a handle retains it; detaching a shared handle
+retains its column edges, and changing a shared column then copies just that
+column. Handle uniqueness is **not** column uniqueness. Append and row
+replacement must detach every shared column they change. Each materialized
+column has its own length, capacity, width and byte payload. All lengths
+agree with the handle's row count at operation boundaries; empty handles
+have null column entries until first append. Columns grow independently,
+with no inter-column repacking. There are no managed element callbacks.
+ARC audits scan actual handle-to-column edges and validate column extents;
+exact root reconciliation includes each column buffer.
 
-`s_array_make_soa` scatters independent rows, `s_array_read_soa` gathers into
-independent caller storage (leaving it unchanged on a miss). For proven
-single-field reads, `s_array_read_soa_column` copies one cell using the
-compiler-calculated packed byte prefix and width; those must denote an
-actual field of the static layout. It returns false on a miss without
-writing the destination. `s_array_soa_column` additionally returns a borrowed
-read-only byte span and logical length; its caller supplies a verified prefix
-and width, and must keep the owner live and unchanged throughout use. Empty
-spans have NULL data. Fixed-size `memcpy` into a typed scalar avoids alignment
-and effective-type assumptions and permits C auto-vectorization. The emitted
-scalar helper calls `s_soa_column_index` for checked negative indexing before
-loading. The span may not survive growth, replacement, consumption or release;
-it is not a Sirius-level value. `s_array_set_soa_column` accepts a signed index,
-verified prefix/width and an independent scalar RHS cell (the generated typed
-helper passes the scalar by value). It checks bounds before CoW and computes
-the writable address after uniqueness. No borrowed row or writable span is
-returned. The common append, set, consuming get, retain/release and uniqueness operations
-preserve the layout. `s_array_at` rejects an in-range SoA read because there
-is no stable row address. A shared update copies all columns; unique growth
-moves columns from last to first after reallocating. Negative index
-normalization remains in generated C or the inline span index helper. Array header and actual payload bytes
-participate in the existing memory counters. Constructor-lineage and escape
-report tooling do not yet describe SoA sites (escape-report emission is
-rejected with this mode).
+`s_array_make_soa` scatters independent rows using a static `S_SoaLayout`
+with target-C field offsets and sizes; `s_array_read_soa` gathers into
+independent caller storage (leaving it unchanged on a miss). The indexed
+`s_array_read_soa_field`, `s_array_soa_field` and `s_array_set_soa_field`
+APIs take the canonical field index and target-C cell width; both are
+validated against the descriptor. This replaces the earlier packed-prefix
+ABI. Regenerate previously emitted SoA C with the matching compiler.
+`s_array_soa_field` returns a borrowed read-only byte span with logical
+length. Empty spans have NULL data; the owner must remain live and unchanged
+throughout the borrow. Fixed-size `memcpy` gives a well-defined scalar load
+and permits C auto-vectorization; no typed-lvalue API is exposed. Generated
+helpers use `s_soa_column_index` for checked negative indexing. Stores take
+an independent scalar RHS by value in generated C, check bounds before CoW,
+and acquire a writable cell only after both levels of uniqueness.
+`s_array_at` rejects an in-range SoA read; no stable contiguous row exists.
 
-The group is reference-counted once. This deliberately does not implement
-independently counted columns, managed columns, first-class column projection, general SIMD kernel lowering or ranked arrays. The emitter has a narrow full-range modular i64 field-sum kernel that uses the existing span ABI without per-element runtime calls. It retains a scalar reference for ARC/loan/slot audits. No additional runtime primitive is required. See [grouped baseline](../benchmarks/memory/soa-grouped.md), [single-field measurements](../benchmarks/memory/soa-column-reads.md) and [emitted reduction](../benchmarks/numerics/soa-reduction.md).
+SoA-specific profiling distinguishes handle clones (`array_clone`) from
+physical column clones and bytes copied (`soa_clone`, `soa_copied`,
+`soa_copied_bytes`). `array_copied` counts only ordinary AoS rows. The
+optional `soa_header` category includes the pointer table and column headers;
+`soa_data` counts actual column payload allocations once regardless of sharing.
+Column allocations, growth and credits participate in total heap and ARC
+object measurements. Constructor-lineage and escape-report tooling still
+only describe ordinary array payload sites.
+
+The handle ABI is an intermediate representation, not the proposed inline
+aggregate of ordinary column arrays. First-class column projection requires
+compatible `Array[T]` backing storage, and is not implemented. Managed/nested
+columns, ranked arrays and general SIMD kernel lowering also remain pending.
+The narrow full-range modular i64 field-sum kernel retains a scalar reference
+for ARC/loan/slot audit builds. See [independent columns](../benchmarks/numerics/soa-independent.md), [grouped baseline](../benchmarks/memory/soa-grouped.md) and [emitted reduction](../benchmarks/numerics/soa-reduction.md).
 
 ## Experimental static string ABI
 
