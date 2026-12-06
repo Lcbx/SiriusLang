@@ -4024,6 +4024,53 @@ export def slot_audit_plan(function: Function, functions: Array[CallSignature], 
 		steps = steps.append(SlotAuditStep(flow.dst, reads, consumes, flow.next, flow.other, flow.requires_empty))
 	return SlotAuditPlan(steps, "")
 
+# Materialize only the selected field of a trivial row if no other
+# operation can observe it. Preserve all MIR and audit coordinates.
+# Count implicit loan dependencies too; Drop has no observable row contents.
+export def single_field_array_reads(function: Function, functions: Array[CallSignature], table: TypeTable) -> Array[i64]
+	let code = function.body.instructions
+	var candidates = Array[i64]()
+	var found = false
+	for pc in 0..len(code)
+		var field = -1
+		if pc + 1 < len(code) and Instruction.index(code[!pc]) == Instruction.index(ArrayRead)
+			match code[!pc + 1]
+				ReadField(dst, input, index, take_input)
+					if not take_input and is_record(table, function.types[!input]) and not has_managed_children(table, function.types[!input])
+						field = index
+				EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake
+					let unused = 0
+		candidates = candidates.append(field)
+		if field >= 0
+			found = true
+	if not found
+		return candidates
+	let decoded = decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return []
+	let flows = decoded.flows
+	var reads = Array[i64]()
+	var writes = Array[i64]()
+	for slot in 0..function.body.slots
+		reads = reads.append(0)
+		writes = writes.append(0)
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst >= 0
+			writes[!flow.dst] += 1
+		if Instruction.index(code[!pc]) != Instruction.index(Drop)
+			for operand in 0..slot_count(flow.inputs)
+				reads[!slot_at(flow.inputs, operand)] += 1
+	let blocks = block_boundaries(flows)
+	for pc in 0..len(candidates)
+		if candidates[!pc] < 0
+			continue
+		let row = flows[!pc].dst
+		let next = flows[!pc + 1]
+		if row < len(function.parameters) or slot_at(next.inputs, 0) != row or reads[!row] != 1 or writes[!row] != 1 or blocks.ids[!pc] != blocks.ids[!pc + 1]
+			candidates[!pc] = -1
+	return candidates
+
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field
 # indices, tags, type IDs, function IDs and literal values are not slots.

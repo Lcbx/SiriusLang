@@ -27,8 +27,11 @@ than `sizeof(record)` per capacity cell. No direct C lvalue or aligned typed
 column pointer is promised; reads and writes use `memcpy`.
 
 `s_array_make_soa` scatters independent rows, `s_array_read_soa` gathers into
-independent caller storage (leaving it unchanged on a miss), and the common
-append, set, consuming get, retain/release and uniqueness operations
+independent caller storage (leaving it unchanged on a miss). For proven
+single-field reads, `s_array_read_soa_column` copies one cell using the
+compiler-calculated packed byte prefix and width; those must denote an
+actual field of the static layout. It returns false on a miss without
+writing the destination. The common append, set, consuming get, retain/release and uniqueness operations
 preserve the layout. `s_array_at` rejects an in-range SoA read because there
 is no stable row address. A shared update copies all columns; unique growth
 moves columns from last to first after reallocating. Negative index
@@ -39,7 +42,7 @@ rejected with this mode).
 
 The group is reference-counted once. This deliberately does not implement
 independently counted columns, managed columns, column projection, SIMD or
-ranked arrays. See [measurements](../benchmarks/memory/soa-grouped.md).
+ranked arrays. See [grouped baseline](../benchmarks/memory/soa-grouped.md) and [single-field measurements](../benchmarks/memory/soa-column-reads.md).
 
 ## Experimental static string ABI
 

@@ -16,7 +16,7 @@ from project_paths import executable_path, normalize_newlines
 from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
 
 
-def program(n, padded):
+def program(n, padded, scans=8):
     fields = 'a: bool, b: i64, c: bool' if padded else 'a: i64, b: i64, c: i64'
     row = 'Row(i % 2 == 0, i, i % 3 == 0)' if padded else 'Row(i, i, -i)'
     return f'''rec Row({fields})
@@ -35,7 +35,7 @@ def main() -> i64
 	let old = a
 	a[!0].b += 1
 	var total = 0
-	for i in 0..8
+	for i in 0..{scans}
 		total += sum_b(a) + sum_b(old)
 	print(total)
 	return 0
@@ -47,9 +47,11 @@ def main():
     p.add_argument('--cc')
     p.add_argument('--size', type=int, default=262144)
     p.add_argument('--repeats', type=int, default=7)
+    p.add_argument('--scan-passes', type=int, default=8, help='0 isolates construction and snapshot replacement')
+    p.add_argument('--before-compiler', type=Path, help='also time full-row SoA from the preceding compiler, linked to the same runtime')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
-    if not 1 <= args.size <= 2**28 or args.repeats < 0:
+    if not 1 <= args.size <= 2**28 or args.repeats < 0 or not 0 <= args.scan_passes <= 127:
         p.error('invalid size/repetitions')
     cc = require_cc(args.cc)
     compiler = BuildCache(cc).rewrite_compiler()
@@ -57,22 +59,30 @@ def main():
     if 'clang' in Path(cc).name:
         common += ['-Wno-unused-function']
     report = dict(schema=1, cc=run([cc, '--version']).stdout.decode().splitlines()[0],
-                  platform=platform.platform(), size=args.size, repeats=args.repeats,
+                  platform=platform.platform(), size=args.size, repeats=args.repeats, scan_passes=args.scan_passes,
+                  before_compiler_sha256=digest(args.before_compiler) if args.before_compiler else None,
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
                   runtime_header_sha256=digest(RUNTIME / 'sirius_rewrite_runtime.h'), rows=[])
-    expected = f'{8 * (args.size * (args.size - 1) + 1)}\n'.encode()
+    expected = f'{args.scan_passes * (args.size * (args.size - 1) + 1)}\n'.encode()
     with tempfile.TemporaryDirectory(prefix='rewrite-soa-') as td:
         root = Path(td)
         for padded in (True, False):
             case = 'padded' if padded else 'words'
             source = root / 'source.sirius'
-            source.write_text(program(args.size, padded), encoding='utf-8')
+            source.write_text(program(args.size, padded, args.scan_passes), encoding='utf-8')
             variants = []
-            for soa in (False, True):
-                name = 'soa' if soa else 'aos'
+            layouts = [('aos', compiler, False), ('soa', compiler, True)]
+            if args.before_compiler:
+                layouts.insert(1, ('soa-before', args.before_compiler.resolve(), True))
+                # Verify the ordinary emitter has not changed on this workload.
+                prior = root / 'aos-before.c'
+                run([args.before_compiler.resolve(), source, prior])
+            for name, emitter, soa in layouts:
                 flags = ['-DSIRIUS_EXPERIMENTAL_SOA'] if soa else []
                 generated = root / f'{name}.c'
-                run([compiler, *(['--experimental-soa'] if soa else []), source, generated])
+                run([emitter, *(['--experimental-soa'] if soa else []), source, generated])
+                if args.before_compiler and not soa:
+                    assert generated.read_bytes() == prior.read_bytes(), case
                 profile = executable_path(root / f'{name}-profile')
                 binary = executable_path(root / name)
                 for path, defs in ((profile, [*PROFILE, *MEMORY]), (binary, [])):

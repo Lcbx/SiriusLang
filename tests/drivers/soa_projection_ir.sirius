@@ -1,0 +1,42 @@
+import ir alias IR
+
+# This deliberately uses logical slots more than once in valid typed MIR,
+# including cases the source lowering rarely produces for temporary rows.
+def check(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	let module = IR.Module([f], 0, table, "", 0)
+	let error = IR.verify_module(module)
+	if error != ""
+		print(error)
+		return false
+	let selected = IR.single_field_array_reads(f, IR.call_signatures(module.functions), table)
+	return len(selected) == len(code) and selected[!5] == wanted
+
+def main() -> i64
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", i), IR.RecordField("b", b)])
+	let array = IR.intern_array(row.table, row.id)
+	let types = [i, b, row.id, array.id, i, row.id, i, b]
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(3, [2], IR.NoTransfer()), IR.Constant(4, 0)]
+	let read: IR.Instruction = IR.ArrayRead(5, 3, 4, false)
+	let project: IR.Instruction = IR.ReadField(6, 5, 0, false)
+	let ret: IR.Instruction = IR.Return(6)
+	if not check(prefix.append(read).append(project).append(ret), types, array.table, 0)
+		return 1
+	# The second observation forces a complete row.
+	if not check(prefix.append(read).append(project).append(IR.ReadField(7, 5, 1, false)).append(ret), types, array.table, -1)
+		return 2
+	# Multiple definitions of the same logical row are conservatively rejected.
+	if not check(prefix.append(read).append(project).append(read).append(ret), types, array.table, -1)
+		return 3
+	# A projection of a different record is not a consumer of the array read.
+	if not check(prefix.append(read).append(IR.ReadField(6, 2, 0, false)).append(ret), types, array.table, -1)
+		return 4
+	# A loop edge targets the projection, so it is a separate block leader.
+	if not check(prefix.append(read).append(project).append(IR.Branch(1, 9)).append(IR.Jump(6)).append(ret), types, array.table, -1)
+		return 5
+	# An intervening instruction is deliberately outside this peephole.
+	if not check(prefix.append(read).append(IR.Nop()).append(project).append(ret), types, array.table, -1)
+		return 6
+	return 0

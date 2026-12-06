@@ -1247,6 +1247,13 @@ bool s_array_read_soa(const S_Array *a, int64_t i, void *out) {
     }
     return true;
 }
+bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t width, void *out) {
+    if (!a || i < 0 || (uint64_t)i >= a->length) return false;
+    if (!a->soa) s_panic("expected SoA array");
+    if (!width || prefix > a->size || width > a->size - prefix) s_panic("invalid SoA column");
+    memcpy(out, (const char *)a->data + prefix * a->capacity + (size_t)i * width, width);
+    return true;
+}
 static S_Array *s_soa_clone(const S_Array *a) {
     S_Array *result = s_array_make_storage(a->length, a->size, NULL, NULL);
     result->soa = a->soa;

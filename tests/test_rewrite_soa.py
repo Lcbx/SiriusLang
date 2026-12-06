@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Differential grouped primitive-column storage, under all ownership modes."""
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES
+from rewrite_paths import ENTRY, MODULES, DRIVERS
 from test_support import run_command
 from instrument_rewrite_loans import instrument
 from check_rewrite_slot_occupancy import check
@@ -70,6 +71,49 @@ def main() -> i64
 	return 0
 '''
 EXPECTED = b'0\ntrue\ntrue\n258\n0\n1000\n92\n1000\ntrue\n7\n8\ntrue\ntrue\n256\n1000\n0\n0\n'
+# Nonzero sentinels in every field catch accidentally using a partial row
+# for a multi-field observation, return, mutation, or whole-row comparison.
+FIELDS = """enum Tag
+	First
+	Second
+rec Row(a: bool, b: i64, c: Tag, d: i64)
+def read_flag(a: Array[Row]) -> bool
+	return a[!-1].a
+def read_word(a: Array[Row]) -> i64
+	return a[!0].b
+def read_tag(a: Array[Row]) -> i64
+	return Tag.index(a[!-1].c)
+def read_last(a: Array[Row]) -> i64
+	return a[!0].d
+def read_two(a: Array[Row]) -> i64
+	let row = a[!0]
+	return row.b + row.d
+def escape(a: Array[Row]) -> Row
+	return a[!-1]
+def branch(a: Array[Row], flag: bool) -> i64
+	let row = a[!0]
+	if flag
+		return row.b
+	return row.d
+def update(a: Array[Row]) -> Row
+	var row = a[!0]
+	row.b += 1
+	return row
+def main() -> i64
+	let a = [Row(true, 23, Tag.Second(), -8), Row(false, 91, Tag.Second(), 77)]
+	print(read_flag(a))
+	print(read_word(a))
+	print(read_tag(a))
+	print(read_last(a))
+	print(read_two(a))
+	print(escape(a) == Row(false, 91, Tag.Second(), 77))
+	print(branch(a, true))
+	print(branch(a, false))
+	print(update(a) == Row(true, 24, Tag.Second(), -8))
+	print(a[!0] == Row(true, 23, Tag.Second(), -8))
+	return 0
+"""
+FIELDS_EXPECTED = b'false\n23\n1\n-8\n15\ntrue\n23\n-8\ntrue\ntrue\n'
 BOUNDS = (
     'rec P(x: i64, b: bool)\ndef main() -> i64\n\tlet a = [P(1, true)]\n\tprint(a[!1].x)\n\treturn 0\n',
     'rec P(x: i64, b: bool)\ndef main() -> i64\n\tvar a = [P(1, true)]\n\ta[!-2] = P(2, false)\n\treturn 0\n',
@@ -103,6 +147,13 @@ int main(int argc, char **argv) {
     assert(s_array_get_take(s_array_retain(saved), 2, &row) && row.b == 2);
     assert(!s_array_get_take(s_array_retain(saved), 17, &row) && row.b == 2);
     assert(s_array_read_soa(saved, 16, &row) && row.b == 16);
+    bool flag = false;
+    uint64_t word = 0;
+    assert(s_array_read_soa_column(saved, 16, 0, sizeof flag, &flag) && flag);
+    assert(s_array_read_soa_column(saved, 16, sizeof(bool), sizeof word, &word) && word == 16);
+    assert(!s_array_read_soa_column(saved, -1, sizeof(bool), sizeof word, &word) && word == 16);
+    assert(!s_array_read_soa_column(saved, 17, sizeof(bool), sizeof word, &word) && word == 16);
+    assert(s_array_read_soa_column(saved, 16, sizeof(bool) + sizeof(uint64_t), sizeof flag, &flag) && !flag);
     s_array_release_moved(saved);
     return 0;
 }
@@ -113,6 +164,9 @@ def main():
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    verifier = cache.rewrite_driver('soa-projection-ir', DRIVERS / 'soa_projection_ir.sirius', extra_modules=MODULES)
+    result = run_command([str(verifier)], capture_output=True, timeout=30)
+    assert (result.returncode, result.stdout, result.stderr) == (0, b'', b''), result
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         source, generated = root / 'layout.sirius', root / 'layout.c'
@@ -121,12 +175,19 @@ def main():
             flags = ('-DSIRIUS_ARC_AUDIT',) + (('-DSIRIUS_EXPERIMENTAL_SOA',) if soa else ())
             runtime = cache.runtime(flags)
             option = ['--experimental-soa'] if soa else []
-            for program, expected in ((PROGRAM, EXPECTED), (MIXED, MIXED_EXPECTED)):
+            for program, expected in ((PROGRAM, EXPECTED), (MIXED, MIXED_EXPECTED), (FIELDS, FIELDS_EXPECTED)):
                 source.write_text(program, encoding='utf-8')
                 for policy in POLICIES:
                     run_command([str(compiler), *option, *policy, str(source), str(generated)], check=True, timeout=120)
                     text = generated.read_text(encoding='utf-8')
                     assert ('s_array_make_soa(' in text) == soa, (soa, policy)
+                    if program == FIELDS:
+                        # Exclude helper definitions: prove selected field calls
+                        # really occur in the emitted function bodies.
+                        body = text[text.index('S_MIR_FUNCTION('):]
+                        selected = set(re.findall(r'array_get_\d+_field_(\d+)\(', body))
+                        assert selected == (set('0123') if soa else set()), (soa, policy, selected)
+                        assert re.search(r'array_get_\d+\(', body), (soa, policy)
                     if soa and program == MIXED:
                         # Managed record, nested array and optional cells remain AoS.
                         assert 's_array_make(' in text and 'copy_item_' in text
@@ -166,6 +227,7 @@ def main():
             assert result.returncode != 0 and b'no addressable row' in result.stderr, result
         print('PASS AoS/SoA: six policies, growth, snapshots, equality, rewraps, managed fallbacks and bounds')
         print('PASS SoA independent loan/occupancy checks and consuming runtime ABI')
+        print('PASS SoA single-field eligibility, nonadjacent/CFG barriers, multi-read and multi-definition rejection')
 
 
 if __name__ == '__main__':

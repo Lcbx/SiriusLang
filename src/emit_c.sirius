@@ -684,6 +684,12 @@ def array_item_helpers(table: IR.TypeTable, soa: bool) -> string
 			parts = parts.append("static inline void drop_item_" + name + "(void *item) { " + release_value(table, element, "*(" + c + "const *)item") + "; }\n")
 		if soa_record(table, element, soa)
 			parts = parts.append(soa_descriptor(table, element))
+			# Specialize the packed offset using target-C sizeof expressions.
+			var prefix = "0"
+			for field in 0..len(table.entries[!element].fields)
+				let member = "value.f" + str(field)
+				parts = parts.append("static inline " + c + " array_get_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + c + "value = {0}; if (!s_array_read_soa_column(a, managed_array_index(a, i), " + prefix + ", sizeof(" + member + "), &" + member + ")) s_panic(\"index out of bounds\"); return value; }\n")
+				prefix += " + sizeof(((" + c + "*)0)->f" + str(field) + ")"
 			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "value = {0}; if (!s_array_read_soa(a, managed_array_index(a, i), &value)) s_panic(\"index out of bounds\"); return value; }\n")
 		else
 			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "const *ptr = s_array_at(a, managed_array_index(a, i)); if (!ptr) s_panic(\"index out of bounds\"); return " + retain_value(table, element, "*ptr") + "; }\n")
@@ -1107,6 +1113,9 @@ def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, clea
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string, soa: bool) -> string
 	let program = function.body
 	let names = layout.names
+	var column_reads = Array[i64]()
+	if soa
+		column_reads = IR.single_field_array_reads(function, functions, table)
 	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
 	if auditing
@@ -1290,17 +1299,20 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						lines = lines.append("}\n")
 					else
 						lines = lines.append(store_value(table, type, target, "s_array_i64_get(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))", initialize))
-			IR.ArrayRead(dst, input, index, take_input)
+			IR.ArrayRead(dst, input, subscript, take_input)
 				if take_input
-					lines = lines.append(indexed_take_statement(table, function.types, names, dst, input, index, false, initialize))
+					lines = lines.append(indexed_take_statement(table, function.types, names, dst, input, subscript, false, initialize))
 				else
 					let array = array_layout(table, function.types[!input])
 					let element = array.element
 					if array.storage == CGenericArray()
-						let read = "array_get_" + str(element) + "(" + names[!input] + ", signed_value(" + names[!index] + "))"
+						var helper = "array_get_" + str(element)
+						if soa_record(table, element, soa) and len(column_reads) != 0 and column_reads[!index] >= 0
+							helper += "_field_" + str(column_reads[!index])
+						let read = helper + "(" + names[!input] + ", signed_value(" + names[!subscript] + "))"
 						lines = lines.append(store_value(table, element, names[!dst], read, initialize))
 					else
-						lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")));\n")
+						lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!subscript] + ")));\n")
 			IR.ArrayAppendTake(dst, input, item, take_item)
 				if take_item
 					let type = function.types[!item]

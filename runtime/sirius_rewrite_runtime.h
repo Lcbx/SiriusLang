@@ -184,6 +184,9 @@ typedef struct { size_t row_size, count; const S_SoaField *fields; } S_SoaLayout
 S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout);
 /* Gather a trivial record into an independent C cell. No borrowed row exists. */
 bool s_array_read_soa(const S_Array *a, int64_t i, void *out);
+/* Compiler-validated packed column prefix and field width (not row offset).
+   Copies exactly one cell; no addressable row or borrowed pointer escapes. */
+bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t width, void *out);
 #endif
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);

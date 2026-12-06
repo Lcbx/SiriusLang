@@ -15,7 +15,7 @@ profile twice, checks the expected C hash or arithmetic checksum, requires
 identical reports, checks conservation of bytes, and reconciles event counts
 with the existing ownership profile. It does not time the instrumented code.
 
-For the opt-in flat primitive-record SoA experiment, see [grouped SoA measurements](soa-grouped.md) (separate workload and representation).
+For the opt-in flat primitive-record SoA experiment, see [grouped SoA measurements](soa-grouped.md) and [single-column read measurements](soa-column-reads.md) (separate workload and representation).
 
 ## Linux x86-64 results
 
