@@ -336,3 +336,37 @@ array, dictionary and string new-minus-free counters at ownership hooks. It
 measures live logical buffers, not capacity bytes, physical allocator memory
 or inline record storage. The existing 27-counter format is unchanged without
 the extra flag; both are compiled out in ordinary builds.
+
+## Requested backing-memory profiling
+
+Define `SIRIUS_MEMORY_PROFILE` independently of (or together with)
+`SIRIUS_OWNERSHIP_PROFILE`, `SIRIUS_OWNERSHIP_PEAK` and `SIRIUS_ARC_AUDIT`.
+After `s_rewrite_init`, stderr at exit includes `S_MEMORY_PROFILE live=N
+peak=N` and ten `S_MEMORY_KIND` records. The hooks and report compile out
+without the flag; there is no ABI change, allocation header or per-pointer
+metadata in the profiler.
+
+Each category records `live`, `peak`, `allocated`/`freed` (cumulative fresh
+request/release bytes), `resize_in`/`resize_out` (new/old sizes of successful
+realloc requests), `allocs`, `resizes`, `frees`, and `at_heap_peak` (its live
+bytes at the first global high-water mark). `realloc(NULL, n)` is a resize
+with zero old bytes, not a fresh allocation event. For each category:
+`allocated + resize_in = freed + resize_out + live`. The report includes
+specialized map storage, which the legacy ownership counters omit.
+
+For array payloads and dictionary bucket tables, `reserved`, `used`,
+`peak_reserved`, `peak_used`, `peak_slack`, and `used_at_peak_reserved`
+measure logical slot bytes at construction/growth/occupancy transitions.
+Separate header/payload allocations and the zero-length generic array's
+minimum calloc are counted at their real requested size. Dictionary rehash
+includes both tables in live heap bytes until the old one is freed. Unused
+capacity excludes header and alignment padding and is not the difference
+between unrelated category peaks.
+
+This is diagnostic accounting of successful runtime backing allocations,
+including large heap element temporaries, not an independent memory-safety
+proof. Static strings, stack, libc/OS allocations, ARC ledger memory and
+allocator overhead are excluded. Possible internal realloc overlap and
+actual copy volume are not measured. On panic, final live bytes can be
+nonzero; the profiler does not require unwinding. Use the existing ARC audit
+for ownership verification. See the [benchmark protocol and results](../benchmarks/memory/README.md).

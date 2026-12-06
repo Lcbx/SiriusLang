@@ -279,11 +279,18 @@ Run from the root (use `--help` for configuration):
 python tools/benchmark_rewrite_lexer.py
 python tools/benchmark_rewrite_compiler.py
 python tools/benchmark_rewrite_ownership.py
+python tools/benchmark_rewrite_memory.py --json .build/memory.json
 python tools/benchmark_rewrite_frames.py
 # Compare dense and reused compiler hosts on the same output policies:
 python tools/build_compiler.py --output .build/promotion-compiler
 python tools/benchmark_rewrite_slot_promotion.py --compiler .build/promotion-compiler --cc clang --cc gcc --repeats 3 --json .build/promotion.json
 ```
+
+The memory runner records requested live backing bytes, cumulative fresh and
+reallocation requests, category composition at the global peak and logical
+capacity. It checks outputs, compares two independent process runs and
+reconciles allocation events with the ownership profile. It does not time the
+instrumented code or measure RSS; see [byte measurements](../benchmarks/memory/README.md).
 
 The promotion runner builds each host at `-O0` and `-O2` (select with
 `--optimization`), checks both requested output layouts byte for byte, and

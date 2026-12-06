@@ -411,6 +411,102 @@ static void s_ownership_report(void) {
 #define OWN(statement) ((void)0)
 #endif
 
+/* Requested heap bytes, not allocator usable size/RSS. Separate from ARC
+   instrumentation and ownership event counts. No allocation headers, pointer
+   table or extra work in ordinary builds. Categories describe the allocation
+   itself (nested backing objects are charged independently). */
+#ifdef SIRIUS_MEMORY_PROFILE
+#define MEM_KINDS(X) \
+    X(string) X(i64_array) X(array_header) X(array_data) \
+    X(dict_header) X(dict_table) X(dict_entry) X(map_header) X(map_table) X(element_temp)
+#define MEM_ENUM(kind) MEM_##kind,
+typedef enum { MEM_KINDS(MEM_ENUM) MEM_COUNT } S_MemKind;
+#undef MEM_ENUM
+#define MEM_NAME(kind) #kind,
+static const char *const s_mem_names[] = { MEM_KINDS(MEM_NAME) };
+#undef MEM_NAME
+typedef struct {
+    uint64_t live, peak, allocated, freed, resize_in, resize_out, allocs, resizes, frees;
+    uint64_t reserved, used, peak_reserved, peak_used, peak_slack, used_at_peak_reserved, at_heap_peak;
+} S_MemStats;
+static S_MemStats s_mem[MEM_COUNT];
+static uint64_t s_mem_live, s_mem_peak;
+static void s_mem_add(uint64_t *value, uint64_t n) {
+    if (n > UINT64_MAX - *value) s_panic("memory profile counter overflow");
+    *value += n;
+}
+static void s_mem_sub(uint64_t *value, uint64_t n) {
+    if (n > *value) s_panic("memory profile counter underflow");
+    *value -= n;
+}
+static void s_mem_change(S_MemKind kind, size_t old, size_t n) {
+    S_MemStats *m = &s_mem[kind];
+    s_mem_sub(&m->live, old); s_mem_sub(&s_mem_live, old);
+    s_mem_add(&m->live, n); s_mem_add(&s_mem_live, n);
+    if (m->live > m->peak) m->peak = m->live;
+    if (s_mem_live > s_mem_peak) {
+        s_mem_peak = s_mem_live;
+        for (size_t i = 0; i < MEM_COUNT; ++i) s_mem[i].at_heap_peak = s_mem[i].live;
+    }
+}
+static void s_mem_alloc(S_MemKind kind, size_t n) {
+    S_MemStats *m = &s_mem[kind];
+    s_mem_add(&m->allocated, n); s_mem_add(&m->allocs, 1);
+    s_mem_change(kind, 0, n);
+}
+static void s_mem_free(S_MemKind kind, size_t n) {
+    S_MemStats *m = &s_mem[kind];
+    s_mem_add(&m->freed, n); s_mem_add(&m->frees, 1);
+    s_mem_change(kind, n, 0);
+}
+static void s_mem_resize(S_MemKind kind, size_t old, size_t n) {
+    S_MemStats *m = &s_mem[kind];
+    s_mem_add(&m->resize_out, old); s_mem_add(&m->resize_in, n);
+    s_mem_add(&m->resizes, 1); s_mem_change(kind, old, n);
+}
+/* Capacity counters describe logical collection slots at mutation boundaries,
+   not heap allocation events. Rehash overlap and empty calloc placeholders
+   affect requested bytes but not logical capacity. */
+static void s_mem_capacity(S_MemKind kind, size_t old_cap, size_t old_used,
+                           size_t cap, size_t used) {
+    S_MemStats *m = &s_mem[kind];
+    if (old_used > old_cap || used > cap) s_panic("invalid memory profile capacity");
+    s_mem_sub(&m->reserved, old_cap); s_mem_sub(&m->used, old_used);
+    s_mem_add(&m->reserved, cap); s_mem_add(&m->used, used);
+    if (m->reserved > m->peak_reserved) {
+        m->peak_reserved = m->reserved;
+        m->used_at_peak_reserved = m->used;
+    }
+    if (m->used > m->peak_used) m->peak_used = m->used;
+    if (m->reserved - m->used > m->peak_slack) m->peak_slack = m->reserved - m->used;
+}
+static void s_mem_report(void) {
+    fprintf(stderr, "S_MEMORY_PROFILE live=%" PRIu64 " peak=%" PRIu64 "\n", s_mem_live, s_mem_peak);
+    for (size_t i = 0; i < MEM_COUNT; ++i) {
+        const S_MemStats *m = &s_mem[i];
+        fprintf(stderr, "S_MEMORY_KIND %s", s_mem_names[i]);
+#define MEM_PRINT(field) fprintf(stderr, " " #field "=%" PRIu64, m->field);
+        MEM_PRINT(live) MEM_PRINT(peak) MEM_PRINT(allocated) MEM_PRINT(freed)
+        MEM_PRINT(resize_in) MEM_PRINT(resize_out) MEM_PRINT(allocs) MEM_PRINT(resizes) MEM_PRINT(frees)
+        MEM_PRINT(reserved) MEM_PRINT(used) MEM_PRINT(peak_reserved) MEM_PRINT(peak_used)
+        MEM_PRINT(peak_slack) MEM_PRINT(used_at_peak_reserved) MEM_PRINT(at_heap_peak)
+#undef MEM_PRINT
+        fputc('\n', stderr);
+    }
+}
+#define MEM_ALLOC(kind, n) s_mem_alloc(MEM_##kind, (n))
+#define MEM_FREE(kind, n) s_mem_free(MEM_##kind, (n))
+#define MEM_FREE_IF(kind, ptr, n) do { if (ptr) MEM_FREE(kind, n); } while (0)
+#define MEM_RESIZE(kind, old, n) s_mem_resize(MEM_##kind, (old), (n))
+#define MEM_CAP(kind, old_cap, old_used, cap, used) s_mem_capacity(MEM_##kind, (old_cap), (old_used), (cap), (used))
+#else
+#define MEM_ALLOC(kind, n) ((void)0)
+#define MEM_FREE(kind, n) ((void)0)
+#define MEM_FREE_IF(kind, ptr, n) ((void)0)
+#define MEM_RESIZE(kind, old, n) ((void)0)
+#define MEM_CAP(kind, old_cap, old_used, cap, used) ((void)0)
+#endif
+
 /* Private typed credit transitions. The argument is a non-NULL local
    pointer (no side effects); each managed type keeps its own layout.
    Keep the counter update paired with the audit hook even in -O0 builds,
@@ -433,6 +529,8 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     a->refcount = 1;
     s_arc_audit_new(a, offsetof(S_Array_i64, refcount));
     a->length = a->capacity = n;
+    MEM_ALLOC(i64_array, sizeof(*a) + n * sizeof(int64_t));
+    MEM_CAP(i64_array, 0, 0, n * sizeof(int64_t), n * sizeof(int64_t));
     if (n && values) memcpy(a->data, values, n * sizeof(int64_t));
     return a;
 }
@@ -441,7 +539,15 @@ S_Array_i64 *s_array_i64_retain(S_Array_i64 *a) {
     return a;
 }
 void s_array_i64_release(S_Array_i64 *a) {
-    if (a) { OWN(s_ownership.i64_release++); if (ARC_RELEASE_LAST(a)) { OWN(s_ownership.i64_free++); free(a); } }
+    if (a) {
+        OWN(s_ownership.i64_release++);
+        if (ARC_RELEASE_LAST(a)) {
+            OWN(s_ownership.i64_free++);
+            MEM_CAP(i64_array, a->capacity * sizeof(int64_t), a->length * sizeof(int64_t), 0, 0);
+            MEM_FREE(i64_array, sizeof(*a) + a->capacity * sizeof(int64_t));
+            free(a);
+        }
+    }
 }
 S_Optional_i64 s_array_i64_get(const S_Array_i64 *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return (S_Optional_i64){false, 0};
@@ -470,6 +576,7 @@ S_Array_i64 *s_array_i64_append_take(S_Array_i64 *a, int64_t value) {
         OWN(s_ownership.i64_clone++; s_ownership.i64_copied += a->length);
         S_Array_i64 *copy = s_array_i64_make(n, NULL);
         memcpy(copy->data, a->data, a->length * sizeof(int64_t));
+        MEM_CAP(i64_array, n * sizeof(int64_t), n * sizeof(int64_t), n * sizeof(int64_t), a->length * sizeof(int64_t));
         copy->length = a->length;
         s_array_i64_release(a);
         a = copy;
@@ -479,12 +586,18 @@ S_Array_i64 *s_array_i64_append_take(S_Array_i64 *a, int64_t value) {
             capacity *= 2;
         if (capacity < n) capacity = n;
         uintptr_t previous = (uintptr_t)a;
+#ifdef SIRIUS_MEMORY_PROFILE
+        size_t old_capacity = a->capacity;
+#endif
         OWN(s_ownership.realloc_calls++; s_ownership.i64_grow++);
         a = realloc(a, sizeof(*a) + capacity * sizeof(int64_t));
         if (!a) s_panic("out of memory");
         s_arc_audit_relocate(previous, a);
+        MEM_RESIZE(i64_array, sizeof(*a) + old_capacity * sizeof(int64_t), sizeof(*a) + capacity * sizeof(int64_t));
+        MEM_CAP(i64_array, old_capacity * sizeof(int64_t), a->length * sizeof(int64_t), capacity * sizeof(int64_t), a->length * sizeof(int64_t));
         a->capacity = capacity;
     }
+    MEM_CAP(i64_array, a->capacity * sizeof(int64_t), a->length * sizeof(int64_t), a->capacity * sizeof(int64_t), n * sizeof(int64_t));
     a->data[a->length++] = value;
     return a;
 }
@@ -501,6 +614,7 @@ int64_t s_array_i64_get_checked_take(S_Array_i64 *a, int64_t index) {
 static inline char *s_string_init(S_String *s, size_t n) {
     s->refcount = 1;
     s->length = n;
+    MEM_ALLOC(string, sizeof(*s) + n + 1);
     s_arc_audit_new(s, offsetof(S_String, refcount));
 #ifdef SIRIUS_STATIC_STRINGS
     char *data = (char *)s + sizeof(*s);
@@ -545,7 +659,12 @@ void s_string_release(S_String *s) {
 #ifdef SIRIUS_STATIC_STRINGS
         if (s_string_is_static(s)) return;
 #endif
-        OWN(s_ownership.string_release++); if (ARC_RELEASE_LAST(s)) { OWN(s_ownership.string_free++); free(s); }
+        OWN(s_ownership.string_release++);
+        if (ARC_RELEASE_LAST(s)) {
+            OWN(s_ownership.string_free++);
+            MEM_FREE(string, sizeof(*s) + s->length + 1);
+            free(s);
+        }
     }
 }
 S_String *s_string_concat(const S_String *a, const S_String *b) {
@@ -627,16 +746,24 @@ static uint64_t s_hash_i64(int64_t key) {
 S_Dict_i64_i64 *s_dict_i64_i64_new(void) {
     S_Dict_i64_i64 *m = calloc(1, sizeof(*m));
     if (!m) s_panic("out of memory");
+    MEM_ALLOC(map_header, sizeof(*m));
     m->capacity = 8;
     m->refcount = 1;
     s_arc_audit_new(m, offsetof(S_Dict_i64_i64, refcount));
     m->entries = calloc(m->capacity, sizeof(*m->entries));
     if (!m->entries) s_panic("out of memory");
+    MEM_ALLOC(map_table, m->capacity * sizeof(*m->entries));
+    MEM_CAP(map_table, 0, 0, m->capacity * sizeof(*m->entries), 0);
     return m;
 }
 S_Dict_i64_i64 *s_dict_i64_i64_retain(S_Dict_i64_i64 *m) { if (m) { ARC_RETAIN(m); } return m; }
 void s_dict_i64_i64_release(S_Dict_i64_i64 *m) {
-    if (m) { if (ARC_RELEASE_LAST(m)) { free(m->entries); free(m); } }
+    if (m && ARC_RELEASE_LAST(m)) {
+        MEM_CAP(map_table, m->capacity * sizeof(*m->entries), m->count * sizeof(*m->entries), 0, 0);
+        MEM_FREE(map_table, m->capacity * sizeof(*m->entries));
+        MEM_FREE(map_header, sizeof(*m));
+        free(m->entries); free(m);
+    }
 }
 static size_t s_map_slot(const S_Dict_i64_i64 *m, int64_t key) {
     size_t index = (size_t)s_hash_i64(key) & (m->capacity - 1);
@@ -655,14 +782,20 @@ static void s_map_grow(S_Dict_i64_i64 *m) {
     size_t old_capacity = m->capacity;
     if (old_capacity > SIZE_MAX / 2) s_panic("map too large");
     S_DictEntry *old_entries = m->entries;
+#ifdef SIRIUS_MEMORY_PROFILE
+    size_t old_count = m->count;
+#endif
     m->capacity *= 2;
     m->count = 0;
     m->entries = calloc(m->capacity, sizeof(*m->entries));
     if (!m->entries) s_panic("out of memory");
+    MEM_ALLOC(map_table, m->capacity * sizeof(*m->entries));
     for (size_t i = 0; i < old_capacity; i++) {
         S_DictEntry e = old_entries[i];
         if (e.used) s_map_put_raw(m, e.key, e.value);
     }
+    MEM_FREE(map_table, old_capacity * sizeof(*m->entries));
+    MEM_CAP(map_table, old_capacity * sizeof(*m->entries), old_count * sizeof(*m->entries), m->capacity * sizeof(*m->entries), m->count * sizeof(*m->entries));
     free(old_entries);
 }
 S_Dict_i64_i64 *s_dict_i64_i64_insert(S_Dict_i64_i64 *m, int64_t key, int64_t value) {
@@ -672,12 +805,15 @@ S_Dict_i64_i64 *s_dict_i64_i64_insert(S_Dict_i64_i64 *m, int64_t key, int64_t va
         /* Entries contain only scalars: preserve their table layout on CoW. */
         result = malloc(sizeof(*result));
         if (!result) s_panic("out of memory");
+        MEM_ALLOC(map_header, sizeof(*result));
         *result = *m;
         result->refcount = 1;
         s_arc_audit_new(result, offsetof(S_Dict_i64_i64, refcount));
         if (m->capacity > SIZE_MAX / sizeof(*m->entries)) s_panic("map too large");
         result->entries = malloc(m->capacity * sizeof(*m->entries));
         if (!result->entries) s_panic("out of memory");
+        MEM_ALLOC(map_table, m->capacity * sizeof(*m->entries));
+        MEM_CAP(map_table, 0, 0, m->capacity * sizeof(*m->entries), m->count * sizeof(*m->entries));
         memcpy(result->entries, m->entries, m->capacity * sizeof(*m->entries));
         s_dict_i64_i64_release(m); /* consumes the variable's ownership */
     }
@@ -686,7 +822,10 @@ S_Dict_i64_i64 *s_dict_i64_i64_insert(S_Dict_i64_i64 *m, int64_t key, int64_t va
         s_map_grow(result);
         slot = s_map_slot(result, key);
     }
-    if (!result->entries[slot].used) result->count++;
+    if (!result->entries[slot].used) {
+        MEM_CAP(map_table, result->capacity * sizeof(*result->entries), result->count * sizeof(*result->entries), result->capacity * sizeof(*result->entries), (result->count + 1) * sizeof(*result->entries));
+        result->count++;
+    }
     result->entries[slot] = (S_DictEntry){true, key, value};
     return result;
 }
@@ -852,15 +991,27 @@ static void s_elem_copy(S_CopyElem cb, void *dst, const void *src, size_t size) 
    reallocating, replacing, or dropping storage that may alias the RHS. */
 typedef union { max_align_t align; unsigned char bytes[128]; } S_ElementTemp;
 static void *s_elem_temp(S_ElementTemp *temp, size_t size) {
+#ifdef SIRIUS_MEMORY_PROFILE
+    if (size <= sizeof(temp->bytes)) return temp->bytes;
+    void *ptr = s_alloc(1, size);
+    MEM_ALLOC(element_temp, size);
+    return ptr;
+#else
     return size <= sizeof(temp->bytes) ? temp->bytes : s_alloc(1, size);
+#endif
 }
 static void s_elem_temp_free(S_ElementTemp *temp, void *ptr) {
     if (ptr != temp->bytes) free(ptr);
 }
+#define ELEM_TEMP_FREE(temp, ptr, size) do { \
+    MEM_FREE_IF(element_temp, (ptr) != (temp)->bytes, (size)); \
+    s_elem_temp_free((temp), (ptr)); \
+} while (0)
 S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
     if (!size) s_panic("zero-sized array element");
     OWN(s_ownership.array_new++);
     S_Array *a = s_alloc(1, sizeof(*a));
+    MEM_ALLOC(array_header, sizeof(*a));
     a->refcount = 1; s_arc_audit_new(a, offsetof(S_Array, refcount)); a->size = size; a->copy = copy; a->drop = drop;
 #ifdef SIRIUS_ARC_AUDIT
     a->audit_configured = !copy && !drop;
@@ -872,6 +1023,8 @@ static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_D
     S_Array *a = s_array_new(size, copy, drop);
     a->capacity = a->length = n;
     a->data = s_alloc(n, size);
+    MEM_ALLOC(array_data, (n ? n : 1) * size);
+    MEM_CAP(array_data, 0, 0, n * size, n * size);
     return a;
 }
 S_Array *s_array_make_take(size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
@@ -895,6 +1048,9 @@ static void s_array_destroy(S_Array *a, const void *moved) {
         void *item = (char*)a->data+i*a->size;
         if (item != moved) a->drop(item);
     }
+    MEM_CAP(array_data, a->capacity * a->size, a->length * a->size, 0, 0);
+    MEM_FREE_IF(array_data, a->data, (a->capacity ? a->capacity : 1) * a->size);
+    MEM_FREE(array_header, sizeof(*a));
     free(a->data); free(a);
 }
 /* moved is NULL for a normal release, or the address of the one value
@@ -950,8 +1106,13 @@ static void s_array_reserve(S_Array *a, size_t need) {
     }
     if (capacity > SIZE_MAX / a->size) s_panic("array too large");
     OWN(s_ownership.realloc_calls++; s_ownership.array_grow++);
+#ifdef SIRIUS_MEMORY_PROFILE
+    size_t old_bytes = a->data ? (a->capacity ? a->capacity : 1) * a->size : 0;
+#endif
     void *data = realloc(a->data, capacity * a->size);
     if (!data) s_panic("out of memory");
+    MEM_RESIZE(array_data, old_bytes, capacity * a->size);
+    MEM_CAP(array_data, a->capacity * a->size, a->length * a->size, capacity * a->size, a->length * a->size);
     a->data = data; a->capacity = capacity;
 }
 S_Array *s_array_append(S_Array *owned, const void *item) {
@@ -963,7 +1124,8 @@ S_Array *s_array_append(S_Array *owned, const void *item) {
     s_elem_copy(owned->copy, saved, item, owned->size);
     s_array_reserve(owned, owned->length+1);
     memcpy((char*)owned->data+owned->length*owned->size, saved, owned->size);
-    s_elem_temp_free(&temp, saved); /* ownership moved into the array */
+    ELEM_TEMP_FREE(&temp, saved, owned->size); /* ownership moved into the array */
+    MEM_CAP(array_data, owned->capacity * owned->size, owned->length * owned->size, owned->capacity * owned->size, (owned->length + 1) * owned->size);
     owned->length++;
     return owned;
 }
@@ -974,6 +1136,7 @@ S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
     if (owned->length == SIZE_MAX) s_panic("array too large");
     s_array_reserve(owned, owned->length+1);
     memcpy((char*)owned->data+owned->length*owned->size, item, owned->size);
+    MEM_CAP(array_data, owned->capacity * owned->size, owned->length * owned->size, owned->capacity * owned->size, (owned->length + 1) * owned->size);
     owned->length++;
     return owned;
 }
@@ -989,7 +1152,7 @@ void s_array_set(S_Array **owned, int64_t idx, const void *item) {
     void *place = (char*)a->data+(size_t)idx*a->size;
     if (a->drop) a->drop(place);
     memcpy(place, saved, a->size); /* transfer saved's ownership */
-    s_elem_temp_free(&temp, saved);
+    ELEM_TEMP_FREE(&temp, saved, a->size);
 }
 
 /* The item is an independent owned cell, not a pointer into array data. */
@@ -1065,12 +1228,15 @@ static void s_dict_rehash(S_Dict *d, size_t cap) {
     DICT_PROFILE(if (previous) s_dict_profile.grows++);
     OWN(if (previous) s_ownership.dict_grow++);
     d->entries = s_alloc(cap, sizeof(S_GEntry));
+    MEM_ALLOC(dict_table, cap * sizeof(S_GEntry));
     d->capacity = cap;
     for (size_t i=0; i<previous; i++) if (old[i].used) {
         size_t slot = (size_t)old[i].hash & (cap-1);
         while (d->entries[slot].used) slot = (slot+1)&(cap-1);
         d->entries[slot] = old[i];
     }
+    MEM_FREE_IF(dict_table, old, previous * sizeof(S_GEntry));
+    MEM_CAP(dict_table, previous * sizeof(S_GEntry), d->length * sizeof(S_GEntry), cap * sizeof(S_GEntry), d->length * sizeof(S_GEntry));
     free(old);
 }
 S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdrop,
@@ -1086,6 +1252,7 @@ S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdro
     if (vsize > SIZE_MAX - offset) s_panic("dictionary element too large");
     OWN(s_ownership.dict_new++);
     S_Dict *d = s_alloc(1, sizeof(*d));
+    MEM_ALLOC(dict_header, sizeof(*d));
     d->refcount=1; s_arc_audit_new(d, offsetof(S_Dict, refcount)); d->ksize=ksize; d->vsize=vsize; d->value_offset=offset;
     d->kcopy=kcopy; d->kdrop=kdrop; d->vcopy=vcopy; d->vdrop=vdrop;
     d->hash=hash; d->eq=eq;
@@ -1106,8 +1273,12 @@ static void s_dict_destroy(S_Dict *d, const void *moved) {
     for (size_t i=0; i<d->capacity; i++) if (d->entries[i].used) {
         if (d->kdrop) d->kdrop(d->entries[i].key);
         if (d->vdrop && d->entries[i].value != moved) d->vdrop(d->entries[i].value);
+        MEM_FREE(dict_entry, d->value_offset + d->vsize);
         free(d->entries[i].key);
     }
+    MEM_CAP(dict_table, d->capacity * sizeof(S_GEntry), d->length * sizeof(S_GEntry), 0, 0);
+    MEM_FREE(dict_table, d->capacity * sizeof(S_GEntry));
+    MEM_FREE(dict_header, sizeof(*d));
     free(d->entries); free(d);
 }
 /* moved is NULL for a normal release, or the address of the one value
@@ -1135,6 +1306,7 @@ static S_GEntry *s_dict_slot(const S_Dict *d, const void *key, uint64_t hash) {
 /* One aligned allocation owns both payloads; rehash transfers the entry. */
 static void s_dict_entry_copy(S_Dict *d, S_GEntry *entry, const void *key, const void *value) {
     entry->key = s_alloc(1, d->value_offset + d->vsize);
+    MEM_ALLOC(dict_entry, d->value_offset + d->vsize);
     entry->value = (char *)entry->key + d->value_offset;
     s_elem_copy(d->kcopy, entry->key, key, d->ksize);
     s_elem_copy(d->vcopy, entry->value, value, d->vsize);
@@ -1144,6 +1316,7 @@ static S_Dict *s_dict_clone(S_Dict *d) {
     OWN(s_ownership.dict_new++; s_ownership.dict_clone++; s_ownership.dict_copied += d->length);
     /* Cloning with the same capacity preserves probe positions. */
     S_Dict *copy = s_alloc(1, sizeof(*copy));
+    MEM_ALLOC(dict_header, sizeof(*copy));
     *copy = *d;
     copy->refcount = 1;
     s_arc_audit_new(copy, offsetof(S_Dict, refcount));
@@ -1151,6 +1324,8 @@ static S_Dict *s_dict_clone(S_Dict *d) {
     s_arc_audit_watch(copy, s_dict_arc_audit_scan);
 #endif
     copy->entries = s_alloc(d->capacity, sizeof(*copy->entries));
+    MEM_ALLOC(dict_table, d->capacity * sizeof(*copy->entries));
+    MEM_CAP(dict_table, 0, 0, d->capacity * sizeof(*copy->entries), d->length * sizeof(*copy->entries));
     for (size_t i=0;i<d->capacity;i++) if (d->entries[i].used) {
         S_GEntry *slot = &copy->entries[i];
         s_dict_entry_copy(copy, slot, d->entries[i].key, d->entries[i].value);
@@ -1174,13 +1349,14 @@ S_Dict *s_dict_insert_entries_take(S_Dict *owned, const void *key, const void *v
         if (take_key && owned->kdrop) owned->kdrop((void *)key);
         if (owned->vdrop) owned->vdrop(slot->value);
         memcpy(slot->value, saved, owned->vsize);
-        s_elem_temp_free(&temp, saved);
+        ELEM_TEMP_FREE(&temp, saved, owned->vsize);
         return owned;
     }
     /* New entries and shared snapshots copy their borrowed operands before
        cloning or rehashing can invalidate the original storage. */
     S_GEntry replacement_entry = {0};
     replacement_entry.key = s_alloc(1, owned->value_offset + owned->vsize);
+    MEM_ALLOC(dict_entry, owned->value_offset + owned->vsize);
     replacement_entry.value = (char *)replacement_entry.key + owned->value_offset;
     s_elem_copy(take_key ? NULL : owned->kcopy, replacement_entry.key, key, owned->ksize);
     s_elem_copy(take_value ? NULL : owned->vcopy, replacement_entry.value, value, owned->vsize);
@@ -1198,8 +1374,12 @@ S_Dict *s_dict_insert_entries_take(S_Dict *owned, const void *key, const void *v
     if (slot->used) {
         if (owned->kdrop) owned->kdrop(slot->key);
         if (owned->vdrop) owned->vdrop(slot->value);
+        MEM_FREE(dict_entry, owned->value_offset + owned->vsize);
         free(slot->key);
-    } else { owned->length++; }
+    } else {
+        MEM_CAP(dict_table, owned->capacity * sizeof(S_GEntry), owned->length * sizeof(S_GEntry), owned->capacity * sizeof(S_GEntry), (owned->length + 1) * sizeof(S_GEntry));
+        owned->length++;
+    }
     replacement_entry.used=true; replacement_entry.hash=hash;
     *slot=replacement_entry;
     return owned;
@@ -1475,6 +1655,9 @@ void s_rewrite_init(int argc, char **argv) {
     s_arc_audit_begin();
 #ifdef SIRIUS_OWNERSHIP_PROFILE
     if (atexit(s_ownership_report)) s_panic("cannot register ownership profile");
+#endif
+#ifdef SIRIUS_MEMORY_PROFILE
+    if (atexit(s_mem_report)) s_panic("cannot register memory profile");
 #endif
     s_cli_argc = argc;
     s_cli_argv = argv;

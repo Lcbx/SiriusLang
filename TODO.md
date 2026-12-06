@@ -1570,9 +1570,16 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   improve 55.5–61.9% for small integers and 38.9–41.8% for wide integers on
   Clang/GCC; whole-compiler timings remain mixed, with roughly 2% improvement
   in the default configuration. Retain the focused change. Avoid another
-  managed-string cache without an independently measured benefit. Next measure
-  residual backing-allocation byte costs and peak live heap bytes, including
-  actual buffer capacity and growth, before considering region storage.
+  managed-string cache without an independently measured benefit. The
+  [requested byte profile](benchmarks/memory/README.md) now measures backing
+  allocation/reallocation volume and simultaneous live bytes. Dense self-
+  compilation peaks at 31.87 MiB (heap literals); 85.2% is generic array data
+  and 14.0% is specialized i64 arrays. Pooling reduces fresh request volume
+  by 43.87 MiB but not the peak. Generic array data has up to 8.50 MiB of
+  unused logical capacity and accounts for 77.8% of reallocation request
+  volume. Next attribute array capacity, peak storage and growth to actual
+  allocation sites/element types; measure targeted changes, rather than
+  blindly reducing growth factors or introducing regions.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess
@@ -1587,9 +1594,13 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   workload. Initial scratch and existing accumulation workloads plus the
   compiler fixed point are now covered by [site execution measurements](benchmarks/escape/README.md),
   including exact ARC/CoW/allocator counters and peak live buffer counts.
-  These are not heap-byte or timing measurements. Before any region experiment,
-  extend the baseline to record peak live heap bytes, reserved region bytes
-  (including unused capacity), RSS and elapsed time. Distinguish fewer allocator calls from
+  The [byte profile](benchmarks/memory/README.md) adds peak live requested
+  heap bytes, allocation volume and logical collection capacity. Scratch
+  stays below 200 live bytes even at 16,384 iterations; shared dictionary
+  accumulation requests over 11 GiB cumulatively due to repeated CoW, not
+  unbounded live heap. Before any region experiment, measure reserved region
+  bytes (including unused space), RSS and uninstrumented elapsed time;
+  per-object lifetime attribution is still open. Distinguish fewer allocator calls from
   fewer copied elements or less retained memory, and keep the accumulation
   benchmarks and snapshot controls as regression checks.
 - [ ] **Region versus heap buffers.** Decide how to tell them apart before
