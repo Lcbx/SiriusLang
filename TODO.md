@@ -1555,11 +1555,18 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   eliminated up to 153,325 allocator calls on matched reused output, but
   increased retain/bookkeeping costs and showed no consistent timing benefit.
   All three source variants were reverted; the benchmark now compares dense
-  and reused output requests from identical hosts. Next attribute repeated
-  integer formatting and intermediate instruction assembly inside
-  `emit_function` to specific sites. Avoid another managed-string cache
-  without an independently measured benefit; consider allocation-free
-  assembly only with evidence, before new string representations or regions.
+  and reused output requests from identical hosts. The subsequent
+  [control-flow fragment experiment](benchmarks/computed_strings/label-assembly/README.md)
+  combines adjacent fallthrough and label text without changing emitted C.
+  It eliminates 157,439 heap allocator calls (78,574 with pooling) and 167
+  reallocations on both matched layouts, without added retains or CoW.
+  Dense heap peak live buffers fall 17.9%; isolated timing improves the
+  default heap/dense median by 7.2%, but other medians regress 1.1–4.4%.
+  Retain the focused change; monitor the mixed performance result. Next
+  measure a direct decimal formatter against the runtime's `snprintf`-based
+  `s_string_from_i64` (206,946 calls on this dense workload), preserving
+  signed extrema, allocation semantics and exact output. Avoid another
+  managed-string cache without an independently measured benefit.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess

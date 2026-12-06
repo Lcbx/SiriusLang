@@ -1023,10 +1023,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	if auditing
 		lines = lines.append(loan_parameters(function, id, table, names, loan))
 	lines = lines.append("s_arc_audit_edge_checkpoint();\ngoto L0;\n")
-	var label = "0"
+	if len(program.instructions) > 0
+		lines = lines.append("S_MIR_LABEL(0);\n")
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
-		lines = lines.append("S_MIR_LABEL(" + label + ");\n")
 		if auditing
 			lines = lines.append(loan_before(function, id, table, names, loan, audit.steps[!index], index))
 		var fallthrough = true
@@ -1557,10 +1557,17 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				fallthrough = false
 		if auditing
 			lines = lines.append(loan_after(function, id, table, names, loan, audit.steps[!index], index))
-		if fallthrough or index + 1 < len(program.instructions)
-			label = str(index + 1)
-		if fallthrough
-			lines = lines.append("goto L" + label + ";\n")
+		# Emit the next instruction label together with the preceding fallthrough.
+		# Keep audit-after statements before the edge, and the next audit-before
+		# statements after the label. Non-fallthrough edges still need labels.
+		if index + 1 < len(program.instructions)
+			let label = str(index + 1)
+			if fallthrough
+				lines = lines.append("goto L" + label + ";\nS_MIR_LABEL(" + label + ");\n")
+			else
+				lines = lines.append("S_MIR_LABEL(" + label + ");\n")
+		elif fallthrough
+			lines = lines.append("goto L" + str(index + 1) + ";\n")
 	lines = lines.append("}\n")
 	return "".join(lines)
 
