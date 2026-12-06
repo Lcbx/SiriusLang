@@ -194,6 +194,8 @@ bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t 
    Empty spans have NULL data; never perform pointer arithmetic on them. */
 typedef struct { const unsigned char *data; size_t length; } S_SoaColumn;
 S_SoaColumn s_array_soa_column(const S_Array *a, size_t prefix, size_t width);
+/* Checked signed index; RHS is an independent scalar cell. May replace *owned. */
+void s_array_set_soa_column(S_Array **owned, int64_t i, size_t prefix, size_t width, const void *value);
 static inline size_t s_soa_column_index(S_SoaColumn column, int64_t i) {
     if (i < 0 && column.length <= INT64_MAX && i >= -(int64_t)column.length)
         i += (int64_t)column.length;

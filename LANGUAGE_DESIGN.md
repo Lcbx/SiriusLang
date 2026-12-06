@@ -435,9 +435,9 @@ def sum_mass(particles: SoA[Particle]) -> i64
     return total
 ```
 
-Field-first access `ps.mass[!i]` reads a cell without gathering a row. Row-first access `ps[!i]` gathers a record; `ps.append(p)` and `ps[!i] = p` scatter its fields. Row operations visit the columns, and explicit conversion via row extraction and append transposes the data. Growth and shared writes can also entail copying. SoA is intended for workloads dominated by column operations, not a universally cheaper array representation.
+Field-first access `ps.mass[!i]` reads a cell without gathering a row. Assignment to a mutable root, such as `ps.mass[!i] += delta`, changes only that logical field and preserves snapshots. Row-first access `ps[!i]` gathers a record; `ps.append(p)` and `ps[!i] = p` scatter its fields. Row operations visit the columns, and explicit conversion via row extraction and append transposes the data. Growth and shared writes can also entail copying. SoA is intended for workloads dominated by column operations, not a universally cheaper array representation.
 
-The target supports first-class column projections (`ps.mass` as an `Array[i64]`), optional indexing and direct column updates on mutable roots, preserving snapshots. Independent column CoW, tagged-union and nested-array handling are [implementation targets](docs/LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). The current grouped implementation supports checked scalar column reads and whole-row operations for nonempty flat records of integers, booleans and enums; it does not yet support column values or column writes.
+The target supports first-class column projections (`ps.mass` as an `Array[i64]`), optional indexing and direct column updates on mutable roots, preserving snapshots. Independent column CoW, tagged-union and nested-array handling are [implementation targets](docs/LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). The current grouped implementation supports checked scalar column reads and writes and whole-row operations for nonempty flat records of integers, booleans and enums; it does not yet support first-class column values or optional column indexing. Shared writes currently copy the entire group; column-level CoW is a target, not a current guarantee.
 
 ### 7.3 Small vectors
 

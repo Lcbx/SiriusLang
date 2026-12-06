@@ -1249,9 +1249,8 @@ bool s_array_read_soa(const S_Array *a, int64_t i, void *out) {
 }
 bool s_array_read_soa_column(const S_Array *a, int64_t i, size_t prefix, size_t width, void *out) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return false;
-    if (!a->soa) s_panic("expected SoA array");
-    if (!width || prefix > a->size || width > a->size - prefix) s_panic("invalid SoA column");
-    memcpy(out, (const char *)a->data + prefix * a->capacity + (size_t)i * width, width);
+    S_SoaColumn column = s_array_soa_column(a, prefix, width);
+    memcpy(out, column.data + (size_t)i * width, width);
     return true;
 }
 S_SoaColumn s_array_soa_column(const S_Array *a, size_t prefix, size_t width) {
@@ -1352,6 +1351,17 @@ static void s_array_unique(S_Array **owned) {
 #endif
     s_array_release(a); *owned = new_array;
 }
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+/* The scalar RHS is an independent cell. Check the index before cloning;
+   acquire the writable address only after CoW, never retain a stale span. */
+void s_array_set_soa_column(S_Array **owned, int64_t i, size_t prefix, size_t width, const void *value) {
+    S_SoaColumn before = s_array_soa_column(*owned, prefix, width);
+    size_t index = s_soa_column_index(before, i);
+    s_array_unique(owned);
+    S_Array *a = *owned;
+    memcpy((unsigned char *)a->data + prefix * a->capacity + index * width, value, width);
+}
+#endif
 static void s_array_reserve(S_Array *a, size_t need) {
     if (need <= a->capacity) return;
     size_t capacity = a->capacity ? a->capacity : 4;

@@ -188,6 +188,21 @@ int main(int argc, char **argv) {
     assert(column.length == 4);
     memcpy(&word, column.data + 3 * sizeof word, sizeof word);
     assert(word == 99);
+    /* Direct scalar update clones a shared group once, then stores in-place.
+       Sibling fields and the previous snapshot retain their values. */
+    S_Array *previous = s_array_retain(odd);
+    word = 1234;
+    s_array_set_soa_column(&odd, -1, sizeof(bool), sizeof word, &word);
+    assert(odd != previous && s_array_is_unique(odd));
+    assert(s_array_read_soa(odd, 3, &row) && row.b == 1234);
+    assert(s_array_read_soa(previous, 3, &row) && row.b == 99);
+    S_Array *identity = odd;
+    flag = !row.a;
+    s_array_set_soa_column(&odd, -1, 0, sizeof flag, &flag);
+    assert(odd == identity);
+    assert(s_array_read_soa(odd, 3, &row) && row.a == flag && row.b == 1234);
+    assert(s_array_read_soa(previous, 3, &row) && row.a != flag && row.b == 99);
+    s_array_release(previous);
     s_array_release(snapshot);
     s_array_release(odd);
     s_array_release_moved(saved);

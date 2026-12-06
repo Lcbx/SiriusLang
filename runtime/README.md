@@ -18,7 +18,7 @@ remains AoS and can coexist with SoA in the same program. The historical
 `--experimental-soa` flag (before other emission options) is retained only for
 differential benchmarks. The grouped storage ABI is not the independent-column
 target. Whole-row extraction gathers, and append/replacement scatter fields;
-`rows.field[!i]` uses a dedicated scalar column read.
+`rows.field[!i]` uses dedicated scalar column reads and writes on mutable roots.
 
 The runtime adds one static-layout pointer to the opaque generic header in
 this build. A null layout denotes ordinary AoS. Eligible records have only
@@ -41,7 +41,11 @@ spans have NULL data. Fixed-size `memcpy` into a typed scalar avoids alignment
 and effective-type assumptions and permits C auto-vectorization. The emitted
 scalar helper calls `s_soa_column_index` for checked negative indexing before
 loading. The span may not survive growth, replacement, consumption or release;
-it is not a Sirius-level value. The common append, set, consuming get, retain/release and uniqueness operations
+it is not a Sirius-level value. `s_array_set_soa_column` accepts a signed index,
+verified prefix/width and an independent scalar RHS cell (the generated typed
+helper passes the scalar by value). It checks bounds before CoW and computes
+the writable address after uniqueness. No borrowed row or writable span is
+returned. The common append, set, consuming get, retain/release and uniqueness operations
 preserve the layout. `s_array_at` rejects an in-range SoA read because there
 is no stable row address. A shared update copies all columns; unique growth
 moves columns from last to first after reallocating. Negative index

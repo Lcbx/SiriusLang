@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Compare row gather/scatter with direct column writes; grouped SoA only."""
+import argparse
+import json
+from pathlib import Path
+import platform
+import statistics
+import tempfile
+from time import perf_counter
+from benchmark_rewrite_escape import digest, run
+from benchmark_rewrite_memory import MEMORY, checked_profile
+from benchmark_rewrite_static_literals import PROFILE
+from build_support import BuildCache, require_cc, link_flags
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
+
+
+def program(n, passes, variant):
+    type_ = 'Array[Row]' if variant == 'aos-row' else 'SoA[Row]'
+    access = 'a.mass[!i]' if variant == 'soa-column' else 'a[!i].mass'
+    # Retain exactly one original snapshot and traverse a mutated copy. The
+    # same checksum checks all fields, including unchanged sibling columns.
+    return f'''rec Row(x: i64, mass: i64, z: i64)
+def build(n: i64) -> {type_}
+	var a = {type_}()
+	for i in 0..n
+		a = a.append(Row(i, i, 2 * i))
+	return a
+def main() -> i64
+	var a = build({n})
+	let saved = a
+	for pass in 0..{passes}
+		for i in 0..len(a)
+			{access} += 3
+	let first = a[!0]
+	let last = a[!-1]
+	let old = saved[!-1]
+	print(first.x + first.mass + first.z + last.x + last.mass + last.z + old.x + old.mass + old.z)
+	return 0
+'''
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--cc', default='clang')
+    p.add_argument('--size', type=int, default=262147)
+    p.add_argument('--passes', type=int, default=8)
+    p.add_argument('--repeats', type=int, default=9)
+    p.add_argument('--json', type=Path, required=True)
+    args = p.parse_args()
+    if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
+        p.error('invalid benchmark dimensions')
+    cc = require_cc(args.cc)
+    compiler = BuildCache(cc).rewrite_compiler()
+    common = [cc, '-std=c11', '-O2', '-I', RUNTIME, '-DSIRIUS_EXPERIMENTAL_SOA']
+    report = dict(schema=1, cc=run([cc, '--version']).stdout.decode().splitlines()[0],
+                  platform=platform.platform(), size=args.size, passes=args.passes, repeats=args.repeats,
+                  bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
+                  runtime_header_sha256=digest(RUNTIME / 'sirius_rewrite_runtime.h'), rows=[])
+    expected = f'{8*(args.size-1)+6*args.passes}\n'.encode()
+    with tempfile.TemporaryDirectory(prefix='soa-column-writes-') as td:
+        root = Path(td)
+        variants = []
+        for variant in ('aos-row', 'soa-row', 'soa-column'):
+            source, generated = root / f'{variant}.sirius', root / f'{variant}.c'
+            source.write_text(program(args.size, args.passes, variant), encoding='utf-8')
+            run([compiler, source, generated])
+            text = generated.read_text()
+            # A generated helper definition alone is not proof of selection.
+            assert ('array_set_column_' in text and text.count('array_set_column_') > 3) == (variant == 'soa-column'), variant
+            binary = executable_path(root / variant)
+            profile = executable_path(root / (variant + '-profile'))
+            for path, defs in ((binary, []), (profile, [*PROFILE, *MEMORY])):
+                run([*common, *defs, generated, RUNTIME_C, *link_flags(cc), '-o', path])
+            result = run([profile])
+            assert normalize_newlines(result.stdout) == expected, (variant, result.stdout, expected)
+            row = dict(variant=variant, source_sha256=digest(source), generated_sha256=digest(generated),
+                       seconds=[], **checked_profile(result.stderr))
+            variants.append((binary, row))
+            report['rows'].append(row)
+        for j in range(args.repeats):
+            # Rotate ordering rather than always putting one variant last.
+            offset = j % len(variants)
+            for binary, row in variants[offset:] + variants[:offset]:
+                start = perf_counter()
+                r = run([binary])
+                row['seconds'].append(perf_counter() - start)
+                assert normalize_newlines(r.stdout) == expected and not r.stderr
+        for _, row in variants:
+            row['median_seconds'] = statistics.median(row['seconds'])
+            print(row['variant'], row['median_seconds'], row['memory']['peak'], flush=True)
+    args.json.parent.mkdir(parents=True, exist_ok=True)
+    args.json.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+
+if __name__ == '__main__':
+    main()

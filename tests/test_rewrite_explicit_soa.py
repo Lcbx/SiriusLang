@@ -111,7 +111,11 @@ def main():
             'let p = SoA[Row]()\n\tlet x = p.mass[?0]',
             'let p = SoA[Row]()\n\tlet x = p.mass[!true]',
             'let p = SoA[Row]()\n\tlet x = p.missing[!0]',
-            'var p = SoA[Row]()\n\tp.mass[!0] = 9',
+            'let p = SoA[Row]()\n\tp.mass[!0] = 9',
+            'var p = SoA[Row]()\n\tp.mass[!true] = 9',
+            'var p = SoA[Row]()\n\tp.mass[!0] = true',
+            'var p = SoA[Row]()\n\tp.missing[!0] = 9',
+            'var p = Array[Row]()\n\tp.mass[!0] = 9',
             'let p = Array[Row]()\n\tlet x = p.mass[!0]',
         ):
             source.write_text(prefix + 'def main() -> i64\n\t' + invalid + '\n\treturn 0\n', encoding='utf-8')

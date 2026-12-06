@@ -106,8 +106,8 @@ python tools/benchmark_rewrite_soa.py --cc clang --before-compiler /path/to/prec
 ```
 
 Follow-up: the [emitted reduction experiment](soa-reduction.md) recognizes a narrow
-verified full-range modular reduction and acquires its span once. Direct column
-writes, independent column CoW and first-class projections remain subsequent tasks.
+verified full-range modular reduction and acquires its span once. [Direct column writes](soa-column-writes.md) now avoid row gathers/scatters.
+Independent column CoW and first-class projections remain subsequent tasks.
 Avoid adding general-purpose language-visible pointers to support these optimizations.
 
 ## Validation

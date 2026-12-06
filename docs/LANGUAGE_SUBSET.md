@@ -392,8 +392,12 @@ canonical aliases, constructor order, invalid records and managed-field ARC.
 must be a nonempty flat record of `i64`, `bool` or enum fields. `len`, row
 append, checked/optional row indexing, row replacement and snapshots use the
 existing collection operations; extracting a row gathers its fields and writing
-one scatters them. `rows.field[!i]` reads a single column cell directly. Standalone
-column values, optional column reads and column writes are not yet supported.
+one scatters them. `rows.field[!i]` reads a single column cell directly. On a
+mutable root, `rows.field[!i] = value` and integer compound assignments
+(`+=`, `-=`, `*=`, `/=`) write a single cell, including through nested value
+paths. Negative indices work as for checked row access. Shared groups still
+clone all columns. Standalone column values and optional column reads are not
+yet supported.
 There is no implicit `Array`/`SoA` conversion or SoA array literal. Native builds
 with explicit SoA require `-DSIRIUS_EXPERIMENTAL_SOA` in the generated C and
 runtime. The legacy `--experimental-soa` emission mode remains for differential

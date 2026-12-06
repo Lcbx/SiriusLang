@@ -617,7 +617,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					assignment_contexts = assignment_contexts.insert(node.right, id)
 			elif Parser.kind_is(node.kind, Parser.ArrayAppend()) or Parser.kind_is(node.kind, Parser.DictInsert())
 				collection_methods = collection_methods.insert(node.left, id)
-			elif Parser.kind_is(node.kind, Parser.ArrayRead())
+			elif Parser.kind_is(node.kind, Parser.ArrayRead()) or (Parser.kind_is(node.kind, Parser.ArrayTarget()) and node.left >= 0)
 				let receiver = parsed.nodes[!node.left]
 				if Parser.kind_is(receiver.kind, Parser.FieldRead()) or Parser.kind_is(receiver.kind, Parser.QualifiedConstant())
 					checked_column_receivers = checked_column_receivers.insert(node.left, true)
@@ -891,8 +891,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let source = types[!node.left]
 				let receiver = resolved_nodes[!node.left]
 				if Parser.kind_is(receiver.kind, Parser.ColumnReceiver())
-					let element = IR.array_element(type_table, types[!receiver.left])
-					type = type_table.entries[!element].fields[!references[!node.left]].type
+					type = IR.soa_field_type(type_table, types[!receiver.left], references[!node.left])
 					if types[!node.right] != integer or not Parser.kind_is(node.kind, Parser.ArrayRead())
 						error = "SoA column read requires a checked i64 index"
 				elif IR.is_dict(type_table, source)
@@ -948,10 +947,19 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 						error = "cannot assign to immutable binding: " + target
 					else
 						type = types[!reference]
-				if not IR.is_array(type_table, type) or types[!node.right] != integer
+				if node.left >= 0 and Parser.kind_is(resolved_nodes[!node.left].kind, Parser.ColumnReceiver())
+					let receiver = resolved_nodes[!node.left]
+					type = IR.soa_field_type(type_table, types[!receiver.left], references[!node.left])
+					if types[!node.right] != integer
+						error = "SoA column assignment requires a checked i64 index"
+				elif not IR.is_array(type_table, type) or types[!node.right] != integer
 					error = "indexed assignment requires array and i64 index"
 			Parser.ArraySet
-				let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.array_element(type_table, types[!node.left]), conversions, "array assignment type mismatch")
+				var expected = IR.array_element(type_table, types[!node.left])
+				let target = resolved_nodes[!node.left]
+				if target.left >= 0 and Parser.kind_is(resolved_nodes[!target.left].kind, Parser.ColumnReceiver())
+					expected = types[!node.left]
+				let accepted = accept_value(parsed, type_table, node.right, types[!node.right], expected, conversions, "array assignment type mismatch")
 				conversions = accepted.conversions
 				error = accepted.error
 			Parser.ColumnReceiver
@@ -973,14 +981,20 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					else
 						type = type_table.entries[!source].fields[!reference].type
 			Parser.ArrayFieldUpdate
-				type = types[!node.left]
-				reference = IR.field_index(type_table, type, name(parsed, node.token))
-				if reference < 0
-					error = "unknown record field: " + name(parsed, node.token)
+				# The parser emits a reverse writeback for each path component.
+				# A column projection has no intermediate value to write back.
+				let child = resolved_nodes[!node.right]
+				if Parser.kind_is(child.kind, Parser.ColumnReceiver()) and child.left == node.left and child.token == node.token
+					type = IR.NO_TYPE
 				else
-					let accepted = accept_value(parsed, type_table, node.right, types[!node.right], type_table.entries[!type].fields[!reference].type, conversions, "assignment type mismatch")
-					conversions = accepted.conversions
-					error = accepted.error
+					type = types[!node.left]
+					reference = IR.field_index(type_table, type, name(parsed, node.token))
+					if reference < 0
+						error = "unknown record field: " + name(parsed, node.token)
+					else
+						let accepted = accept_value(parsed, type_table, node.right, types[!node.right], type_table.entries[!type].fields[!reference].type, conversions, "assignment type mismatch")
+						conversions = accepted.conversions
+						error = accepted.error
 			Parser.FieldAssign
 				let base = parsed.nodes[!node.left]
 				let target = name(parsed, base.token)
