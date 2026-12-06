@@ -1551,9 +1551,15 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   retains, reallocation or CoW operations. Peak live buffers increase by one;
   the small timing improvement is within run-to-run variation. There are
   722,479 remaining explicit computed-string creations, dominated by C
-  emission. Next investigate reuse of formatted storage prefixes and physical
-  slot names, then repeated label/instruction assembly, before new string
-  representations or general frame regions.
+  emission. The subsequent [slot-name caching experiments](benchmarks/computed_strings/slot-name-experiments/README.md)
+  eliminated up to 153,325 allocator calls on matched reused output, but
+  increased retain/bookkeeping costs and showed no consistent timing benefit.
+  All three source variants were reverted; the benchmark now compares dense
+  and reused output requests from identical hosts. Next attribute repeated
+  integer formatting and intermediate instruction assembly inside
+  `emit_function` to specific sites. Avoid another managed-string cache
+  without an independently measured benefit; consider allocation-free
+  assembly only with evidence, before new string representations or regions.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess

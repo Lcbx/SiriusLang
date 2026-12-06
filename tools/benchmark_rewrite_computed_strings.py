@@ -68,6 +68,8 @@ def main():
     p.add_argument('--candidate-source', type=Path, default=SOURCE)
     p.add_argument('--workload', type=Path, help='unchanged graph to translate (default baseline source)')
     p.add_argument('--compiler', type=Path, help='emitter used to build both hosts')
+    p.add_argument('--also-reuse-output', action='store_true',
+                   help='measure reused-slot output from the same dense host binaries')
     p.add_argument('--cc')
     p.add_argument('--optimization', choices=['0', '2'], default='2')
     p.add_argument('--repeats', type=int, default=5)
@@ -90,22 +92,36 @@ def main():
     with tempfile.TemporaryDirectory(prefix='rewrite-computed-strings-') as td:
         root = Path(td)
         output = root / 'out.c'
-        reference = root / 'reference.c'
-        request = ['--compile-modules', workload, 'main']
-        result = run([emitter, *request, reference])
-        if result.stdout or result.stderr:
-            raise ValueError('unexpected emitter diagnostic')
-        report['reference_sha256'] = digest(reference)
+        policies = {'dense': '--compile-modules'}
+        if args.also_reuse_output:
+            policies['reuse'] = '--compile-modules-reuse-slots'
+        requests = {policy: [flag, workload, 'main'] for policy, flag in policies.items()}
+        references = {}
+        for policy, request in requests.items():
+            reference = root / f'{policy}-reference.c'
+            result = run([emitter, *request, reference])
+            if result.stdout or result.stderr:
+                raise ValueError('unexpected emitter diagnostic')
+            references[policy] = reference.read_bytes()
+            if policy == 'dense':
+                report['reference_sha256'] = digest(reference)
+            else:
+                report['reuse_reference_sha256'] = digest(reference)
         binaries = {}
 
-        def invoke(binary):
+        def invoke(binary, policy):
             output.unlink(missing_ok=True)
             start = perf_counter()
-            result = run([binary, *request, output])
+            result = run([binary, *requests[policy], output])
             elapsed = perf_counter() - start
-            if result.stdout or output.read_bytes() != reference.read_bytes():
-                raise ValueError('host did not reproduce matched workload C')
+            if result.stdout or output.read_bytes() != references[policy]:
+                raise ValueError(f'host did not reproduce matched {policy} workload C')
             return result, elapsed
+
+        def policy_host(host, policy):
+            if policy == 'dense':
+                return host
+            return host.setdefault('reuse_output', {'variants': {}})
 
         for name, source in sources.items():
             annotated, ordinary, measured, pooled = (root / f'{name}-{kind}.c' for kind in ('annotated', 'ordinary', 'measured', 'pooled'))
@@ -124,37 +140,42 @@ def main():
             for variant, flags, generated, profile_source in [('heap', (), ordinary, measured), ('pooled', STATIC, pooled, pooled)]:
                 profile_binary = executable_path(root / f'{name}-{variant}-profile')
                 compile_c(cache.cc, profile_source, profile_binary, cache.runtime((*opt, *flags, *PROFILE)), extra_flags=(*opt, *flags, *PROFILE))
-                result, _ = invoke(profile_binary)
-                if variant == 'heap':
-                    hits, counts, peak = parse_counts(result.stderr, len(sites))
-                    host['computed'] = computed_sites(plain, sites, hits)
-                    host['literal_executions'] = sum(n for s, n in zip(sites, hits) if s.kind == 'string-literal')
-                    host['computed_executions'] = sum(host['computed']['operations'].values())
-                    baseline = counts
-                else:
-                    counts, peak = static_profile(result.stderr)
-                    for field in ('alloc_calls', 'string_new', 'string_free'):
-                        if baseline[field] - counts[field] != host['literal_executions']:
-                            raise ValueError(f'{name}: pool savings do not match measured literal sites')
-                    if any(counts[k] != baseline[k] for k in baseline if k not in (
-                            'alloc_calls', 'string_new', 'string_free', 'string_retain', 'string_release')):
-                        raise ValueError(f'{name}: pool changed non-string counters')
+                for policy in policies:
+                    measured_host = policy_host(host, policy)
+                    result, _ = invoke(profile_binary, policy)
+                    if variant == 'heap':
+                        hits, counts, peak = parse_counts(result.stderr, len(sites))
+                        measured_host['computed'] = computed_sites(plain, sites, hits)
+                        measured_host['literal_executions'] = sum(n for s, n in zip(sites, hits) if s.kind == 'string-literal')
+                        measured_host['computed_executions'] = sum(measured_host['computed']['operations'].values())
+                    else:
+                        counts, peak = static_profile(result.stderr)
+                        heap_counts = measured_host['variants']['heap']['ownership']
+                        for field in ('alloc_calls', 'string_new', 'string_free'):
+                            if heap_counts[field] - counts[field] != measured_host['literal_executions']:
+                                raise ValueError(f'{name}: pool savings do not match measured literal sites')
+                        if any(counts[k] != heap_counts[k] for k in heap_counts if k not in (
+                                'alloc_calls', 'string_new', 'string_free', 'string_retain', 'string_release')):
+                            raise ValueError(f'{name}: pool changed non-string counters')
+                    measured_host['variants'][variant] = {'ownership': counts, 'peak_live_buffers': peak, 'seconds': []}
+                    print(f'{name} {variant} {policy}: alloc={counts["alloc_calls"]:,} strings={counts["string_new"]:,}', flush=True)
                 binary = executable_path(root / f'{name}-{variant}')
                 compile_c(cache.cc, generated, binary, cache.runtime((*opt, *flags)), extra_flags=(*opt, *flags))
                 binaries[name, variant] = binary
-                host['variants'][variant] = {'ownership': counts, 'peak_live_buffers': peak,
-                                              'binary_bytes': binary.stat().st_size, 'seconds': []}
-                print(f'{name} {variant}: alloc={counts["alloc_calls"]:,} strings={counts["string_new"]:,}', flush=True)
+                for policy in policies:
+                    policy_host(host, policy)['variants'][variant]['binary_bytes'] = binary.stat().st_size
+        cases = [(name, variant, policy, binary) for (name, variant), binary in binaries.items() for policy in policies]
         for rep in range(args.repeats):
-            for (name, variant), binary in (list(binaries.items()) if rep % 2 == 0 else list(reversed(binaries.items()))):
-                result, elapsed = invoke(binary)
+            for name, variant, policy, binary in (cases if rep % 2 == 0 else reversed(cases)):
+                result, elapsed = invoke(binary, policy)
                 if result.stderr:
                     raise ValueError(f'unexpected timing diagnostic: {result.stderr!r}')
-                report['hosts'][name]['variants'][variant]['seconds'].append(elapsed)
+                policy_host(report['hosts'][name], policy)['variants'][variant]['seconds'].append(elapsed)
         for name, host in report['hosts'].items():
-            for variant, stats in host['variants'].items():
-                stats['median_seconds'] = statistics.median(stats['seconds'])
-                print(f'{name} {variant}: {stats["median_seconds"]:.4f}s', flush=True)
+            for policy in policies:
+                for variant, stats in policy_host(host, policy)['variants'].items():
+                    stats['median_seconds'] = statistics.median(stats['seconds'])
+                    print(f'{name} {variant} {policy}: {stats["median_seconds"]:.4f}s', flush=True)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 
