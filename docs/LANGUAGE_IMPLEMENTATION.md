@@ -262,13 +262,16 @@ an earlier arena owner. Expression parsing records the constructor kind
 before advancing. Semantic resolution still updates a separate local arena
 and preserves the original parsed snapshot for specialization and errors.
 See the [matched measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
-Name-based primary parsing now commits recognized two-part qualified calls,
-so recursive argument parsing does not retain the old arena for speculative
-fallback. Ambiguous three-part paths still fall back to ordinary field parsing.
-The repeated parser regression through 256 blocks has zero CoW copies;
-malformed committed calls preserve the specific syntax error instead of
-reporting an unsupported string method.
-See [measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing).
+Name-based primary parsing commits unambiguous two-part qualified calls and
+three-part imported type-member calls before recursively parsing arguments,
+so the old arena is not retained for speculative fallback. Three-part field
+chains and ambiguous built-in postfix method names retain the earlier
+fallback behavior, including successful imported-member precedence. Malformed
+committed calls report their specific syntax error instead of retrying an
+unsupported postfix method. Local-expression (256 blocks) and imported-member
+(128 blocks) parser regressions have zero CoW copies. See
+[local-call measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing)
+and [imported-member measurements](../benchmarks/memory/parser-imported-cow.md).
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Loan verification and last-use analysis use the same basic-block partition:
 borrow canonicalization preserves instruction positions and CFG edges. Final

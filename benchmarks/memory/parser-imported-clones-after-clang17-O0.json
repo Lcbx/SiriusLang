@@ -1,0 +1,171 @@
+{
+  "generated_c": "bootstrap/compiler.c",
+  "counts": {
+    "alloc_calls": 4177935,
+    "realloc_calls": 234421,
+    "i64_new": 809409,
+    "i64_retain": 2121195,
+    "i64_release": 2930604,
+    "i64_free": 809409,
+    "i64_clone": 183776,
+    "i64_copied": 6763628,
+    "i64_grow": 156705,
+    "array_new": 46960,
+    "array_retain": 2442196,
+    "array_release": 2489156,
+    "array_free": 46960,
+    "array_clone": 3047,
+    "array_copied": 491851,
+    "array_grow": 77716,
+    "dict_new": 4313,
+    "dict_retain": 245005,
+    "dict_release": 249318,
+    "dict_free": 4313,
+    "dict_clone": 1618,
+    "dict_copied": 27227,
+    "dict_grow": 1298,
+    "string_new": 3203928,
+    "string_retain": 954259,
+    "string_release": 4158187,
+    "string_free": 3203928
+  },
+  "copied_bytes": 13300953,
+  "sites": [
+    {
+      "line": 83599,
+      "clones": 217,
+      "elements": 71081,
+      "bytes": 4549184,
+      "stride": 64,
+      "code": "s_array_set_item_take(&b[6], managed_array_index(b[6], signed_value(v[94])), &u67[4]);"
+    },
+    {
+      "line": 85308,
+      "clones": 34,
+      "elements": 30541,
+      "bytes": 2198952,
+      "stride": 72,
+      "code": "s_array_set_item_take(&b[23], managed_array_index(b[23], signed_value(v[98])), &r80[2]);"
+    },
+    {
+      "line": 85184,
+      "clones": 34,
+      "elements": 30541,
+      "bytes": 1954624,
+      "stride": 64,
+      "code": "s_array_set_item_take(&b[21], managed_array_index(b[21], signed_value(v[97])), &u67[4]);"
+    },
+    {
+      "line": 157169,
+      "clones": 4,
+      "elements": 36359,
+      "bytes": 1454360,
+      "stride": 40,
+      "code": "s_array_set(&b[1], managed_array_index(b[1], signed_value(v[2177])), &r185[169]);"
+    },
+    {
+      "line": 158975,
+      "clones": 3,
+      "elements": 20773,
+      "bytes": 830920,
+      "stride": 40,
+      "code": "s_array_set(&b[1], managed_array_index(b[1], signed_value(v[2410])), &r185[196]);"
+    },
+    {
+      "line": 61341,
+      "clones": 170,
+      "elements": 54255,
+      "bytes": 434040,
+      "stride": 8,
+      "code": "s_array_set_item_take(&b[1], managed_array_index(b[1], signed_value(v[25])), &a[9]);"
+    },
+    {
+      "line": 85708,
+      "clones": 8,
+      "elements": 5298,
+      "bytes": 381456,
+      "stride": 72,
+      "code": "s_array_set_item_take(&b[23], managed_array_index(b[23], signed_value(v[182])), &r80[3]);"
+    },
+    {
+      "line": 158813,
+      "clones": 1,
+      "elements": 9249,
+      "bytes": 369960,
+      "stride": 40,
+      "code": "s_array_set(&b[1], managed_array_index(b[1], signed_value(v[2392])), &r185[193]);"
+    },
+    {
+      "line": 85611,
+      "clones": 8,
+      "elements": 5298,
+      "bytes": 339072,
+      "stride": 64,
+      "code": "s_array_set_item_take(&b[21], managed_array_index(b[21], signed_value(v[181])), &u67[5]);"
+    },
+    {
+      "line": 148788,
+      "clones": 2416,
+      "elements": 204312,
+      "bytes": 204312,
+      "stride": 1,
+      "code": "{ bool array_item = v[1063] != 0; s_array_set(&b[93], managed_array_index(b[93], signed_value(v[1062])), &array_item); }"
+    },
+    {
+      "line": 87388,
+      "clones": 7,
+      "elements": 11831,
+      "bytes": 189296,
+      "stride": 16,
+      "code": "s_array_set(&r101[2].f1.f0.f2.f2, managed_array_index(r101[2].f1.f0.f2.f2, signed_value(v[183])), &r68[5]);"
+    },
+    {
+      "line": 6128,
+      "clones": 33,
+      "elements": 4260,
+      "bytes": 170400,
+      "stride": 40,
+      "code": "r19[8].f0 = s_array_append_item_take(receiver, &r17[0]);"
+    },
+    {
+      "line": 6742,
+      "clones": 17,
+      "elements": 3494,
+      "bytes": 139760,
+      "stride": 40,
+      "code": "r19[8].f0 = s_array_append_item_take(receiver, &r17[0]);"
+    },
+    {
+      "line": 54697,
+      "clones": 12,
+      "elements": 3642,
+      "bytes": 58272,
+      "stride": 16,
+      "code": "b[1] = s_array_append(receiver, &r68[0]);"
+    },
+    {
+      "line": 7616,
+      "clones": 5,
+      "elements": 403,
+      "bytes": 16120,
+      "stride": 40,
+      "code": "r19[8].f0 = s_array_append_item_take(receiver, &r17[1]);"
+    },
+    {
+      "line": 8475,
+      "clones": 5,
+      "elements": 249,
+      "bytes": 9960,
+      "stride": 40,
+      "code": "r19[10].f0 = s_array_append_item_take(receiver, &r17[1]);"
+    },
+    {
+      "line": 67295,
+      "clones": 73,
+      "elements": 265,
+      "bytes": 265,
+      "stride": 1,
+      "code": "{ bool array_item = v[199] != 0; s_array_set(&b[50], managed_array_index(b[50], signed_value(v[198])), &array_item); }"
+    }
+  ]
+}

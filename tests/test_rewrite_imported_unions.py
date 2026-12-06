@@ -253,6 +253,18 @@ def main() -> i64
             print(2)
     return 0
 '''}, b'1\n'),
+    ({'Lib': '''export enum Status
+    get
+    Other
+''', 'Main': '''import Lib alias M
+rec Box(Type: string)
+def main() -> i64
+    let tag = M.Status.get()
+    print(M.Status.index(tag))
+    let M = Box("abc")
+    print(M.Type.slice(0, 2))
+    return 0
+'''}, b'0\nab\n'),
 ]
 
 INVALID = [

@@ -92,6 +92,48 @@ def main():
         result = run([binary, source])
         assert normalize_newlines(result.stdout) == b'6\n1\n6469702822804540092\n', result
         parse_profile(result.stderr)
+        # Imported type-member calls used to retain the speculative state
+        # throughout argument parsing. Match baseline arena fingerprints but
+        # require zero copies for committed (non-postfix) members.
+        imported_header = 'import M alias M\ndef main() -> i64\n'
+        imported_body = ('\tlet a = M.Type.index(M.Red)\n'
+                         '\tlet b = M.Type.index(M.make())\n'
+                         '\tlet c = M.Type.Red()\n'
+                         '\tlet d = M.Value.Left(M.make(1))\n'
+                         '\tlet e = M.Type.index(Red)\n')
+        for n, expected in ((1, b'17\n1\n-5383461322196640316\n'),
+                            (32, b'482\n1\n-4187634314526942919\n'),
+                            (128, b'1922\n1\n-6465475270691149927\n')):
+            source.write_text(imported_header + imported_body * n + '\treturn 0\n',
+                              encoding='utf-8', newline='\n')
+            result = run([binary, source])
+            assert normalize_newlines(result.stdout) == expected, result
+            counts = parse_profile(result.stderr)
+            assert counts['array_clone'] == counts['array_copied'] == 0, counts
+        # The imported prefix can also be a local value. Preserve the old
+        # successful imported-member precedence and built-in method fallback.
+        for expression, expected in (
+                ('M.Type.slice(0, 1)', b'9\n1\n-1221944259917433659\n'),
+                ('M.Type.insert(1, 2)', b'9\n1\n-1674821388271822811\n'),
+                ('M.Type.get(1)', b'5\n1\n8284776969691179982\n')):
+            source.write_text(imported_header + '\tlet x = ' + expression + '\n\treturn 0\n',
+                              encoding='utf-8', newline='\n')
+            result = run([binary, source])
+            assert normalize_newlines(result.stdout) == expected, result
+            parse_profile(result.stderr)
+        # Unambiguous malformed calls now retain the member parser's error;
+        # ambiguous built-in methods retain their original fallback error.
+        for expression, diagnostic in (
+                ('M.Type.index(1, 2)', b"3: expected ')'"),
+                ('M.Type.Red(1 + )', b'3: expected integer expression'),
+                ('M.Type.get(1, 2)', b"3: expected ')'")):
+            source.write_text(imported_header + '\tlet x = ' + expression + '\n\treturn 0\n',
+                              encoding='utf-8', newline='\n')
+            result = run_command([str(binary), str(source)], capture_output=True, timeout=60)
+            assert result.returncode == 1 and not result.stdout, result
+            lines = normalize_newlines(result.stderr).splitlines()
+            assert lines[0] == diagnostic, result
+            parse_profile(b'\n'.join(lines[1:]) + b'\n')
         # Once a two-part call is recognized, retain the actual syntax error
         # instead of retrying it as an unsupported postfix method.
         source.write_text('import M alias M\ndef main() -> i64\n\tlet x = M.func(1,)\n\treturn 0\n',

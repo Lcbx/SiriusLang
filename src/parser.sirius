@@ -290,6 +290,39 @@ def optional_constructor_start(p: State) -> bool
 	let after = annotation(p)
 	return after.error == "" and matches(after, "?") and next_matches(after, "(")
 
+# The caller has recognized Alias.Type.Member(...). Keep parsing in the
+# owned state; only the genuinely ambiguous postfix-method case needs a
+# speculative snapshot in named_primary.
+def imported_member(initial: State, token: i64) -> Parsed
+	var qualifier = initial
+	var result = Parsed(qualifier, -1)
+	let type_token = qualifier.index
+	qualifier.index += 1
+	qualifier = expect(qualifier, ".")
+	let member_token = qualifier.index
+	let member = text(qualifier)
+	qualifier = expect_kind(qualifier, Lex.TokenKind.index(Lex.Name), "imported type member")
+	qualifier = expect(qualifier, "(")
+	if member == "index"
+		if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, ")")
+			let argument_token = qualifier.index
+			qualifier.index += 1
+			result = node(expect(qualifier, ")"), EnumIndex(), -1, argument_token, type_token)
+		else
+			let input = expression(qualifier, PREC_OR)
+			result = node(expect(input.state, ")"), EnumIndex(), input.node, -1, type_token)
+	elif matches(qualifier, ")")
+		result = node(expect(qualifier, ")"), EnumConstruct(), member_token, -1, type_token)
+	else
+		let payload = expression(qualifier, PREC_OR)
+		result = node(expect(payload.state, ")"), UnionConstruct(), payload.node, member_token, type_token)
+	if result.node >= 0
+		result.state.qualified_calls = result.state.qualified_calls.insert(result.node, token)
+	return result
+
+def postfix_method(source: string, token: Lex.Token) -> bool
+	return span_matches(source, token, "get") or span_matches(source, token, "insert") or span_matches(source, token, "append") or span_matches(source, token, "slice") or span_matches(source, token, "starts_with") or span_matches(source, token, "ends_with") or span_matches(source, token, "byte_at") or span_matches(source, token, "find") or span_matches(source, token, "join")
+
 # A recognized two-part call (excluding the built-in postfix methods) cannot
 # be reinterpreted as a field read. Commit to it before recursive parsing so
 # the original state does not keep the node arena shared.
@@ -311,34 +344,19 @@ def named_primary(initial: State, token: i64) -> Parsed
 			if imported.alias == receiver
 				imported_receiver = true
 		if imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, ".")
-			var result = Parsed(qualifier, -1)
-			let type_token = label_token
-			qualifier.index += 1
-			qualifier = expect(qualifier, ".")
-			let member_token = qualifier.index
-			let member = text(qualifier)
-			qualifier = expect_kind(qualifier, Lex.TokenKind.index(Lex.Name), "imported type member")
-			qualifier = expect(qualifier, "(")
-			if member == "index"
-				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, ")")
-					let argument_token = qualifier.index
-					qualifier.index += 1
-					result = node(expect(qualifier, ")"), EnumIndex(), -1, argument_token, type_token)
-				else
-					let input = expression(qualifier, PREC_OR)
-					result = node(expect(input.state, ")"), EnumIndex(), input.node, -1, type_token)
-			elif matches(qualifier, ")")
-				result = node(expect(qualifier, ")"), EnumConstruct(), member_token, -1, type_token)
-			else
-				let payload = expression(qualifier, PREC_OR)
-				result = node(expect(payload.state, ")"), UnionConstruct(), payload.node, member_token, type_token)
-			if result.node >= 0
-				result.state.qualified_calls = result.state.qualified_calls.insert(result.node, token)
-				return result
+			# Without an opening parenthesis this is an ordinary field chain.
+			# Only built-in postfix methods can successfully reinterpret a
+			# failed imported-member parse as a call on a local field.
+			if label_token + 3 < len(qualifier.tokens) and qualifier.tokens[!label_token + 2].kind == Lex.TokenKind.index(Lex.Name) and span_matches(qualifier.source, qualifier.tokens[!label_token + 3], "(")
+				if not postfix_method(qualifier.source, qualifier.tokens[!label_token + 2])
+					return imported_member(qualifier, token)
+				let result = imported_member(qualifier, token)
+				if result.node >= 0
+					return result
 		elif imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and not next_matches(qualifier, "(")
 			qualifier.index += 1
 			return node(qualifier, QualifiedConstant(), token, -1, label_token)
-		elif qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, "(") and not matches(qualifier, "get") and not matches(qualifier, "insert") and not matches(qualifier, "append") and not matches(qualifier, "slice") and not matches(qualifier, "starts_with") and not matches(qualifier, "ends_with") and not matches(qualifier, "byte_at") and not matches(qualifier, "find") and not matches(qualifier, "join")
+		elif qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, "(") and not postfix_method(qualifier.source, qualifier.tokens[!label_token])
 			let member = text(qualifier)
 			qualifier.index += 1
 			qualifier = expect(qualifier, "(")
