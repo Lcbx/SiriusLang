@@ -400,7 +400,18 @@ slot. The verifier collects the plan only after CFG convergence (or directly
 in straight-line code). A possibly owned slot is never omitted merely because
 it is dead to value liveness. Physical reuse retains the same conservative
 intervals, including explicit clears; roots remaining at a return cannot
-share a physical cell. The same plan provides ordered instruction indices
+share a physical cell. For reuse, final verification also returns its
+converged packed must/may entry rows and the exit rows from its validation
+replay, masked to exactly the owning slots. This replaces a second forward
+may-ownership solver: the owning bits have the same consume-then-define
+transfer and union at joins. Straight-line functions keep just the entry and
+exit row. These facts are retained only for the function being laid out;
+compaction rebuilds them in the new coordinates. Backward liveness starts
+with each block's GEN row (the transfer of the empty set), shares an immutable
+single-successor row, and skips transfer on unchanged OUT facts. Both solvers
+still converge to the same least fixed point. Interval extension sweeps whole
+boundary rows in forward and reverse order, visiting a slot only at its first
+and last occupied/live boundary. The same plan provides ordered instruction indices
 for whole-slot initialization without an overwrite release. The plan also
 identifies possible-only ownership at a remaining release site: the emitter
 zeros that slot's entire compatible storage group on entry. Other groups

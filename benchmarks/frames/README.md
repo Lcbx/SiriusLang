@@ -803,3 +803,61 @@ run; the linker stack reservation follows the existing build tooling. No
 promotion in this patch: the memory advantage is substantial across the two
 Linux toolchains, but there is still a measurable emission-cost penalty and
 no native Windows evidence. Combined cleanup remains independent.
+
+## Slot analysis cost
+
+December 6, 2026. Matched translations of the preceding 279-function source
+graph (`fb87fa7`) by old and new **dense** native compilers. A temporary
+Clang `-O2` C profile times entry-to-return CPU time (`clock()`) for selected
+functions (inclusive; not a sampling profile). Final interval construction
+adds about 116 ms, including 58 ms in backward liveness (difference of total
+liveness times), 22 ms in the separate forward may-ownership solver and 28 ms
+in boundary extension; additional slot-layout work is about 8 ms. The two
+profiled translations use the same binary; the phase times are approximate
+and include instrumentation. See the raw function-ID mapping and timing rows.
+
+The final verifier already computes the required may-initialization fixed
+point. Reuse now consumes the owning subset of its packed states and captures
+exit rows during the required validation replay. No separate forward solver
+or module-wide flow cache is retained. The backward solver shares immutable
+single-successor rows and avoids unchanged unions/transfers; its initial IN
+rows are GEN (the first transfer from bottom). The boundary sweep visits rows
+rather than repeatedly extracting the same arrays per word. The first-fit
+coloring, verifier and interval semantics are unchanged. Existing facts are
+recomputed after compaction, not reused across altered instruction positions.
+
+The [matched runner](../../tools/benchmark_rewrite_slot_analysis.py) accepts
+old/new native compilers and a common source root. It runs serial translations,
+reverses host and policy order every round, hashes every emitted C file and
+optionally records per-process peak RSS via GNU time. For example, with
+separately built matching `-O2` dense hosts:
+
+```sh
+python tools/benchmark_rewrite_slot_analysis.py --baseline old-compiler \
+  --candidate new-compiler --source old-src --repeats 5 \
+  --gnu-time /usr/bin/time --label 'Clang 17 -O2' --json result.json
+```
+
+[Raw phase, intermediate experiments and matched timing/RSS report](slot-analysis-linux-clang17-gcc14.json).
+The intermediate trials are descriptive (not directly comparable across runs).
+The final comparison measures ordinary C with no audit or stack-probe
+instrumentation. All output hashes agree for each policy, and a separate
+comparison covers all six policies byte for byte.
+
+| Native toolchain | Dense before / after | Reused before / after | Combined drops before / after | Combined reuse before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Clang 17 -O2 (5) | 0.522 / 0.447 s | 0.633 / 0.516 s | 0.667 / 0.628 s | 0.785 / 0.636 s |
+| Clang 17 -O0 (3) | 2.546 / 2.439 s | 3.194 / 2.690 s | — | — |
+| GCC 14.2 -O2 (5) | 0.545 / 0.521 s | 0.656 / 0.569 s | 0.745 / 0.708 s | 0.895 / 0.747 s |
+
+Reused emission improves 13–18%, with a smaller and variable improvement in
+dense emission (the backward solver is shared). Subtracting dense medians
+from reused medians gives 111 to 70 ms at Clang -O2, 648 to 251 ms at Clang
+-O0, and 111 to 48 ms at GCC -O2. These differences are descriptive, not
+isolated phase timings or confidence intervals. The combined-reuse premium
+also falls; the Clang -O2 8 ms residual is too small to treat as a precise
+estimate. Process peak RSS medians remain within 1.2% of baseline. Packed
+rows retained for reuse also include must bits; they are function-local,
+not an assertion that the analysis itself uses less memory. No change to
+runtime semantics or default policy. New-graph native stack measurements and
+Windows validation remain outstanding.

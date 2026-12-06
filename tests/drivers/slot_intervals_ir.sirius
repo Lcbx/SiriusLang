@@ -1,5 +1,13 @@
 import ir alias IR
 
+def same_intervals(left: Array[IR.SlotInterval], right: Array[IR.SlotInterval]) -> bool
+	if len(left) != len(right)
+		return false
+	for slot in 0..len(left)
+		if left[!slot] != right[!slot]
+			return false
+	return true
+
 # Test interval construction independently of the emitter's greedy assignment.
 def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> Array[IR.SlotInterval]
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
@@ -7,6 +15,10 @@ def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) 
 	let verified = IR.verify_module_layout(m, true)
 	if verified.error != ""
 		print(verified.error)
+		return []
+	# Reuse without sparse cleanup also needs the owning boundary facts.
+	let full = IR.verify_emission_layout(m, true, false)
+	if full.error != "" or len(full.cleanups) != 0 or not same_intervals(verified.intervals[!0], full.intervals[!0])
 		return []
 	return verified.intervals[!0]
 
@@ -206,4 +218,16 @@ def main() -> i64
 		let invalid_module = IR.Module([invalid_function], 0, table, "", 0)
 		if IR.verify_module_layout(invalid_module, true).error != errors[!index] or IR.verify_module(invalid_module) != errors[!index] or IR.drop_dead_values(invalid_module).error != errors[!index]
 			return 34
+	# The entry row includes the parameter credit AND a possible loop-carried
+	# credit from the backedge to PC zero. Neither root has ordinary reads.
+	let entry_loop: Array[IR.Instruction] = [IR.Constant(1, 1), IR.Branch(1, 4), IR.StringConstant(2, "loop"), IR.Jump(0), IR.Constant(3, 0), IR.Return(3)]
+	let entry_helper = IR.owned_function("helper", IR.plain_program(entry_loop, 4, "", 0), [t], i, [t, b, t, i])
+	let entry_module = IR.Module([entry_helper, entry], 1, table, "", 0)
+	let loop_sparse = IR.verify_module_layout(entry_module, true)
+	let loop_full = IR.verify_emission_layout(entry_module, true, false)
+	if loop_sparse.error != "" or loop_full.error != "" or len(loop_full.cleanups) != 0
+		return 35
+	let loop_bounds = loop_sparse.intervals[!0]
+	if not same_intervals(loop_bounds, loop_full.intervals[!0]) or loop_bounds[!0] != IR.SlotInterval(0, 6) or loop_bounds[!2] != IR.SlotInterval(1, 6)
+		return 36
 	return 0

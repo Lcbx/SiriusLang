@@ -302,10 +302,14 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   and both output policies on every build. Reuse reduces observed stack-write
   extent by 51–97% across these builds, but same-policy translation is
   23–34% slower; changing host layout at identical output policy changes the
-  measured medians by at most 3.3%. Keep dense default for now: profile the
-  incremental interval/liveness, may-ownership and coloring costs before
-  optimizing them, and obtain native Windows correctness using the new runner
-  plus separate native stack-limit evidence. Reused-cell occupancy, static operand checks,
+  measured medians by at most 3.3%. The subsequent [layout analysis work](benchmarks/frames/README.md#slot-analysis-cost)
+  removes the redundant forward may-ownership solver, sweeps complete boundary
+  rows and avoids unchanged liveness transfers. Matched ordinary reuse output
+  is 13–18% faster across Clang -O0/-O2 and GCC -O2; the incremental reuse
+  cost falls from 111 to 70 ms on Clang -O2. Median peak RSS changes are
+  within 1.2%. All six preceding-graph outputs remain identical. Keep dense
+  default pending native Windows correctness and stack-limit evidence plus
+  matched measurements on the new graph; combined cleanup remains separate. Reused-cell occupancy, static operand checks,
   ordinary MSan and logical loan/call auditing are complementary bounded
   evidence, not a proof against common-mode emitter faults. Slot reuse has a
   distinct measured benefit and must not be tied to combined cleanup.
@@ -1479,8 +1483,9 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   [promotion assessment](benchmarks/frames/README.md#slot-reuse-promotion-assessment)
   for the matched timing matrix. Exact physical roots and independent loan
   and slot occupancy have been audited on compiler workloads in earlier
-  tasks; Windows validation and the emission-time overhead remain promotion
-  gates.
+  tasks; the [slot-analysis optimization](benchmarks/frames/README.md#slot-analysis-cost)
+  substantially reduces but does not remove the incremental emission cost.
+  Windows validation and a final matched promotion assessment remain gates.
 - [ ] **Escape analysis** for backing allocations. Start with function-local
   temporaries of known size and lifetime, and propagate escape through returns,
   aggregate fields, collection elements and calls (including recursive calls and

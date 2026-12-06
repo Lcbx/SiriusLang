@@ -244,4 +244,12 @@ compiler(s), without Linux stack-limit flags; the runner uses the project
 linker stack reservation and omits the pthread watermark. Windows execution
 has not yet been validated. See the [promotion assessment](../benchmarks/frames/README.md#slot-reuse-promotion-assessment).
 
+To compare analysis changes rather than host layouts, build old and new
+compilers with matching native flags and run
+`python tools/benchmark_rewrite_slot_analysis.py --baseline old-compiler --candidate new-compiler --source old-src --json result.json`.
+Both must accept the same source graph; every policy's output hash must agree.
+The runner alternates host/policy order, supports selecting modes/repetitions,
+and optionally records process peak RSS with `--gnu-time /usr/bin/time`.
+See [slot analysis cost](../benchmarks/frames/README.md#slot-analysis-cost).
+
 The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
