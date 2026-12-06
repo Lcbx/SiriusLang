@@ -6,7 +6,7 @@ The active compiler is self-hosted in Sirius and emits C11. Source and tests est
 
 `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler.
 
-Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage today; SoA, ranked arrays, fusion and interpretation are targets, not implemented features. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
+Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Flat primitive records have an opt-in grouped SoA prototype; independent columns, ranked arrays, fusion and interpretation are targets. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
 
 ## Current optimization overview
 
@@ -588,12 +588,17 @@ The active compiler interns logical descriptors in `IR.TypeTable`: kind, canonic
 | `S_Array_i64 *` | Signed `int64_t` cells, implicit stride | Trivial cells; only the backing array is counted |
 | `S_Array *`, trivial elements | Contiguous C values, `sizeof` the emitted element type | NULL copy/drop callbacks, no child scanner |
 | `S_Array *`, managed elements | Contiguous C values, including inline aggregates with managed children | Type-specialized copy/drop callbacks and matching ARC child scanner |
+| `S_Array *`, experimental grouped SoA | Compact primitive columns, static target-C layout descriptor | One group count; no managed row children |
 
-Boolean slots are word-sized but generic boolean array cells are C `bool`; append/set materialize a boolean cell instead of passing a word's address. The native C compiler determines sizes and alignment. The typed verifier restricts consuming-item construction/update and consuming extraction to cases supported by the generic ABI. These paths still directly emit generic helpers. Nonidentity array rewraps currently convert generic cells to generic cells. These assumptions must be revisited before a new array ABI is enabled. No representation, type IDs, runtime API or calling convention changes are introduced by this plan.
+Boolean slots are word-sized but generic boolean array cells are C `bool`; append/set materialize a boolean cell instead of passing a word's address. The native C compiler determines sizes and alignment. The typed verifier restricts consuming-item construction/update and consuming extraction to cases supported by the generic ABI. The experimental grouped layout retains this handle ABI and dispatches the common runtime helpers by the header layout descriptor; nonidentity rewraps gather SoA source records. Default representation, logical type IDs and calling convention remain unchanged.
 
 The target separates these logical descriptors and operation capabilities from backend-specific layout descriptors (size, alignment, offsets, storage families, array rank/column layout and memory-management operations). A single logical type may have different physical representations, subject to explicit layout contracts. C currently determines actual sizes and alignment using C11 types; do not bake host sizes into semantic interning. Structural identity across modules and execution modes must not rely on process-local addresses or numeric IDs. Ordinary values carry no runtime type ID; no user-facing reflection or dynamic typing is exposed.
 
 ### 7.2 SoA representation
+
+**Current experiment:** `--experimental-soa` selects nonempty flat records of `i64`, `bool` and enum fields. The emitted static `S_SoaLayout` describes C row size and field offsets/sizes. An opaque `S_Array` header owns a single payload containing compact byte-addressed columns (no row padding). The runtime uses `memcpy` for gather/scatter and moves columns backwards on growth; CoW copies every column. No borrowed row address is provided. Ordinary calls, physical slots and ARC roots still use `S_Array *`, with no managed element callbacks for these records. The mode requires `SIRIUS_EXPERIMENTAL_SOA` in native builds. It does not expose column projection, typed/aligned column views or independent column ownership. It is not a default policy: measurements show a substantial full-record gather penalty despite smaller padded payloads. See [measurements](../benchmarks/memory/soa-grouped.md).
+
+**Target (not the grouped prototype):**
 
 - An array of records is stored as a **structure of arrays** by default. Each leaf field becomes a contiguous column.
 - SoA is a representation, not a semantic. A gather into a real record happens only when an element escapes (stored, returned, or passed to a non-inlined function).
@@ -711,7 +716,7 @@ The compiler-authoring subset needs only enough syntax, collections, strings, ty
 
 #### 13.6 Original target milestones
 
-These are capability goals, not an ordered build plan or current status. The native seed/cutover is complete on Linux; the reference interpreter, ranked arrays, SoA and fusion remain future work. See the [active backlog](TODO.md).
+These are capability goals, not an ordered build plan or current status. The native seed/cutover is complete on Linux; the reference interpreter, ranked arrays, independent-column SoA and fusion remain future work. See the [active backlog](TODO.md).
 
 1. **M0:** Lexer, parser, interpreter. The language is usable in a REPL.
 2. **M1:** Type checker, monomorphization, C emitter with refcounted CoW everywhere (no analysis).

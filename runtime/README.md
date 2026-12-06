@@ -10,6 +10,37 @@ cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 
 The committed C seed and compiler/IR drivers link this same runtime.
 
+## Experimental grouped SoA
+
+`--experimental-soa` must precede the other emission options. Compile its
+output and the runtime with `-DSIRIUS_EXPERIMENTAL_SOA`. Default emitted C
+and the ordinary runtime remain available. This is a compiler experiment,
+not user-selectable logical type identity or the final column ABI.
+
+The runtime adds one static-layout pointer to the opaque generic header in
+this build. A null layout denotes ordinary AoS. Eligible records have only
+flat primitive fields (`i64`, `bool`, enum), so a group has no element ARC
+callbacks or child edges. The descriptor must have static lifetime and
+contains nonoverlapping C field offsets/sizes in declaration order. The
+payload packs each column contiguously, using the sum of field sizes rather
+than `sizeof(record)` per capacity cell. No direct C lvalue or aligned typed
+column pointer is promised; reads and writes use `memcpy`.
+
+`s_array_make_soa` scatters independent rows, `s_array_read_soa` gathers into
+independent caller storage (leaving it unchanged on a miss), and the common
+append, set, consuming get, retain/release and uniqueness operations
+preserve the layout. `s_array_at` rejects an in-range SoA read because there
+is no stable row address. A shared update copies all columns; unique growth
+moves columns from last to first after reallocating. Negative index
+normalization remains in generated C. Array header and actual payload bytes
+participate in the existing memory counters. Constructor-lineage and escape
+report tooling do not yet describe SoA sites (escape-report emission is
+rejected with this mode).
+
+The group is reference-counted once. This deliberately does not implement
+independently counted columns, managed columns, column projection, SIMD or
+ranked arrays. See [measurements](../benchmarks/memory/soa-grouped.md).
+
 ## Experimental static string ABI
 
 `--static-literals` emits a deduplicated module-wide table of `S_String`

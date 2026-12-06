@@ -30,7 +30,7 @@ Target arrays have static rank, dynamic shape, CoW buffers and default SoA
 layout for records. Fusion, SIMD and parallelism preserve semantics; numerics
 are deterministic by default. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
-current ARC and array-of-struct storage are transitional. `Dict` has unordered
+current ARC and default array-of-struct storage are transitional. The opt-in grouped SoA prototype is not the independent-column target; do not promote it without addressing gather cost. `Dict` has unordered
 mapping semantics and content equality; `OrderedDict` is a deferred separate
 collection. Do not promise deterministic traversal of ordinary dictionaries.
 The target pipeline

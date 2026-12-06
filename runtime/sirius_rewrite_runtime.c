@@ -1004,6 +1004,9 @@ struct S_Array {
     S_CopyElem copy;
     S_DropElem drop;
     void *data;
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    const S_SoaLayout *soa;
+#endif
 #ifdef SIRIUS_ARRAY_SITE_PROFILE
     size_t profile_site;
 #endif
@@ -1202,6 +1205,61 @@ S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy
         s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
     return a;
 }
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+/* a->size is the sum of column widths (actual allocated bytes per row),
+   not sizeof(record). Columns are byte-addressed: memcpy avoids alignment
+   and effective-type assumptions even when bool columns precede words. */
+static void s_soa_write(S_Array *a, size_t i, const void *row) {
+    size_t base = 0;
+    for (size_t j = 0; j < a->soa->count; ++j) {
+        S_SoaField f = a->soa->fields[j];
+        memcpy((char *)a->data + base * a->capacity + i * f.size,
+               (const char *)row + f.offset, f.size);
+        base += f.size;
+    }
+}
+S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout) {
+    size_t width = 0, end = 0;
+    if (!layout || !layout->count || !layout->fields || (n && !rows)) s_panic("invalid SoA layout");
+    for (size_t j = 0; j < layout->count; ++j) {
+        S_SoaField f = layout->fields[j];
+        if (!f.size || f.offset < end || f.offset > layout->row_size ||
+            f.size > layout->row_size - f.offset) s_panic("invalid SoA field");
+        end = f.offset + f.size;
+        width += f.size;
+    }
+    if (n > SIZE_MAX / layout->row_size) s_panic("array too large");
+    S_Array *a = s_array_make_storage(n, width, NULL, NULL);
+    a->soa = layout;
+    for (size_t i = 0; i < n; ++i)
+        s_soa_write(a, i, (const char *)rows + i * layout->row_size);
+    return a;
+}
+bool s_array_read_soa(const S_Array *a, int64_t i, void *out) {
+    if (!a || i < 0 || (uint64_t)i >= a->length) return false;
+    if (!a->soa) s_panic("expected SoA array");
+    size_t base = 0;
+    for (size_t j = 0; j < a->soa->count; ++j) {
+        S_SoaField f = a->soa->fields[j];
+        memcpy((char *)out + f.offset,
+               (const char *)a->data + base * a->capacity + (size_t)i * f.size, f.size);
+        base += f.size;
+    }
+    return true;
+}
+static S_Array *s_soa_clone(const S_Array *a) {
+    S_Array *result = s_array_make_storage(a->length, a->size, NULL, NULL);
+    result->soa = a->soa;
+    size_t base = 0;
+    for (size_t j = 0; a->length && j < a->soa->count; ++j) {
+        size_t width = a->soa->fields[j].size;
+        memcpy((char *)result->data + base * result->capacity,
+               (const char *)a->data + base * a->capacity, a->length * width);
+        base += width;
+    }
+    return result;
+}
+#endif
 S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); ARC_RETAIN(a); } return a; }
 static void s_array_destroy(S_Array *a, const void *moved) {
     OWN(s_ownership.array_free++);
@@ -1232,9 +1290,19 @@ void s_array_release_moved(S_Array *owned) {
 size_t s_array_length(const S_Array *a) { return a ? a->length : 0; }
 const void *s_array_at(const S_Array *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return NULL;
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (a->soa) s_panic("SoA array has no addressable row");
+#endif
     return (const char*)a->data+(size_t)i*a->size;
 }
 bool s_array_get_take(S_Array *owned, int64_t i, void *out) {
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (owned && owned->soa) {
+        bool present = s_array_read_soa(owned, i, out);
+        s_array_release(owned);
+        return present;
+    }
+#endif
     const void *item = s_array_at(owned, i);
     if (!item) { s_array_release(owned); return false; }
     if (owned->refcount == 1) {
@@ -1253,7 +1321,12 @@ static void s_array_unique(S_Array **owned) {
     if (a->refcount == 1) return;
     OWN(s_ownership.array_clone++; s_ownership.array_copied += a->length);
     ARRAY_SITE(s_array_site_select(a->profile_site));
-    S_Array *new_array = s_array_make(a->length, a->data, a->size, a->copy, a->drop);
+    S_Array *new_array;
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (a->soa) new_array = s_soa_clone(a);
+    else
+#endif
+    new_array = s_array_make(a->length, a->data, a->size, a->copy, a->drop);
     ARRAY_SITE(s_mem_add(&s_array_site(new_array)->clones, 1));
     ARRAY_SITE(s_mem_add(&s_array_site(new_array)->copied_elements, a->length));
     ARRAY_SITE(s_mem_add(&s_array_site(new_array)->copied_bytes, a->length * a->size));
@@ -1280,10 +1353,27 @@ static void s_array_reserve(S_Array *a, size_t need) {
     MEM_RESIZE(array_data, old_bytes, capacity * a->size);
     MEM_CAP(array_data, a->capacity * a->size, a->length * a->size, capacity * a->size, a->length * a->size);
     ARRAY_SITE(s_array_site_resize(a, capacity, old_bytes));
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    /* Repack from last column to first. The destination of every column
+       is at or above its old start; moving backwards preserves unread data. */
+    if (a->soa && a->length) {
+        size_t base = a->size;
+        for (size_t j = a->soa->count; j > 0; --j) {
+            size_t width = a->soa->fields[j - 1].size;
+            base -= width;
+            memmove((char *)data + base * capacity,
+                    (char *)data + base * a->capacity, a->length * width);
+        }
+    }
+#endif
     a->data = data; a->capacity = capacity;
     ARRAY_SITE(s_array_site_observe(a));
 }
 S_Array *s_array_append(S_Array *owned, const void *item) {
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    /* Trivial rows are independent values; no interior row pointer exists. */
+    if (owned && owned->soa) return s_array_append_item_take(owned, item);
+#endif
     s_array_unique(&owned);
     if (owned->length == SIZE_MAX) s_panic("array too large");
     /* Preserve an item borrowed from this same array across reallocation. */
@@ -1304,6 +1394,10 @@ S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
     s_array_unique(&owned);
     if (owned->length == SIZE_MAX) s_panic("array too large");
     s_array_reserve(owned, owned->length+1);
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (owned->soa) s_soa_write(owned, owned->length, item);
+    else
+#endif
     memcpy((char*)owned->data+owned->length*owned->size, item, owned->size);
     MEM_CAP(array_data, owned->capacity * owned->size, owned->length * owned->size, owned->capacity * owned->size, (owned->length + 1) * owned->size);
     owned->length++;
@@ -1311,6 +1405,9 @@ S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
     return owned;
 }
 void s_array_set(S_Array **owned, int64_t idx, const void *item) {
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (*owned && (*owned)->soa) { s_array_set_item_take(owned, idx, item); return; }
+#endif
     if (!s_array_at(*owned, idx)) s_panic("index out of bounds");
     /* The RHS may point into the array itself. Copy it before CoW or dropping. */
     S_Array *a = *owned;
@@ -1327,6 +1424,14 @@ void s_array_set(S_Array **owned, int64_t idx, const void *item) {
 
 /* The item is an independent owned cell, not a pointer into array data. */
 void s_array_set_item_take(S_Array **owned, int64_t idx, const void *item) {
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (*owned && (*owned)->soa) {
+        if (idx < 0 || (uint64_t)idx >= (*owned)->length) s_panic("index out of bounds");
+        s_array_unique(owned);
+        s_soa_write(*owned, (size_t)idx, item);
+        return;
+    }
+#endif
     if (!s_array_at(*owned, idx)) s_panic("index out of bounds");
     s_array_unique(owned);
     S_Array *a = *owned;

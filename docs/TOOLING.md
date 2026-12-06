@@ -197,7 +197,7 @@ bytes nor region savings. See [backing allocation measurements](../benchmarks/es
 and [analysis contract](COMPILER_INTERNALS.md#backing-allocation-report-experimental).
 
 To try static immutable string literals (independent of ownership policy), put
-`--static-literals` first, before an optional loan or slot audit prefix:
+`--static-literals` first (after `--experimental-soa` if used), before an optional loan or slot audit prefix:
 
 ```sh
 .build/sirius --static-literals --combined-reuse input.sirius .build/static.c
@@ -311,3 +311,15 @@ and optionally records process peak RSS with `--gnu-time /usr/bin/time`.
 See [slot analysis cost](../benchmarks/frames/README.md#slot-analysis-cost).
 
 The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
+
+## Experimental grouped SoA
+
+```sh
+.build/sirius --experimental-soa input.sirius .build/soa.c
+cc -std=c11 -O2 -DSIRIUS_EXPERIMENTAL_SOA -I runtime .build/soa.c runtime/sirius_rewrite_runtime.c -lm -o .build/soa
+python tools/benchmark_rewrite_soa.py --cc clang --json .build/soa.json
+```
+
+The SoA option comes before static-literal, audit and ownership options.
+Use the normal module-compile options after it for linked source graphs.
+`--escape-report` cannot be combined with it. See the [runtime contract](../runtime/README.md#experimental-grouped-soa).

@@ -176,6 +176,15 @@ S_Array *s_array_profile_new(size_t site, size_t size, S_CopyElem copy, S_DropEl
 S_Array *s_array_profile_make(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_profile_make_take(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 #endif
+/* Experimental grouped primitive columns. Descriptors must have static
+   lifetime; offsets and sizes are emitted using the target C ABI. */
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+typedef struct { size_t offset, size; } S_SoaField;
+typedef struct { size_t row_size, count; const S_SoaField *fields; } S_SoaLayout;
+S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout);
+/* Gather a trivial record into an independent C cell. No borrowed row exists. */
+bool s_array_read_soa(const S_Array *a, int64_t i, void *out);
+#endif
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
 /* For a private consuming rewrap: test once, transfer every stored credit,
