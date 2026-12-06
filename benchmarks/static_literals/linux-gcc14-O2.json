@@ -1,0 +1,251 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cc": "gcc (Debian 14.2.0-19) 14.2.0",
+  "compiler_sha256": "a12a7718a01aea9c6d9c1a1c499768ac012292f7e1c7277fe2464d78424c53d3",
+  "runtime_sha256": "1ff427628d7a02ba54fc94f9c4b36fa09d6bd2ceaf4018c70542e1f7fac5827c",
+  "runtime_header_sha256": "d91d22aedf7cea0526b1bfe0d762b4acaf67e81fd9471b05774f0612fb7a8cbb",
+  "optimization": "-O2",
+  "repeats": 5,
+  "rows": [
+    {
+      "case": "compiler",
+      "n": null,
+      "literal_sites": 2260,
+      "distinct_literals": 918,
+      "literal_bytes_including_terminators": 21954,
+      "ordinary_c_bytes": 5168848,
+      "static_c_bytes": 5154241,
+      "ordinary_sha256": "c943a049bd33121fa180f851a6f6afad489799c32109569f78391db29c4e15cb",
+      "static_sha256": "4088d948ec274039e59fd2d8ea57aa54bf3328ab72e021be547836b18d9e6187",
+      "variants": {
+        "flexible-heap": {
+          "ownership": {
+            "alloc_calls": 5845972,
+            "realloc_calls": 240073,
+            "i64_new": 1232523,
+            "i64_retain": 2813106,
+            "i64_release": 4045629,
+            "i64_free": 1232523,
+            "i64_clone": 401849,
+            "i64_copied": 6771003,
+            "i64_grow": 159538,
+            "array_new": 47083,
+            "array_retain": 2505336,
+            "array_release": 2552419,
+            "array_free": 47083,
+            "array_clone": 3354,
+            "array_copied": 1008119,
+            "array_grow": 80535,
+            "dict_new": 4269,
+            "dict_retain": 243736,
+            "dict_release": 248005,
+            "dict_free": 4269,
+            "dict_clone": 1615,
+            "dict_copied": 27970,
+            "dict_grow": 1288,
+            "string_new": 4448234,
+            "string_retain": 1031337,
+            "string_release": 5479571,
+            "string_free": 4448234
+          },
+          "peak_live_buffers": 46889,
+          "binary_bytes": 1254216,
+          "seconds": {
+            "ordinary": [
+              0.5524601040015114,
+              0.5800299279999308,
+              0.506900805999976,
+              0.5753632619998825,
+              0.5216135900009249
+            ],
+            "static": [
+              0.5175446339999326,
+              0.5366465490005794,
+              0.5328427219992591,
+              0.6266265689991997,
+              0.5118093459986994
+            ]
+          },
+          "median_seconds": {
+            "ordinary": 0.5524601040015114,
+            "static": 0.5328427219992591
+          },
+          "peak_rss_kib": 39440
+        },
+        "descriptor-heap": {
+          "ownership": {
+            "alloc_calls": 5845972,
+            "realloc_calls": 240073,
+            "i64_new": 1232523,
+            "i64_retain": 2813106,
+            "i64_release": 4045629,
+            "i64_free": 1232523,
+            "i64_clone": 401849,
+            "i64_copied": 6771003,
+            "i64_grow": 159538,
+            "array_new": 47083,
+            "array_retain": 2505336,
+            "array_release": 2552419,
+            "array_free": 47083,
+            "array_clone": 3354,
+            "array_copied": 1008119,
+            "array_grow": 80535,
+            "dict_new": 4269,
+            "dict_retain": 243736,
+            "dict_release": 248005,
+            "dict_free": 4269,
+            "dict_clone": 1615,
+            "dict_copied": 27970,
+            "dict_grow": 1288,
+            "string_new": 4448234,
+            "string_retain": 1031337,
+            "string_release": 5479571,
+            "string_free": 4448234
+          },
+          "peak_live_buffers": 46889,
+          "binary_bytes": 1254272,
+          "seconds": {
+            "ordinary": [
+              0.6096825080003327,
+              0.5238734419999673,
+              0.5134884470007819,
+              0.5614168499996595,
+              0.5515994119996321
+            ],
+            "static": [
+              0.5325339099999837,
+              0.5820741210009146,
+              0.5048901499994827,
+              0.5737948240002879,
+              0.5264332940005261
+            ]
+          },
+          "median_seconds": {
+            "ordinary": 0.5515994119996321,
+            "static": 0.5325339099999837
+          },
+          "peak_rss_kib": 39656
+        },
+        "static-pool": {
+          "ownership": {
+            "alloc_calls": 2977219,
+            "realloc_calls": 240073,
+            "i64_new": 1232523,
+            "i64_retain": 2813106,
+            "i64_release": 4045629,
+            "i64_free": 1232523,
+            "i64_clone": 401849,
+            "i64_copied": 6771003,
+            "i64_grow": 159538,
+            "array_new": 47083,
+            "array_retain": 2505336,
+            "array_release": 2552419,
+            "array_free": 47083,
+            "array_clone": 3354,
+            "array_copied": 1008119,
+            "array_grow": 80535,
+            "dict_new": 4269,
+            "dict_retain": 243736,
+            "dict_release": 248005,
+            "dict_free": 4269,
+            "dict_clone": 1615,
+            "dict_copied": 27970,
+            "dict_grow": 1288,
+            "string_new": 1579481,
+            "string_retain": 898438,
+            "string_release": 2477919,
+            "string_free": 1579481
+          },
+          "peak_live_buffers": 45264,
+          "binary_bytes": 1263936,
+          "seconds": {
+            "ordinary": [
+              0.49379064299864694,
+              0.4844077670004481,
+              0.4786943050003174,
+              0.4816549280003528,
+              0.560828601999674
+            ],
+            "static": [
+              0.5300473449988203,
+              0.5232231760001014,
+              0.5406215489983879,
+              0.49770831299974816,
+              0.518455911998899
+            ]
+          },
+          "median_seconds": {
+            "ordinary": 0.4844077670004481,
+            "static": 0.5232231760001014
+          },
+          "peak_rss_kib": 39576
+        }
+      },
+      "heap_site_executions": {
+        "all": 5325276,
+        "array-i64": 830674,
+        "array-managed": 37861,
+        "array-trivial": 5867,
+        "borrowed_call": 359271,
+        "cyclic": 2879311,
+        "dictionary": 2654,
+        "local": 3144725,
+        "local_fixed": 2613839,
+        "local_fixed_no_update": 2574546,
+        "local_fixed_no_update_cyclic": 1396597,
+        "owned_call": 89134,
+        "return_path": 2134453,
+        "shortlist": 1177949,
+        "string-computed": 1579467,
+        "string-literal": 2868753,
+        "update": 1308087
+      },
+      "removed_literal_allocations": 2868753,
+      "residual_site_executions": {
+        "all": 2456523,
+        "array-i64": 830674,
+        "array-managed": 37861,
+        "array-trivial": 5867,
+        "borrowed_call": 274583,
+        "cyclic": 1305451,
+        "dictionary": 2654,
+        "local": 573485,
+        "local_fixed": 42599,
+        "local_fixed_no_update": 9460,
+        "local_fixed_no_update_cyclic": 7806,
+        "owned_call": 26684,
+        "return_path": 1855553,
+        "shortlist": 1654,
+        "string-computed": 1579467,
+        "update": 1180657
+      },
+      "residual_runtime_coverage": {
+        "array": {
+          "explicit": 43728,
+          "runtime_new": 47083,
+          "unattributed": 3355
+        },
+        "dict": {
+          "explicit": 2654,
+          "runtime_new": 4269,
+          "unattributed": 1615
+        },
+        "i64": {
+          "explicit": 830674,
+          "runtime_new": 1232523,
+          "unattributed": 401849
+        },
+        "string": {
+          "explicit": 1579467,
+          "runtime_new": 1579481,
+          "unattributed": 14
+        }
+      },
+      "residual_shortlist_by_kind": {
+        "array-i64": 1148,
+        "array-managed": 506
+      }
+    }
+  ]
+}

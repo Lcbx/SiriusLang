@@ -994,7 +994,7 @@ def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, clea
 	let init = str(initialize or step.requires_empty)
 	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan) -> string
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64]) -> string
 	let program = function.body
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
@@ -1377,7 +1377,15 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					method = "s_string_ends_with"
 				lines = lines.append(names[!dst] + " = " + method + "(" + names[!left] + ", " + names[!right] + ");\n")
 			IR.StringConstant(dst, value)
-				lines = lines.append(store_named("store_string", names[!dst], "s_string_from_bytes(" + c_bytes(value) + ", " + str(len(value)) + ")", initialize))
+				var expression = ""
+				var literal = -1
+				if len(literals) != 0
+					literal = literals.get(value) or -1
+				if literal >= 0
+					expression = "&s_literal_pool[" + str(literal) + "]"
+				else
+					expression = "s_string_from_bytes(" + c_bytes(value) + ", " + str(len(value)) + ")"
+				lines = lines.append(store_named("store_string", names[!dst], expression, initialize))
 			IR.StringConcat(dst, left, right)
 				lines = lines.append(store_named("store_string", names[!dst], "s_string_concat(" + names[!left] + ", " + names[!right] + ")", initialize))
 			IR.StringConcatMany(dst, parts)
@@ -1547,7 +1555,29 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool) -> Result
+# Pool IDs follow first occurrence in the verified module, never hash-table order.
+rec LiteralPool(ids: Dict[string, i64], code: string, register: string)
+
+def literal_pool(module: IR.Module) -> LiteralPool
+	var ids = Dict[string, i64]()
+	var entries = Array[string]()
+	for function in module.functions
+		for instruction in function.body.instructions
+			match instruction
+				IR.StringConstant(dst, value)
+					if (ids.get(value) or -1) < 0
+						ids = ids.insert(value, len(entries))
+						entries = entries.append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value) + "},\n")
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
+					continue
+	if len(entries) == 0
+		return LiteralPool(ids, "", "")
+	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\nstatic S_String s_literal_pool[] = {\n" + "".join(entries) + "};\n"
+	return LiteralPool(ids, code, " s_string_register_literals(s_literal_pool, sizeof(s_literal_pool) / sizeof(*s_literal_pool));")
+
+export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
+	if escape_report and static_literals
+		return Result("", "escape report describes heap literal allocation sites; use ordinary emission", 0)
 	if slot_audit and (not early_drops or reuse or loan_audit)
 		return Result("", "slot audit requires dense early-drop emission without loan instrumentation", 0)
 	let prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
@@ -1558,6 +1588,10 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	if loan_audit
 		lines = lines.append("#include \"loan_probe.h\"\n")
+	var pool = LiteralPool(Dict[string, i64](), "", "")
+	if static_literals
+		pool = literal_pool(module)
+		lines = lines.append(pool.code)
 	var has_strings = false
 	for function in module.functions
 		if IR.function_has_strings(function)
@@ -1613,15 +1647,15 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			if report.error != ""
 				return Result("", function.name + ": " + report.error, module.line)
 			lines = lines.append(report.text)
-		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy)
+		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy, pool.ids)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)
-	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f" + str(module.entry) + "()); }\n")
+	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv);" + pool.register + " return (int)signed_value(f" + str(module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
 
 export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result
-	return emit_mode_with_escape(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, false)
+	return emit_mode_with_escape(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, false, false)
 
 export def emit(raw: IR.Module) -> Result
 	return emit_mode(raw, true, false, false, false, false)

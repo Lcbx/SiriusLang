@@ -10,6 +10,49 @@ cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 
 The committed C seed and compiler/IR drivers link this same runtime.
 
+## Experimental static string ABI
+
+`--static-literals` emits a deduplicated module-wide table of `S_String`
+headers and C byte literals, requiring `-DSIRIUS_STATIC_STRINGS` in both the
+emitted C and runtime translation units. Ordinary emission and the default
+flexible-array ABI remain available. This is an experimental ABI, not a
+language or ownership-policy change. See [measurements](../benchmarks/static_literals/README.md).
+
+In this ABI, a string header stores its reference count, byte length and
+`const char *data`. For heap strings the data immediately follows the header
+in the same allocation; the pointer costs one extra word. A static string's
+count is the reserved `SIZE_MAX` sentinel and its bytes are immutable,
+NUL-terminated C storage. Embedded NUL bytes within the explicit length are
+preserved. Static headers have process lifetime. Retaining and releasing them
+is a no-op; heap counts cannot increment into the sentinel. Ordinary string
+operations read either representation identically. Concatenation, slicing,
+formatting, joining and reading files still construct ordinary owned strings.
+The static descriptor table is not a region and does not permit mutation or
+resize. No non-string backing object uses the sentinel.
+
+`s_string_register_literals` is called before the generated entry function.
+It is a link-time guard against accidentally linking a flexible-array runtime
+and is a no-op in a matching non-audited runtime. In audit builds it registers
+each actual static header address as an immortal leaf with a nonzero stable
+identity and **zero** shadow ownership credits. Scanning a root/edge to such
+an address validates registration but does not increment its incoming credit
+count. Physical scans and normal-exit auditing verify the sentinel; retain
+and release reject sentinel-valued addresses without immortal registration.
+Unregistered addresses, duplicate registration, forged heap sentinels and
+corrupted static refcounts fail the independent fault controls. Static nodes
+cannot relocate or acquire child scanners. They are excluded from heap leak
+counts and their ledger metadata is freed on normal exit. Loan identities
+remain non-dereferencing lookups, including for static descriptors. Equal
+pooled literal values intentionally share one identity; this does not prove
+that the emitter selected the correct literal bytes.
+
+Ownership profiling counts **heap** string creations, real retain/release
+transitions and frees, not no-op operations on static references. Peak live
+buffer counts exclude static descriptors. The static data and descriptor
+bytes are not included in allocator/heap metrics. ARC reconciliation cannot
+establish ownership-credit balance for static values because none is needed;
+all heap-object checks and logical slot/loan checks still apply.
+
 ## Compiler I/O
 
 - `s_rewrite_init(argc, argv)` borrows the host argument vector for the lifetime

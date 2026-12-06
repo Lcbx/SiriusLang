@@ -51,6 +51,31 @@ It checks ordinary frame occupancy, not heap identities or lexical lifetime
 semantics independently. Retain the runtime ARC and loan audits and MSan as
 complementary checks. See [tooling](TOOLING.md#ordinary-emission-checks).
 
+## Static string literal pool (experimental)
+
+`--static-literals` requests a module-wide literal pool during native emission,
+after verified logical MIR preparation. `emit_c.sirius` visits `StringConstant`
+instructions in deterministic function/instruction order; a byte-string
+`Dict[string, i64]` deduplicates values and assigns first-occurrence IDs.
+The pool is emitted before function bodies. Each constant produces an address
+of a real static `S_String` descriptor with explicit byte length and octal
+C literal data, rather than a call to `s_string_from_bytes`. This preserves
+binary text and is independent of slot coloring and early/scope drops. No
+ownership MIR operations, cleanup rules or borrow conventions change. The
+ordinary ABI and non-pooled emission remain the defaults.
+
+Static storage requires the experimental descriptor ABI (`SIRIUS_STATIC_STRINGS`
+in both C translation units), not C extensions that initialize flexible-array
+members or alias incompatible struct types. An optional literal-pool register
+call precedes the entry function and makes the runtime audit ledger aware of
+immortal leaf identities. See [runtime contracts](../runtime/README.md#experimental-static-string-abi).
+Static emission composes with the loan and dense slot audits. The escape
+report describes heap constructor sites, so it is deliberately not combined
+with static emission; the [static literal benchmark](../benchmarks/static_literals/README.md)
+measures heap site executions and reconciles the actual eliminated allocations
+against the pooled runtime profile instead. Allocation semantics of computed
+strings and collections are unchanged.
+
 ## Backing allocation report (experimental)
 
 `--escape-report` requests a reporting-only analysis from `escape.sirius` on

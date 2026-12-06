@@ -1517,10 +1517,24 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   definitions under six policies. The new [site measurements](benchmarks/escape/README.md)
   attribute 5,295,236 of 5,700,055 compiler backing creations. Of 1,172,670
   restrictive shortlist executions (local, fixed extent, no update, noncyclic),
-  1,171,020 are string literals. **Investigate elimination of immutable literal
-  allocations first**, using the proposed static-literal sentinel only after
-  evaluating runtime/ARC costs and auditing contracts. Reassess residual
+  1,171,020 are string literals. Experimental `--static-literals` now
+  deduplicates immutable string constants using a separate C11 descriptor ABI
+  (`SIRIUS_STATIC_STRINGS`) with a reserved sentinel, stable registered audit
+  identities and no heap credits for static leaves. See
+  [static literal measurements](benchmarks/static_literals/README.md).
+  On the current compiler graph it eliminates 2,868,753 of 5,845,972 allocator
+  calls exactly, without changing array/dictionary or CoW counters. Retain the
+  original ABI as default pending promotion assessment. Reassess residual
   allocation sites before broadening escape precision or implementing regions.
+  The remaining restrictive shortlist is just 1,654 array-site executions;
+  computed strings account for 1,579,467 explicit residual creations.
+  **Next: profile computed-string allocation sites and eliminate redundant
+  allocations**, rather than assuming general frame regions will help. The
+  pooled compiler is 9.7%/12.3% faster for identical ordinary output with
+  Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess
+  the extra heap descriptor word, sentinel checks, binary size and native
+  Windows compatibility before default promotion. Do not infer region
+  lifetime guarantees from static strings.
   Escaping or unproven buffers remain on the heap; even the shortlist is not
   an allocation-policy proof.
 - [ ] **Region workloads first.** Add reproducible workloads before changing the

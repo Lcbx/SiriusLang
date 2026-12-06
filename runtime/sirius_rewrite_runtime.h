@@ -20,8 +20,20 @@ typedef struct S_Array_i64 {
 typedef struct S_String {
     size_t refcount;
     size_t length;
+#ifdef SIRIUS_STATIC_STRINGS
+    /* Experimental ABI: static and heap strings share a real C descriptor.
+       Heap payloads still occupy the same allocation as the header. */
+    const char *data;
+#else
     char data[];
+#endif
 } S_String;
+
+#ifdef SIRIUS_STATIC_STRINGS
+#define S_STRING_STATIC_RC SIZE_MAX
+/* Also serves as a link-time guard against the ordinary runtime ABI. */
+void s_string_register_literals(const S_String *pool, size_t count);
+#endif
 
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values);
 S_Array_i64 *s_array_i64_retain(S_Array_i64 *arr);

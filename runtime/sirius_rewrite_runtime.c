@@ -24,6 +24,7 @@ typedef struct S_ArcAuditNode {
     uintptr_t address;
     size_t credits, incoming, refcount_offset;
     uint64_t identity;
+    bool immortal;
     S_ArcAuditScan scan;
     struct S_ArcAuditNode *next, *previous, *hash_next;
 } S_ArcAuditNode;
@@ -87,6 +88,11 @@ static void s_arc_audit_reserve(void) {
     s_arc_audit_buckets = buckets;
     s_arc_audit_capacity = capacity;
 }
+static size_t s_arc_audit_read_refcount(const void *object, size_t offset) {
+    size_t actual;
+    memcpy(&actual, (const unsigned char *)object + offset, sizeof(actual));
+    return actual;
+}
 static void s_arc_audit_report(void) {
     /* A fatal process exit has no live caller to return ownership to. */
     if (s_arc_audit_terminating) return;
@@ -99,6 +105,11 @@ static void s_arc_audit_report(void) {
         s_arc_audit_fail("no MIR root checkpoints");
     size_t objects = 0, credits = 0;
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
+        if (node->immortal) {
+            if (s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset) != SIZE_MAX)
+                s_arc_audit_fail("static string refcount changed");
+            continue;
+        }
         objects++;
         credits += node->credits;
     }
@@ -106,6 +117,11 @@ static void s_arc_audit_report(void) {
         fprintf(stderr, "Sirius ARC audit: %zu live objects, %zu outstanding credits\n", objects, credits);
         fflush(stderr);
         _Exit(86);
+    }
+    while (s_arc_audit_objects) {
+        S_ArcAuditNode *node = s_arc_audit_objects;
+        s_arc_audit_objects = node->next;
+        free(node);
     }
     free(s_arc_audit_buckets);
     if (getenv("SIRIUS_ARC_AUDIT_EDGE_REPORT"))
@@ -136,27 +152,37 @@ void s_arc_audit_begin(void) {
     s_arc_audit_edge.remaining = s_arc_audit_root.remaining = s_arc_audit_mir.remaining = 1;
 }
 bool s_arc_audit_roots_enabled(void) { return s_arc_audit_root.interval != 0 || s_arc_audit_mir.interval != 0; }
-static size_t s_arc_audit_read_refcount(const void *object, size_t offset) {
-    size_t actual;
-    memcpy(&actual, (const unsigned char *)object + offset, sizeof(actual));
-    return actual;
-}
-void s_arc_audit_new(const void *object, size_t refcount_offset) {
+static void s_arc_audit_register(const void *object, size_t refcount_offset, bool immortal) {
     s_arc_audit_begin();
     s_arc_audit_reserve();
-    if (!object || *s_arc_audit_find(object) || s_arc_audit_read_refcount(object, refcount_offset) != 1)
+    if (!object || *s_arc_audit_find(object) ||
+        s_arc_audit_read_refcount(object, refcount_offset) != (immortal ? SIZE_MAX : 1))
         s_arc_audit_fail("invalid allocation credit");
     S_ArcAuditNode *node = malloc(sizeof(*node));
     if (!node) s_arc_audit_fail("out of memory");
     if (s_arc_audit_next_identity == UINT64_MAX) s_arc_audit_fail("allocation identity overflow");
-    *node = (S_ArcAuditNode){.address = (uintptr_t)object, .credits = 1,
+    *node = (S_ArcAuditNode){.address = (uintptr_t)object, .credits = immortal ? 0 : 1,
         .identity = ++s_arc_audit_next_identity,
-        .refcount_offset = refcount_offset, .next = s_arc_audit_objects};
+        .refcount_offset = refcount_offset, .immortal = immortal, .next = s_arc_audit_objects};
     if (s_arc_audit_objects) s_arc_audit_objects->previous = node;
     s_arc_audit_objects = node;
     *s_arc_audit_find(object) = node;
     s_arc_audit_count++;
 }
+void s_arc_audit_new(const void *object, size_t refcount_offset) {
+    s_arc_audit_register(object, refcount_offset, false);
+}
+#ifdef SIRIUS_STATIC_STRINGS
+static void s_string_register_static(const S_String *str) {
+    if (!str || str->refcount != S_STRING_STATIC_RC || !str->data || str->data[str->length] != '\0')
+        s_arc_audit_fail("invalid static string");
+    s_arc_audit_register(str, offsetof(S_String, refcount), true);
+}
+static void s_arc_audit_static_use(const S_String *str) {
+    S_ArcAuditNode *node = *s_arc_audit_find(str);
+    if (!node || !node->immortal) s_arc_audit_fail("unregistered static string");
+}
+#endif
 /* Observational only: a loan never acquires an ARC credit. Allocation
    identity survives relocation, but not release and reuse of an address. */
 uint64_t s_arc_audit_identity(const void *object) {
@@ -167,7 +193,7 @@ uint64_t s_arc_audit_identity(const void *object) {
 void s_arc_audit_retain(const void *object, size_t actual) {
     if (!object) return;
     S_ArcAuditNode *node = *s_arc_audit_find(object);
-    if (!node || node->credits == SIZE_MAX || actual != node->credits + 1) {
+    if (!node || node->immortal || node->credits == SIZE_MAX || actual != node->credits + 1) {
         s_arc_audit_fail("retain credit mismatch");
     }
     node->credits++;
@@ -176,7 +202,7 @@ void s_arc_audit_release(const void *object, size_t actual) {
     if (!object) return;
     S_ArcAuditNode **slot = s_arc_audit_find(object);
     S_ArcAuditNode *node = *slot;
-    if (!node || !node->credits || actual != node->credits - 1)
+    if (!node || node->immortal || !node->credits || actual != node->credits - 1)
         s_arc_audit_fail("release credit mismatch");
     if (actual) node->credits--;
     else {
@@ -190,7 +216,7 @@ void s_arc_audit_release(const void *object, size_t actual) {
 }
 void s_arc_audit_watch(const void *object, S_ArcAuditScan scan) {
     S_ArcAuditNode *node = *s_arc_audit_find(object);
-    if (!node || !scan) s_arc_audit_fail("invalid edge scanner");
+    if (!node || node->immortal || !scan) s_arc_audit_fail("invalid edge scanner");
     node->scan = scan;
 }
 static void s_arc_audit_visit(const void *child, void *context) {
@@ -198,6 +224,7 @@ static void s_arc_audit_visit(const void *child, void *context) {
     if (!child) return;
     S_ArcAuditNode *node = *s_arc_audit_find(child);
     if (!node) s_arc_audit_fail("untracked heap child edge");
+    if (node->immortal) return;
     if (node->incoming == SIZE_MAX) s_arc_audit_fail("heap child edge overflow");
     node->incoming++;
 }
@@ -207,6 +234,10 @@ void s_arc_audit_check_edges(void) {
         /* Re-read physical storage, independently of transition arguments.
            Resolve the offset against the current address after relocation. */
         size_t actual = s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset);
+        if (node->immortal) {
+            if (actual != SIZE_MAX) s_arc_audit_fail("static string refcount changed");
+            continue;
+        }
         if (actual != node->credits) {
             fprintf(stderr, "Sirius ARC audit: physical refcount %zu, shadow credits %zu\n", actual, node->credits);
             s_arc_audit_fail("physical refcount mismatch");
@@ -216,7 +247,7 @@ void s_arc_audit_check_edges(void) {
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
         if (node->scan) node->scan((const void *)node->address, s_arc_audit_visit, NULL);
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
-        if (node->credits < node->incoming) s_arc_audit_fail("heap child credits missing");
+        if (!node->immortal && node->credits < node->incoming) s_arc_audit_fail("heap child credits missing");
 }
 /* The first boundary is due immediately, then every interval boundaries.
    Count a checkpoint only after its scan completed successfully. */
@@ -257,7 +288,7 @@ void s_arc_audit_mir_checkpoint(size_t function, size_t instruction) {
 }
 static void s_arc_audit_check_exact(void) {
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next)
-        if (node->credits != node->incoming) s_arc_audit_fail("heap root/child credit mismatch");
+        if (!node->immortal && node->credits != node->incoming) s_arc_audit_fail("heap root/child credit mismatch");
 }
 void s_arc_audit_check_roots(const void *const *roots, size_t count) {
     if (!roots && count) s_arc_audit_fail("invalid root list");
@@ -312,7 +343,7 @@ void s_arc_audit_relocate(uintptr_t previous, const void *object) {
     if (!s_arc_audit_capacity || !object) s_arc_audit_fail("invalid relocated object");
     S_ArcAuditNode **slot = s_arc_audit_find_address(previous);
     S_ArcAuditNode *node = *slot;
-    if (!node) s_arc_audit_fail("invalid relocated object");
+    if (!node || node->immortal) s_arc_audit_fail("invalid relocated object");
     if ((uintptr_t)object == previous) return;
     if (*s_arc_audit_find(object)) s_arc_audit_fail("duplicate relocated object");
     *slot = node->hash_next;
@@ -467,15 +498,55 @@ int64_t s_array_i64_get_checked_take(S_Array_i64 *a, int64_t index) {
     s_array_i64_release(a);
     return value;
 }
+static inline char *s_string_init(S_String *s, size_t n) {
+    s->refcount = 1;
+    s->length = n;
+    s_arc_audit_new(s, offsetof(S_String, refcount));
+#ifdef SIRIUS_STATIC_STRINGS
+    char *data = (char *)s + sizeof(*s);
+    s->data = data;
+    return data;
+#else
+    return s->data;
+#endif
+}
+#ifdef SIRIUS_STATIC_STRINGS
+void s_string_register_literals(const S_String *pool, size_t count) {
+#ifdef SIRIUS_ARC_AUDIT
+    if (!pool && count) s_arc_audit_fail("missing static string pool");
+    for (size_t i = 0; i < count; ++i) s_string_register_static(&pool[i]);
+#else
+    (void)pool; (void)count;
+#endif
+}
+static inline bool s_string_is_static(const S_String *s) {
+    if (s->refcount != S_STRING_STATIC_RC) return false;
+#ifdef SIRIUS_ARC_AUDIT
+    s_arc_audit_static_use(s);
+#endif
+    return true;
+}
+#endif
 S_String *s_string_from_utf8(const char *str) {
     return s_string_from_bytes(str, strlen(str));
 }
 S_String *s_string_retain(S_String *s) {
-    if (s) { OWN(s_ownership.string_retain++); ARC_RETAIN(s); }
+    if (s) {
+#ifdef SIRIUS_STATIC_STRINGS
+        if (s_string_is_static(s)) return s;
+        if (s->refcount == S_STRING_STATIC_RC - 1) s_panic("string refcount overflow");
+#endif
+        OWN(s_ownership.string_retain++); ARC_RETAIN(s);
+    }
     return s;
 }
 void s_string_release(S_String *s) {
-    if (s) { OWN(s_ownership.string_release++); if (ARC_RELEASE_LAST(s)) { OWN(s_ownership.string_free++); free(s); } }
+    if (s) {
+#ifdef SIRIUS_STATIC_STRINGS
+        if (s_string_is_static(s)) return;
+#endif
+        OWN(s_ownership.string_release++); if (ARC_RELEASE_LAST(s)) { OWN(s_ownership.string_free++); free(s); }
+    }
 }
 S_String *s_string_concat(const S_String *a, const S_String *b) {
     if (a->length > SIZE_MAX - b->length - sizeof(S_String) - 1) s_panic("string too large");
@@ -483,12 +554,10 @@ S_String *s_string_concat(const S_String *a, const S_String *b) {
     OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
     S_String *s = malloc(sizeof(*s) + n + 1);
     if (!s) s_panic("out of memory");
-    s->refcount = 1;
-    s_arc_audit_new(s, offsetof(S_String, refcount));
-    s->length = n;
-    memcpy(s->data, a->data, a->length);
-    memcpy(s->data + a->length, b->data, b->length);
-    s->data[n] = '\0';
+    char *data = s_string_init(s, n);
+    memcpy(data, a->data, a->length);
+    memcpy(data + a->length, b->data, b->length);
+    data[n] = '\0';
     return s;
 }
 S_String *s_string_concat_many(size_t count, const S_String *const *parts) {
@@ -501,15 +570,13 @@ S_String *s_string_concat_many(size_t count, const S_String *const *parts) {
     OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
     S_String *out = malloc(sizeof(*out) + total + 1);
     if (!out) s_panic("out of memory");
-    out->refcount = 1;
-    s_arc_audit_new(out, offsetof(S_String, refcount));
-    out->length = total;
+    char *data = s_string_init(out, total);
     size_t offset = 0;
     for (size_t i = 0; i < count; ++i) {
-        memcpy(out->data + offset, parts[i]->data, parts[i]->length);
+        memcpy(data + offset, parts[i]->data, parts[i]->length);
         offset += parts[i]->length;
     }
-    out->data[total] = '\0';
+    data[total] = '\0';
     return out;
 }
 S_String *s_string_concat_take(S_String *a, S_String *b) {
@@ -726,9 +793,9 @@ S_Optional_string s_read_text(const S_String *path) {
     OWN(s_ownership.alloc_calls++; s_ownership.string_new++);
     S_String *s = malloc(sizeof(*s) + n + 1);
     if (!s) s_panic("out of memory");
-    s->refcount = 1; s_arc_audit_new(s, offsetof(S_String, refcount)); s->length = n;
+    char *data = s_string_init(s, n);
     errno = 0;
-    size_t r = fread(s->data, 1, n, f);
+    size_t r = fread(data, 1, n, f);
     int read_error = r == n ? 0 : (errno ? errno : EIO);
     int closed = fclose(f);
     if (read_error || closed) {
@@ -736,7 +803,7 @@ S_Optional_string s_read_text(const S_String *path) {
         s_fs_errno(read_error ? read_error : errno);
         return (S_Optional_string){false, NULL};
     }
-    s->data[n] = '\0';
+    data[n] = '\0';
     s_fs_success();
     return (S_Optional_string){true, s};
 }
@@ -1207,9 +1274,9 @@ S_String *s_string_from_bytes(const char *bytes,size_t n) {
     if (n > SIZE_MAX-sizeof(S_String)-1) s_panic("string too long");
     OWN(s_ownership.string_new++);
     S_String *s=s_alloc(1,sizeof(*s)+n+1);
-    s->refcount=1; s_arc_audit_new(s, offsetof(S_String, refcount)); s->length=n;
-    if (n) memcpy(s->data,bytes,n);
-    s->data[n]='\0';
+    char *data = s_string_init(s, n);
+    if (n) memcpy(data,bytes,n);
+    data[n]='\0';
     return s;
 }
 S_String *s_string_slice(const S_String *s,int64_t from,int64_t to) {
@@ -1244,16 +1311,17 @@ S_String *s_string_join(const S_String *sep,const S_Array *parts) {
         if (i && sep->length>SIZE_MAX-total) s_panic("joined string too long");
         if (i) total+=sep->length;
     }
+    if (total > SIZE_MAX - sizeof(S_String) - 1) s_panic("joined string too long");
     OWN(s_ownership.string_new++);
     S_String *out=s_alloc(1,sizeof(*out)+total+1);
-    out->refcount=1;s_arc_audit_new(out, offsetof(S_String, refcount));out->length=total;
+    char *data = s_string_init(out, total);
     size_t offset=0;
     for (size_t i=0;i<parts->length;i++) {
-        if (i) { memcpy(out->data+offset,sep->data,sep->length);offset+=sep->length; }
+        if (i) { memcpy(data+offset,sep->data,sep->length);offset+=sep->length; }
         S_String *p=*(S_String**)((char*)parts->data+i*parts->size);
-        memcpy(out->data+offset,p->data,p->length);offset+=p->length;
+        memcpy(data+offset,p->data,p->length);offset+=p->length;
     }
-    out->data[total]='\0'; return out;
+    data[total]='\0'; return out;
 }
 /* argv remains valid for the lifetime of main; no managed global root. */
 static int s_cli_argc;

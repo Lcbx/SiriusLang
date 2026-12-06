@@ -196,6 +196,26 @@ records per-site flags and peak live buffer count. It measures neither heap
 bytes nor region savings. See [backing allocation measurements](../benchmarks/escape/README.md)
 and [analysis contract](COMPILER_INTERNALS.md#backing-allocation-report-experimental).
 
+To try static immutable string literals (independent of ownership policy), put
+`--static-literals` first, before an optional loan or slot audit prefix:
+
+```sh
+.build/sirius --static-literals --combined-reuse input.sirius .build/static.c
+cc -std=c11 -DSIRIUS_STATIC_STRINGS -I runtime .build/static.c runtime/sirius_rewrite_runtime.c -lm -o .build/static
+.build/sirius --static-literals --loan-audit --combined-reuse input.sirius .build/static-audit.c
+cc -std=c11 -DSIRIUS_STATIC_STRINGS -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/static-audit.c runtime/sirius_rewrite_runtime.c -lm -o .build/static-audit
+SIRIUS_ARC_AUDIT_MIR_INTERVAL=1 .build/static-audit
+python tests/test_rewrite_static_literals.py
+python tools/benchmark_rewrite_static_literals.py --compiler .build/sirius --cc clang --rss --repeats 5 --json .build/static-literals.json
+```
+
+The macro must match for both C translation units. It is also possible to compile
+ordinary non-pooled C with the descriptor ABI to measure its cost alone. Do not
+combine `--escape-report` and `--static-literals`: the former describes heap
+allocation sites. The benchmark independently checks the actual eliminated
+literal allocations and residual counters, using ordinary uninstrumented
+binaries for timed translations. See [static literal measurements](../benchmarks/static_literals/README.md).
+
 For initialization validation without ARC audit's managed-frame zeroing, use
 Clang with MemorySanitizer on Linux x86-64. The test compiles both ordinary C
 and the runtime at `-O0` with MSan and without `SIRIUS_ARC_AUDIT`. The opt-in

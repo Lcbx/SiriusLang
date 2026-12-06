@@ -76,12 +76,10 @@ remain dominated by growth or CoW rather than fixed constructors.
 
 ## Next decision
 
-Investigate eliminating literal allocations before introducing regions. The
-language design already proposes static immutable literals with a non-owned
-sentinel, shared with the potential region representation. Validate alignment,
-embedded NUL/UTF-8 bytes, ARC reconciliation, ownership transfers and lifetime
-accounting; measure ordinary retain/release overhead and compiler fixed-point
-allocation counts before adopting any representation. Re-evaluate the residual
-array/string workload afterwards. For actual regions, prove bounded byte sizes,
+The literal allocation experiment is now available separately: see
+[static literal measurements](../static_literals/README.md) for the opt-in
+representation, ARC/loan checks, actual eliminated allocations and residual
+site counts. Static descriptors do not establish region lifetime guarantees.
+Re-evaluate the residual array/string workload before implementing regions. For actual regions, prove bounded byte sizes,
 loop/reset lifetimes and callees separately, and collect peak live heap bytes,
 reserved region bytes and RSS in addition to the counters above.

@@ -6,15 +6,21 @@ import ir alias IR
 let EXIT_COMPILE_ERROR = 1
 let EXIT_IO_OR_USAGE_ERROR = 2
 
-def emit_policy(raw: IR.Module, policy: string, loan_audit: bool, slot_audit: bool, escape_report: bool) -> Emit.Result
+def emit_policy(raw: IR.Module, policy: string, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Emit.Result
 	let conservative = policy == "--conservative-ownership" or policy == "--compile-modules-conservative-ownership"
 	let scope = policy == "--scope-drops" or policy == "--compile-modules-scope-drops"
 	let combined = policy == "--combined-drops" or policy == "--compile-modules-combined-drops" or policy == "--combined-reuse" or policy == "--compile-modules-combined-reuse"
 	let reuse = policy == "--reuse-slots" or policy == "--compile-modules-reuse-slots" or policy == "--combined-reuse" or policy == "--compile-modules-combined-reuse"
-	return Emit.emit_mode_with_escape(raw, not (conservative or scope), scope or combined, reuse, loan_audit, slot_audit, escape_report)
+	return Emit.emit_mode_with_escape(raw, not (conservative or scope), scope or combined, reuse, loan_audit, slot_audit, escape_report, static_literals)
 
 def main() -> i64
 	var args = arguments()
+	let static_literals = len(args) > 1 and args[!1] == "--static-literals"
+	if static_literals
+		let original = args
+		args = [original[!0]]
+		for i in 2..len(original)
+			args = args.append(original[!i])
 	let loan_audit = len(args) > 1 and args[!1] == "--loan-audit"
 	let slot_audit = len(args) > 1 and args[!1] == "--slot-audit"
 	let escape_report = len(args) > 1 and args[!1] == "--escape-report"
@@ -23,7 +29,7 @@ def main() -> i64
 		args = [original[!0]]
 		for i in 2..len(original)
 			args = args.append(original[!i])
-	if not loan_audit and not slot_audit and not escape_report and len(args) == 4 and args[!1] == "--check-modules"
+	if not static_literals and not loan_audit and not slot_audit and not escape_report and len(args) == 4 and args[!1] == "--check-modules"
 		let graph = Modules.load(args[!2], args[!3])
 		if graph.error != ""
 			eprint("ERROR " + graph.error)
@@ -37,7 +43,7 @@ def main() -> i64
 			eprint("ERROR " + graph.error)
 			return EXIT_COMPILE_ERROR
 		let raw = Lower.lower_graph(graph)
-		let result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report)
+		let result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report, static_literals)
 		if result.error != ""
 			eprint("ERROR " + str(result.line) + ": " + result.error)
 			return EXIT_COMPILE_ERROR
@@ -46,7 +52,7 @@ def main() -> i64
 			return EXIT_IO_OR_USAGE_ERROR
 		return 0
 	if len(args) != 3 and not (len(args) == 4 and (args[!1] == "--reuse-slots" or args[!1] == "--early-drops" or args[!1] == "--scope-drops" or args[!1] == "--conservative-ownership" or args[!1] == "--combined-drops" or args[!1] == "--combined-reuse"))
-		eprint("usage: rewrite [--loan-audit or --slot-audit or --escape-report] [--conservative-ownership or --scope-drops or --early-drops or --reuse-slots or --combined-drops or --combined-reuse] input.sirius output.c | rewrite --check-modules source-root Entry | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules source-root Entry output.c | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules-conservative-ownership source-root Entry output.c | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules-reuse-slots source-root Entry output.c | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules-early-drops source-root Entry output.c | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules-scope-drops source-root Entry output.c | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-drops source-root Entry output.c | rewrite [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-reuse source-root Entry output.c")
+		eprint("usage: rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] [--conservative-ownership or --scope-drops or --early-drops or --reuse-slots or --combined-drops or --combined-reuse] input.sirius output.c | rewrite --check-modules source-root Entry | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-conservative-ownership source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-reuse-slots source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-early-drops source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-scope-drops source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-drops source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-reuse source-root Entry output.c")
 		return EXIT_IO_OR_USAGE_ERROR
 	var offset = 0
 	if len(args) == 4
@@ -55,7 +61,7 @@ def main() -> i64
 	var policy = ""
 	if offset == 1
 		policy = args[!1]
-	let result = emit_policy(Lower.lower(contents), policy, loan_audit, slot_audit, escape_report)
+	let result = emit_policy(Lower.lower(contents), policy, loan_audit, slot_audit, escape_report, static_literals)
 	if result.error != ""
 		eprint("ERROR " + str(result.line) + ": " + result.error)
 		return EXIT_COMPILE_ERROR
