@@ -120,9 +120,22 @@ def text(p: State) -> string
 	let token = current(p)
 	return p.source.slice(token.start, token.end)
 
-def next_text(p: State) -> string
-	let token = p.tokens[!p.index + 1]
-	return p.source.slice(token.start, token.end)
+# Tokens are byte spans in the original source, including remapped interpolation
+# tokens. Compare the span itself when no independent string value is needed.
+def span_matches(source: string, token: Lex.Token, expected: string) -> bool
+	let length = len(expected)
+	if token.end - token.start != length
+		return false
+	for i in 0..length
+		if (source.byte_at(token.start + i) or -1) != (expected.byte_at(i) or -1)
+			return false
+	return true
+
+def matches(p: State, expected: string) -> bool
+	return span_matches(p.source, current(p), expected)
+
+def next_matches(p: State, expected: string) -> bool
+	return span_matches(p.source, p.tokens[!p.index + 1], expected)
 
 def fail(p: State, message: string) -> State
 	var result = p
@@ -134,7 +147,7 @@ def fail(p: State, message: string) -> State
 def expect(p: State, expected: string) -> State
 	if p.error != ""
 		return p
-	if text(p) != expected
+	if not matches(p, expected)
 		return fail(p, "expected '" + expected + "'")
 	var result = p
 	result.index += 1
@@ -272,10 +285,10 @@ def interpolated(p: State) -> Parsed
 def optional_constructor_start(p: State) -> bool
 	if current(p).kind != Lex.TokenKind.index(Lex.Name)
 		return false
-	if next_text(p) != "?" and next_text(p) != "["
+	if not next_matches(p, "?") and not next_matches(p, "[")
 		return false
 	let after = annotation(p)
-	return after.error == "" and text(after) == "?" and next_text(after) == "("
+	return after.error == "" and matches(after, "?") and next_matches(after, "(")
 
 # A recognized two-part call (excluding the built-in postfix methods) cannot
 # be reinterpreted as a field read. Commit to it before recursive parsing so
@@ -283,7 +296,7 @@ def optional_constructor_start(p: State) -> bool
 def named_primary(initial: State, token: i64) -> Parsed
 	var next = initial
 	next.index += 1
-	if text(next) == "." and next.index + 2 < len(next.tokens) and next_text(next) != ""
+	if matches(next, ".") and next.index + 2 < len(next.tokens) and not next_matches(next, "")
 		# Qualified enum constructors and Enum.index are compile-time names.
 		# Ordinary field reads continue through the postfix path below.
 		var qualifier = next
@@ -297,7 +310,7 @@ def named_primary(initial: State, token: i64) -> Parsed
 		for imported in next.imports
 			if imported.alias == receiver
 				imported_receiver = true
-		if imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == "."
+		if imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, ".")
 			var result = Parsed(qualifier, -1)
 			let type_token = label_token
 			qualifier.index += 1
@@ -307,14 +320,14 @@ def named_primary(initial: State, token: i64) -> Parsed
 			qualifier = expect_kind(qualifier, Lex.TokenKind.index(Lex.Name), "imported type member")
 			qualifier = expect(qualifier, "(")
 			if member == "index"
-				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == ")"
+				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, ")")
 					let argument_token = qualifier.index
 					qualifier.index += 1
 					result = node(expect(qualifier, ")"), EnumIndex(), -1, argument_token, type_token)
 				else
 					let input = expression(qualifier, PREC_OR)
 					result = node(expect(input.state, ")"), EnumIndex(), input.node, -1, type_token)
-			elif text(qualifier) == ")"
+			elif matches(qualifier, ")")
 				result = node(expect(qualifier, ")"), EnumConstruct(), member_token, -1, type_token)
 			else
 				let payload = expression(qualifier, PREC_OR)
@@ -322,26 +335,26 @@ def named_primary(initial: State, token: i64) -> Parsed
 			if result.node >= 0
 				result.state.qualified_calls = result.state.qualified_calls.insert(result.node, token)
 				return result
-		elif imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) != "("
+		elif imported_receiver and qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and not next_matches(qualifier, "(")
 			qualifier.index += 1
 			return node(qualifier, QualifiedConstant(), token, -1, label_token)
-		elif qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == "(" and text(qualifier) != "get" and text(qualifier) != "insert" and text(qualifier) != "append" and text(qualifier) != "slice" and text(qualifier) != "starts_with" and text(qualifier) != "ends_with" and text(qualifier) != "byte_at" and text(qualifier) != "find" and text(qualifier) != "join"
+		elif qualifier.tokens[!label_token].kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, "(") and not matches(qualifier, "get") and not matches(qualifier, "insert") and not matches(qualifier, "append") and not matches(qualifier, "slice") and not matches(qualifier, "starts_with") and not matches(qualifier, "ends_with") and not matches(qualifier, "byte_at") and not matches(qualifier, "find") and not matches(qualifier, "join")
 			let member = text(qualifier)
 			qualifier.index += 1
 			qualifier = expect(qualifier, "(")
 			if imported_receiver
 				var arguments = -1
 				var count = 0
-				while qualifier.error == "" and text(qualifier) != ")"
+				while qualifier.error == "" and not matches(qualifier, ")")
 					let value = expression(qualifier, PREC_OR)
 					let argument = node(value.state, Argument(), value.node, arguments, token)
 					qualifier = argument.state
 					arguments = argument.node
 					count += 1
-					if text(qualifier) != ","
+					if not matches(qualifier, ",")
 						break
 					qualifier.index += 1
-					if text(qualifier) == ")"
+					if matches(qualifier, ")")
 						qualifier = fail(qualifier, "expected argument after comma")
 				var result = node(expect(qualifier, ")"), Call(), arguments, count, label_token)
 				if result.node >= 0
@@ -349,30 +362,30 @@ def named_primary(initial: State, token: i64) -> Parsed
 				return result
 			if member == "index"
 				# A bare name may denote a label type or a local value.
-				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_text(qualifier) == ")"
+				if current(qualifier).kind == Lex.TokenKind.index(Lex.Name) and next_matches(qualifier, ")")
 					let argument_token = qualifier.index
 					qualifier.index += 1
 					return node(expect(qualifier, ")"), EnumIndex(), -1, argument_token, token)
 				let input = expression(qualifier, PREC_OR)
 				return node(expect(input.state, ")"), EnumIndex(), input.node, -1, token)
-			if text(qualifier) == ")"
+			if matches(qualifier, ")")
 				return node(expect(qualifier, ")"), EnumConstruct(), label_token, -1, token)
 			let payload = expression(qualifier, PREC_OR)
 			return node(expect(payload.state, ")"), UnionConstruct(), payload.node, label_token, token)
-	if text(next) == "("
+	if matches(next, "(")
 		next.index += 1
 		var arguments = -1
 		var count = 0
-		while next.error == "" and text(next) != ")"
+		while next.error == "" and not matches(next, ")")
 			let value = expression(next, PREC_OR)
 			let argument = node(value.state, Argument(), value.node, arguments, token)
 			next = argument.state
 			arguments = argument.node
 			count += 1
-			if text(next) != ","
+			if not matches(next, ",")
 				break
 			next.index += 1
-			if text(next) == ")"
+			if matches(next, ")")
 				next = fail(next, "expected argument after comma")
 		return node(expect(next, ")"), Call(), arguments, count, token)
 	return node(next, Variable(), -1, -1, token)
@@ -381,8 +394,8 @@ def expression(p: State, minimum: i64) -> Parsed
 	var next = p
 	let token = next.index
 	var result = Parsed(next, -1)
-	if text(next) == "-" or text(next) == "not"
-		let logical = text(next) == "not"
+	if matches(next, "-") or matches(next, "not")
+		let logical = matches(next, "not")
 		next.index += 1
 		let operand = expression(next, PREC_UNARY)
 		var kind: NodeKind = Negate()
@@ -390,11 +403,11 @@ def expression(p: State, minimum: i64) -> Parsed
 			let selected_kind: NodeKind = Not()
 			kind = selected_kind
 		result = node(operand.state, kind, operand.node, -1, token)
-	elif text(next) == "("
+	elif matches(next, "(")
 		next.index += 1
 		let inside = expression(next, PREC_OR)
 		result = Parsed(expect(inside.state, ")"), inside.node)
-	elif text(next) == "true" or text(next) == "false"
+	elif matches(next, "true") or matches(next, "false")
 		next.index += 1
 		result = node(next, BooleanLiteral(), -1, -1, token)
 	elif current(next).kind == Lex.TokenKind.index(Lex.InterpolatedString)
@@ -407,13 +420,13 @@ def expression(p: State, minimum: i64) -> Parsed
 		next = expect(next, "?")
 		next = expect(next, "(")
 		var payload = -1
-		if next.error == "" and text(next) != ")"
+		if next.error == "" and not matches(next, ")")
 			let argument = expression(next, PREC_OR)
 			next = argument.state
 			payload = argument.node
 		result = node(expect(next, ")"), OptionalConstruct(), payload, -1, token)
-	elif (text(next) == "Array" or text(next) == "Dict") and next_text(next) == "["
-		let dictionary = text(next) == "Dict"
+	elif (matches(next, "Array") or matches(next, "Dict")) and next_matches(next, "[")
+		let dictionary = matches(next, "Dict")
 		next = annotation(next)
 		next = expect(next, "(")
 		var kind: NodeKind = ArrayLiteral()
@@ -421,28 +434,28 @@ def expression(p: State, minimum: i64) -> Parsed
 			let selected_kind: NodeKind = DictLiteral()
 			kind = selected_kind
 		result = node(expect(next, ")"), kind, -1, 0, token)
-	elif text(next) == "["
+	elif matches(next, "[")
 		next.index += 1
 		var arguments = -1
 		var count = 0
-		while next.error == "" and text(next) != "]"
+		while next.error == "" and not matches(next, "]")
 			let value = expression(next, PREC_OR)
 			let argument = node(value.state, Argument(), value.node, arguments, token)
 			next = argument.state
 			arguments = argument.node
 			count += 1
-			if text(next) != ","
+			if not matches(next, ",")
 				break
 			next.index += 1
-			if text(next) == "]"
+			if matches(next, "]")
 				next = fail(next, "expected array element after comma")
 		result = node(expect(next, "]"), ArrayLiteral(), arguments, count, token)
-	elif text(next) == "arguments" and next_text(next) == "("
+	elif matches(next, "arguments") and next_matches(next, "(")
 		next.index += 1
 		next = expect(next, "(")
 		result = node(expect(next, ")"), Arguments(), -1, -1, token)
-	elif (text(next) == "read_text" or text(next) == "write_text") and next_text(next) == "("
-		let writing = text(next) == "write_text"
+	elif (matches(next, "read_text") or matches(next, "write_text")) and next_matches(next, "(")
+		let writing = matches(next, "write_text")
 		next.index += 1
 		next = expect(next, "(")
 		let path = expression(next, PREC_OR)
@@ -451,9 +464,9 @@ def expression(p: State, minimum: i64) -> Parsed
 			result = node(expect(value.state, ")"), WriteText(), path.node, value.node, token)
 		else
 			result = node(expect(path.state, ")"), ReadText(), path.node, -1, token)
-	elif (text(next) == "len" or text(next) == "str") and next_text(next) == "("
+	elif (matches(next, "len") or matches(next, "str")) and next_matches(next, "(")
 		var kind: NodeKind = Length()
-		if text(next) == "str"
+		if matches(next, "str")
 			let selected_kind: NodeKind = StringConvert()
 			kind = selected_kind
 		next.index += 1
@@ -477,7 +490,7 @@ def expression(p: State, minimum: i64) -> Parsed
 			let token = after.index
 			after = expect(after, "[")
 			var kind: NodeKind = ArrayRead()
-			if text(after) == "?"
+			if matches(after, "?")
 				let selected_kind: NodeKind = ArrayGet()
 				kind = selected_kind
 				after = expect(after, "?")
@@ -498,7 +511,7 @@ def expression(p: State, minimum: i64) -> Parsed
 			let method_token = after.index
 			let method = text(after)
 			after = expect_kind(after, Lex.TokenKind.index(Lex.Name), "field name")
-			if text(after) != "("
+			if not matches(after, "(")
 				result = node(after, FieldRead(), left, -1, method_token)
 				continue
 			if method == "get"
@@ -633,19 +646,19 @@ def is_assignment(p: State) -> bool
 
 def annotation(p: State) -> State
 	var result = p
-	if text(result) == "Dict"
+	if matches(result, "Dict")
 		result.index += 1
 		result = expect(result, "[")
 		result = annotation(result)
 		result = expect(result, ",")
 		result = annotation(result)
 		return expect(result, "]")
-	if text(result) == "Array"
+	if matches(result, "Array")
 		result.index += 1
 		result = expect(result, "[")
 		result = annotation(result)
 		return expect(result, "]")
-	if text(result) == "Optional"
+	if matches(result, "Optional")
 		result.index += 1
 		result = expect(result, "[")
 		result = annotation(result)
@@ -653,7 +666,7 @@ def annotation(p: State) -> State
 	result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "type name")
 	# Preserve module-qualified annotations for source import resolution. The
 	# single-file checker still diagnoses them as unsupported until linking.
-	while result.error == "" and text(result) == "."
+	while result.error == "" and matches(result, ".")
 		result.index += 1
 		result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "qualified type member")
 	return result
@@ -667,7 +680,7 @@ def block(initial: State, loop_start: i64) -> State
 		let token = p.index
 		if returned
 			return fail(p, "statement after control-flow exit")
-		if text(p) == "match"
+		if matches(p, "match")
 			p = enter_scope(p)
 			p.index += 1
 			let subject = expression(p, PREC_OR)
@@ -680,7 +693,7 @@ def block(initial: State, loop_start: i64) -> State
 				var labels = Array[i64]()
 				var qualifiers = Array[i64]()
 				var modules = Array[i64]()
-				let parenthesized = text(p) == "("
+				let parenthesized = matches(p, "(")
 				if parenthesized
 					p = expect(p, "(")
 				var more = true
@@ -690,12 +703,12 @@ def block(initial: State, loop_start: i64) -> State
 					var qualifier = -1
 					var module_token = -1
 					var label = first_token
-					if text(p) == "."
+					if matches(p, ".")
 						qualifier = first_token
 						p = expect(p, ".")
 						label = p.index
 						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "match alternative after qualifier")
-						if text(p) == "."
+						if matches(p, ".")
 							module_token = qualifier
 							qualifier = label
 							p = expect(p, ".")
@@ -704,7 +717,7 @@ def block(initial: State, loop_start: i64) -> State
 					labels = labels.append(label)
 					qualifiers = qualifiers.append(qualifier)
 					modules = modules.append(module_token)
-					if text(p) == "|"
+					if matches(p, "|")
 						p = expect(p, "|")
 					else
 						more = false
@@ -712,13 +725,13 @@ def block(initial: State, loop_start: i64) -> State
 					p = expect(p, ")")
 				var binders = Array[i64]()
 				var arity = -1 # Tag-only alternatives ignore payloads.
-				if text(p) == "("
+				if matches(p, "(")
 					p = expect(p, "(")
-					while p.error == "" and text(p) != ")"
+					while p.error == "" and not matches(p, ")")
 						let binder = p.index
 						p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "match field binding")
 						binders = binders.append(binder)
-						if text(p) != ","
+						if not matches(p, ",")
 							break
 						p = expect(p, ",")
 					p = expect(p, ")")
@@ -767,7 +780,7 @@ def block(initial: State, loop_start: i64) -> State
 			p = node(p, MatchEnd(), subject_id, -1, token).state
 			p = leave_scope(p)
 			continue
-		if text(p) == "for"
+		if matches(p, "for")
 			p = enter_scope(p)
 			p.index += 1
 			let name = p.index
@@ -779,7 +792,7 @@ def block(initial: State, loop_start: i64) -> State
 			var binding_id = -1
 			var upper_id = -1
 			var element_source = -1
-			if text(p) == ".."
+			if matches(p, "..")
 				p = expect(p, "..")
 				let upper = expression(p, PREC_OR)
 				upper_id = upper.node
@@ -820,8 +833,8 @@ def block(initial: State, loop_start: i64) -> State
 						p = patch_left(p, i, step)
 			p = leave_scope(p)
 			continue
-		if text(p) == "if" or text(p) == "while"
-			let loop = text(p) == "while"
+		if matches(p, "if") or matches(p, "while")
+			let loop = matches(p, "while")
 			p = enter_scope(p)
 			let start = len(p.nodes)
 			if loop
@@ -846,9 +859,9 @@ def block(initial: State, loop_start: i64) -> State
 			var exits = Array[i64]()
 			var levels = 1
 			var has_else = false
-			while not loop and (text(p) == "elif" or text(p) == "else")
+			while not loop and (matches(p, "elif") or matches(p, "else"))
 				let alternate_token = p.index
-				has_else = text(p) == "else"
+				has_else = matches(p, "else")
 				let alternate = len(p.nodes)
 				p = node(p, Else(), -1, -1, alternate_token).state
 				p = patch_right(p, current_branch, alternate + 1)
@@ -881,19 +894,19 @@ def block(initial: State, loop_start: i64) -> State
 					p = patch_right(p, exit, end)
 			p = leave_scope(p)
 			continue
-		elif text(p) == "let" or text(p) == "var"
-			let mutable = text(p) == "var"
+		elif matches(p, "let") or matches(p, "var")
+			let mutable = matches(p, "var")
 			p.index += 1
 			let name = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "binding name")
 			var type_token = -1
-			if text(p) == ":"
+			if matches(p, ":")
 				p = expect(p, ":")
 				type_token = p.index
 				p = annotation(p)
 			p = expect(p, "=")
 			var value = expression(p, PREC_OR)
-			if value.state.error == "" and text(value.state) == "else"
+			if value.state.error == "" and matches(value.state, "else")
 				p = expect(value.state, "else")
 				p = expect(p, "return")
 				let start = node(p, OptionalExit(), value.node, -1, token)
@@ -909,9 +922,9 @@ def block(initial: State, loop_start: i64) -> State
 				let selected_kind: NodeKind = MutableBinding()
 				kind = selected_kind
 			p = node(value.state, kind, value.node, type_token, name).state
-		elif (text(p) == "print" or text(p) == "eprint") and next_text(p) == "("
+		elif (matches(p, "print") or matches(p, "eprint")) and next_matches(p, "(")
 			var kind: NodeKind = Print()
-			if text(p) == "eprint"
+			if matches(p, "eprint")
 				let selected_kind: NodeKind = Eprint()
 				kind = selected_kind
 			p.index += 1
@@ -919,16 +932,16 @@ def block(initial: State, loop_start: i64) -> State
 			let value = expression(p, PREC_OR)
 			p = expect(value.state, ")")
 			p = node(p, kind, value.node, -1, token).state
-		elif text(p) == "return"
+		elif matches(p, "return")
 			p = expect(p, "return")
 			let value = expression(p, PREC_OR)
 			p = node(value.state, Return(), value.node, -1, token).state
 			returned = true
-		elif text(p) == "break" or text(p) == "continue"
+		elif matches(p, "break") or matches(p, "continue")
 			if loop_start < 0
 				return fail(p, "loop exit outside loop")
 			var kind: NodeKind = Break()
-			if text(p) == "continue"
+			if matches(p, "continue")
 				let selected_kind: NodeKind = Continue()
 				kind = selected_kind
 			p.index += 1
@@ -936,7 +949,7 @@ def block(initial: State, loop_start: i64) -> State
 			returned = true
 		elif is_assignment(p)
 			p.index += 1
-			if text(p) == "." or text(p) == "["
+			if matches(p, ".") or matches(p, "[")
 				# Keep the mutable root as a binding reference. Each intermediate
 				# read owns a value; write modified values back from leaf to root.
 				let root = node(p, FieldTarget(), -1, -1, token)
@@ -946,8 +959,8 @@ def block(initial: State, loop_start: i64) -> State
 				var final_field = -1
 				var final_index = -1
 				var final_is_field = false
-				while p.error == "" and (text(p) == "." or text(p) == "[")
-					let field = text(p) == "."
+				while p.error == "" and (matches(p, ".") or matches(p, "["))
+					let field = matches(p, ".")
 					var field_token = -1
 					var index_node = -1
 					if field
@@ -960,7 +973,7 @@ def block(initial: State, loop_start: i64) -> State
 						let index = expression(p, PREC_OR)
 						p = expect(index.state, "]")
 						index_node = index.node
-					if text(p) != "." and text(p) != "["
+					if not matches(p, ".") and not matches(p, "[")
 						final_field = field_token
 						final_index = index_node
 						final_is_field = field
@@ -1056,16 +1069,16 @@ def block(initial: State, loop_start: i64) -> State
 			let branch = node(negated.state, If(), negated.node, -1, token)
 			let branch_id = branch.node
 			p = branch.state
-			if text(p) == "return"
+			if matches(p, "return")
 				let exit_token = p.index
 				p.index += 1
 				let value = expression(p, PREC_OR)
 				p = node(value.state, Return(), value.node, -1, exit_token).state
-			elif text(p) == "break" or text(p) == "continue"
+			elif matches(p, "break") or matches(p, "continue")
 				if loop_start < 0
 					return fail(p, "loop exit outside loop")
 				var kind: NodeKind = Break()
-				if text(p) == "continue"
+				if matches(p, "continue")
 					let selected_kind: NodeKind = Continue()
 					kind = selected_kind
 				let exit_token = p.index
@@ -1097,13 +1110,13 @@ export def parse(source: string) -> State
 			p.error_line = token.line
 			return p
 	while p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Eof)
-		if text(p) == "import"
+		if matches(p, "import")
 			let declaration = p.index
 			p.index += 1
 			let first = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "imported module")
 			var path = name_text(p, first)
-			while p.error == "" and text(p) == "."
+			while p.error == "" and matches(p, ".")
 				p.index += 1
 				let segment = p.index
 				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "module path segment")
@@ -1121,13 +1134,13 @@ export def parse(source: string) -> State
 				p.imports = p.imports.append(Import(path, alias, declaration))
 			continue
 		var exported = false
-		if text(p) == "export"
+		if matches(p, "export")
 			exported = true
 			p.index += 1
-			if text(p) != "enum" and text(p) != "rec" and text(p) != "let" and text(p) != "def"
+			if not matches(p, "enum") and not matches(p, "rec") and not matches(p, "let") and not matches(p, "def")
 				p = fail(p, "export requires a declaration")
 				continue
-		if text(p) == "enum"
+		if matches(p, "enum")
 			p.index += 1
 			let enum_name = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "enum name")
@@ -1145,20 +1158,20 @@ export def parse(source: string) -> State
 				if exported
 					p.exports = p.exports.insert(name_text(p, enum_name), true)
 			continue
-		if text(p) == "let"
+		if matches(p, "let")
 			p.index += 1
 			let declaration = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "declaration name")
 			p = expect(p, "=")
 			if p.error != ""
 				continue
-			if current(p).kind == Lex.TokenKind.index(Lex.Name) and next_text(p) == "|"
+			if current(p).kind == Lex.TokenKind.index(Lex.Name) and next_matches(p, "|")
 				var labels = Array[i64]()
 				while p.error == ""
 					let variant = p.index
 					p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "union alternative")
 					labels = labels.append(variant)
-					if text(p) != "|"
+					if not matches(p, "|")
 						break
 					p.index += 1
 				p.unions = p.unions.append(UnionAlias(declaration, labels))
@@ -1167,7 +1180,7 @@ export def parse(source: string) -> State
 				# local/qualified name, not general initializer expressions.
 				var negative = false
 				var qualifier = -1
-				if text(p) == "-"
+				if matches(p, "-")
 					negative = true
 					p.index += 1
 				var value_token = p.index
@@ -1175,7 +1188,7 @@ export def parse(source: string) -> State
 					p.index += 1
 				elif not negative and current(p).kind == Lex.TokenKind.index(Lex.Name)
 					p.index += 1
-					if text(p) == "."
+					if matches(p, ".")
 						qualifier = value_token
 						p.index += 1
 						value_token = p.index
@@ -1190,23 +1203,23 @@ export def parse(source: string) -> State
 			if p.error == "" and exported
 				p.exports = p.exports.insert(name_text(p, declaration), true)
 			continue
-		if text(p) == "rec"
+		if matches(p, "rec")
 			p.index += 1
 			let record_name = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "record name")
 			p = expect(p, "(")
 			var fields = Array[Field]()
-			while p.error == "" and text(p) != ")"
+			while p.error == "" and not matches(p, ")")
 				let field_name = p.index
 				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "field name")
 				p = expect(p, ":")
 				let type_token = p.index
 				p = annotation(p)
 				fields = fields.append(Field(field_name, type_token))
-				if text(p) != ","
+				if not matches(p, ",")
 					break
 				p.index += 1
-				if text(p) == ")"
+				if matches(p, ")")
 					p = fail(p, "expected field after comma")
 			p = expect(p, ")")
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
@@ -1222,25 +1235,25 @@ export def parse(source: string) -> State
 		p = enter_scope(p)
 		let start = len(p.nodes)
 		var parameters = Array[i64]()
-		while p.error == "" and text(p) != ")"
+		while p.error == "" and not matches(p, ")")
 			let parameter_name = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "parameter name")
 			var type_token = -1
-			if text(p) == ":"
+			if matches(p, ":")
 				p.index += 1
 				type_token = p.index
 				p = annotation(p)
 			let parameter = node(p, Parameter(), -1, type_token, parameter_name)
 			p = parameter.state
 			parameters = parameters.append(parameter.node)
-			if text(p) != ","
+			if not matches(p, ",")
 				break
 			p.index += 1
-			if text(p) == ")"
+			if matches(p, ")")
 				p = fail(p, "expected parameter after comma")
 		p = expect(p, ")")
 		var result = -1
-		if text(p) == "->"
+		if matches(p, "->")
 			p.index += 1
 			result = p.index
 			p = annotation(p)

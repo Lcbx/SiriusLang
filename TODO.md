@@ -454,6 +454,10 @@ available. The following optimizations build on that foundation:
   once, and bypass join construction when a literal has no escapes.
   Matched self-compilation eliminates 152,124 allocations with unchanged
   retains and CoW. [Measurements](benchmarks/ownership/README.md#string-emission-and-literal-decoding-december-4).
+- compare parser token spans against expected text without allocating slices;
+  retain materialized text when it is needed as a value. Matched compiler
+  translation removes 565,763 allocations; existing AST fingerprints and
+  ARC/CoW budgets are unchanged. [Measurements](benchmarks/computed_strings/README.md).
 - fuse typed string addition trees (including interpolation) into
   one variadic MIR operation, retaining left-to-right leaf evaluation.
   Matched self-compilation removes 531,381 allocations net.
@@ -1522,15 +1526,24 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   (`SIRIUS_STATIC_STRINGS`) with a reserved sentinel, stable registered audit
   identities and no heap credits for static leaves. See
   [static literal measurements](benchmarks/static_literals/README.md).
-  On the current compiler graph it eliminates 2,868,753 of 5,845,972 allocator
+  On the preceding measured compiler graph it eliminates 2,868,753 of 5,845,972 allocator
   calls exactly, without changing array/dictionary or CoW counters. Retain the
   original ABI as default pending promotion assessment. Reassess residual
   allocation sites before broadening escape precision or implementing regions.
   The remaining restrictive shortlist is just 1,654 array-site executions;
   computed strings account for 1,579,467 explicit residual creations.
-  **Next: profile computed-string allocation sites and eliminate redundant
-  allocations**, rather than assuming general frame regions will help. The
-  pooled compiler is 9.7%/12.3% faster for identical ordinary output with
+  The [computed-string profile](benchmarks/computed_strings/README.md)
+  identifies slicing as the largest residual source (944,084 of 1,579,467
+  explicit computed-string creations). Parser keyword and punctuation
+  comparisons now compare token byte spans directly; matched self-compilation
+  removes 565,763 slice allocations with no other allocation, retain or CoW
+  counter increases. The residual computed-string profile is 1,013,704
+  explicit creations; `semantic.name` and C emission formatting are now
+  substantial targets. Start with the semantic pre-intern scan (which compares
+  token text without needing a name value), then investigate reuse of
+  already-materialized names and repeated C formatting/assembly before new
+  string representations or general frame regions. In the preceding pooling experiment, the
+  pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess
   the extra heap descriptor word, sentinel checks, binary size and native
   Windows compatibility before default promotion. Do not infer region

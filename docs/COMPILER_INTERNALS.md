@@ -111,6 +111,18 @@ loop bound. It trusts verified MIR effects and runtime contracts. No runtime
 or physical slot representation changes are made. Stripping the comments
 reproduces ordinary C in all ownership policies. See [measurements](../benchmarks/escape/README.md).
 
+## Parser token comparisons
+
+`lexer.sirius` records source byte spans rather than allocated token text.
+The parser uses `span_matches` for keyword and punctuation comparisons,
+checking length and bytes against the original source. Both current-token
+and lookahead comparisons use the same helper. Tokens remapped by interpolation
+continue to refer to source byte offsets. The parser materializes strings
+where it needs actual text (such as the operator value reused in expression
+parsing). This does not introduce a substring view, new language operation,
+long-lived token text cache or change to runtime string ownership. See
+[computed-string allocation measurements](../benchmarks/computed_strings/README.md).
+
 ## Typed C ownership helpers
 
 The C emitter uses `ownership_helper` as the common retain/release helper-name

@@ -72,6 +72,19 @@ def main():
             assert counts['array_clone'] == 0, counts
             assert counts['array_copied'] == 0, counts
             assert counts['array_retain'] <= 750 * n + 500, counts
+            # Token comparisons should not allocate substring objects. The
+            # preceding parser allocated 707,709 strings at n=256, versus
+            # 530,549 after comparing spans directly (heap literal ABI).
+            assert counts['string_new'] <= 2100 * n + 700, counts
+        # Keyword prefixes and equal-length mismatches are ordinary names;
+        # interpolation tokens still refer to original source byte offsets.
+        source.write_text('def main() -> i64\n\tlet ifx = 1\n\tlet tru = true\n'
+                          '\tlet andx = 2\n\tlet s = f"${ifx + andx}é"\n'
+                          '\tif tru and ifx != andx\n\t\treturn 1\n\treturn 0\n',
+                          encoding='utf-8', newline='\n')
+        result = run([binary, source])
+        assert normalize_newlines(result.stdout) == b'27\n3\n5026553618385896495\n', result
+        parse_profile(result.stderr)
         # A three-part imported prefix can also start a local field chain.
         # Preserve its original fallback, including its arena fingerprint.
         source.write_text('import M alias M\ndef main() -> i64\n\tlet x = M.Type.value\n\treturn 0\n',
@@ -104,7 +117,7 @@ def main():
             lines = normalize_newlines(result.stderr).splitlines()
             assert lines[0] == diagnostic, result
             parse_profile(b'\n'.join(lines[1:]) + b'\n')
-    print('PASS parser-state threading: arena and scope fingerprints, diagnostics, ARC and CoW budget')
+    print('PASS parser-state threading: arena and scope fingerprints, diagnostics, token spans, ARC/CoW and string-allocation budgets')
 
 
 if __name__ == '__main__':

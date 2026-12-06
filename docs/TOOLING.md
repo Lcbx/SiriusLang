@@ -216,6 +216,19 @@ allocation sites. The benchmark independently checks the actual eliminated
 literal allocations and residual counters, using ordinary uninstrumented
 binaries for timed translations. See [static literal measurements](../benchmarks/static_literals/README.md).
 
+For computed-string optimization measurements, compare two Sirius compiler
+source graphs while translating one unchanged input graph:
+
+```sh
+python tools/benchmark_rewrite_computed_strings.py --compiler .build/sirius --baseline-source path/to/previous/src --cc clang --repeats 5 --json .build/computed-strings.json
+```
+
+The runner classifies counted heap allocation sites by emitted string operation,
+checks the same workload output and reconciles literal elimination with an
+actual pooled runtime profile. It times separate uninstrumented heap and pooled
+hosts. It does not measure string payload bytes or promise region lifetime
+properties. See [measurements](../benchmarks/computed_strings/README.md).
+
 For initialization validation without ARC audit's managed-frame zeroing, use
 Clang with MemorySanitizer on Linux x86-64. The test compiles both ordinary C
 and the runtime at `-O0` with MSan and without `SIRIUS_ARC_AUDIT`. The opt-in

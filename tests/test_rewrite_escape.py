@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from benchmark_rewrite_escape import (RETURN, BORROWED_CALL, OWNED_CALL, UPDATE,
                                       instrument, parse_report, parse_counts, runtime_coverage)
+from benchmark_rewrite_computed_strings import computed_sites
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
@@ -97,6 +98,16 @@ def main():
         assert [n for s, n in zip(sites, hits) if s.name == 'carried'] == [1, 3]
         assert [n for s, n in zip(sites, hits) if s.name == 'through_borrow'] == [1]
         runtime_coverage(sites, hits, counters)
+        plain, _ = parse_report(annotated)
+        computed = computed_sites(plain, sites, hits)
+        assert computed['operations'] == {'slice': 1, 'from_i64': 3}, computed
+        assert computed['functions']['fresh_slice'] == {'slice': 1}, computed
+        try:
+            computed_sites(plain.replace('s_string_slice(', 'unknown_slice('), sites, hits)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('unrecognized computed allocation operation accepted')
         # A diagnostic parser must reject malformed, duplicate, or absent labels.
         site = re.search(r'^/\* S_ESCAPE_SITE .*\*/\n', annotated, re.M)[0]
         rejects(annotated.replace(site, site + site, 1))
