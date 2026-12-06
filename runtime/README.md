@@ -56,6 +56,9 @@ all heap-object checks and logical slot/loan checks still apply.
 
 ## Experimental empty-array allocation policies
 
+Lazy payload allocation is the primary experiment; the i64 header sentinel
+is an independent comparison rather than a requirement for it.
+
 Two independently selectable runtime-only flags preserve the existing C
 ABI and ordinary generated C. Both are off by default. For example:
 
@@ -413,3 +416,17 @@ allocator overhead are excluded. Possible internal realloc overlap and
 actual copy volume are not measured. On panic, final live bytes can be
 nonzero; the profiler does not require unwinding. Use the existing ARC audit
 for ownership verification. See the [benchmark protocol and results](../benchmarks/memory/README.md).
+
+## Generic array site attribution
+
+`SIRIUS_ARRAY_SITE_PROFILE` (with `SIRIUS_MEMORY_PROFILE`) adds diagnostic
+constructor lineage to generic array headers. The benchmark tool
+`tools/benchmark_rewrite_array_sites.py` uses escape-report annotations to
+tag generated constructors, and CoW clones inherit that site. Runtime-only
+constructors use bucket zero. The exit report includes a simultaneous
+generic payload peak composition, fresh/resize requests, occupancy, initial
+empty births, first grows, maximum extents and logical CoW copy volume.
+The added header word and statistics table are instrumentation, not a change
+to production ABI. This measures payloads, not whole-heap memory or elapsed
+time, and is not an independent allocator trace. See
+[site measurements](../benchmarks/memory/array-sites.md).

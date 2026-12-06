@@ -170,6 +170,12 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_make(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 /* Each initial element already owns its credit; callbacks remain active. */
 S_Array *s_array_make_take(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
+#ifdef SIRIUS_ARRAY_SITE_PROFILE
+void s_array_profile_init(size_t count);
+S_Array *s_array_profile_new(size_t site, size_t size, S_CopyElem copy, S_DropElem drop);
+S_Array *s_array_profile_make(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
+S_Array *s_array_profile_make_take(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
+#endif
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
 /* For a private consuming rewrap: test once, transfer every stored credit,

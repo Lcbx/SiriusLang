@@ -1004,11 +1004,116 @@ struct S_Array {
     S_CopyElem copy;
     S_DropElem drop;
     void *data;
+#ifdef SIRIUS_ARRAY_SITE_PROFILE
+    size_t profile_site;
+#endif
 #ifdef SIRIUS_ARC_AUDIT
     S_ArcAuditScan audit_element;
     bool audit_configured;
 #endif
 };
+/* Optional constructor-lineage attribution. The extra header word and
+   diagnostic table are not part of ordinary builds. A clone inherits the
+   source constructor site, even when it is produced in another function. */
+#ifdef SIRIUS_ARRAY_SITE_PROFILE
+#ifndef SIRIUS_MEMORY_PROFILE
+#error SIRIUS_ARRAY_SITE_PROFILE requires SIRIUS_MEMORY_PROFILE
+#endif
+typedef struct {
+    uint64_t births, clones, copied_elements, copied_bytes, empty_births, size_min, size_max;
+    uint64_t live, peak, allocated, freed, resize_in, resize_out, allocs, resizes, frees;
+    uint64_t reserved, used, at_peak, reserved_at_peak, used_at_peak;
+    uint64_t max_length, max_capacity, first_grows;
+} S_ArraySiteStats;
+static S_ArraySiteStats *s_array_sites;
+static size_t s_array_site_count, s_array_next_site;
+static uint64_t s_array_site_peak;
+static void s_array_site_report(void) {
+    fprintf(stderr, "S_ARRAY_SITE_SUMMARY count=%zu peak=%" PRIu64 "\n", s_array_site_count, s_array_site_peak);
+    for (size_t i = 0; i < s_array_site_count; ++i) {
+        const S_ArraySiteStats *m = &s_array_sites[i];
+        fprintf(stderr, "S_ARRAY_SITE %zu", i);
+#define SITE_PRINT(field) fprintf(stderr, " " #field "=%" PRIu64, m->field);
+        SITE_PRINT(births) SITE_PRINT(clones) SITE_PRINT(copied_elements) SITE_PRINT(copied_bytes)
+        SITE_PRINT(empty_births) SITE_PRINT(size_min) SITE_PRINT(size_max)
+        SITE_PRINT(live) SITE_PRINT(peak) SITE_PRINT(allocated) SITE_PRINT(freed)
+        SITE_PRINT(resize_in) SITE_PRINT(resize_out) SITE_PRINT(allocs) SITE_PRINT(resizes) SITE_PRINT(frees)
+        SITE_PRINT(reserved) SITE_PRINT(used) SITE_PRINT(at_peak) SITE_PRINT(reserved_at_peak) SITE_PRINT(used_at_peak)
+        SITE_PRINT(max_length) SITE_PRINT(max_capacity) SITE_PRINT(first_grows)
+#undef SITE_PRINT
+        fputc('\n', stderr);
+    }
+    free(s_array_sites);
+}
+void s_array_profile_init(size_t count) {
+    if (s_array_sites || !count || count > SIZE_MAX / sizeof(*s_array_sites)) s_panic("invalid array site profile initialization");
+    s_array_sites = calloc(count, sizeof(*s_array_sites));
+    if (!s_array_sites || atexit(s_array_site_report)) s_panic("cannot initialize array site profile");
+    s_array_site_count = count;
+}
+static void s_array_site_select(size_t site) {
+    if (!s_array_sites || site >= s_array_site_count || s_array_next_site) s_panic("invalid array site selection");
+    s_array_next_site = site;
+}
+static S_ArraySiteStats *s_array_site(S_Array *a) { return &s_array_sites[a->profile_site]; }
+static void s_array_site_birth(S_Array *a) {
+    if (!s_array_sites) s_panic("missing array site profile initialization");
+    a->profile_site = s_array_next_site;
+    s_array_next_site = 0;
+    S_ArraySiteStats *m = s_array_site(a);
+    s_mem_add(&m->births, 1); s_mem_add(&m->empty_births, 1);
+    if (!m->size_min || a->size < m->size_min) m->size_min = a->size;
+    if (a->size > m->size_max) m->size_max = a->size;
+}
+/* Snapshot the simultaneous composition at the generic payload high-water
+   mark, not a sum of independent per-site peaks. Called after the associated
+   MEM_ALLOC/RESIZE and capacity changes, before another payload event. */
+static void s_array_site_observe(S_Array *a) {
+    S_ArraySiteStats *m = s_array_site(a);
+    if (m->live > m->peak) m->peak = m->live;
+    if (a->length > m->max_length) m->max_length = a->length;
+    if (a->capacity > m->max_capacity) m->max_capacity = a->capacity;
+    uint64_t live = s_mem[MEM_array_data].live;
+    if (live > s_array_site_peak) {
+        s_array_site_peak = live;
+        for (size_t i = 0; i < s_array_site_count; ++i) {
+            S_ArraySiteStats *v = &s_array_sites[i];
+            v->at_peak = v->live; v->reserved_at_peak = v->reserved; v->used_at_peak = v->used;
+        }
+    }
+}
+static void s_array_site_initial(S_Array *a) {
+    S_ArraySiteStats *m = s_array_site(a);
+    size_t n = a->capacity * a->size;
+    size_t bytes = a->data ? (a->capacity ? n : a->size) : 0;
+    if (a->length) s_mem_sub(&m->empty_births, 1);
+    if (a->data) { s_mem_add(&m->allocs, 1); s_mem_add(&m->allocated, bytes); }
+    s_mem_add(&m->live, bytes); s_mem_add(&m->reserved, n); s_mem_add(&m->used, n);
+    s_array_site_observe(a);
+}
+static void s_array_site_destroy(S_Array *a) {
+    S_ArraySiteStats *m = s_array_site(a);
+    size_t bytes = a->data ? (a->capacity ? a->capacity : 1) * a->size : 0;
+    if (a->data) { s_mem_add(&m->frees, 1); s_mem_add(&m->freed, bytes); }
+    s_mem_sub(&m->live, bytes); s_mem_sub(&m->reserved, a->capacity * a->size);
+    s_mem_sub(&m->used, a->length * a->size);
+}
+static void s_array_site_resize(S_Array *a, size_t capacity, size_t old) {
+    S_ArraySiteStats *m = s_array_site(a);
+    size_t n = capacity * a->size;
+    if (!a->capacity) s_mem_add(&m->first_grows, 1);
+    s_mem_add(&m->resizes, 1); s_mem_add(&m->resize_in, n); s_mem_add(&m->resize_out, old);
+    s_mem_sub(&m->live, old); s_mem_add(&m->live, n);
+    s_mem_sub(&m->reserved, a->capacity * a->size); s_mem_add(&m->reserved, n);
+}
+static void s_array_site_append(S_Array *a) {
+    s_mem_add(&s_array_site(a)->used, a->size);
+    s_array_site_observe(a);
+}
+#define ARRAY_SITE(statement) do { statement; } while (0)
+#else
+#define ARRAY_SITE(statement) ((void)0)
+#endif
 #ifdef SIRIUS_ARC_AUDIT
 static void s_array_arc_audit_scan(const void *object, S_ArcAuditVisit visit, void *context) {
     const S_Array *array = object;
@@ -1063,6 +1168,7 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
     S_Array *a = s_alloc(1, sizeof(*a));
     MEM_ALLOC(array_header, sizeof(*a));
     a->refcount = 1; s_arc_audit_new(a, offsetof(S_Array, refcount)); a->size = size; a->copy = copy; a->drop = drop;
+    ARRAY_SITE(s_array_site_birth(a));
 #ifdef SIRIUS_ARC_AUDIT
     a->audit_configured = !copy && !drop;
     s_arc_audit_watch(a, s_array_arc_audit_scan);
@@ -1079,6 +1185,7 @@ static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_D
     a->data = s_alloc(n, size);
     MEM_ALLOC(array_data, (n ? n : 1) * size);
     MEM_CAP(array_data, 0, 0, n * size, n * size);
+    ARRAY_SITE(s_array_site_initial(a));
     return a;
 }
 S_Array *s_array_make_take(size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
@@ -1105,6 +1212,7 @@ static void s_array_destroy(S_Array *a, const void *moved) {
     MEM_CAP(array_data, a->capacity * a->size, a->length * a->size, 0, 0);
     MEM_FREE_IF(array_data, a->data, (a->capacity ? a->capacity : 1) * a->size);
     MEM_FREE(array_header, sizeof(*a));
+    ARRAY_SITE(s_array_site_destroy(a));
     free(a->data); free(a);
 }
 /* moved is NULL for a normal release, or the address of the one value
@@ -1144,7 +1252,11 @@ static void s_array_unique(S_Array **owned) {
     if (!a) s_panic("null array");
     if (a->refcount == 1) return;
     OWN(s_ownership.array_clone++; s_ownership.array_copied += a->length);
+    ARRAY_SITE(s_array_site_select(a->profile_site));
     S_Array *new_array = s_array_make(a->length, a->data, a->size, a->copy, a->drop);
+    ARRAY_SITE(s_mem_add(&s_array_site(new_array)->clones, 1));
+    ARRAY_SITE(s_mem_add(&s_array_site(new_array)->copied_elements, a->length));
+    ARRAY_SITE(s_mem_add(&s_array_site(new_array)->copied_bytes, a->length * a->size));
 #ifdef SIRIUS_ARC_AUDIT
     new_array->audit_element = a->audit_element;
     new_array->audit_configured = a->audit_configured;
@@ -1167,7 +1279,9 @@ static void s_array_reserve(S_Array *a, size_t need) {
     if (!data) s_panic("out of memory");
     MEM_RESIZE(array_data, old_bytes, capacity * a->size);
     MEM_CAP(array_data, a->capacity * a->size, a->length * a->size, capacity * a->size, a->length * a->size);
+    ARRAY_SITE(s_array_site_resize(a, capacity, old_bytes));
     a->data = data; a->capacity = capacity;
+    ARRAY_SITE(s_array_site_observe(a));
 }
 S_Array *s_array_append(S_Array *owned, const void *item) {
     s_array_unique(&owned);
@@ -1181,6 +1295,7 @@ S_Array *s_array_append(S_Array *owned, const void *item) {
     ELEM_TEMP_FREE(&temp, saved, owned->size); /* ownership moved into the array */
     MEM_CAP(array_data, owned->capacity * owned->size, owned->length * owned->size, owned->capacity * owned->size, (owned->length + 1) * owned->size);
     owned->length++;
+    ARRAY_SITE(s_array_site_append(owned));
     return owned;
 }
 /* The item is an independent owned slot, never a pointer into array data.
@@ -1192,6 +1307,7 @@ S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
     memcpy((char*)owned->data+owned->length*owned->size, item, owned->size);
     MEM_CAP(array_data, owned->capacity * owned->size, owned->length * owned->size, owned->capacity * owned->size, (owned->length + 1) * owned->size);
     owned->length++;
+    ARRAY_SITE(s_array_site_append(owned));
     return owned;
 }
 void s_array_set(S_Array **owned, int64_t idx, const void *item) {
@@ -1218,6 +1334,20 @@ void s_array_set_item_take(S_Array **owned, int64_t idx, const void *item) {
     if (a->drop) a->drop(place);
     memcpy(place, item, a->size);
 }
+
+#ifdef SIRIUS_ARRAY_SITE_PROFILE
+/* Wrapper arguments are evaluated before selecting the next constructor;
+   nested callback activity cannot accidentally inherit the pending site. */
+S_Array *s_array_profile_new(size_t site, size_t size, S_CopyElem copy, S_DropElem drop) {
+    s_array_site_select(site); return s_array_new(size, copy, drop);
+}
+S_Array *s_array_profile_make(size_t site, size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
+    s_array_site_select(site); return s_array_make(n, values, size, copy, drop);
+}
+S_Array *s_array_profile_make_take(size_t site, size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
+    s_array_site_select(site); return s_array_make_take(n, values, size, copy, drop);
+}
+#endif
 
 /* Optional counters for profiling dictionaries in compiled Sirius programs.
    Enabled only in dedicated profiling builds; no production overhead. */

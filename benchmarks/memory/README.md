@@ -92,3 +92,8 @@ single-threaded like the existing diagnostic counters.
 The later [empty-array allocation experiments](empty-arrays.md) compare
 static i64 empty headers and lazy generic payloads using these same counters,
 with separate uninstrumented timing measurements.
+
+The subsequent [generic array site profile](array-sites.md) separates lazy
+payload allocation from the sentinel comparison, attributes the simultaneous
+payload peak and growth to constructor lineages, and identifies the
+whole-module MIR/decoded-flow snapshots as the next memory target.

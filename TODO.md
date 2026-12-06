@@ -1588,8 +1588,21 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   only about 0.24 MiB. Both flags remain opt-in pending promotion assessment;
   generic empty headers still carry element metadata. Do not equate this
   churn reduction with a solution to the large generic array payload peak.
-  Continue site/type attribution for that peak; consider a typed generic
-  sentinel only if its header and ownership costs justify a compiler change.
+  Lazy payload allocation is the primary experiment; the immortal i64 header
+  is an independent comparison, not a prerequisite. The subsequent
+  [generic array site profile](benchmarks/memory/array-sites.md) attributes
+  payload bytes, growth and CoW clones to constructor lineages. Of 42,956
+  initially empty generic objects (including clones and runtime constructors),
+  21,025 never grow; lazy allocation removes 42,955 dummy payload requests
+  but only 2,560 peak payload bytes. Five sites account for 99.05% of the
+  simultaneous 27.58 MiB generic payload peak: decoded Flow, three generations
+  of Instruction arrays and lower-function two-i64 records. Inspect whole-
+  module snapshot lifetime and release superseded bodies/flows when safe;
+  independently investigate exact-size construction for decode_body, which
+  knows its instruction count and accounts for 61.3 MB of resize-in requests.
+  Attribute CoW to mutation sites before trying to reduce parser/Flow clones.
+  Do not couple these experiments to generic header sentinels, or infer a
+  speedup from lazy allocation counts alone.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess
