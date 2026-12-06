@@ -99,6 +99,15 @@ int main(void) {
     assert(s_mem[MEM_string].live == 2 * sizeof(S_String) + 11);
     check(); s_string_release(s); s_string_release(t); check();
     S_Array_i64 *a = s_array_i64_make(0, NULL);
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+    assert(s_mem[MEM_i64_array].live == 0);
+    S_Array_i64 *empty = s_array_i64_retain(a);
+    assert(empty == a);
+    s_array_i64_release(empty);
+#else
+    assert(s_mem[MEM_i64_array].live == sizeof(*a));
+#endif
+    check();
     for (int64_t i = 0; i < 17; ++i) { a = s_array_i64_append_take(a, i); check(); }
     assert(s_mem[MEM_i64_array].reserved == 32 * sizeof(int64_t));
     assert(s_mem[MEM_i64_array].used == 17 * sizeof(int64_t));
@@ -108,7 +117,11 @@ int main(void) {
     s_array_i64_release(old); s_array_i64_release(a); check();
     unsigned char item[256] = {0};
     S_Array *b = s_array_make(0, NULL, sizeof(item), NULL, NULL);
+#ifdef SIRIUS_LAZY_EMPTY_ARRAY_DATA
+    assert(s_mem[MEM_array_data].live == 0);
+#else
     assert(s_mem[MEM_array_data].live == sizeof(item));
+#endif
     assert(s_mem[MEM_array_data].reserved == 0); check();
     b = s_array_append(b, item); check();
     assert(s_mem[MEM_element_temp].peak == sizeof(item));

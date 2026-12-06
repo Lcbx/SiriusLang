@@ -1579,7 +1579,17 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   unused logical capacity and accounts for 77.8% of reallocation request
   volume. Next attribute array capacity, peak storage and growth to actual
   allocation sites/element types; measure targeted changes, rather than
-  blindly reducing growth factors or introducing regions.
+  blindly reducing growth factors or introducing regions. The intervening
+  [empty-array experiments](benchmarks/memory/empty-arrays.md) use a shared
+  immortal i64 empty header and/or defer generic dummy payload allocation.
+  On matched dense self-compilation, both eliminate 826,826 fresh allocation
+  calls and 43,163 realloc requests; i64 retains and empty clones fall but
+  copied element counts are unchanged. Peak live requested bytes fall by
+  only about 0.24 MiB. Both flags remain opt-in pending promotion assessment;
+  generic empty headers still carry element metadata. Do not equate this
+  churn reduction with a solution to the large generic array payload peak.
+  Continue site/type attribution for that peak; consider a typed generic
+  sentinel only if its header and ownership costs justify a compiler change.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess

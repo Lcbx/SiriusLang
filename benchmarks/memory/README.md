@@ -88,3 +88,7 @@ are part of this report. Windows filesystem scratch, libc and ARC ledger
 allocations are not backing allocations and are excluded. Audit builds may
 have larger managed headers, so compare like with like. All accounting is
 single-threaded like the existing diagnostic counters.
+
+The later [empty-array allocation experiments](empty-arrays.md) compare
+static i64 empty headers and lazy generic payloads using these same counters,
+with separate uninstrumented timing measurements.

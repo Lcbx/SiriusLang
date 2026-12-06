@@ -28,7 +28,8 @@ is a no-op; heap counts cannot increment into the sentinel. Ordinary string
 operations read either representation identically. Concatenation, slicing,
 formatting, joining and reading files still construct ordinary owned strings.
 The static descriptor table is not a region and does not permit mutation or
-resize. No non-string backing object uses the sentinel.
+resize. The separately opt-in empty i64 array experiment also has an
+immortal static header (see below).
 
 `s_string_register_literals` is called before the generated entry function.
 It is a link-time guard against accidentally linking a flexible-array runtime
@@ -52,6 +53,47 @@ buffer counts exclude static descriptors. The static data and descriptor
 bytes are not included in allocator/heap metrics. ARC reconciliation cannot
 establish ownership-credit balance for static values because none is needed;
 all heap-object checks and logical slot/loan checks still apply.
+
+## Experimental empty-array allocation policies
+
+Two independently selectable runtime-only flags preserve the existing C
+ABI and ordinary generated C. Both are off by default. For example:
+
+```sh
+cc -std=c11 -O2 -DSIRIUS_EMPTY_I64_SENTINEL -DSIRIUS_LAZY_EMPTY_ARRAY_DATA \
+    -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
+```
+
+`SIRIUS_EMPTY_I64_SENTINEL` returns the same statically initialized, typed
+`S_Array_i64` header for every zero-length construction. It has `SIZE_MAX`
+refcount, length and capacity zero, and no payload. It is not `NULL`:
+null remains an absent owner. Retain/release check the actual singleton
+address, not an arbitrary sentinel-valued header. Appending returns fresh
+unique heap storage containing the new element; the singleton never grows,
+relocates, acquires an ARC credit or exposes a valid element index. Bounds
+checks still reject writes to empty arrays. All nonempty allocation, CoW and
+ownership paths otherwise remain unchanged.
+
+The ARC auditor lazily registers the actual singleton on first construction
+as an immortal leaf, including a stable nonzero loan identity. Exact scans,
+normal-exit checks and sentinel operations verify its count and zero extent.
+Unknown addresses are not accepted as immortal. Distinct empty values share
+an identity by design; this is not a proof of correct logical slot selection.
+Audit registration remains single-threaded, as with the existing ARC ledger.
+
+`SIRIUS_LAZY_EMPTY_ARRAY_DATA` retains generic array headers (which carry
+size and copy/drop callbacks) but skips their dummy element-sized payload
+when the initial length is zero. The normal reserve path already accepts
+NULL data from `s_array_new`, and allocates on first append. Under the byte
+profiler, `realloc(NULL, n)` is still a resize request with zero old bytes.
+This is not a generic header sentinel: eliminating those headers needs a
+separate typed-descriptor design. Neither experiment changes dictionary
+storage or the growth policy for nonempty arrays.
+
+The heap ownership and memory profiles exclude the static header and no-op
+sentinel retains/releases. Counts of empty-buffer clones may fall without
+any reduction in copied elements. Both flags compose with either string ABI.
+See [matched measurements and tests](../benchmarks/memory/empty-arrays.md).
 
 ## Compiler I/O
 
@@ -357,15 +399,16 @@ specialized map storage, which the legacy ownership counters omit.
 For array payloads and dictionary bucket tables, `reserved`, `used`,
 `peak_reserved`, `peak_used`, `peak_slack`, and `used_at_peak_reserved`
 measure logical slot bytes at construction/growth/occupancy transitions.
-Separate header/payload allocations and the zero-length generic array's
-minimum calloc are counted at their real requested size. Dictionary rehash
+Separate header/payload allocations and, in the default runtime, the
+zero-length generic array's minimum calloc are counted at their real
+requested size. The opt-in lazy payload policy skips that calloc. Dictionary rehash
 includes both tables in live heap bytes until the old one is freed. Unused
 capacity excludes header and alignment padding and is not the difference
 between unrelated category peaks.
 
 This is diagnostic accounting of successful runtime backing allocations,
 including large heap element temporaries, not an independent memory-safety
-proof. Static strings, stack, libc/OS allocations, ARC ledger memory and
+proof. Static strings and empty-array sentinels, stack, libc/OS allocations, ARC ledger memory and
 allocator overhead are excluded. Possible internal realloc overlap and
 actual copy volume are not measured. On panic, final live bytes can be
 nonzero; the profiler does not require unwinding. Use the existing ARC audit

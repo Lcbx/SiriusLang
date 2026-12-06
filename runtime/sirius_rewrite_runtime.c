@@ -16,6 +16,12 @@
 #include <sys/stat.h>
 #endif
 
+/* The typed header is a real object, not NULL (an absent owner).
+   No append may mutate or relocate it. */
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+static S_Array_i64 s_empty_i64 = { .refcount = SIZE_MAX, .length = 0, .capacity = 0 };
+#endif
+
 #ifdef SIRIUS_ARC_AUDIT
 /* Debug-only shadow credits for all ARC-managed native objects. Each owned
    child edge counts via the real retain/release hooks, not via pointer identity.
@@ -93,6 +99,19 @@ static size_t s_arc_audit_read_refcount(const void *object, size_t offset) {
     memcpy(&actual, (const unsigned char *)object + offset, sizeof(actual));
     return actual;
 }
+static void s_arc_audit_check_immortal(const S_ArcAuditNode *node) {
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+    if (node->address == (uintptr_t)&s_empty_i64) {
+        if (s_empty_i64.refcount != SIZE_MAX)
+            s_arc_audit_fail("empty i64 sentinel refcount changed");
+        if (s_empty_i64.length || s_empty_i64.capacity)
+            s_arc_audit_fail("empty i64 sentinel extent changed");
+        return;
+    }
+#endif
+    if (s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset) != SIZE_MAX)
+        s_arc_audit_fail("static string refcount changed");
+}
 static void s_arc_audit_report(void) {
     /* A fatal process exit has no live caller to return ownership to. */
     if (s_arc_audit_terminating) return;
@@ -106,8 +125,7 @@ static void s_arc_audit_report(void) {
     size_t objects = 0, credits = 0;
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
         if (node->immortal) {
-            if (s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset) != SIZE_MAX)
-                s_arc_audit_fail("static string refcount changed");
+            s_arc_audit_check_immortal(node);
             continue;
         }
         objects++;
@@ -233,11 +251,11 @@ void s_arc_audit_check_edges(void) {
     for (S_ArcAuditNode *node = s_arc_audit_objects; node; node = node->next) {
         /* Re-read physical storage, independently of transition arguments.
            Resolve the offset against the current address after relocation. */
-        size_t actual = s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset);
         if (node->immortal) {
-            if (actual != SIZE_MAX) s_arc_audit_fail("static string refcount changed");
+            s_arc_audit_check_immortal(node);
             continue;
         }
+        size_t actual = s_arc_audit_read_refcount((const void *)node->address, node->refcount_offset);
         if (actual != node->credits) {
             fprintf(stderr, "Sirius ARC audit: physical refcount %zu, shadow credits %zu\n", actual, node->credits);
             s_arc_audit_fail("physical refcount mismatch");
@@ -521,7 +539,30 @@ static void s_mem_report(void) {
     s_arc_audit_release((object), (object)->refcount), \
     (object)->refcount == 0)
 
+/* Experimental: an empty i64 array has no element-specific metadata. */
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+static inline bool s_i64_is_empty_sentinel(const S_Array_i64 *a) {
+    if (a != &s_empty_i64) return false;
+#ifdef SIRIUS_ARC_AUDIT
+    S_ArcAuditNode *node = *s_arc_audit_find(a);
+    if (!node || !node->immortal) s_arc_audit_fail("invalid empty i64 sentinel");
+    s_arc_audit_check_immortal(node);
+#endif
+    return true;
+}
+static S_Array_i64 *s_i64_empty(void) {
+#ifdef SIRIUS_ARC_AUDIT
+    if (!s_arc_audit_capacity || !*s_arc_audit_find(&s_empty_i64))
+        s_arc_audit_register(&s_empty_i64, offsetof(S_Array_i64, refcount), true);
+    (void)s_i64_is_empty_sentinel(&s_empty_i64);
+#endif
+    return &s_empty_i64;
+}
+#endif
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+    if (!n) return s_i64_empty();
+#endif
     if (n > (SIZE_MAX - sizeof(S_Array_i64)) / sizeof(int64_t)) s_panic("array too large");
     OWN(s_ownership.alloc_calls++; s_ownership.i64_new++);
     S_Array_i64 *a = malloc(sizeof(*a) + n * sizeof(int64_t));
@@ -535,10 +576,16 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     return a;
 }
 S_Array_i64 *s_array_i64_retain(S_Array_i64 *a) {
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+    if (s_i64_is_empty_sentinel(a)) return a;
+#endif
     if (a) { OWN(s_ownership.i64_retain++); ARC_RETAIN(a); }
     return a;
 }
 void s_array_i64_release(S_Array_i64 *a) {
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+    if (s_i64_is_empty_sentinel(a)) return;
+#endif
     if (a) {
         OWN(s_ownership.i64_release++);
         if (ARC_RELEASE_LAST(a)) {
@@ -570,6 +617,9 @@ void s_array_i64_set(S_Array_i64 **a, int64_t i, int64_t value) {
 }
 S_Array_i64 *s_array_i64_append_take(S_Array_i64 *a, int64_t value) {
     if (!a || a->length == SIZE_MAX) s_panic("array too large");
+#ifdef SIRIUS_EMPTY_I64_SENTINEL
+    if (s_i64_is_empty_sentinel(a)) return s_array_i64_make(1, &value);
+#endif
     size_t n = a->length + 1;
     if (n > (SIZE_MAX - sizeof(*a)) / sizeof(int64_t)) s_panic("array too large");
     if (a->refcount != 1) {
@@ -1022,6 +1072,10 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
 static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_DropElem drop) {
     S_Array *a = s_array_new(size, copy, drop);
     a->capacity = a->length = n;
+#ifdef SIRIUS_LAZY_EMPTY_ARRAY_DATA
+    /* The typed header still carries callbacks; zero length needs no data. */
+    if (!n) return a;
+#endif
     a->data = s_alloc(n, size);
     MEM_ALLOC(array_data, (n ? n : 1) * size);
     MEM_CAP(array_data, 0, 0, n * size, n * size);
