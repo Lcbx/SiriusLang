@@ -48,7 +48,7 @@ report tooling do not yet describe SoA sites (escape-report emission is
 rejected with this mode).
 
 The group is reference-counted once. This deliberately does not implement
-independently counted columns, managed columns, first-class column projection, automatic SIMD kernel lowering or ranked arrays. See [grouped baseline](../benchmarks/memory/soa-grouped.md) and [single-field measurements](../benchmarks/memory/soa-column-reads.md).
+independently counted columns, managed columns, first-class column projection, general SIMD kernel lowering or ranked arrays. The emitter has a narrow full-range modular i64 field-sum kernel that uses the existing span ABI without per-element runtime calls. It retains a scalar reference for ARC/loan/slot audits. No additional runtime primitive is required. See [grouped baseline](../benchmarks/memory/soa-grouped.md), [single-field measurements](../benchmarks/memory/soa-column-reads.md) and [emitted reduction](../benchmarks/numerics/soa-reduction.md).
 
 ## Experimental static string ABI
 

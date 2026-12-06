@@ -82,8 +82,10 @@ fixed-size copies need not prevent vectorization, not that every vectorized
 loop is faster. CPU choice, field widths and working set matter. See the
 raw JSON files for individual samples and exact compiler remarks.
 
-No SIMDe dependency, floating-point kernel lowering, loop hoisting,
-writable span or independently counted columns have been introduced. The
+At this baseline, no SIMDe dependency, floating-point kernel lowering, loop hoisting,
+writable span or independently counted columns had been introduced. The subsequent
+[emitted reduction experiment](soa-reduction.md) now implements a limited read-only
+whole-function reduction; the measurements below describe the preceding revision. The
 active Sirius compiler still lacks floating-point arithmetic; this benchmark
 uses only modular integer arithmetic. SIMDe should be evaluated on the
 same kernel contract only where the C compiler leaves a measurable gap.
@@ -99,12 +101,10 @@ python tools/benchmark_soa_kernels.py --cc clang --native --json .build/native-k
 python tools/benchmark_rewrite_soa.py --cc clang --before-compiler /path/to/preceding/compiler --repeats 9 --json .build/scan.json
 ```
 
-Next: investigate a narrow verified loop/kernel plan which acquires spans
-once, proves bounds and owner stability and lowers a modular integer
-reduction without changing evaluation order for trapping operations. Then
-implement direct column writes with a uniqueness contract, independent
-column CoW and first-class projections. Avoid adding general-purpose
-language-visible pointers to support these optimizations.
+Follow-up: the [emitted reduction experiment](soa-reduction.md) recognizes a narrow
+verified full-range modular reduction and acquires its span once. Direct column
+writes, independent column CoW and first-class projections remain subsequent tasks.
+Avoid adding general-purpose language-visible pointers to support these optimizations.
 
 ## Validation
 

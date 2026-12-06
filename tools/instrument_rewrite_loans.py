@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from benchmark_rewrite_frames import FUNCTION, MAIN, BORROW_DECL
+from soa_scalar_reference import scalar_reference
 
 TOKEN = re.compile(r'\bborrowed\d+\b')
 ROOT_CELL = r'[dsabrou]\d*\[\d+\]'
@@ -31,6 +32,7 @@ SCANNER = re.compile(r'^static inline void (scan_item_\d+)\(const void \*cell, S
 
 
 def instrument(code):
+    code, excluded = scalar_reference(code)
     scanners = {}
     for match in SCANNER.finditer(code):
         line = match[2]
@@ -104,7 +106,7 @@ def instrument(code):
                     output.append(f'loan_finish(&loan_{name});\n')
             output.append(line)
     output.append(code[main.start():])
-    return ''.join(output), {'definitions': definitions, 'use_sites': uses}
+    return ''.join(output), {'definitions': definitions, 'use_sites': uses, 'excluded_soa_kernels': excluded}
 
 
 def main():

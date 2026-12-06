@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "cc": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "native": true,
+  "size": 262147,
+  "passes": 32,
+  "repeats": 9,
+  "bootstrap_sha256": "6aae7b614f204f544a4649e72758870bba494b171c176ded60c7a854bae1f197",
+  "runtime_sha256": "0cafde2895385a58c68ba6cd4cd2063d64fc3ac0a4b80e18915c396248d9d206",
+  "runtime_header_sha256": "ded50173d2e9d80bd7b8d17973c18236c5a98c74a579651c71e011fb9626bc98",
+  "rows": [
+    {
+      "case": "padded",
+      "variant": "aos",
+      "flags": [
+        "-march=native"
+      ],
+      "generated_sha256": "b673266148fa42022d558f5be4c874a0272020829e75eaa42380f990f49576e0",
+      "source_sha256": "bbfc8a217e6f440a6ade9524d5dec8d33f13344b36c0775951a3390a06d69259",
+      "kernel_line": 211,
+      "vectorization_remarks": "",
+      "seconds": [
+        0.05237451099856116,
+        0.051436465999358916,
+        0.059003602000302635,
+        0.056366860000707675,
+        0.05272491699906823,
+        0.060368831998857786,
+        0.05572472299900255,
+        0.06211480399906577,
+        0.06338958999913302
+      ],
+      "median_seconds": 0.056366860000707675
+    },
+    {
+      "case": "padded",
+      "variant": "soa-reference",
+      "flags": [
+        "-DSIRIUS_SOA_SCALAR_REFERENCE",
+        "-march=native"
+      ],
+      "generated_sha256": "3e184d7936f27c99aed72d4f2ed92a9735b55ab46532751ef277c8e79709a618",
+      "source_sha256": "bbfc8a217e6f440a6ade9524d5dec8d33f13344b36c0775951a3390a06d69259",
+      "kernel_line": 211,
+      "vectorization_remarks": "",
+      "seconds": [
+        0.03806110599907697,
+        0.037464171000465285,
+        0.03984372400009306,
+        0.037379675999545725,
+        0.039179170000352315,
+        0.03936171600071248,
+        0.03874174500015215,
+        0.038664620000417926,
+        0.03765539100095339
+      ],
+      "median_seconds": 0.038664620000417926
+    },
+    {
+      "case": "padded",
+      "variant": "soa-kernel-scalar",
+      "flags": [
+        "-fno-vectorize",
+        "-fno-slp-vectorize",
+        "-march=native"
+      ],
+      "generated_sha256": "3e184d7936f27c99aed72d4f2ed92a9735b55ab46532751ef277c8e79709a618",
+      "source_sha256": "bbfc8a217e6f440a6ade9524d5dec8d33f13344b36c0775951a3390a06d69259",
+      "kernel_line": 211,
+      "vectorization_remarks": "",
+      "seconds": [
+        0.01195834999998624,
+        0.011485916998935863,
+        0.01266673499958415,
+        0.012241496000569896,
+        0.016349128000001656,
+        0.010980433999066008,
+        0.011987310999757028,
+        0.012245532001543324,
+        0.01186549100020784
+      ],
+      "median_seconds": 0.011987310999757028
+    },
+    {
+      "case": "padded",
+      "variant": "soa-kernel-auto",
+      "flags": [
+        "-Rpass=loop-vectorize",
+        "-march=native"
+      ],
+      "generated_sha256": "3e184d7936f27c99aed72d4f2ed92a9735b55ab46532751ef277c8e79709a618",
+      "source_sha256": "bbfc8a217e6f440a6ade9524d5dec8d33f13344b36c0775951a3390a06d69259",
+      "kernel_line": 211,
+      "vectorization_remarks": "soa.c:211:1: remark: vectorized loop (vectorization width: 8, interleaved count: 4) [-Rpass=loop-vectorize]\n  211 | for (size_t i = 0; i < column.length; ++i) { uint64_t value; memcpy(&value, column.data + i * sizeof(value), sizeof(value)); total += value; }\n      | ^\nsoa.c:211:1: remark: vectorized loop (vectorization width: 8, interleaved count: 4) [-Rpass=loop-vectorize]\n",
+      "seconds": [
+        0.008411677999902167,
+        0.008302858999741147,
+        0.009271103001083247,
+        0.009336117998827831,
+        0.008584789000451565,
+        0.008645449999676202,
+        0.008264295998742455,
+        0.008638497998617822,
+        0.008304134998979862
+      ],
+      "median_seconds": 0.008584789000451565
+    },
+    {
+      "case": "words",
+      "variant": "aos",
+      "flags": [
+        "-march=native"
+      ],
+      "generated_sha256": "5f964822b6dae119a8c7c952402cf696b01b2958905ba54e148ec4887673e40d",
+      "source_sha256": "b375ddfce73d849b0ab6853ca8562bb006638400e71328d9b3498f84d714fbb3",
+      "kernel_line": 186,
+      "vectorization_remarks": "",
+      "seconds": [
+        0.05727287399895431,
+        0.06546964900007879,
+        0.060284437000518665,
+        0.05778430799909984,
+        0.063443348999499,
+        0.060057332999349455,
+        0.06331982700066874,
+        0.07232637899869587,
+        0.061623853998753475
+      ],
+      "median_seconds": 0.061623853998753475
+    },
+    {
+      "case": "words",
+      "variant": "soa-reference",
+      "flags": [
+        "-DSIRIUS_SOA_SCALAR_REFERENCE",
+        "-march=native"
+      ],
+      "generated_sha256": "86075c7cdacc36396036d38b7917344a58d1ff35c15c6dc84d6b8b6c119eb3c2",
+      "source_sha256": "b375ddfce73d849b0ab6853ca8562bb006638400e71328d9b3498f84d714fbb3",
+      "kernel_line": 186,
+      "vectorization_remarks": "",
+      "seconds": [
+        0.04448908500125981,
+        0.04973422299917729,
+        0.04204342299999553,
+        0.04321390000040992,
+        0.04227962700133503,
+        0.04424135099907289,
+        0.051055698000709526,
+        0.04803938700024446,
+        0.04080726900065201
+      ],
+      "median_seconds": 0.04424135099907289
+    },
+    {
+      "case": "words",
+      "variant": "soa-kernel-scalar",
+      "flags": [
+        "-fno-vectorize",
+        "-fno-slp-vectorize",
+        "-march=native"
+      ],
+      "generated_sha256": "86075c7cdacc36396036d38b7917344a58d1ff35c15c6dc84d6b8b6c119eb3c2",
+      "source_sha256": "b375ddfce73d849b0ab6853ca8562bb006638400e71328d9b3498f84d714fbb3",
+      "kernel_line": 186,
+      "vectorization_remarks": "",
+      "seconds": [
+        0.015250406999257393,
+        0.019029904999115388,
+        0.015086122999491636,
+        0.01431096099986462,
+        0.01546139699894411,
+        0.015374189000795013,
+        0.01846131999991485,
+        0.050058004999300465,
+        0.014383216999704018
+      ],
+      "median_seconds": 0.015374189000795013
+    },
+    {
+      "case": "words",
+      "variant": "soa-kernel-auto",
+      "flags": [
+        "-Rpass=loop-vectorize",
+        "-march=native"
+      ],
+      "generated_sha256": "86075c7cdacc36396036d38b7917344a58d1ff35c15c6dc84d6b8b6c119eb3c2",
+      "source_sha256": "b375ddfce73d849b0ab6853ca8562bb006638400e71328d9b3498f84d714fbb3",
+      "kernel_line": 186,
+      "vectorization_remarks": "soa.c:186:1: remark: vectorized loop (vectorization width: 8, interleaved count: 4) [-Rpass=loop-vectorize]\n  186 | for (size_t i = 0; i < column.length; ++i) { uint64_t value; memcpy(&value, column.data + i * sizeof(value), sizeof(value)); total += value; }\n      | ^\nsoa.c:186:1: remark: vectorized loop (vectorization width: 8, interleaved count: 4) [-Rpass=loop-vectorize]\n",
+      "seconds": [
+        0.012706281000646413,
+        0.019482207000692142,
+        0.012020750000374392,
+        0.013700284000151441,
+        0.01123038399964571,
+        0.011613819000558578,
+        0.012397377000525012,
+        0.014398287001313292,
+        0.01210756799991941
+      ],
+      "median_seconds": 0.012397377000525012
+    }
+  ]
+}

@@ -1110,13 +1110,135 @@ def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, clea
 	let init = str(initialize or step.requires_empty)
 	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
 
+# A deliberately narrow whole-function kernel. Only an effect-free full-range
+# sum of a single i64 column of one borrowed parameter is recognized. Keep
+# logical slots and jump targets in the proof, never infer from physical C slots.
+rec SumOp(kind: i64, a: i64, b: i64, c: i64)
+
+def sum_op(instruction: IR.Instruction) -> SumOp
+	let kind = IR.Instruction.index(instruction)
+	match instruction
+		IR.Constant(dst, value)
+			return SumOp(kind, dst, value, -1)
+		(IR.Copy | IR.ArrayLength)(dst, input)
+			return SumOp(kind, dst, input, -1)
+		IR.Compare(dst, left, right, op)
+			if op == "<"
+				return SumOp(kind, dst, left, right)
+		IR.Branch(input, target)
+			return SumOp(kind, input, target, -1)
+		(IR.ArrayRead | IR.ReadField)(dst, input, index, take_input)
+			if not take_input
+				return SumOp(kind, dst, input, index)
+		IR.Add(dst, left, right)
+			return SumOp(kind, dst, left, right)
+		(IR.Jump | IR.Clear | IR.Drop)(target)
+			return SumOp(kind, target, -1, -1)
+		IR.ReturnTake(input, cleanup)
+			return SumOp(kind, input, -1, -1)
+		IR.Nop
+			return SumOp(kind, -1, -1, -1)
+		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate
+			let unused = 0
+	return SumOp(-1, -1, -1, -1)
+
+# Return a field index only for the exact verified reduction. Nops are
+# transparent; the sole optional Clear/Drop must clear the already-read trivial row.
+# Branch targets must enter the comparison and return-copy respectively.
+export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
+	if len(function.parameters) != 1 or function.result != IR.TYPE_I64 or IR.borrow_owner(function.borrows, 0) != 0
+		return -1
+	let array = function.parameters[!0]
+	if not IR.has_kind(table, array, IR.Array())
+		return -1
+	let element = table.entries[!array].payload
+	if not soa_record(table, element, true)
+		return -1
+	let code = function.body.instructions
+	# Avoid decoding large functions for this tiny kernel shape.
+	if len(code) > 40 or len(code) < 18
+		return -1
+	var ops = Array[SumOp]()
+	var pcs = Array[i64]()
+	var cleared = false
+	for pc in 0..len(code)
+		let op = sum_op(code[!pc])
+		if op.kind < 0
+			return -1
+		if op.kind == IR.Instruction.index(IR.Nop)
+			continue
+		if op.kind == IR.Instruction.index(IR.Clear) or op.kind == IR.Instruction.index(IR.Drop)
+			if cleared or len(ops) != 12 or op.a != ops[!10].a
+				return -1
+			cleared = true
+			continue
+		ops = ops.append(op)
+		pcs = pcs.append(pc)
+	if len(ops) != 18
+		return -1
+	let field = ops[!11].c
+	let fields = table.entries[!element].fields
+	if field < 0 or field >= len(fields) or fields[!field].type != IR.TYPE_I64
+		return -1
+	let zero = ops[!0].a
+	let accumulator = ops[!1].a
+	let start = ops[!2].a
+	let limit = ops[!3].a
+	let index = ops[!4].a
+	let one = ops[!5].a
+	let condition = ops[!6].a
+	let prior = ops[!8].a
+	let subscript = ops[!9].a
+	let row = ops[!10].a
+	let value = ops[!11].a
+	let sum = ops[!12].a
+	let result = ops[!16].a
+	# Disjoint logical roles: no overwritten bound, step, accumulator or owner.
+	var seen = [0]
+	for slot in [zero, accumulator, start, limit, index, one, condition, prior, subscript, row, value, sum, result]
+		if slot <= 0 or slot >= len(function.types) or IR.contains_slot(seen, slot)
+			return -1
+		seen = seen.append(slot)
+	if function.types[!row] != element
+		return -1
+	var exit = ops[!7].b
+	var back = ops[!15].a
+	if exit < 0 or exit >= len(code) or back < 0 or back >= len(code)
+		return -1
+	while exit < len(code) and IR.Instruction.index(code[!exit]) == IR.Instruction.index(IR.Nop)
+		exit += 1
+	while back < len(code) and IR.Instruction.index(code[!back]) == IR.Instruction.index(IR.Nop)
+		back += 1
+	if exit != pcs[!16] or back != pcs[!6]
+		return -1
+	let expected = [SumOp(IR.Instruction.index(IR.Constant), zero, 0, -1), SumOp(IR.Instruction.index(IR.Copy), accumulator, zero, -1), SumOp(IR.Instruction.index(IR.Constant), start, 0, -1), SumOp(IR.Instruction.index(IR.ArrayLength), limit, 0, -1), SumOp(IR.Instruction.index(IR.Copy), index, start, -1), SumOp(IR.Instruction.index(IR.Constant), one, 1, -1), SumOp(IR.Instruction.index(IR.Compare), condition, index, limit), SumOp(IR.Instruction.index(IR.Branch), condition, ops[!7].b, -1), SumOp(IR.Instruction.index(IR.Copy), prior, accumulator, -1), SumOp(IR.Instruction.index(IR.Copy), subscript, index, -1), SumOp(IR.Instruction.index(IR.ArrayRead), row, 0, subscript), SumOp(IR.Instruction.index(IR.ReadField), value, row, field), SumOp(IR.Instruction.index(IR.Add), sum, prior, value), SumOp(IR.Instruction.index(IR.Copy), accumulator, sum, -1), SumOp(IR.Instruction.index(IR.Add), index, index, one), SumOp(IR.Instruction.index(IR.Jump), ops[!15].a, -1, -1), SumOp(IR.Instruction.index(IR.Copy), result, accumulator, -1), SumOp(IR.Instruction.index(IR.ReturnTake), result, -1, -1)]
+	for pc in 0..len(ops)
+		if ops[!pc] != expected[!pc]
+			return -1
+	return field
+
+def soa_sum_kernel(table: IR.TypeTable, element: i64, field: i64) -> string
+	let c = c_type(element, table)
+	var prefix = "0"
+	for i in 0..field
+		prefix += " + sizeof(((" + c + "*)0)->f" + str(i) + ")"
+	# No aliasing, writes, consuming operations, or user-observable traps in
+	# this kernel. Unsigned addition is exactly the MIR wrapping arithmetic.
+	# The original MIR is retained as a scalar reference and for audit builds.
+	return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nS_SoaColumn column = s_array_soa_column(p0, " + prefix + ", sizeof(uint64_t));\nuint64_t total = 0;\nfor (size_t i = 0; i < column.length; ++i) { uint64_t value; memcpy(&value, column.data + i * sizeof(value), sizeof(value)); total += value; }\nreturn total;\n#else\n"
+
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string, soa: bool) -> string
 	let program = function.body
 	let names = layout.names
 	var column_reads = Array[i64]()
 	if soa
 		column_reads = IR.single_field_array_reads(function, functions, table)
-	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
+	var kernel = ""
+	if soa and len(audit.steps) == 0 and len(occupancy.steps) == 0
+		let field = soa_sum_field(function, table)
+		if field >= 0
+			kernel = soa_sum_kernel(table, table.entries[!function.parameters[!0]].payload, field)
+	var lines = [declaration(function, id, table) + " {\n" + kernel + "S_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
 	if auditing
 		lines = lines.append(loan.declarations)
@@ -1682,6 +1804,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				lines = lines.append("S_MIR_LABEL(" + label + ");\n")
 		elif fallthrough
 			lines = lines.append("goto L" + str(index + 1) + ";\n")
+	if kernel != ""
+		lines = lines.append("#endif\n")
 	lines = lines.append("}\n")
 	return "".join(lines)
 
