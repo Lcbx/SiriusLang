@@ -2,13 +2,14 @@
 
 The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones and measurements remain in [the historical rewrite plan](docs/history/rewrite-plan.md) and the benchmark reports.
 
-## Next: reduce overlapping MIR allocation lifetimes
+## Next: reduce remaining MIR allocation costs
 
-The [array site profile](benchmarks/memory/array-sites.md) attributes 99% of the simultaneous generic-array payload peak to five constructor lineages. The latest [flow lifetime change](benchmarks/memory/mir-lifetimes.md) releases decoded rows after their borrow rewrite, reducing matched peak requested heap from 31.86 to 28.23 MiB (11.4%), with unchanged element-copy and resize volume.
+The [array site profile](benchmarks/memory/array-sites.md) attributes 99% of the simultaneous generic-array payload peak to five constructor lineages. The [flow lifetime change](benchmarks/memory/mir-lifetimes.md) releases decoded rows after their borrow rewrite. The [body lifetime change](benchmarks/memory/mir-body-overlap.md) separates call signatures from bodies and replaces superseded functions in the owned module, reducing the next matched peak requested heap by 9.0% with unchanged CoW copy counts. The independent generic-payload maximum remains unchanged.
 
-- [ ] Investigate safe release of superseded raw, ownership-elaborated and borrow-optimized instruction bodies. Separate signature/convention dependencies from body dependencies where justified; avoid recomputation and extra whole-module snapshots. Preserve verification and byte-exact C on matched graphs.
-- [ ] Investigate exact-capacity construction in `decode_body`, which knows its instruction count. Measure growth requests, peak bytes, copy volume and uninstrumented time. Do not allocate payload for empty arrays unnecessarily.
-- [ ] Attribute remaining parser and decoded-flow CoW to mutation sites before attempting to remove copies.
+The [decoded-flow and remap measurements](benchmarks/memory/mir-flow-cow.md) reduce logical generic-array copying by 19.2% and the matched default heap peak by 16.5%. Exact-capacity construction reduced growth requests but not peak bytes; no capacity API was added.
+
+- [ ] Investigate remaining parser `node` CoW (largest measured clone lineage), including alias lifetimes in generated C. Measure logical copy volume and peak separately.
+- [ ] Inspect the earlier specialization worklist in `lower_graph`, which still rebuilds all bodies even when no generic call is resolved. The new peak labels point to `ir.prune` (dense) and `ir.stable_loan` (combined); confirm the owning lifetimes before changing those passes, combined-mode compaction or C-emission. Avoid recomputation and preserve diagnostics.
 - [ ] Assess lazy generic payload allocation independently of the immortal i64 empty-header comparison. Specialized i64 arrays already defer empty payloads. Both flags remain opt-in; do not make a generic sentinel a prerequisite for lazy payloads. The [empty-array measurements](benchmarks/memory/empty-arrays.md) establish allocation savings but mixed timing for the lazy policy.
 
 ## Correctness and promotion gates

@@ -101,3 +101,12 @@ whole-module MIR/decoded-flow snapshots as the next memory target.
 The [MIR flow lifetime experiment](mir-lifetimes.md) releases decoded rows
 after each borrow rewrite, reducing matched peak requested heap by 3.63 MiB
 without changing CoW copies or resize volume.
+
+The [MIR body lifetime experiment](mir-body-overlap.md) separates call ABI
+metadata from bodies and rewrites an owned module progressively, reducing
+the next matched peak requested heap by 2.55 MiB (9.0%) with unchanged CoW
+copy counts. The independent generic payload peak is unchanged.
+
+The [decoded-flow and generic remap investigation](mir-flow-cow.md) reduces
+logical generic-array copy volume by 19.2% and matched default peak requested
+heap by 16.5%. Exact-capacity construction remains a temporary experiment.

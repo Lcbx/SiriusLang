@@ -19,6 +19,15 @@ def main() -> i64
 		print(error)
 		return 1
 	let optimized = IR.drop_dead_values(raw)
+	# Rewriting an owned flow must not change a caller-retained MIR snapshot.
+	let original = raw.functions[!2]
+	if len(original.body.instructions) != len(code) or IR.verify_module(raw) != ""
+		return 18
+	for pc in 0..len(code)
+		if original.body.instructions[!pc] != code[!pc]
+			return 19
+	if original.borrows[!1] != 0 or original.borrows[!2] != 1 or original.borrows[!3] != 2
+		return 20
 	let optimized_error = IR.verify_module(optimized)
 	if optimized_error != ""
 		print(optimized_error)

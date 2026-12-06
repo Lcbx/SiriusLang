@@ -136,7 +136,7 @@ def cyclic_sites(steps: Array[IR.SlotAuditStep]) -> Array[bool]
 # The report consumes verified, ownership-elaborated MIR and its decoded
 # logical reads (including loan owners). It is independent of slot layout.
 # No allocation policy, liveness or cleanup is changed by this analysis.
-export def report_function(function: IR.Function, functions: Array[IR.Function], table: IR.TypeTable, id: i64) -> Report
+export def report_function(function: IR.Function, functions: Array[IR.CallSignature], table: IR.TypeTable, id: i64) -> Report
 	let plan = IR.slot_audit_plan(function, functions, table)
 	if plan.error != ""
 		return Report("", plan.error)

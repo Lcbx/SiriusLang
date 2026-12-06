@@ -10,7 +10,7 @@ Records, optionals and union payloads are inline values; ARC tracks managed back
 
 ## Current optimization overview
 
-- **Allocation and lifetime:** parser/semantic span comparisons avoid materialized token strings; packed octal escapes and merged fallthrough/label fragments reduce C-emission temporaries; direct signed-decimal formatting avoids `snprintf`. After the borrow-convention fixed point, each decoded flow row is released after rewriting its function, sharing one local empty row. [String measurements](benchmarks/computed_strings/README.md), [MIR lifetime measurements](benchmarks/memory/mir-lifetimes.md).
+- **Allocation and lifetime:** parser/semantic span comparisons avoid materialized token strings; packed octal escapes and merged fallthrough/label fragments reduce C-emission temporaries; direct signed-decimal formatting avoids `snprintf`. After the borrow-convention fixed point, each decoded flow row is released after rewriting its function, sharing one local empty row. Cross-function validation and transfer eligibility use body-free call signatures; ownership passes progressively replace function rows in an owned module, preserving caller snapshots through CoW. [MIR body lifetime measurements](../benchmarks/memory/mir-body-overlap.md). [String measurements](benchmarks/computed_strings/README.md), [MIR lifetime measurements](benchmarks/memory/mir-lifetimes.md).
 - **Physical slot reuse:** independent occupancy and loan checks support the opt-in allocator. Linux stack measurements favor reuse, but Windows validation remains outstanding; combined lexical cleanup is a separate policy. [Frame measurements](benchmarks/frames/README.md).
 - **Backing allocation:** static literal pooling uses an opt-in string ABI. Lazy generic-array payload allocation (`SIRIUS_LAZY_EMPTY_ARRAY_DATA`) retains typed headers and defers storage until first append; specialized i64 arrays already defer empty payloads. The immortal i64 empty-header sentinel (`SIRIUS_EMPTY_I64_SENTINEL`) is an independent comparison. Both runtime flags are off by default. [Empty-array experiments](benchmarks/memory/empty-arrays.md), [static literals](benchmarks/static_literals/README.md).
 - **Measurements:** opt-in byte profiling distinguishes requested live bytes, capacity, cumulative allocation/resize requests and allocator-independent object counts. Site attribution follows generic array constructor lineages through growth and CoW. [Memory reports](benchmarks/memory/README.md), [array site attribution](benchmarks/memory/array-sites.md).
@@ -388,6 +388,11 @@ in `FlowSlots`; longer lists or IDs outside the packed range share existing
 operand arrays or spill to full-width storage. Direct occurrences precede
 all implicit owner reads, with ordering and duplicates preserved. No new
 program slot limit, verifier boundary or generated-program layout is introduced.
+Borrow canonicalization and scalar-field scheduling transfer decoded flow and
+instruction arrays through owned local values when possible. Final generic
+ID remapping in `lower_graph` validates all targets but only rewrites changed
+call instructions; unchanged bodies are shared. Retained snapshots still
+have ordinary CoW semantics. See [measurements](../benchmarks/memory/mir-flow-cow.md).
 Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist with initialization facts

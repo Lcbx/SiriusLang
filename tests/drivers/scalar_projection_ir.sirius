@@ -56,7 +56,17 @@ def main() -> i64
 	var points = Array[i64]()
 	for pc in 0..end
 		points = points.append(pc)
-	let positive = optimized(IR.Program(code, len(types), "", 0, IR.Lexical(ranges, points, end)), types, record.table)
+	let raw = IR.Module([IR.owned_function("main", IR.Program(code, len(types), "", 0, IR.Lexical(ranges, points, end)), [], i, types)], 0, record.table, "", 0)
+	let elaborated = IR.elaborate_ownership(raw)
+	let positive = IR.drop_dead_values(elaborated)
+	# The scheduling pass may consume its local pair, but not a retained
+	# elaborated input's original instructions or lexical coordinates.
+	let saved = elaborated.functions[!0]
+	let saved_read = position(saved, 3, 2, 0, false)
+	if not valid(elaborated) or saved_read < 0 or position(saved, 4, 2, 1, false) <= saved_read or position(saved, 5, 2, 1, false) <= saved_read
+		return 10
+	if saved.body.lexical.ranges[!4].start != 5 or saved.body.lexical.ranges[!5].start != 6
+		return 11
 	if not valid(positive)
 		return 1
 	let f = positive.functions[!0]

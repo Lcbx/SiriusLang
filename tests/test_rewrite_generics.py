@@ -22,6 +22,22 @@ def source(value: str) -> str:
 
 
 VALID = [
+    # A template between ordinary definitions shifts some call IDs, but not
+    # others. The recursive specialization also needs its own remapped ID.
+    ({'Main': '''def before(x: i64) -> i64
+    return x + 1
+def repeat(value, n: i64) -> i64
+    if n > 0
+        return repeat(value, n - 1)
+    return after(3)
+def after(x: i64) -> i64
+    return before(x) * 2
+def main() -> i64
+    print(before(4))
+    print(after(5))
+    print(repeat("text", 3))
+    return 0
+'''}, b'5\n12\n8\n', 4),
     ({'Main': '''def add_empty(rows) -> i64
     return len(rows.append([]))
 def insert_empty(data) -> i64

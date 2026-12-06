@@ -1636,6 +1636,9 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	lines = lines.append(rewrap_definitions(module))
 	for id in 0..len(module.functions)
 		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
+	var signatures = Array[IR.CallSignature]()
+	if loan_audit or slot_audit or escape_report
+		signatures = IR.call_signatures(module.functions)
 	for id in 0..len(module.functions)
 		let function = module.functions[!id]
 		var intervals = Array[IR.SlotInterval]()
@@ -1650,7 +1653,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		var audit = IR.LoanAuditPlan([], [], "")
 		var loan = LoanLayout([], "", "")
 		if loan_audit
-			audit = IR.loan_audit_plan(function, module.functions, module.type_table)
+			audit = IR.loan_audit_plan(function, signatures, module.type_table)
 			if audit.error != ""
 				return Result("", function.name + ": " + audit.error, module.line)
 			loan = loan_layout(function, layout.names, audit)
@@ -1658,11 +1661,11 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 				return Result("", function.name + ": " + loan.error, module.line)
 		var occupancy = IR.SlotAuditPlan([], "")
 		if slot_audit
-			occupancy = IR.slot_audit_plan(function, module.functions, module.type_table)
+			occupancy = IR.slot_audit_plan(function, signatures, module.type_table)
 			if occupancy.error != ""
 				return Result("", function.name + ": " + occupancy.error, module.line)
 		if escape_report
-			let report = Escape.report_function(function, module.functions, module.type_table, id)
+			let report = Escape.report_function(function, signatures, module.type_table, id)
 			if report.error != ""
 				return Result("", function.name + ": " + report.error, module.line)
 			lines = lines.append(report.text)

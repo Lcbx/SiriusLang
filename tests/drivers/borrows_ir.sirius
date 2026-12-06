@@ -48,4 +48,22 @@ def main() -> i64
 	let independent = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
 	if IR.verify_module(IR.Module([independent, bad_return], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
 		return 8
+	# The progressive rewrites must leave any caller-retained snapshots intact.
+	# Check both raw and elaborated bodies after borrow inference and last-use drops.
+	if IR.verify_module(raw) != "" or IR.verify_module(elaborated) != ""
+		return 9
+	if len(raw.functions[!1].borrows) != 0 or len(elaborated.functions[!1].borrows) != 0
+		return 10
+	if IR.Instruction.index(raw.functions[!1].body.instructions[!2]) != IR.Instruction.index(IR.Return) or IR.Instruction.index(elaborated.functions[!1].body.instructions[!2]) != IR.Instruction.index(IR.ReturnTake)
+		return 11
+	if IR.Instruction.index(elaborated.functions[!1].body.instructions[!0]) != IR.Instruction.index(IR.ReadField) or IR.Instruction.index(inferred.functions[!1].body.instructions[!0]) != IR.Instruction.index(IR.BorrowField)
+		return 12
+	# The signature snapshot alone is not body verification. Reject a bad
+	# later function even after successfully rewriting the first function.
+	var invalid_later = inferred
+	invalid_later.functions[!1].body.instructions = drop_code
+	if IR.drop_dead_values(invalid_later).error != "reader: consume of borrowed slot"
+		return 13
+	if IR.verify_module(inferred) != ""
+		return 14
 	return 0

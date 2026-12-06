@@ -21,7 +21,14 @@ from build_support import C_FLAGS, link_flags, require_cc
 from project_paths import executable_path
 from rewrite_paths import RUNTIME, RUNTIME_C
 
-POLICIES = {'dense': '--compile-modules', 'reuse': '--compile-modules-reuse-slots'}
+POLICIES = {
+    'dense': '--compile-modules',
+    'reuse': '--compile-modules-reuse-slots',
+    'conservative': '--compile-modules-conservative-ownership',
+    'scope': '--compile-modules-scope-drops',
+    'combined': '--compile-modules-combined-drops',
+    'combined-reuse': '--compile-modules-combined-reuse',
+}
 
 
 def main():
@@ -30,18 +37,23 @@ def main():
     p.add_argument('--after', required=True, type=Path)
     p.add_argument('--source', required=True, type=Path, help='unchanged source graph rooted at main')
     p.add_argument('--cc')
+    p.add_argument('--runtime-c', type=Path, default=RUNTIME_C,
+                   help='shared runtime source for both hosts (for isolated experiments)')
     p.add_argument('--optimization', choices=('0', '2'), default='2')
     p.add_argument('--repeats', type=int, default=5, help='ordinary timing repeats; zero for profiles only')
+    p.add_argument('--policy', choices=POLICIES, action='append',
+                   help='requested C policy; repeat to compare multiple (default: dense and reuse)')
     p.add_argument('--lazy', action='store_true')
     p.add_argument('--json', required=True, type=Path)
     args = p.parse_args()
     if args.repeats < 0:
         p.error('repeats must not be negative')
+    policies = tuple(dict.fromkeys(args.policy or ('dense', 'reuse')))
     cc = require_cc(args.cc)
     report = dict(schema=1, cc=run([cc, '--version']).stdout.decode().splitlines()[0],
                   platform=platform.platform(), optimization=args.optimization,
                   lazy=args.lazy, repeats=args.repeats, source=source_hashes(args.source),
-                  runtime_sha256=digest(RUNTIME_C),
+                  runtime_sha256=digest(args.runtime_c),
                   runtime_header_sha256=digest(RUNTIME / 'sirius_rewrite_runtime.h'),
                   hosts={name: digest(path) for name, path in (('before', args.before), ('after', args.after))},
                   references={}, rows=[])
@@ -54,7 +66,7 @@ def main():
         runtime_objects = {}
         for profile in (True, False) if args.repeats else (True,):
             obj = root / f'runtime-{int(profile)}.o'
-            run([*common, *flags, *(PROFILE + MEMORY if profile else ()), '-c', RUNTIME_C, '-o', obj])
+            run([*common, *flags, *(PROFILE + MEMORY if profile else ()), '-c', args.runtime_c, '-o', obj])
             runtime_objects[profile] = obj
         output = root / 'output.c'
         timed = []
@@ -73,7 +85,7 @@ def main():
         for name, host in (('before', args.before), ('after', args.after)):
             obj = root / f'{name}.o'
             run([*common, '-c', host, '-o', obj])
-            rows = {policy: dict(host=name, policy=policy, seconds=[]) for policy in POLICIES}
+            rows = {policy: dict(host=name, policy=policy, seconds=[]) for policy in policies}
             report['rows'].extend(rows.values())
             for profile, runtime in runtime_objects.items():
                 binary = executable_path(root / f'{name}-{int(profile)}')
