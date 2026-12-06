@@ -13,7 +13,7 @@ from build_support import (ARC_FLAGS, C_FLAGS, BuildCache, compile_c, compiler_o
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, RUNTIME
 from test_rewrite_loan_audit import loan_fixtures
-from test_rewrite_string_emission import quoted
+from test_rewrite_string_emission import byte_fixture, quoted
 
 STATIC = ('-DSIRIUS_STATIC_STRINGS',)
 MODES = ('', '--conservative-ownership', '--scope-drops', '--reuse-slots',
@@ -148,11 +148,14 @@ def main():
                 native(source, mode, expected)
         print('PASS seven existing loan fixtures in six static-literal ownership modes', flush=True)
 
-        # All valid ASCII bytes and representative multibyte values, with
-        # octal encoding unaffected by the target compiler's source encoding.
-        value = ''.join(chr(i) for i in range(128)) + 'é𝄞中文'
+        # Every byte in valid UTF-8, with octal encoding independent of
+        # the target compiler's source encoding.
+        value = byte_fixture()
         fixture.write_text('def main() -> i64\n\tprint(' + quoted(value) + ')\n\treturn 0\n', encoding='utf-8')
-        native(fixture, '--combined-reuse', normalize_newlines(value.encode() + b'\n'))
+        code = native(fixture, '--combined-reuse', normalize_newlines(value.encode() + b'\n'))
+        data = value.encode('utf-8')
+        encoded = ''.join(f'\\{b:03o}' for b in data)
+        assert f'{{S_STRING_STATIC_RC, {len(data)}, "{encoded}"}},' in code
         # No pool for a program that never creates a string.
         fixture.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
         assert 's_literal_pool' not in emit(fixture, audit=False)

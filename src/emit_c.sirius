@@ -2,8 +2,7 @@ import ir alias IR
 import lower alias Lower
 import escape alias Escape
 
-let OCTAL_RADIX = 8
-let OCTAL_HIGH_PLACE = 64
+let OCTAL_ESCAPE_WIDTH = 4
 let OPTIONAL_FORMAT_BUFFER_SIZE = 32
 
 export rec Result(code: string, error: string, line: i64)
@@ -59,15 +58,25 @@ def output(value: string, type: IR.OutputType, stderr: bool) -> string
 		IR.Text
 			return function + "string(" + value + ");\n"
 
+# Packed fixed-width octal escapes, in byte order (00–ff). Construct once
+# per emission, not once per byte; a slice still owns its own string.
+def byte_escapes() -> string
+	return ("\\000\\001\\002\\003\\004\\005\\006\\007\\010\\011\\012\\013\\014\\015\\016\\017\\020\\021\\022\\023\\024\\025\\026\\027\\030\\031\\032\\033\\034\\035\\036\\037" +
+		"\\040\\041\\042\\043\\044\\045\\046\\047\\050\\051\\052\\053\\054\\055\\056\\057\\060\\061\\062\\063\\064\\065\\066\\067\\070\\071\\072\\073\\074\\075\\076\\077" +
+		"\\100\\101\\102\\103\\104\\105\\106\\107\\110\\111\\112\\113\\114\\115\\116\\117\\120\\121\\122\\123\\124\\125\\126\\127\\130\\131\\132\\133\\134\\135\\136\\137" +
+		"\\140\\141\\142\\143\\144\\145\\146\\147\\150\\151\\152\\153\\154\\155\\156\\157\\160\\161\\162\\163\\164\\165\\166\\167\\170\\171\\172\\173\\174\\175\\176\\177" +
+		"\\200\\201\\202\\203\\204\\205\\206\\207\\210\\211\\212\\213\\214\\215\\216\\217\\220\\221\\222\\223\\224\\225\\226\\227\\230\\231\\232\\233\\234\\235\\236\\237" +
+		"\\240\\241\\242\\243\\244\\245\\246\\247\\250\\251\\252\\253\\254\\255\\256\\257\\260\\261\\262\\263\\264\\265\\266\\267\\270\\271\\272\\273\\274\\275\\276\\277" +
+		"\\300\\301\\302\\303\\304\\305\\306\\307\\310\\311\\312\\313\\314\\315\\316\\317\\320\\321\\322\\323\\324\\325\\326\\327\\330\\331\\332\\333\\334\\335\\336\\337" +
+		"\\340\\341\\342\\343\\344\\345\\346\\347\\350\\351\\352\\353\\354\\355\\356\\357\\360\\361\\362\\363\\364\\365\\366\\367\\370\\371\\372\\373\\374\\375\\376\\377")
+
 # Fixed-width octal escapes preserve every UTF-8 byte, including embedded NUL.
-def c_bytes(value: string) -> string
+def c_bytes(value: string, escapes: string) -> string
 	var parts = Array[string]()
 	for i in 0..len(value)
 		let byte = value.byte_at(i) or 0
-		# Pack the octal digits into one decimal integer. The leading 1
-		# preserves zero padding when str() formats the three digits.
-		let digits = str(1000 + (byte / OCTAL_HIGH_PLACE) * 100 + ((byte / OCTAL_RADIX) % OCTAL_RADIX) * 10 + byte % OCTAL_RADIX)
-		parts = parts.append("\\" + digits.slice(1, 4))
+		let start = byte * OCTAL_ESCAPE_WIDTH
+		parts = parts.append(escapes.slice(start, start + OCTAL_ESCAPE_WIDTH))
 	return "\"" + "".join(parts) + "\""
 
 def c_type(type: i64, table: IR.TypeTable) -> string
@@ -994,7 +1003,7 @@ def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, clea
 	let init = str(initialize or step.requires_empty)
 	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64]) -> string
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string) -> string
 	let program = function.body
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
@@ -1384,7 +1393,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				if literal >= 0
 					expression = "&s_literal_pool[" + str(literal) + "]"
 				else
-					expression = "s_string_from_bytes(" + c_bytes(value) + ", " + str(len(value)) + ")"
+					expression = "s_string_from_bytes(" + c_bytes(value, escapes) + ", " + str(len(value)) + ")"
 				lines = lines.append(store_named("store_string", names[!dst], expression, initialize))
 			IR.StringConcat(dst, left, right)
 				lines = lines.append(store_named("store_string", names[!dst], "s_string_concat(" + names[!left] + ", " + names[!right] + ")", initialize))
@@ -1558,7 +1567,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 # Pool IDs follow first occurrence in the verified module, never hash-table order.
 rec LiteralPool(ids: Dict[string, i64], code: string, register: string)
 
-def literal_pool(module: IR.Module) -> LiteralPool
+def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 	var ids = Dict[string, i64]()
 	var entries = Array[string]()
 	for function in module.functions
@@ -1567,7 +1576,7 @@ def literal_pool(module: IR.Module) -> LiteralPool
 				IR.StringConstant(dst, value)
 					if (ids.get(value) or -1) < 0
 						ids = ids.insert(value, len(entries))
-						entries = entries.append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value) + "},\n")
+						entries = entries.append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "},\n")
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
 					continue
 	if len(entries) == 0
@@ -1588,14 +1597,17 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	if loan_audit
 		lines = lines.append("#include \"loan_probe.h\"\n")
-	var pool = LiteralPool(Dict[string, i64](), "", "")
-	if static_literals
-		pool = literal_pool(module)
-		lines = lines.append(pool.code)
 	var has_strings = false
 	for function in module.functions
 		if IR.function_has_strings(function)
 			has_strings = true
+	var escapes = ""
+	if has_strings
+		escapes = byte_escapes()
+	var pool = LiteralPool(Dict[string, i64](), "", "")
+	if static_literals
+		pool = literal_pool(module, escapes)
+		lines = lines.append(pool.code)
 	lines = lines.append("static inline void store_dict(S_Dict **dst, S_Dict *value) { s_dict_release(*dst); *dst = value; }\n")
 	lines = lines.append("static inline void store_array(S_Array_i64 **dst, S_Array_i64 *value) { s_array_i64_release(*dst); *dst = value; }\n")
 	lines = lines.append("static inline int64_t array_index(const S_Array_i64 *a, int64_t i) { if (!a) s_panic(\"null array\"); if (i < 0 && a->length <= INT64_MAX && i >= -(int64_t)a->length) return i + (int64_t)a->length; return i; }\n")
@@ -1647,7 +1659,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			if report.error != ""
 				return Result("", function.name + ": " + report.error, module.line)
 			lines = lines.append(report.text)
-		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy, pool.ids)
+		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)

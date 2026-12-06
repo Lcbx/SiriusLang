@@ -1544,9 +1544,16 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   length before constructing comparison literals. On its matched graph it
   eliminates 236,367 slices and 216,766 literal allocations (heap ABI),
   without changing other computed-string operations, retain, or CoW counters.
-  The remaining 777,613 explicit computed-string creations are dominated by
-  C emission: investigate repeated slot/label formatting, byte escaping and
-  string assembly before new string representations or general frame regions.
+  The subsequent [packed byte escape experiment](benchmarks/computed_strings/byte-escapes.md)
+  replaces per-byte integer formatting and concatenation with a single slice
+  of a compilation-local 1 KiB escape table. On its matched graph it removes
+  83,369 heap allocator calls (55,585 with static pooling), without extra
+  retains, reallocation or CoW operations. Peak live buffers increase by one;
+  the small timing improvement is within run-to-run variation. There are
+  722,479 remaining explicit computed-string creations, dominated by C
+  emission. Next investigate reuse of formatted storage prefixes and physical
+  slot names, then repeated label/instruction assembly, before new string
+  representations or general frame regions.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess
