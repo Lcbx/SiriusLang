@@ -100,7 +100,7 @@ _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for o
 
 
 def _emits_c(args: list[str]) -> bool:
-	if len(args) > 1 and args[1] == '--loan-audit':
+	if len(args) > 1 and args[1] in ('--loan-audit', '--slot-audit', '--escape-report'):
 		args = [args[0], *args[2:]]
 	return ((len(args) == 3 and not args[1].startswith('--'))
 		or (len(args) == 4 and args[1] in _OWNERSHIP_OPTIONS)

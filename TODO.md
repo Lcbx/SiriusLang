@@ -1506,14 +1506,32 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   borrowed/consumed parameters). Treat unknown callees and unproven lifetimes as
   escaping, and track backing-storage aliases, not merely the slot holding a
   reference. Test direct and nested escapes, shared snapshots, loops and calls.
-  Record candidates and missed proofs before changing allocation policy;
-  escaping or unproven buffers stay on the heap.
+  Reporting-only first pass implemented in `src/escape.sirius` and exposed as
+  `--escape-report`. It uses verified logical reads (including loan owners),
+  conservative directed backing-flow edges across managed slots, mutations,
+  return and separate borrowed/owning call exposure, and exact cyclic SCC
+  membership. It merges definitions/fields and treats all calls as unproven;
+  it does not prove bounded lifetimes or sizes, perform interprocedural
+  summaries, or track clone allocations. Tests cover nested escapes, optional
+  and union payloads, snapshots, loops, recursive calls and overwritten
+  definitions under six policies. The new [site measurements](benchmarks/escape/README.md)
+  attribute 5,295,236 of 5,700,055 compiler backing creations. Of 1,172,670
+  restrictive shortlist executions (local, fixed extent, no update, noncyclic),
+  1,171,020 are string literals. **Investigate elimination of immutable literal
+  allocations first**, using the proposed static-literal sentinel only after
+  evaluating runtime/ARC costs and auditing contracts. Reassess residual
+  allocation sites before broadening escape precision or implementing regions.
+  Escaping or unproven buffers remain on the heap; even the shortlist is not
+  an allocation-policy proof.
 - [ ] **Region workloads first.** Add reproducible workloads before changing the
   runtime: short-lived numerical arrays, string assembly, nested managed
   temporaries, scratch allocations in loops, returned collections and a compiler
-  workload. Record allocation/reallocation requests, actual allocator calls,
-  peak live heap bytes, reserved region bytes (including unused capacity), RSS,
-  ARC/CoW counters and elapsed time. Distinguish fewer allocator calls from
+  workload. Initial scratch and existing accumulation workloads plus the
+  compiler fixed point are now covered by [site execution measurements](benchmarks/escape/README.md),
+  including exact ARC/CoW/allocator counters and peak live buffer counts.
+  These are not heap-byte or timing measurements. Before any region experiment,
+  extend the baseline to record peak live heap bytes, reserved region bytes
+  (including unused capacity), RSS and elapsed time. Distinguish fewer allocator calls from
   fewer copied elements or less retained memory, and keep the accumulation
   benchmarks and snapshot controls as regression checks.
 - [ ] **Region versus heap buffers.** Decide how to tell them apart before

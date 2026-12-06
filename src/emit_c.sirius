@@ -1,5 +1,6 @@
 import ir alias IR
 import lower alias Lower
+import escape alias Escape
 
 let OCTAL_RADIX = 8
 let OCTAL_HIGH_PLACE = 64
@@ -1546,7 +1547,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	lines = lines.append("}\n")
 	return "".join(lines)
 
-export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result
+export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool) -> Result
 	if slot_audit and (not early_drops or reuse or loan_audit)
 		return Result("", "slot audit requires dense early-drop emission without loan instrumentation", 0)
 	let prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
@@ -1607,12 +1608,20 @@ export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse
 			occupancy = IR.slot_audit_plan(function, module.functions, module.type_table)
 			if occupancy.error != ""
 				return Result("", function.name + ": " + occupancy.error, module.line)
+		if escape_report
+			let report = Escape.report_function(function, module.functions, module.type_table, id)
+			if report.error != ""
+				return Result("", function.name + ": " + report.error, module.line)
+			lines = lines.append(report.text)
 		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy)
 		if code == ""
 			return Result("", "unelaborated ownership instruction", module.line)
 		lines = lines.append(code)
 	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f" + str(module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
+
+export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result
+	return emit_mode_with_escape(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, false)
 
 export def emit(raw: IR.Module) -> Result
 	return emit_mode(raw, true, false, false, false, false)

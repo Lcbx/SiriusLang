@@ -12,7 +12,7 @@ BENCHMARKS = REWRITE / 'benchmarks'
 ENTRY = SOURCE / 'main.sirius'
 MODULES = tuple(SOURCE / name for name in (
     'lexer.sirius', 'parser.sirius', 'semantic.sirius', 'ir.sirius',
-    'lower.sirius', 'emit_c.sirius', 'modules.sirius'))
+    'lower.sirius', 'emit_c.sirius', 'modules.sirius', 'escape.sirius'))
 
 # The independent seed and all rewrite-built drivers use this runtime.
 BOOTSTRAP = REWRITE / 'bootstrap' / 'compiler.c'

@@ -1,0 +1,124 @@
+rec Box(value: string)
+rec Items(values: Array[string])
+rec Number(value: i64)
+let Outcome = Number | Box
+
+def local_text() -> i64
+	let text = "local"
+	return len(text)
+
+def returned_text() -> string
+	return "returned"
+
+def returned_nested() -> Outcome
+	return Outcome.Box(Box("nested"))
+
+def returned_array() -> Array[Box]
+	return [Box("element")]
+
+def returned_optional() -> Optional[string]
+	return string?("optional")
+
+def returned_dict() -> Dict[string, Box]
+	return Dict[string, Box]().insert("key", Box("value"))
+
+def extracted() -> string
+	let box = Box("projection")
+	return box.value
+
+def local_nested() -> i64
+	let boxes = [Box("contained")]
+	return len(boxes[!0].value)
+
+def fresh_slice() -> string
+	return "slice".slice(0, 3)
+
+def update_nested() -> Items
+	var items = Items(["first"])
+	items.values = items.values.append("second")
+	return items
+
+def snapshot() -> Array[i64]
+	var values = [1, 2]
+	let saved = values
+	values = values.append(3)
+	print(len(values))
+	return saved
+
+def choose(flag: bool) -> Array[i64]
+	var values = [1]
+	if flag
+		values = [2, 3]
+	return values
+
+def scratch(n: i64) -> i64
+	var total = 0
+	for i in 0..n
+		let pair = [i, 1]
+		total += pair[!0] + pair[!1]
+	return total
+
+def carried(n: i64) -> Array[string]
+	var values = Array[string]()
+	for i in 0..n
+		values = values.append(str(i))
+	return values
+
+def read(x: string, n: i64) -> i64
+	if n == 0
+		return len(x)
+	return read(x, n - 1)
+
+def through_borrow() -> i64
+	return read("borrowed", 2)
+
+def forward(x: string, n: i64) -> string
+	if n == 0
+		return x
+	return forward(x, n - 1)
+
+def through_owned() -> string
+	return forward("owned", 2)
+
+def trivial() -> i64
+	let values = [true, false]
+	if values[!0]
+		return len(values)
+	return 0
+
+def overwritten() -> string
+	var text = "old"
+	print(len(text))
+	text = "second"
+	return text
+
+def local_update() -> i64
+	var values = [1]
+	values = values.append(2)
+	return len(values)
+
+def main() -> i64
+	print(local_text())
+	print(returned_text())
+	match returned_nested()
+		Box(value)
+			print(value)
+		Number(value)
+			print(value)
+	print(returned_array()[!0].value)
+	print(returned_optional()!)
+	print(returned_dict()[!"key"].value)
+	print(extracted())
+	print(local_nested())
+	print(fresh_slice())
+	print(len(update_nested().values))
+	print(len(snapshot()))
+	print(len(choose(true)))
+	print(scratch(4))
+	print(len(carried(3)))
+	print(through_borrow())
+	print(through_owned())
+	print(trivial())
+	print(overwritten())
+	print(local_update())
+	return 0

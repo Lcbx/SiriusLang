@@ -178,6 +178,24 @@ independent of the reused interval/mapping calculation but trusts the dense
 reference, decoded MIR effects and helper contracts. See
 [implementation notes](COMPILER_INTERNALS.md#independent-physical-occupancy-checking-experimental).
 
+For backing allocation investigation, generate ordinary C with an opt-in
+escape report (comments only). It can precede any ownership policy, but is a
+separate diagnostic mode from the loan and slot audits:
+
+```sh
+.build/sirius --escape-report input.sirius .build/escape.c
+.build/sirius --escape-report --compile-modules src main .build/escape-compiler.c
+python tools/benchmark_rewrite_escape.py --compiler .build/sirius --size 1024 --json .build/escape.json
+python tests/test_rewrite_escape.py
+```
+
+The benchmark checks annotation-stripped C against ordinary output, counts
+actual site executions in temporary instrumented C, checks two deterministic
+runs against runtime ARC/CoW counters and the expected native output, and
+records per-site flags and peak live buffer count. It measures neither heap
+bytes nor region savings. See [backing allocation measurements](../benchmarks/escape/README.md)
+and [analysis contract](COMPILER_INTERNALS.md#backing-allocation-report-experimental).
+
 For initialization validation without ARC audit's managed-frame zeroing, use
 Clang with MemorySanitizer on Linux x86-64. The test compiles both ordinary C
 and the runtime at `-O0` with MSan and without `SIRIUS_ARC_AUDIT`. The opt-in

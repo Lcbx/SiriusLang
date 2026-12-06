@@ -1,0 +1,20 @@
+# Fixed-size loop temporaries, computed strings, nested elements, and a
+# collection returned from a helper. No allocation semantics are changed.
+rec Sample(values: Array[i64], label: string)
+
+def returned(n: i64) -> Array[i64]
+	return [n, n + 1]
+
+def benchmark(n: i64) -> i64
+	var sum = 0
+	for i in 0..n
+		let pair = [i, i + 1]
+		let label = "item-" + str(i)
+		let nested = [Sample(pair, label)]
+		if not nested[!0].label.starts_with("item-")
+			return -1
+		let other = returned(i)
+		if other[!1] != nested[!0].values[!1]
+			return -2
+		sum += nested[!0].values[!0]
+	return sum

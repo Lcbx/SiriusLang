@@ -51,6 +51,41 @@ It checks ordinary frame occupancy, not heap identities or lexical lifetime
 semantics independently. Retain the runtime ARC and loan audits and MSan as
 complementary checks. See [tooling](TOOLING.md#ordinary-emission-checks).
 
+## Backing allocation report (experimental)
+
+`--escape-report` requests a reporting-only analysis from `escape.sirius` on
+final verified logical MIR, using the same decoded logical read facts as the
+slot audit (including transitive loan owners). It does not participate in
+optimization or correctness. Each managed slot is a conservative carrier of
+backing identities, including the children of inline records, optionals and
+unions. Managed input-to-result edges model copies, moves, construction,
+projection, updates and possible call-result aliases. In-place updates also
+flow new children into the receiver. Fresh string results, fresh dictionaries,
+arguments and file reads do not share their input backing; fresh arrays can
+still retain managed elements. Clears and overwrites do not kill edges.
+
+Exposure flags propagate backwards along these edges until stable. The flags
+are a bitmask: 1 = possible return, 2 = borrowed call, 4 = owning call,
+8 = receiver update. A call flag is unproven exposure, not a confirmed escape;
+all direct calls are treated conservatively, including recursive calls. A
+separate iterative SCC calculation on the logical CFG marks allocation sites
+that can execute repeatedly within a frame. Backwards cleanup trampolines
+alone do not mark a cycle.
+
+The comments preceding each generated function are `S_ESCAPE_FUNCTION id name`
+and `S_ESCAPE_SITE id pc kind extent flags cyclic`. Each explicit fresh
+primary allocation is classified as a literal/computed string, specialized
+i64 array, generic array with managed or trivial elements, or dictionary.
+Extent is literal string payload bytes or initial array element count; -1 is
+unknown/flexible (including computed strings and dictionaries). CoW clones,
+allocator-internal allocations and conditional/multi-object helpers such as
+`read_text` and `arguments` are not site-attributed. The analysis is
+flow-insensitive, field-insensitive and intraprocedural; even flag-free sites
+are not proven safe for a region, and cyclic membership does not establish a
+loop bound. It trusts verified MIR effects and runtime contracts. No runtime
+or physical slot representation changes are made. Stripping the comments
+reproduces ordinary C in all ownership policies. See [measurements](../benchmarks/escape/README.md).
+
 ## Typed C ownership helpers
 
 The C emitter uses `ownership_helper` as the common retain/release helper-name
