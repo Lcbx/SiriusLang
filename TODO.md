@@ -1562,11 +1562,17 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   reallocations on both matched layouts, without added retains or CoW.
   Dense heap peak live buffers fall 17.9%; isolated timing improves the
   default heap/dense median by 7.2%, but other medians regress 1.1–4.4%.
-  Retain the focused change; monitor the mixed performance result. Next
-  measure a direct decimal formatter against the runtime's `snprintf`-based
-  `s_string_from_i64` (206,946 calls on this dense workload), preserving
-  signed extrema, allocation semantics and exact output. Avoid another
-  managed-string cache without an independently measured benefit.
+  Retain the focused change; monitor the mixed performance result. The
+  subsequent [direct integer formatter](benchmarks/computed_strings/integer-format/README.md)
+  replaces `snprintf` in `s_string_from_i64` with backwards decimal conversion
+  using an unsigned magnitude (including INT64_MIN). Both ABIs preserve exact
+  bytes and ownership counters. Direct construction/release microbenchmarks
+  improve 55.5–61.9% for small integers and 38.9–41.8% for wide integers on
+  Clang/GCC; whole-compiler timings remain mixed, with roughly 2% improvement
+  in the default configuration. Retain the focused change. Avoid another
+  managed-string cache without an independently measured benefit. Next measure
+  residual backing-allocation byte costs and peak live heap bytes, including
+  actual buffer capacity and growth, before considering region storage.
   In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess

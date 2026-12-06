@@ -1296,10 +1296,19 @@ bool s_string_ends_with(const S_String *s,const S_String *p) {
     return p->length<=s->length && !memcmp(s->data+s->length-p->length,p->data,p->length);
 }
 S_String *s_string_from_i64(int64_t value) {
-    char buf[64];
-    int n=snprintf(buf,sizeof(buf),"%" PRId64,value);
-    if (n<0 || (size_t)n>=sizeof(buf)) s_panic("integer formatting failed");
-    return s_string_from_bytes(buf,(size_t)n);
+    /* At most 19 decimal digits and a sign. Unsigned subtraction also
+       handles INT64_MIN without overflowing a signed intermediate. */
+    char buf[20];
+    char *end = buf + sizeof(buf);
+    char *start = end;
+    uint64_t magnitude = (uint64_t)value;
+    if (value < 0) magnitude = UINT64_C(0) - magnitude;
+    do {
+        *--start = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude);
+    if (value < 0) *--start = '-';
+    return s_string_from_bytes(start, (size_t)(end - start));
 }
 S_String *s_string_join(const S_String *sep,const S_Array *parts) {
     if (parts->size != sizeof(S_String *)) s_panic("join requires string array");
