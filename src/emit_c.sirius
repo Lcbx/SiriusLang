@@ -1003,7 +1003,7 @@ def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, clea
 	let init = str(initialize or step.requires_empty)
 	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.Function], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string) -> string
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string) -> string
 	let program = function.body
 	let names = layout.names
 	var lines = [declaration(function, id, table) + " {\nS_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
@@ -1596,16 +1596,14 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		return Result("", "escape report describes heap literal allocation sites; use ordinary emission", 0)
 	if slot_audit and (not early_drops or reuse or loan_audit)
 		return Result("", "slot audit requires dense early-drop emission without loan instrumentation", 0)
-	let prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
-	let module = prepared.module
-	let verified = prepared.layout
-	if verified.error != ""
-		return Result("", verified.error, module.line)
+	var prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
+	if prepared.layout.error != ""
+		return Result("", prepared.layout.error, prepared.module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	if loan_audit
 		lines = lines.append("#include \"loan_probe.h\"\n")
 	var has_strings = false
-	for function in module.functions
+	for function in prepared.module.functions
 		if IR.function_has_strings(function)
 			has_strings = true
 	var escapes = ""
@@ -1613,15 +1611,15 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		escapes = byte_escapes()
 	var pool = LiteralPool(Dict[string, i64](), "", "")
 	if static_literals
-		pool = literal_pool(module, escapes)
+		pool = literal_pool(prepared.module, escapes)
 		lines = lines.append(pool.code)
 	lines = lines.append("static inline void store_dict(S_Dict **dst, S_Dict *value) { s_dict_release(*dst); *dst = value; }\n")
 	lines = lines.append("static inline void store_array(S_Array_i64 **dst, S_Array_i64 *value) { s_array_i64_release(*dst); *dst = value; }\n")
 	lines = lines.append("static inline int64_t array_index(const S_Array_i64 *a, int64_t i) { if (!a) s_panic(\"null array\"); if (i < 0 && a->length <= INT64_MAX && i >= -(int64_t)a->length) return i + (int64_t)a->length; return i; }\n")
 	var has_managed_arrays = false
-	for function in module.functions
+	for function in prepared.module.functions
 		for type in function.types
-			if managed_array(module.type_table, type)
+			if managed_array(prepared.module.type_table, type)
 				has_managed_arrays = true
 	if has_managed_arrays
 		lines = lines.append("static inline void store_managed_array(S_Array **dst, S_Array *value) { s_array_release(*dst); *dst = value; }\n")
@@ -1629,51 +1627,61 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	if has_strings
 		lines = lines.append("static inline void store_string(S_String **dst, S_String *value) { s_string_release(*dst); *dst = value; }\n")
 	lines = lines.append("static int64_t signed_value(uint64_t n) { int64_t r; memcpy(&r, &n, sizeof r); return r; }\n")
-	lines = lines.append(value_definitions(module.type_table))
-	lines = lines.append(dict_item_helpers(module.type_table))
+	lines = lines.append(value_definitions(prepared.module.type_table))
+	lines = lines.append(dict_item_helpers(prepared.module.type_table))
 	if has_managed_arrays
-		lines = lines.append(array_item_helpers(module.type_table))
-	lines = lines.append(rewrap_definitions(module))
-	for id in 0..len(module.functions)
-		lines = lines.append(declaration(module.functions[!id], id, module.type_table) + ";\n")
-	var signatures = Array[IR.CallSignature]()
-	if loan_audit or slot_audit or escape_report
-		signatures = IR.call_signatures(module.functions)
-	for id in 0..len(module.functions)
-		let function = module.functions[!id]
+		lines = lines.append(array_item_helpers(prepared.module.type_table))
+	lines = lines.append(rewrap_definitions(prepared.module))
+	for id in 0..len(prepared.module.functions)
+		lines = lines.append(declaration(prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
+	# All body-dependent prepasses are complete. Preserve only call ABI facts
+	# across function emission; completed rows are no longer consulted.
+	let signatures = IR.call_signatures(prepared.module.functions)
+	let empty_function = IR.owned_function("", IR.plain_program([], 0, "", 0), [], IR.TYPE_I64, [])
+	let empty_intervals = Array[IR.SlotInterval]()
+	let empty_plan = IR.CleanupPlan([], [], [], [])
+	for id in 0..len(prepared.module.functions)
+		let function = prepared.module.functions[!id]
 		var intervals = Array[IR.SlotInterval]()
 		if reuse
-			intervals = verified.intervals[!id]
+			intervals = prepared.layout.intervals[!id]
 		var plan = IR.CleanupPlan([], [], [], [])
 		if early_drops
-			plan = verified.cleanups[!id]
-		let layout = slot_layout(function, module.type_table, intervals, reuse, plan, early_drops)
+			plan = prepared.layout.cleanups[!id]
+		let layout = slot_layout(function, prepared.module.type_table, intervals, reuse, plan, early_drops)
 		if len(layout.names) != len(function.types)
-			return Result("", function.name + ": invalid physical slot layout", module.line)
+			return Result("", function.name + ": invalid physical slot layout", prepared.module.line)
 		var audit = IR.LoanAuditPlan([], [], "")
 		var loan = LoanLayout([], "", "")
 		if loan_audit
-			audit = IR.loan_audit_plan(function, signatures, module.type_table)
+			audit = IR.loan_audit_plan(function, signatures, prepared.module.type_table)
 			if audit.error != ""
-				return Result("", function.name + ": " + audit.error, module.line)
+				return Result("", function.name + ": " + audit.error, prepared.module.line)
 			loan = loan_layout(function, layout.names, audit)
 			if loan.error != ""
-				return Result("", function.name + ": " + loan.error, module.line)
+				return Result("", function.name + ": " + loan.error, prepared.module.line)
 		var occupancy = IR.SlotAuditPlan([], "")
 		if slot_audit
-			occupancy = IR.slot_audit_plan(function, signatures, module.type_table)
+			occupancy = IR.slot_audit_plan(function, signatures, prepared.module.type_table)
 			if occupancy.error != ""
-				return Result("", function.name + ": " + occupancy.error, module.line)
+				return Result("", function.name + ": " + occupancy.error, prepared.module.line)
 		if escape_report
-			let report = Escape.report_function(function, signatures, module.type_table, id)
+			let report = Escape.report_function(function, signatures, prepared.module.type_table, id)
 			if report.error != ""
-				return Result("", function.name + ": " + report.error, module.line)
+				return Result("", function.name + ": " + report.error, prepared.module.line)
 			lines = lines.append(report.text)
-		let code = emit_function(function, id, module.type_table, module.functions, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes)
+		let code = emit_function(function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes)
 		if code == ""
-			return Result("", "unelaborated ownership instruction", module.line)
+			return Result("", "unelaborated ownership instruction", prepared.module.line)
 		lines = lines.append(code)
-	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv);" + pool.register + " return (int)signed_value(f" + str(module.entry) + "()); }\n")
+		# The prepared value is local. Clearing these rows releases their
+		# storage unless the caller deliberately retains a snapshot.
+		prepared.module.functions[!id] = empty_function
+		if reuse
+			prepared.layout.intervals[!id] = empty_intervals
+		if early_drops
+			prepared.layout.cleanups[!id] = empty_plan
+	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv);" + pool.register + " return (int)signed_value(f" + str(prepared.module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
 
 export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result

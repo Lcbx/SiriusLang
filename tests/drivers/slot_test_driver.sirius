@@ -71,4 +71,17 @@ def main() -> i64
 	if compacted.error != "" or combined.error != "" or compacted.code != combined.code
 		eprint(compacted.error + combined.error)
 		return 6
+	# Emission may reclaim its private prepared rows, never the caller's MIR.
+	# Re-emitting a live snapshot after other policies must produce the same C.
+	if IR.verify_module(module) != "" or Emit.emit(module).code != emitted.code or Emit.emit_reuse(module).code != reused.code
+		return 7
+	# A malformed later body must still be rejected before any rows are cleared.
+	var invalid = module
+	invalid.functions[!1].body.instructions[!0] = IR.Jump(-1)
+	let invalid_error = IR.verify_module(invalid)
+	let rejected = Emit.emit(invalid)
+	if invalid_error == "" or rejected.error != invalid_error or rejected.code != "" or IR.verify_module(invalid) != invalid_error
+		return 8
+	if Emit.emit(module).code != emitted.code
+		return 9
 	return 0

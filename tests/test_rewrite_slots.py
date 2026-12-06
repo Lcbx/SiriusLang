@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_support import run_command, build_runtime
 from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 from benchmark_rewrite_frames import instrument
 
 
@@ -52,7 +52,7 @@ def main():
         audited = root / 'runtime.o'
         build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
         run([compiler, '--compile-modules', root, 'Main', driver_c])
-        compile_rewrite_c(cache.cc, driver_c, driver, RUNTIME_C)
+        compile_rewrite_c(cache.cc, driver_c, driver, audited)
         run([driver, generated, reused])
         code = generated.read_text()
         original = generated.read_bytes()

@@ -2,13 +2,13 @@
 
 The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones and measurements remain in [the historical rewrite plan](docs/history/rewrite-plan.md) and the benchmark reports.
 
-## Compiler memory: active investigations
+## Compiler memory: measured work and deferred investigations
 
-- [ ] Measure C-emission phase memory separately from lowering and ownership preparation. Replace emitter-wide function-body dependencies with `CallSignature` metadata; determine whether the verified body, cleanup plan and slot intervals can be released after each function is emitted. Preserve literal-pool order, rewrap helper discovery, diagnostics and all audit modes. Avoid recomputation; retain the change only with measured benefit.
-- [ ] Investigate final combined-mode compaction lifetimes if profiling identifies substantial overlap; preserve the original module returned on errors.
+The current allocation campaign has addressed the demonstrated body overlaps and major clone lineages. Prioritize language conformance and correctness gates unless new phase-specific evidence identifies a substantial remaining memory cost.
 
 ### Deferred opportunities (reopen with new evidence)
 
+- Final combined-mode compaction lifetimes: investigate only if profiling attributes substantial overlap to this pass; preserve the original module returned on errors.
 - Transitive borrow read histories (`ir.expand_borrow_reads`): original and expanded rows overlap, but recent loan work substantially reduced allocation churn with little peak benefit. Reopen if read-history attribution establishes a material cost.
 - Lazy generic payload allocation: assess independently of the immortal i64 empty-header comparison. Specialized i64 arrays already defer empty payloads. Both flags remain opt-in; do not make a generic sentinel a prerequisite for lazy payloads. [Measurements](benchmarks/memory/empty-arrays.md) show allocation savings but mixed timing.
 
@@ -17,7 +17,7 @@ The active compiler is independently self-hosted on Linux. The original compiler
 - Fused pruning and arena-coordinate remapping increased peak heap by 0.64% despite fewer allocations. Reverted; do not revisit solely because `ir.prune` remains a peak label. A materially different compaction mechanism is needed. [Report](benchmarks/memory/mir-loan-predecessors.md).
 - Exact-capacity decoded flows reduced growth requests but not peak bytes. No capacity API added. [Report](benchmarks/memory/mir-flow-cow.md).
 
-Completed work and raw evidence: [array sites](benchmarks/memory/array-sites.md), [flow lifetimes](benchmarks/memory/mir-lifetimes.md), [body lifetimes](benchmarks/memory/mir-body-overlap.md), [flow CoW and final ID remap](benchmarks/memory/mir-flow-cow.md), [loan predecessors](benchmarks/memory/mir-loan-predecessors.md), [loan worklist](benchmarks/memory/mir-loan-walk.md), [parser imported-member CoW](benchmarks/memory/parser-imported-cow.md), [specialization worklist](benchmarks/memory/mir-specialization-worklist.md).
+Completed work and raw evidence: [array sites](benchmarks/memory/array-sites.md), [flow lifetimes](benchmarks/memory/mir-lifetimes.md), [body lifetimes](benchmarks/memory/mir-body-overlap.md), [flow CoW and final ID remap](benchmarks/memory/mir-flow-cow.md), [loan predecessors](benchmarks/memory/mir-loan-predecessors.md), [loan worklist](benchmarks/memory/mir-loan-walk.md), [parser imported-member CoW](benchmarks/memory/parser-imported-cow.md), [specialization worklist](benchmarks/memory/mir-specialization-worklist.md), [progressive C emission](benchmarks/memory/mir-emission-lifetimes.md).
 
 ## Correctness and promotion gates
 

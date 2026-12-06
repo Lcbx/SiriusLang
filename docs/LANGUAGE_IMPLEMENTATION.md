@@ -403,6 +403,14 @@ validation still runs. Changed bodies may clone once to preserve the original
 error snapshot, rather than grow a replacement by appending all instructions.
 The two passes retain their distinct discovery and validation responsibilities.
 See [specialization measurements](../benchmarks/memory/mir-specialization-worklist.md).
+C emission completes module-wide type/helper, literal-pool and prototype
+prepasses before clearing any verified rows. The emitter retains a call
+signature table, then releases each emitted function and its cleanup and
+interval rows from its private prepared value. Caller snapshots remain
+valid under normal CoW. This reduces post-verification emission peak bytes,
+not the earlier compiler-wide peak. The final string join already occurs
+with the prepared module dropped; its peak is unchanged. See [phase
+measurements](../benchmarks/memory/mir-emission-lifetimes.md).
 Loan stability uses the existing CFG partition: only block entries store
 predecessor lists, using the same inline/spill representation as decoded
 operand lists. Interior instructions have the implicit predecessor PC minus
