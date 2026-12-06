@@ -396,6 +396,13 @@ instruction arrays through owned local values when possible. Final generic
 ID remapping in `lower_graph` validates all targets but only rewrites changed
 call instructions; unchanged bodies are shared. Retained snapshots still
 have ordinary CoW semantics. See [measurements](../benchmarks/memory/mir-flow-cow.md).
+The earlier specialization worklist likewise rewrites only generic call
+sites, committing a changed function after successful resolution. It skips
+work entirely when the module graph contains no templates; final call-ID
+validation still runs. Changed bodies may clone once to preserve the original
+error snapshot, rather than grow a replacement by appending all instructions.
+The two passes retain their distinct discovery and validation responsibilities.
+See [specialization measurements](../benchmarks/memory/mir-specialization-worklist.md).
 Loan stability uses the existing CFG partition: only block entries store
 predecessor lists, using the same inline/spill representation as decoded
 operand lists. Interior instructions have the implicit predecessor PC minus

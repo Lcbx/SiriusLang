@@ -2,18 +2,22 @@
 
 The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones and measurements remain in [the historical rewrite plan](docs/history/rewrite-plan.md) and the benchmark reports.
 
-## Next: reduce remaining MIR allocation costs
+## Compiler memory: active investigations
 
-The [array site profile](benchmarks/memory/array-sites.md) attributes 99% of the simultaneous generic-array payload peak to five constructor lineages. The [flow lifetime change](benchmarks/memory/mir-lifetimes.md) releases decoded rows after their borrow rewrite. The [body lifetime change](benchmarks/memory/mir-body-overlap.md) separates call signatures from bodies and replaces superseded functions in the owned module, reducing the next matched peak requested heap by 9.0% with unchanged CoW copy counts. The independent generic-payload maximum remains unchanged.
+- [ ] Measure C-emission phase memory separately from lowering and ownership preparation. Replace emitter-wide function-body dependencies with `CallSignature` metadata; determine whether the verified body, cleanup plan and slot intervals can be released after each function is emitted. Preserve literal-pool order, rewrap helper discovery, diagnostics and all audit modes. Avoid recomputation; retain the change only with measured benefit.
+- [ ] Investigate final combined-mode compaction lifetimes if profiling identifies substantial overlap; preserve the original module returned on errors.
 
-The [decoded-flow and remap measurements](benchmarks/memory/mir-flow-cow.md) reduce logical generic-array copying by 19.2% and the matched default heap peak by 16.5%. Exact-capacity construction reduced growth requests but not peak bytes; no capacity API was added.
+### Deferred opportunities (reopen with new evidence)
 
-The [pruning and loan predecessor investigation](benchmarks/memory/mir-loan-predecessors.md) removes per-instruction predecessor arrays from loan analysis, reducing i64 allocation requests by 34.7% in dense mode and 30.4% in combined mode, with a 1.17% combined peak reduction. Fusing pruning with coordinate remapping did not reduce peak heap and was reverted. The [loan worklist investigation](benchmarks/memory/mir-loan-walk.md) replaces the growing queue with direct predecessor walks and reusable deferred alternatives, reducing i64 resize request volume by 13.0% / 13.6% with negligible peak savings.
+- Transitive borrow read histories (`ir.expand_borrow_reads`): original and expanded rows overlap, but recent loan work substantially reduced allocation churn with little peak benefit. Reopen if read-history attribution establishes a material cost.
+- Lazy generic payload allocation: assess independently of the immortal i64 empty-header comparison. Specialized i64 arrays already defer empty payloads. Both flags remain opt-in; do not make a generic sentinel a prerequisite for lazy payloads. [Measurements](benchmarks/memory/empty-arrays.md) show allocation savings but mixed timing.
 
-The [imported-member parser investigation](benchmarks/memory/parser-imported-cow.md) eliminates all 101 measured parser-node clones (16.89 MB logical copying), reducing total generic-array copying by 55.9% and dense peak heap by 2.70%. Combined peak is unchanged.
+### Rejected or inconclusive experiments
 
-- [ ] Inspect the earlier specialization worklist in `lower_graph`, which still rebuilds all bodies even when no generic call is resolved. Investigate ways to eliminate the remaining pruning input/output overlap without adding a source-level capacity or truncation primitive solely for compiler memory. The remaining peak labels are `ir.prune` and `ir.expand_borrow_reads`; investigate transitive read-history storage (especially duplicated original/expanded rows) separately from combined-mode compaction and C-emission lifetimes. Avoid recomputation and preserve diagnostics.
-- [ ] Assess lazy generic payload allocation independently of the immortal i64 empty-header comparison. Specialized i64 arrays already defer empty payloads. Both flags remain opt-in; do not make a generic sentinel a prerequisite for lazy payloads. The [empty-array measurements](benchmarks/memory/empty-arrays.md) establish allocation savings but mixed timing for the lazy policy.
+- Fused pruning and arena-coordinate remapping increased peak heap by 0.64% despite fewer allocations. Reverted; do not revisit solely because `ir.prune` remains a peak label. A materially different compaction mechanism is needed. [Report](benchmarks/memory/mir-loan-predecessors.md).
+- Exact-capacity decoded flows reduced growth requests but not peak bytes. No capacity API added. [Report](benchmarks/memory/mir-flow-cow.md).
+
+Completed work and raw evidence: [array sites](benchmarks/memory/array-sites.md), [flow lifetimes](benchmarks/memory/mir-lifetimes.md), [body lifetimes](benchmarks/memory/mir-body-overlap.md), [flow CoW and final ID remap](benchmarks/memory/mir-flow-cow.md), [loan predecessors](benchmarks/memory/mir-loan-predecessors.md), [loan worklist](benchmarks/memory/mir-loan-walk.md), [parser imported-member CoW](benchmarks/memory/parser-imported-cow.md), [specialization worklist](benchmarks/memory/mir-specialization-worklist.md).
 
 ## Correctness and promotion gates
 

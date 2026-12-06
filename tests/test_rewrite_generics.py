@@ -22,6 +22,24 @@ def source(value: str) -> str:
 
 
 VALID = [
+    # Mixed calls in one body: preserve ordinary targets and instruction order,
+    # cache repeated concrete calls, and discover a further template from relay.
+    ({'Main': '''def ordinary(x: i64) -> i64
+    return x + 1
+def leaf(value) -> i64
+    print(value)
+    return 7
+def relay(value) -> i64
+    return leaf(value) + ordinary(2)
+def main() -> i64
+    print(ordinary(3))
+    print(relay("text"))
+    print(ordinary(4))
+    print(relay(8))
+    print(relay("again"))
+    print(ordinary(5))
+    return 0
+'''}, b'4\ntext\n10\n5\n8\n10\nagain\n10\n6\n', 6),
     # A template between ordinary definitions shifts some call IDs, but not
     # others. The recursive specialization also needs its own remapped ID.
     ({'Main': '''def before(x: i64) -> i64
