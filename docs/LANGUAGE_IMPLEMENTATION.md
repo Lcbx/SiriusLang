@@ -401,6 +401,11 @@ writes, consumes, lexical activity and entry-path validity; it does not
 approximate a whole block by its endpoints. This reduces short-lived i64
 array allocations without changing the verifier boundary or ownership policy.
 See [measurements](../benchmarks/memory/mir-loan-predecessors.md).
+Cross-block proofs read their seeds directly from the read history, walk
+linear predecessors without queueing them, and reuse a stack of deferred
+join alternatives. A shared visited bitset prevents repeated instruction
+checks across seeds and loops. The stack stores pending alternatives, not
+the complete traversal history. See [measurements](../benchmarks/memory/mir-loan-walk.md).
 Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist with initialization facts

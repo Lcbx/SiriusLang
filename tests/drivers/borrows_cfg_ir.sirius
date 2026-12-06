@@ -55,6 +55,36 @@ def main() -> i64
 		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
 		if IR.verify_module(IR.Module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 			return 16
+	# Long paths, multiple seeds and repeated joins: process each path once,
+	# but do not stop the proof after a stable first read. Pending alternatives
+	# must survive a walk to the definition and be checked independently.
+	var long_paths: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 0)]
+	for n in 0..24
+		let start = len(long_paths)
+		long_paths = long_paths.append(IR.Branch(3, start + 3)).append(IR.Nop()).append(IR.Jump(start + 4)).append(IR.Nop())
+	for n in 0..16
+		long_paths = long_paths.append(IR.StringLength(4, 2))
+	long_paths = long_paths.append(IR.Return(4))
+	let second = len(long_paths)
+	long_paths[!4] = IR.Branch(3, second)
+	for n in 0..96
+		long_paths = long_paths.append(IR.Nop())
+	for n in 0..16
+		long_paths = long_paths.append(IR.StringLength(4, 2))
+	long_paths = long_paths.append(IR.Return(4))
+	if not inferred(long_paths, types, record.table, 2, 1)
+		return 17
+	for changed_pc in [6, 8, 98, second + 48]
+		var changed = long_paths
+		changed[!changed_pc] = IR.SetField(1, 0, 0, false)
+		if not inferred(changed, types, record.table, 2, -1)
+			return 18
+		changed[!2] = IR.BorrowField(2, 1, 0)
+		changed[!second - 1] = IR.ReturnTake(4, [0, 1])
+		changed[!len(changed) - 1] = IR.ReturnTake(4, [0, 1])
+		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+		if IR.verify_module(IR.Module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+			return 19
 	# Reexecuting the definition on the backedge refreshes the loan.
 	var loop: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 7), IR.SetField(1, 0, 0, false), IR.Jump(2), IR.StringLength(4, 2), IR.Return(4)]
 	if not inferred(loop, types, record.table, 2, 1)

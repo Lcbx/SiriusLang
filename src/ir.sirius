@@ -2774,34 +2774,53 @@ def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: 
 				return false
 		return true
 	var visited = zero_words(len(flows))
-	var queue = facts.reads[!slot].append(pc)
-	var cursor = 0
-	while cursor < len(queue)
-		let point = queue[!cursor]
-		cursor += 1
-		if initialized(visited, point)
-			continue
-		visited = live_set(visited, point)
-		if not loan_point_active(program, slot, owner, point)
-			return false
-		let flow = flows[!point]
-		if flow.dst == owner or contains_flow_slot(flow.consumed, owner) or mutation_slot(program.instructions[!point]) == owner
-			return false
-		if point == pc
-			continue
-		# Entry is a predecessor even when it also has loop backedges.
-		if point == 0
-			return false
-		let block = facts.blocks[!point]
-		if facts.blocks[!point - 1] == block
-			if not initialized(visited, point - 1)
-				queue = queue.append(point - 1)
-		else
-			let predecessors = facts.predecessors[!block]
-			for edge in 0..slot_count(predecessors)
-				let previous = slot_at(predecessors, edge)
-				if not initialized(visited, previous)
-					queue = queue.append(previous)
+	# Seed directly from read history, rather than copying it into a queue.
+	# Walk linear predecessors in place; only defer alternatives at joins.
+	# Reuse popped stack cells so capacity tracks pending paths, not visits.
+	let reads = facts.reads[!slot]
+	var pending = Array[i64]()
+	var depth = 0
+	for seed in 0..len(reads) + 1
+		var point = pc
+		if seed < len(reads)
+			point = reads[!seed]
+		while point >= 0 or depth > 0
+			if point < 0
+				depth -= 1
+				point = pending[!depth]
+			if initialized(visited, point)
+				point = -1
+				continue
+			visited = live_set(visited, point)
+			if not loan_point_active(program, slot, owner, point)
+				return false
+			let flow = flows[!point]
+			if flow.dst == owner or contains_flow_slot(flow.consumed, owner) or mutation_slot(program.instructions[!point]) == owner
+				return false
+			if point == pc
+				point = -1
+				continue
+			# Entry is a predecessor even when it also has loop backedges.
+			if point == 0
+				return false
+			let block = facts.blocks[!point]
+			if facts.blocks[!point - 1] == block
+				point -= 1
+			else
+				let predecessors = facts.predecessors[!block]
+				point = -1
+				for edge in 0..slot_count(predecessors)
+					let previous = slot_at(predecessors, edge)
+					if initialized(visited, previous)
+						continue
+					if point < 0
+						point = previous
+					else
+						if depth == len(pending)
+							pending = pending.append(previous)
+						else
+							pending[!depth] = previous
+						depth += 1
 	return true
 
 def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Flow], block_ids: Array[i64]) -> string
