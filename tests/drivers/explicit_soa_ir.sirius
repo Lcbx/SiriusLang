@@ -1,0 +1,51 @@
+import ir alias IR
+
+# The logical descriptor and operand rules must not depend on the C layout.
+def checked(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> string
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.verify_module(IR.Module([f], 0, table, "", 0))
+
+def main() -> i64
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("mass", i), IR.RecordField("valid", b)])
+	let array = IR.intern_array(row.table, row.id)
+	let soa = IR.intern_soa(array.table, row.id)
+	if soa.id == array.id or IR.find_soa(soa.table, row.id) != soa.id or IR.find_array(soa.table, row.id) != array.id
+		return 1
+	if IR.can_rewrap(soa.table, soa.id, array.id) or IR.can_rewrap(soa.table, array.id, soa.id)
+		return 8
+	if IR.intern_soa(soa.table, i).id != IR.NO_TYPE or IR.intern_soa(soa.table, soa.id).id != IR.NO_TYPE
+		return 9
+	var corrupt = soa.table
+	corrupt.entries[!soa.id].payload = i
+	if IR.verify_types(corrupt) == ""
+		return 10
+	corrupt = soa.table
+	corrupt.entries = corrupt.entries.append(soa.table.entries[!soa.id])
+	if IR.verify_types(corrupt) == ""
+		return 11
+	let types = [i, b, row.id, soa.id, i, i]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(3, [2], IR.NoTransfer()), IR.Constant(4, 0), IR.ColumnRead(5, 3, 4, 0), IR.Return(5)]
+	let error = checked(soa.table, code, types)
+	if error != ""
+		print(error)
+		return 2
+	var changed = code
+	changed[!5] = IR.ColumnRead(5, 3, 4, -1)
+	if checked(soa.table, changed, types) == ""
+		return 3
+	changed[!5] = IR.ColumnRead(5, 3, 4, 2)
+	if checked(soa.table, changed, types) == ""
+		return 4
+	changed[!5] = IR.ColumnRead(5, 3, 1, 0)
+	if checked(soa.table, changed, types) == ""
+		return 5
+	changed[!5] = IR.ColumnRead(5, 3, 4, 1)
+	if checked(soa.table, changed, types) == ""
+		return 6
+	var ordinary = types
+	ordinary[!3] = array.id
+	if checked(soa.table, code, ordinary) == ""
+		return 7
+	return 0

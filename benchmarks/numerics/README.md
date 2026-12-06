@@ -1,5 +1,9 @@
 # Numerical SoA experiments: contiguous column spans
 
+For the current explicit `SoA[T]` collection and measured row/column tradeoffs,
+see [explicit SoA](soa-explicit.md). The following records the earlier automatic
+layout experiments; their type identity and row-projection descriptions are historical.
+
 SIMD across independent elements is the principal motivation for contiguous
 columns. The current grouped SoA prototype is not yet a numerical kernel
 lowering implementation. These C11 kernels consume actual runtime array

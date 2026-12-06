@@ -47,7 +47,7 @@ def c_storage(table: IR.TypeTable, type: i64) -> CStorage
 			return CBoolean()
 		IR.String
 			return CString()
-		IR.Array
+		IR.Array | IR.ColumnArray
 			return array_storage(table.entries[!type].payload)
 		IR.Dictionary
 			return CDictionary()
@@ -61,24 +61,24 @@ def c_storage(table: IR.TypeTable, type: i64) -> CStorage
 # Experimental grouped columns share the opaque generic handle and its ARC
 # convention. Only primitive fields are eligible; no managed row can enter.
 def soa_record(table: IR.TypeTable, element: i64, enabled: bool) -> bool
-	if not enabled or not IR.is_record(table, element)
-		return false
-	let fields = table.entries[!element].fields
-	if len(fields) == 0
-		return false
-	for field in fields
-		if field.type != IR.TYPE_I64 and field.type != IR.TYPE_BOOL and not IR.has_kind(table, field.type, IR.Enum())
-			return false
-	return true
+	return enabled and IR.soa_element_supported(table, element)
 
-def soa_descriptor(table: IR.TypeTable, element: i64) -> string
+def soa_array(table: IR.TypeTable, type: i64, legacy: bool) -> bool
+	return IR.is_soa(table, type) or (legacy and IR.soa_element_supported(table, IR.array_element(table, type)))
+
+def soa_suffix(table: IR.TypeTable, type: i64) -> string
+	if IR.is_soa(table, type)
+		return "_explicit"
+	return ""
+
+def soa_descriptor(table: IR.TypeTable, element: i64, suffix: string) -> string
 	let name = "R" + str(element)
 	var fields = Array[string]()
 	let count = len(table.entries[!element].fields)
 	for i in 0..count
 		let field = "f" + str(i)
 		fields = fields.append("{offsetof(" + name + ", " + field + "), sizeof(((" + name + " *)0)->" + field + ")}")
-	return "static const S_SoaField soa_fields_" + name + "[] = {" + ", ".join(fields) + "};\nstatic const S_SoaLayout soa_" + name + " = {sizeof(" + name + "), " + str(count) + ", soa_fields_" + name + "};\n"
+	return "static const S_SoaField soa_fields_" + name + suffix + "[] = {" + ", ".join(fields) + "};\nstatic const S_SoaLayout soa_" + name + suffix + " = {sizeof(" + name + "), " + str(count) + ", soa_fields_" + name + suffix + "};\n"
 
 def managed_array(table: IR.TypeTable, type: i64) -> bool
 	return c_storage(table, type) == CGenericArray()
@@ -553,7 +553,7 @@ def equality_definition(table: IR.TypeTable, type: i64, soa: bool) -> string
 		if layout.storage == CIntegerArray()
 			return "static inline bool " + name + "(const S_Array_i64 *a, const S_Array_i64 *b) { if (a == b) return true; if (!a || !b || a->length != b->length) return false; for (size_t i = 0; i < a->length; ++i) if (a->data[i] != b->data[i]) return false; return true; }\n"
 		let c = c_type(element, table)
-		if soa_record(table, element, soa)
+		if soa_array(table, type, soa)
 			return "static inline bool " + name + "(const S_Array *a, const S_Array *b) { if (a == b) return true; if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) { " + c + "left = {0}, right = {0}; s_array_read_soa(a, (int64_t)i, &left); s_array_read_soa(b, (int64_t)i, &right); if (!" + equal_value(table, element, "left", "right") + ") return false; } return true; }\n"
 		let left = "*(" + c + "const *)s_array_at(a, (int64_t)i)"
 		let right = "*(" + c + "const *)s_array_at(b, (int64_t)i)"
@@ -678,17 +678,21 @@ def array_item_helpers(table: IR.TypeTable, soa: bool) -> string
 		let layout = array_layout(table, type)
 		let element = layout.element
 		let c = c_type(element, table)
-		let name = str(element)
+		let name = str(element) + soa_suffix(table, type)
 		if layout.managed_elements
 			parts = parts.append("static inline void copy_item_" + name + "(void *dst, const void *src) { *(" + c + "*)dst = " + retain_value(table, element, "*(" + c + "const *)src") + "; }\n")
 			parts = parts.append("static inline void drop_item_" + name + "(void *item) { " + release_value(table, element, "*(" + c + "const *)item") + "; }\n")
-		if soa_record(table, element, soa)
-			parts = parts.append(soa_descriptor(table, element))
+		if soa_array(table, type, soa)
+			parts = parts.append(soa_descriptor(table, element, soa_suffix(table, type)))
 			# Specialize the packed offset using target-C sizeof expressions.
 			var prefix = "0"
 			for field in 0..len(table.entries[!element].fields)
 				let member = "value.f" + str(field)
-				parts = parts.append("static inline " + c + " array_get_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + c + "value = {0}; S_SoaColumn column = s_array_soa_column(a, " + prefix + ", sizeof(" + member + ")); size_t index = s_soa_column_index(column, i); memcpy(&" + member + ", column.data + index * sizeof(" + member + "), sizeof(" + member + ")); return value; }\n")
+				if IR.is_soa(table, type)
+					let scalar = c_type(table.entries[!element].fields[!field].type, table)
+					parts = parts.append("static inline " + scalar + "array_column_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + scalar + "value; S_SoaColumn column = s_array_soa_column(a, " + prefix + ", sizeof(value)); size_t index = s_soa_column_index(column, i); memcpy(&value, column.data + index * sizeof(value), sizeof(value)); return value; }\n")
+				else
+					parts = parts.append("static inline " + c + " array_get_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + c + "value = {0}; S_SoaColumn column = s_array_soa_column(a, " + prefix + ", sizeof(" + member + ")); size_t index = s_soa_column_index(column, i); memcpy(&" + member + ", column.data + index * sizeof(" + member + "), sizeof(" + member + ")); return value; }\n")
 				prefix += " + sizeof(((" + c + "*)0)->f" + str(field) + ")"
 			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "value = {0}; if (!s_array_read_soa(a, managed_array_index(a, i), &value)) s_panic(\"index out of bounds\"); return value; }\n")
 		else
@@ -757,13 +761,13 @@ def rewrap_definition(table: IR.TypeTable, source: i64, target: i64, soa: bool) 
 		let c = c_type(from_element, table)
 		let converted = rewrap_expr(table, from_element, to_element, "*item", "move")
 		var lines = ["static inline S_Array *" + name + "(" + argument + ") {\n"]
-		if soa_record(table, to_element, soa)
-			lines = lines.append("S_Array *result = s_array_make_soa(0, NULL, &soa_R" + str(to_element) + ");\n")
+		if soa_array(table, target, soa)
+			lines = lines.append("S_Array *result = s_array_make_soa(0, NULL, &soa_R" + str(to_element) + soa_suffix(table, target) + ");\n")
 		else
 			lines = lines.append("S_Array *result = s_array_new(" + array_item_abi(table, to_layout) + ");\n")
 		lines = lines.append(audit_array_registration(to_layout, "result"))
 		lines = lines.append("bool move = take && s_array_is_unique(value);\nfor (size_t i = 0; i < s_array_length(value); ++i) {\n")
-		if soa_record(table, from_element, soa)
+		if soa_array(table, source, soa)
 			lines = lines.append(c + "row = {0}; s_array_read_soa(value, (int64_t)i, &row); " + c + "const *item = &row;\n")
 		else
 			lines = lines.append(c + "const *item = s_array_at(value, (int64_t)i);\n")
@@ -806,7 +810,7 @@ def rewrap_definitions(module: IR.Module, soa: bool) -> string
 			match instruction
 				IR.RewrapValue(dst, input, take_input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -1127,6 +1131,9 @@ def sum_op(instruction: IR.Instruction) -> SumOp
 				return SumOp(kind, dst, left, right)
 		IR.Branch(input, target)
 			return SumOp(kind, input, target, -1)
+		IR.ColumnRead(dst, input, index, field)
+			if input == 0
+				return SumOp(kind, dst, index, field)
 		(IR.ArrayRead | IR.ReadField)(dst, input, index, take_input)
 			if not take_input
 				return SumOp(kind, dst, input, index)
@@ -1149,32 +1156,44 @@ export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
 	if len(function.parameters) != 1 or function.result != IR.TYPE_I64 or IR.borrow_owner(function.borrows, 0) != 0
 		return -1
 	let array = function.parameters[!0]
-	if not IR.has_kind(table, array, IR.Array())
+	if not IR.is_array(table, array)
 		return -1
 	let element = table.entries[!array].payload
 	if not soa_record(table, element, true)
 		return -1
 	let code = function.body.instructions
 	# Avoid decoding large functions for this tiny kernel shape.
-	if len(code) > 40 or len(code) < 18
+	if len(code) > 40 or len(code) < 17
 		return -1
 	var ops = Array[SumOp]()
 	var pcs = Array[i64]()
 	var cleared = false
+	var explicit = false
 	for pc in 0..len(code)
 		let op = sum_op(code[!pc])
 		if op.kind < 0
 			return -1
 		if op.kind == IR.Instruction.index(IR.Nop)
 			continue
+		if op.kind == IR.Instruction.index(IR.ColumnRead)
+			# Normalize the explicit scalar read to the same logical pattern
+			# for the reduction proof only. -2 is not a real MIR slot.
+			if explicit or len(ops) != 10 or not IR.is_soa(table, array)
+				return -1
+			explicit = true
+			ops = ops.append(SumOp(IR.Instruction.index(IR.ArrayRead), -2, 0, op.b))
+			pcs = pcs.append(pc)
+			ops = ops.append(SumOp(IR.Instruction.index(IR.ReadField), op.a, -2, op.c))
+			pcs = pcs.append(pc)
+			continue
 		if op.kind == IR.Instruction.index(IR.Clear) or op.kind == IR.Instruction.index(IR.Drop)
-			if cleared or len(ops) != 12 or op.a != ops[!10].a
+			if explicit or cleared or len(ops) != 12 or op.a != ops[!10].a
 				return -1
 			cleared = true
 			continue
 		ops = ops.append(op)
 		pcs = pcs.append(pc)
-	if len(ops) != 18
+	if len(ops) != 18 or explicit != IR.is_soa(table, array)
 		return -1
 	let field = ops[!11].c
 	let fields = table.entries[!element].fields
@@ -1195,12 +1214,13 @@ export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
 	let result = ops[!16].a
 	# Disjoint logical roles: no overwritten bound, step, accumulator or owner.
 	var seen = [0]
-	for slot in [zero, accumulator, start, limit, index, one, condition, prior, subscript, row, value, sum, result]
+	for slot in [zero, accumulator, start, limit, index, one, condition, prior, subscript, value, sum, result]
 		if slot <= 0 or slot >= len(function.types) or IR.contains_slot(seen, slot)
 			return -1
 		seen = seen.append(slot)
-	if function.types[!row] != element
-		return -1
+	if not explicit
+		if row <= 0 or row >= len(function.types) or IR.contains_slot(seen, row) or function.types[!row] != element
+			return -1
 	var exit = ops[!7].b
 	var back = ops[!15].a
 	if exit < 0 or exit >= len(code) or back < 0 or back >= len(code)
@@ -1231,12 +1251,16 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	let program = function.body
 	let names = layout.names
 	var column_reads = Array[i64]()
+	var has_columns = soa
+	for type in function.types
+		if IR.is_soa(table, type)
+			has_columns = true
 	if soa
 		column_reads = IR.single_field_array_reads(function, functions, table)
 	var kernel = ""
-	if soa and len(audit.steps) == 0 and len(occupancy.steps) == 0
+	if has_columns and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		let field = soa_sum_field(function, table)
-		if field >= 0
+		if field >= 0 and soa_array(table, function.parameters[!0], soa)
 			kernel = soa_sum_kernel(table, table.entries[!function.parameters[!0]].payload, field)
 	var lines = [declaration(function, id, table) + " {\n" + kernel + "S_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
@@ -1377,8 +1401,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						else
 							data = "(int64_t[]){" + ", ".join(items) + "}"
 					if array.storage == CGenericArray()
-						if soa_record(table, element, soa)
-							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make_soa(" + str(len(items)) + ", " + data + ", &soa_R" + str(element) + ")", initialize))
+						if soa_array(table, function.types[!dst], soa)
+							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make_soa(" + str(len(items)) + ", " + data + ", &soa_R" + str(element) + soa_suffix(table, function.types[!dst]) + ")", initialize))
 						else
 							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + ", " + data + ", " + array_item_abi(table, array) + ")", initialize))
 						lines = lines.append(audit_array_registration(array, names[!dst]))
@@ -1388,8 +1412,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					let positions = IR.taken_positions(takes)
 					let items = construction_values(table, function.types, names, inputs, positions)
 					let data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
-					if soa_record(table, element, soa)
-						lines = lines.append("{ S_Array *constructed = s_array_make_soa(" + str(len(items)) + ", " + data + ", &soa_R" + str(element) + ");\n")
+					if soa_array(table, function.types[!dst], soa)
+						lines = lines.append("{ S_Array *constructed = s_array_make_soa(" + str(len(items)) + ", " + data + ", &soa_R" + str(element) + soa_suffix(table, function.types[!dst]) + ");\n")
 					else
 						lines = lines.append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", " + array_item_abi(table, array) + ");\n")
 					lines = lines.append(audit_array_registration(array, "constructed"))
@@ -1412,7 +1436,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					let element = array.element
 					let target = names[!dst]
 					if array.storage == CGenericArray()
-						if soa_record(table, element, soa)
+						if soa_array(table, function.types[!input], soa)
 							lines = lines.append("{ O" + str(type) + " value = {0}; value.has_value = s_array_read_soa(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")), &value.value);\n")
 						else
 							let ptr = "s_array_at(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))"
@@ -1421,6 +1445,11 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						lines = lines.append("}\n")
 					else
 						lines = lines.append(store_value(table, type, target, "s_array_i64_get(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))", initialize))
+			IR.ColumnRead(dst, input, subscript, field)
+				let type = function.types[!input]
+				let helper = "array_column_" + str(IR.array_element(table, type)) + soa_suffix(table, type) + "_field_" + str(field)
+				let read = helper + "(" + names[!input] + ", signed_value(" + names[!subscript] + "))"
+				lines = lines.append(store_value(table, function.types[!dst], names[!dst], read, initialize))
 			IR.ArrayRead(dst, input, subscript, take_input)
 				if take_input
 					lines = lines.append(indexed_take_statement(table, function.types, names, dst, input, subscript, false, initialize))
@@ -1428,8 +1457,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					let array = array_layout(table, function.types[!input])
 					let element = array.element
 					if array.storage == CGenericArray()
-						var helper = "array_get_" + str(element)
-						if soa_record(table, element, soa) and len(column_reads) != 0 and column_reads[!index] >= 0
+						var helper = "array_get_" + str(element) + soa_suffix(table, function.types[!input])
+						if not IR.is_soa(table, function.types[!input]) and soa_array(table, function.types[!input], soa) and len(column_reads) != 0 and column_reads[!index] >= 0
 							helper += "_field_" + str(column_reads[!index])
 						let read = helper + "(" + names[!input] + ", signed_value(" + names[!subscript] + "))"
 						lines = lines.append(store_value(table, element, names[!dst], read, initialize))
@@ -1822,7 +1851,7 @@ def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 					if (ids.get(value) or -1) < 0
 						ids = ids.insert(value, len(entries))
 						entries = entries.append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "},\n")
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
 					continue
 	if len(entries) == 0
 		return LiteralPool(ids, "", "")
@@ -1830,7 +1859,11 @@ def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 	return LiteralPool(ids, code, " s_string_register_literals(s_literal_pool, sizeof(s_literal_pool) / sizeof(*s_literal_pool));")
 
 export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, soa: bool) -> Result
-	if soa and escape_report
+	var has_columns = soa
+	for type in 0..len(raw.type_table.entries)
+		if IR.is_soa(raw.type_table, type)
+			has_columns = true
+	if has_columns and escape_report
 		return Result("", "escape report does not describe experimental SoA storage", 0)
 	if escape_report and static_literals
 		return Result("", "escape report describes heap literal allocation sites; use ordinary emission", 0)
@@ -1840,7 +1873,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	if prepared.layout.error != ""
 		return Result("", prepared.layout.error, prepared.module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
-	if soa
+	if has_columns
 		lines = lines.append("#ifndef SIRIUS_EXPERIMENTAL_SOA\n#error experimental SoA requires matching runtime and C flags\n#endif\n")
 	if loan_audit
 		lines = lines.append("#include \"loan_probe.h\"\n")

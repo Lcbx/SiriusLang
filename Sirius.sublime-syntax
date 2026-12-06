@@ -10,7 +10,7 @@ variables:
   identifier: '[A-Za-z_][A-Za-z_0-9]*'
   digits: '[0-9](?:_?[0-9])*'
   hex_digits: '[0-9A-Fa-f](?:_?[0-9A-Fa-f])*'
-  builtin_types: '(?:i64|f64|bool|string|Array|Dict|Any)'
+  builtin_types: '(?:i64|f64|bool|string|Array|SoA|Dict|Any)'
 
 contexts:
   prototype:

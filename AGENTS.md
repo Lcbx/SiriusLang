@@ -26,11 +26,12 @@ I/O and other effects belong in sequential code (compile-time effects are also
 permitted by the design). No user-facing `Any`, runtime reflection, general
 pointers, capturing closures in v1, tracing GC or GPU target.
 
-Target arrays have static rank, dynamic shape, CoW buffers and default SoA
-layout for records. Fusion, SIMD and parallelism preserve semantics; numerics
+Target arrays have static rank, dynamic shape and CoW buffers. Explicit
+`SoA[T]` is column-oriented; `Array[T]` is row-oriented. Preserve visible
+gather/scatter costs and do not implicitly convert between them. Fusion, SIMD and parallelism preserve semantics; numerics
 are deterministic by default. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
-current ARC and default array-of-struct storage are transitional. The opt-in
+current ARC and default array-of-struct storage are transitional. The explicit
 grouped SoA prototype is not the independent-column target; do not promote it
 without addressing gather cost and measuring numerical kernel throughput. Prefer
 portable C11 auto-vectorization first; evaluate SIMDe only against a measured

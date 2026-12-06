@@ -12,10 +12,13 @@ The committed C seed and compiler/IR drivers link this same runtime.
 
 ## Experimental grouped SoA
 
-`--experimental-soa` must precede the other emission options. Compile its
-output and the runtime with `-DSIRIUS_EXPERIMENTAL_SOA`. Default emitted C
-and the ordinary runtime remain available. This is a compiler experiment,
-not user-selectable logical type identity or the final column ABI.
+Explicit `SoA[Record]` requires compiling generated C and the runtime with
+`-DSIRIUS_EXPERIMENTAL_SOA`. It is a distinct logical type; ordinary `Array`
+remains AoS and can coexist with SoA in the same program. The historical
+`--experimental-soa` flag (before other emission options) is retained only for
+differential benchmarks. The grouped storage ABI is not the independent-column
+target. Whole-row extraction gathers, and append/replacement scatter fields;
+`rows.field[!i]` uses a dedicated scalar column read.
 
 The runtime adds one static-layout pointer to the opaque generic header in
 this build. A null layout denotes ordinary AoS. Eligible records have only

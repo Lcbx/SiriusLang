@@ -21,7 +21,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 
 - Familiar to Python users, with a small core and a rich standard library.
 - Pure value semantics: no aliasing surprises, easy parallelism, and replays and undo that are almost free.
-- Array programming as a core feature: fusion, SIMD, and SoA layout provided by the compiler.
+- Array programming as a core feature: fusion, SIMD, and explicit column-oriented collections.
 - Predictable performance, with tooling that shows where it is lost.
 - Deterministic numerics: the same program gives the same results on every machine.
 - A compiler small enough to understand and self-host, built on one typed MIR that serves native compilation and interpretation alike.
@@ -35,7 +35,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 
 ## 3. Design Principles
 
-1. **Semantics first, representation second.** Layout (SoA, inline versus boxed) and in-place mutation are optimizations that never change what a program means.
+1. **Semantics first, representation second.** Physical layout within a collection and in-place mutation are optimizations that never change what a program means. `Array[T]` and `SoA[T]` explicitly distinguish row and column operations.
 2. **Correct first, fast second.** Every program works without any optimization analysis. Analyses only remove costs.
 3. **Lenient by default, strict on request.** A missed optimization is a warning, not an error, and can be promoted to an error where it matters.
 4. **Small core.** If something can be written in the language itself, it lives in the standard library.
@@ -90,7 +90,7 @@ A provisional example (details such as multi-line lambdas are not final):
 ```sirius
 rec Particle(pos: Vec2[f32], vel: Vec2[f32], life: f32)
 
-def step(ps: Array[Particle], dt: f32) -> Array[Particle]
+def step(ps: SoA[Particle], dt: f32) -> SoA[Particle]
 	var next = ps
 	next.pos += next.vel * dt
 	next.life -= dt
@@ -425,7 +425,19 @@ Multi-index `a[i, j]` and partial indexing remain possible library extensions th
 
 ### 7.2 Arrays of records and column projection
 
-Arrays of records have ordinary array value semantics. Given `ps: Array[Particle]`, `ps.pos` projects an `Array[Vec2[f32]]`. A column update on a mutable root preserves other snapshots. Default SoA storage, per-column CoW, tagged-union and nested-array fallbacks are [implementation targets](docs/LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). Layout is not observable except through explicit layout contracts and copy diagnostics.
+`Array[T]` is a row-oriented collection; `SoA[T]` is a distinct column-oriented collection of records. Both have immutable value semantics and `len` counts rows. Ordinary `Array[Record]` does not implicitly become SoA. No implicit conversion exists between the two collection types.
+
+```sirius
+def sum_mass(particles: SoA[Particle]) -> i64
+    var total = 0
+    for i in 0..len(particles)
+        total += particles.mass[!i]
+    return total
+```
+
+Field-first access `ps.mass[!i]` reads a cell without gathering a row. Row-first access `ps[!i]` gathers a record; `ps.append(p)` and `ps[!i] = p` scatter its fields. Row operations visit the columns, and explicit conversion via row extraction and append transposes the data. Growth and shared writes can also entail copying. SoA is intended for workloads dominated by column operations, not a universally cheaper array representation.
+
+The target supports first-class column projections (`ps.mass` as an `Array[i64]`), optional indexing and direct column updates on mutable roots, preserving snapshots. Independent column CoW, tagged-union and nested-array handling are [implementation targets](docs/LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). The current grouped implementation supports checked scalar column reads and whole-row operations for nonempty flat records of integers, booleans and enums; it does not yet support column values or column writes.
 
 ### 7.3 Small vectors
 

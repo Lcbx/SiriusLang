@@ -8,7 +8,7 @@ This reference describes the active native compiler, not the full [language desi
 | --- | --- | --- |
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
-| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; opt-in grouped flat-record SoA prototype | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
+| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; explicit `SoA[T]` for grouped flat primitive records | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
@@ -387,6 +387,17 @@ and direct record formatting remain unimplemented.
 canonical aliases, constructor order, invalid records and managed-field ARC.
 
 ## Arrays and dictionaries
+
+`SoA[T]()` constructs a distinct, experimental column-oriented collection. `T`
+must be a nonempty flat record of `i64`, `bool` or enum fields. `len`, row
+append, checked/optional row indexing, row replacement and snapshots use the
+existing collection operations; extracting a row gathers its fields and writing
+one scatters them. `rows.field[!i]` reads a single column cell directly. Standalone
+column values, optional column reads and column writes are not yet supported.
+There is no implicit `Array`/`SoA` conversion or SoA array literal. Native builds
+with explicit SoA require `-DSIRIUS_EXPERIMENTAL_SOA` in the generated C and
+runtime. The legacy `--experimental-soa` emission mode remains for differential
+benchmarks only. Explicit SoA is selected by type without that compiler flag.
 
 `Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
 `bool`, `string`, a previously declared record, or another supported array

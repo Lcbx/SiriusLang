@@ -96,6 +96,7 @@ export enum NodeKind
 	Arguments
 	ReadText
 	WriteText
+	ColumnReceiver # Internal: resolved by semantic checking, never parsed directly.
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
@@ -443,7 +444,7 @@ def expression(p: State, minimum: i64) -> Parsed
 			next = argument.state
 			payload = argument.node
 		result = node(expect(next, ")"), OptionalConstruct(), payload, -1, token)
-	elif (matches(next, "Array") or matches(next, "Dict")) and next_matches(next, "[")
+	elif (matches(next, "Array") or matches(next, "SoA") or matches(next, "Dict")) and next_matches(next, "[")
 		let dictionary = matches(next, "Dict")
 		next = annotation(next)
 		next = expect(next, "(")
@@ -671,7 +672,7 @@ def annotation(p: State) -> State
 		result = expect(result, ",")
 		result = annotation(result)
 		return expect(result, "]")
-	if matches(result, "Array")
+	if matches(result, "Array") or matches(result, "SoA")
 		result.index += 1
 		result = expect(result, "[")
 		result = annotation(result)

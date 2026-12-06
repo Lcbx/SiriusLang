@@ -46,7 +46,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 	for declaration in parsed.constants
 		let target = name(parsed, declaration.token)
 		result.error_line = parsed.tokens[!declaration.token].line
-		if (reserved.get(target) or false) or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
+		if (reserved.get(target) or false) or target == "i64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
 			return constant_error(result, "duplicate or reserved constant: " + target)
 		reserved = reserved.insert(target, true)
 		let token = parsed.tokens[!declaration.value_token]
@@ -147,7 +147,7 @@ def resolve_type(parsed: Parser.State, token: i64, table: IR.TypeTable, records:
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let dict = IR.intern_dict(value.table, key.type, value.type)
 		return ResolvedType(dict.table, dict.id, value.next + 1)
-	if type_name == "Array"
+	if type_name == "Array" or type_name == "SoA"
 		if token + 1 >= len(parsed.tokens) or not name_matches(parsed, token + 1, "[")
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let inner = resolve_type(parsed, token + 2, table, records)
@@ -155,6 +155,9 @@ def resolve_type(parsed: Parser.State, token: i64, table: IR.TypeTable, records:
 			return ResolvedType(table, IR.NO_TYPE, token)
 		if not IR.runtime_type(inner.table, inner.type)
 			return ResolvedType(table, IR.NO_TYPE, token)
+		if type_name == "SoA"
+			let columns = IR.intern_soa(inner.table, inner.type)
+			return ResolvedType(columns.table, columns.id, inner.next + 1)
 		let array = IR.intern_array(inner.table, inner.type)
 		return ResolvedType(array.table, array.id, inner.next + 1)
 	if type_name == "Optional"
@@ -227,7 +230,13 @@ rec ResultRule(type: i64, parameter: i64, path: Array[string])
 
 def projected_result(table: IR.TypeTable, type: i64, path: Array[string]) -> i64
 	var current = type
+	var column_pending = false
 	for step in path
+		if column_pending
+			if step != ""
+				return IR.NO_TYPE
+			column_pending = false
+			continue
 		if step == ""
 			if IR.is_array(table, current)
 				current = IR.array_element(table, current)
@@ -236,10 +245,15 @@ def projected_result(table: IR.TypeTable, type: i64, path: Array[string]) -> i64
 			else
 				return IR.NO_TYPE
 		else
+			if IR.is_soa(table, current)
+				current = IR.array_element(table, current)
+				column_pending = true
 			let index = IR.field_index(table, current, step)
 			if index < 0
 				return IR.NO_TYPE
 			current = table.entries[!current].fields[!index].type
+	if column_pending
+		return IR.NO_TYPE
 	return current
 
 def append_projection(table: IR.TypeTable, rule: ResultRule, path: Array[string]) -> ResultRule
@@ -389,7 +403,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# canonical descriptors. A bare label call is valid only when unambiguous.
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
-		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
@@ -419,7 +433,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			let alias = parsed.unions[!union_cursor]
 			union_cursor += 1
 			let target = name(parsed, alias.token)
-			if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or (constructors.get(target) or Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE or (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Array" or target == "Optional" or target == "Dict"
+			if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or (constructors.get(target) or Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE or (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Optional" or target == "Dict"
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved union: " + target, parsed.tokens[!alias.token].line)
 			var variants = Array[IR.RecordField]()
 			for label in alias.labels
@@ -442,7 +456,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				error = "duplicate record or enum: " + target
 			elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 				error = "record name conflicts with enum label: " + target
-			elif target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Optional" or target == "Array" or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+			elif target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Optional" or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!record.token].line)
@@ -558,6 +572,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# precedes all its arguments. Index its consumer so its resolved type
 	# can seed argument contexts before those arguments are checked.
 	var collection_methods = Dict[i64, i64]()
+	var checked_column_receivers = Dict[i64, bool]()
 	# A plain assignment records the first RHS node, where its lexical
 	# target binding is already checked but the RHS is not. Only array
 	# literals currently consume this context.
@@ -602,6 +617,10 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					assignment_contexts = assignment_contexts.insert(node.right, id)
 			elif Parser.kind_is(node.kind, Parser.ArrayAppend()) or Parser.kind_is(node.kind, Parser.DictInsert())
 				collection_methods = collection_methods.insert(node.left, id)
+			elif Parser.kind_is(node.kind, Parser.ArrayRead())
+				let receiver = parsed.nodes[!node.left]
+				if Parser.kind_is(receiver.kind, Parser.FieldRead()) or Parser.kind_is(receiver.kind, Parser.QualifiedConstant())
+					checked_column_receivers = checked_column_receivers.insert(node.left, true)
 			elif Parser.kind_is(node.kind, Parser.OptionalConstruct()) and node.left >= 0
 				let resolved = resolve_type(parsed, node.token, type_table, record_types)
 				type_table = resolved.table
@@ -832,14 +851,16 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					error = accepted.error
 			Parser.ArrayLiteral
 				var element = integer
-				if name_matches(parsed, node.token, "Array")
+				if name_matches(parsed, node.token, "Array") or name_matches(parsed, node.token, "SoA")
 					let resolved = resolve_type(parsed, node.token, type_table, record_types)
 					type_table = resolved.table
 					type = resolved.type
 					element = IR.array_element(type_table, type)
 				else
 					let expected = contexts.get(i) or IR.NO_TYPE
-					if IR.is_array(type_table, expected)
+					if IR.is_soa(type_table, expected)
+						error = "SoA requires explicit construction and row append"
+					elif IR.is_array(type_table, expected)
 						element = IR.array_element(type_table, expected)
 						if IR.runtime_type(type_table, element)
 							type = expected
@@ -868,7 +889,13 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					arg = parsed.nodes[!arg].right
 			Parser.ArrayRead | Parser.ArrayGet
 				let source = types[!node.left]
-				if IR.is_dict(type_table, source)
+				let receiver = resolved_nodes[!node.left]
+				if Parser.kind_is(receiver.kind, Parser.ColumnReceiver())
+					let element = IR.array_element(type_table, types[!receiver.left])
+					type = type_table.entries[!element].fields[!references[!node.left]].type
+					if types[!node.right] != integer or not Parser.kind_is(node.kind, Parser.ArrayRead())
+						error = "SoA column read requires a checked i64 index"
+				elif IR.is_dict(type_table, source)
 					type = IR.dict_value(type_table, source)
 					if types[!node.right] != IR.dict_key(type_table, source)
 						error = "dictionary key type mismatch"
@@ -927,13 +954,24 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.array_element(type_table, types[!node.left]), conversions, "array assignment type mismatch")
 				conversions = accepted.conversions
 				error = accepted.error
+			Parser.ColumnReceiver
+				error = "unexpected internal column receiver"
 			Parser.FieldRead
 				let source = types[!node.left]
-				reference = IR.field_index(type_table, source, name(parsed, node.token))
-				if reference < 0
-					error = "unknown record field: " + name(parsed, node.token)
+				if IR.is_soa(type_table, source)
+					# An indexed column is a projection syntax, not a first-class
+					# value. No row or column value is materialized in a slot.
+					reference = IR.field_index(type_table, IR.array_element(type_table, source), name(parsed, node.token))
+					if reference < 0 or not (checked_column_receivers.get(i) or false)
+						error = "SoA field requires a known column and [!i]"
+					else
+						resolved_nodes[!i] = Parser.Node(Parser.ColumnReceiver(), node.left, -1, node.token, node.scope)
 				else
-					type = type_table.entries[!source].fields[!reference].type
+					reference = IR.field_index(type_table, source, name(parsed, node.token))
+					if reference < 0
+						error = "unknown record field: " + name(parsed, node.token)
+					else
+						type = type_table.entries[!source].fields[!reference].type
 			Parser.ArrayFieldUpdate
 				type = types[!node.left]
 				reference = IR.field_index(type_table, type, name(parsed, node.token))
@@ -1123,12 +1161,19 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let binding = bindings.get(receiver) or Binding(-1, false, -1)
 				if binding.node >= 0
 					let source = types[!binding.node]
-					reference = IR.field_index(type_table, source, member)
-					if reference < 0
-						error = "unknown record field: " + member
+					if IR.is_soa(type_table, source)
+						reference = IR.field_index(type_table, IR.array_element(type_table, source), member)
+						if reference < 0 or not (checked_column_receivers.get(i) or false)
+							error = "SoA field requires a known column and [!i]"
+						else
+							resolved_nodes[!i] = Parser.Node(Parser.ColumnReceiver(), binding.node, -1, node.token, node.scope)
 					else
-						type = type_table.entries[!source].fields[!reference].type
-						resolved_nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
+						reference = IR.field_index(type_table, source, member)
+						if reference < 0
+							error = "unknown record field: " + member
+						else
+							type = type_table.entries[!source].fields[!reference].type
+							resolved_nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 				else
 					let target = receiver + "." + member
 					# A direct argument to .index can be a module-qualified label.
