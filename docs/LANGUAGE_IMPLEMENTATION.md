@@ -393,6 +393,14 @@ instruction arrays through owned local values when possible. Final generic
 ID remapping in `lower_graph` validates all targets but only rewrites changed
 call instructions; unchanged bodies are shared. Retained snapshots still
 have ordinary CoW semantics. See [measurements](../benchmarks/memory/mir-flow-cow.md).
+Loan stability uses the existing CFG partition: only block entries store
+predecessor lists, using the same inline/spill representation as decoded
+operand lists. Interior instructions have the implicit predecessor PC minus
+one. The backwards proof still checks each visited instruction for owner
+writes, consumes, lexical activity and entry-path validity; it does not
+approximate a whole block by its endpoints. This reduces short-lived i64
+array allocations without changing the verifier boundary or ownership policy.
+See [measurements](../benchmarks/memory/mir-loan-predecessors.md).
 Local names
 are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist with initialization facts

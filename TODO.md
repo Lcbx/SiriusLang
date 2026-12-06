@@ -1,6 +1,6 @@
 # Development priorities
 
-The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones and measurements remain in [the historical rewrite plan](docs/history/rewrite-plan.md) and the benchmark reports.
+The active compiler is independently self-hosted on Linux. The original compiler has been removed. The [language design](LANGUAGE_DESIGN.md) defines intended semantics; the [supported subset](docs/LANGUAGE_SUBSET.md) records current behavior and [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) describes the compiler and optimization policies. This is an active backlog, not a feature inventory or a running changelog. Earlier milestones and measurements remain in [the historical rewrite plan](docs/history/rewrite-plan.md) and the benchmark reports.
 
 ## Next: reduce remaining MIR allocation costs
 
@@ -8,13 +8,15 @@ The [array site profile](benchmarks/memory/array-sites.md) attributes 99% of the
 
 The [decoded-flow and remap measurements](benchmarks/memory/mir-flow-cow.md) reduce logical generic-array copying by 19.2% and the matched default heap peak by 16.5%. Exact-capacity construction reduced growth requests but not peak bytes; no capacity API was added.
 
+The [pruning and loan predecessor investigation](benchmarks/memory/mir-loan-predecessors.md) removes per-instruction predecessor arrays from loan analysis, reducing i64 allocation requests by 34.7% in dense mode and 30.4% in combined mode, with a 1.17% combined peak reduction. Fusing pruning with coordinate remapping did not reduce peak heap and was reverted.
+
 - [ ] Investigate remaining parser `node` CoW (largest measured clone lineage), including alias lifetimes in generated C. Measure logical copy volume and peak separately.
-- [ ] Inspect the earlier specialization worklist in `lower_graph`, which still rebuilds all bodies even when no generic call is resolved. The new peak labels point to `ir.prune` (dense) and `ir.stable_loan` (combined); confirm the owning lifetimes before changing those passes, combined-mode compaction or C-emission. Avoid recomputation and preserve diagnostics.
+- [ ] Inspect the earlier specialization worklist in `lower_graph`, which still rebuilds all bodies even when no generic call is resolved. Investigate ways to eliminate the remaining pruning input/output overlap without adding a source-level capacity or truncation primitive solely for compiler memory. The remaining peak labels are still `ir.prune` and `ir.stable_loan`; inspect the backwards traversal worklist and its read/visited storage separately from combined-mode compaction and C-emission lifetimes. Avoid recomputation and preserve diagnostics.
 - [ ] Assess lazy generic payload allocation independently of the immortal i64 empty-header comparison. Specialized i64 arrays already defer empty payloads. Both flags remain opt-in; do not make a generic sentinel a prerequisite for lazy payloads. The [empty-array measurements](benchmarks/memory/empty-arrays.md) establish allocation savings but mixed timing for the lazy policy.
 
 ## Correctness and promotion gates
 
-Ownership optimization must remain optional for correctness. Keep the conservative and scope-only differential paths, exact ARC scans, native loan audit, independent occupancy checker and ordinary MemorySanitizer tests. Their remaining trust boundaries are documented in [implementation](LANGUAGE_IMPLEMENTATION.md) and [runtime contracts](runtime/README.md).
+Ownership optimization must remain optional for correctness. Keep the conservative and scope-only differential paths, exact ARC scans, native loan audit, independent occupancy checker and ordinary MemorySanitizer tests. Their remaining trust boundaries are documented in [implementation](docs/LANGUAGE_IMPLEMENTATION.md) and [runtime contracts](runtime/README.md).
 
 - [ ] Complete native Windows fixed-point and ownership tests; run the [slot promotion benchmark](benchmarks/frames/README.md) with verified PE stack reservations. Linux evidence favors physical reuse (51–97% lower observed stack-write extent); dense remains default until the Windows gate is met. Do not couple promotion to combined lifetime cleanup.
 - [ ] Extend lexical lifetime/last-use/borrow verification for any demonstrated remaining cases: multiple-definition loans, path-sensitive mutation, overwrites, consumes, loop/branch joins and early exits. Check transitive owners, nested aggregates and repeated operands. Preserve sparse initialization in ordinary (non-ARC) builds. The existing audit layers are complementary, not a proof against common-mode emitter or runtime-helper faults.

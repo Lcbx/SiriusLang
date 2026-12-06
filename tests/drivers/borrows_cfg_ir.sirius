@@ -40,6 +40,21 @@ def main() -> i64
 	let bad = IR.Function("main", IR.plain_program(invalid, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
 	if IR.verify_module(IR.Module([bad], 0, record.table, "", 0)) == ""
 		return 3
+	# Four predecessors force the packed predecessor list to spill. Every
+	# incoming path must be visited, including the last fallthrough edge.
+	let fan_in: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 7), IR.Nop(), IR.Jump(15), IR.Branch(3, 10), IR.Nop(), IR.Jump(15), IR.Branch(3, 13), IR.Nop(), IR.Jump(15), IR.Nop(), IR.Nop(), IR.StringLength(4, 2), IR.Return(4)]
+	if not inferred(fan_in, types, record.table, 2, 1)
+		return 14
+	for pc in [5, 8, 11, 13]
+		var changed = fan_in
+		changed[!pc] = IR.SetField(1, 0, 0, false)
+		if not inferred(changed, types, record.table, 2, -1)
+			return 15
+		changed[!2] = IR.BorrowField(2, 1, 0)
+		changed[!16] = IR.ReturnTake(4, [0, 1])
+		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+		if IR.verify_module(IR.Module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+			return 16
 	# Reexecuting the definition on the backedge refreshes the loan.
 	var loop: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 7), IR.SetField(1, 0, 0, false), IR.Jump(2), IR.StringLength(4, 2), IR.Return(4)]
 	if not inferred(loop, types, record.table, 2, 1)

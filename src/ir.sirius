@@ -2661,11 +2661,14 @@ def decoded_slot_intervals(function: Function, flows: Array[Flow], boundaries: B
 
 # Single-definition loans may cross CFG edges. Keep the common block-local
 # proof cheap, and walk predecessors only for cross-block reads.
-rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Array[i64]])
+rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[FlowSlots])
 
 # Only loan destinations need read/definition histories, and only their
 # immediate owners need change histories. Keep slot-indexed storage so the
 # stability proof works unchanged for both proposed and explicit loans.
+# Only block entries need predecessor lists. Interior PCs have exactly one
+# predecessor, pc - 1. Pack entry lists inline, spilling high fan-in or wide
+# PCs exactly as for decoded operands. Preserve all edges and their order.
 # A candidate with multiple definitions will be rejected before its owner
 # history is consulted, so one proposed owner per destination suffices.
 def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], parameters: i64, block_ids: Array[i64]) -> BorrowFacts
@@ -2676,20 +2679,23 @@ def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], p
 		let owner = candidates[!slot]
 		if owner >= 0
 			owners[!owner] = true
+	var ids = block_ids
+	if len(ids) == 0
+		ids = block_boundaries(flows).ids
 	var first = Array[i64]()
 	var last = Array[i64]()
 	var definitions = Array[i64]()
 	var changes = Array[Array[i64]]()
 	var reads = Array[Array[i64]]()
-	var predecessors = Array[Array[i64]]()
+	var predecessors = Array[FlowSlots]()
 	for slot in 0..program.slots
 		first = first.append(len(flows))
 		last = last.append(-1)
 		definitions = definitions.append(0)
 		changes = changes.append([])
 		reads = reads.append([])
-	for pc in 0..len(flows)
-		predecessors = predecessors.append([])
+	for block in 0..ids[!len(ids) - 1] + 1
+		predecessors = predecessors.append(inline_slots(0, -1, -1, -1))
 	for pc in 0..len(flows)
 		let flow = flows[!pc]
 		for flow_operand in 0..slot_count(flow.inputs)
@@ -2715,11 +2721,9 @@ def borrow_facts(program: Program, flows: Array[Flow], candidates: Array[i64], p
 			var successor = flow.next
 			if edge == 1
 				successor = flow.other
-			if successor >= 0
-				predecessors[!successor] = predecessors[!successor].append(pc)
-	var ids = block_ids
-	if len(ids) == 0
-		ids = block_boundaries(flows).ids
+			if successor >= 0 and (successor != pc + 1 or ids[!successor] != ids[!pc])
+				let block = ids[!successor]
+				predecessors[!block] = append_slot(predecessors[!block], pc)
 	return BorrowFacts(first, last, definitions, changes, ids, reads, predecessors)
 
 # Add effective reads from proposed descendants. Use original direct reads
@@ -2788,9 +2792,16 @@ def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: 
 		# Entry is a predecessor even when it also has loop backedges.
 		if point == 0
 			return false
-		for previous in facts.predecessors[!point]
-			if not initialized(visited, previous)
-				queue = queue.append(previous)
+		let block = facts.blocks[!point]
+		if facts.blocks[!point - 1] == block
+			if not initialized(visited, point - 1)
+				queue = queue.append(point - 1)
+		else
+			let predecessors = facts.predecessors[!block]
+			for edge in 0..slot_count(predecessors)
+				let previous = slot_at(predecessors, edge)
+				if not initialized(visited, previous)
+					queue = queue.append(previous)
 	return true
 
 def verify_borrows(program: Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Flow], block_ids: Array[i64]) -> string
