@@ -2,7 +2,8 @@
 """Compare dense and reused native hosts at identical output policies.
 
 Builds are parallel, translations serial. Linux also uses the existing stack
-probe; other platforms use an ordinary executable and report no watermark.
+probe; Windows can test explicit PE stack reserves without a watermark.
+Other platforms use an ordinary executable.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ import os
 import platform
 import re
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -63,6 +65,56 @@ def constrained_stack(binary, mode, reference, output, limits):
     return results
 
 
+def pe_stack_reserve(path):
+    """Read SizeOfStackReserve from a PE32 or PE32+ optional header."""
+    with path.open('rb') as binary:
+        dos = binary.read(64)
+        if len(dos) != 64 or dos[:2] != b'MZ':
+            raise ValueError(f'{path}: missing DOS header')
+        binary.seek(struct.unpack_from('<I', dos, 60)[0])
+        coff = binary.read(24)
+        if len(coff) != 24 or coff[:4] != b'PE\0\0':
+            raise ValueError(f'{path}: missing PE header')
+        size = struct.unpack_from('<H', coff, 20)[0]
+        optional = binary.read(size)
+        if len(optional) != size or size < 2:
+            raise ValueError(f'{path}: truncated PE optional header')
+        magic = struct.unpack_from('<H', optional)[0]
+        fmt = {0x10b: '<I', 0x20b: '<Q'}.get(magic)
+        if fmt is None or size < 72 + struct.calcsize(fmt):
+            raise ValueError(f'{path}: unsupported PE optional header')
+        return struct.unpack_from(fmt, optional, 72)[0]
+
+
+def windows_constrained_stack(cc, flags, objects, directory, mode, reference, output, limits):
+    """Relink identical native objects with verified stack reserve sizes.
+
+    Do not classify arbitrary crashes as stack overflow. Windows reports
+    STATUS_STACK_OVERFLOW (0xc00000fd); normalize signed/unsigned exit codes.
+    """
+    results = {}
+    for kib in limits:
+        binary = executable_path(directory / f'stack-{kib}')
+        reserve = kib * 1024
+        run([cc, *flags, *objects, *link_flags(cc, stack_reserve_bytes=reserve), '-o', binary])
+        actual = pe_stack_reserve(binary)
+        if actual != reserve:
+            raise RuntimeError(f'{binary}: expected stack reserve {reserve}, got {actual}')
+        output.unlink(missing_ok=True)
+        result = subprocess.run([str(x) for x in (binary, option(mode), SOURCE, 'main', output)],
+                                capture_output=True, timeout=300)
+        if result.returncode == 0:
+            if result.stdout or result.stderr or output.read_bytes() != reference.read_bytes():
+                raise RuntimeError(f'{binary}, {mode}: constrained output mismatch at {kib} KiB')
+            status = 'fixed point'
+        elif (result.returncode & 0xffffffff) == 0xc00000fd:
+            status = 'STATUS_STACK_OVERFLOW'
+        else:
+            raise RuntimeError(f'{binary}, {mode}: unexpected constrained result: {result}')
+        results[str(kib)] = {'reserve_bytes': actual, 'result': status}
+    return results
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--compiler', type=Path, required=True)
@@ -71,7 +123,7 @@ def main():
     p.add_argument('--repeats', type=int, default=3)
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--stack-limit-kib', type=int, action='append',
-                   help='optional Linux main-thread stack limit, repeat for multiple limits')
+                   help='Linux main-thread limit or Windows PE stack reserve; repeat for multiple sizes')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
     if args.repeats < 1 or args.jobs < 1:
@@ -79,9 +131,12 @@ def main():
     ccs = list(dict.fromkeys(require_cc(cc) for cc in args.cc))
     opts = list(dict.fromkeys(args.optimization or ('0', '2')))
     stack = platform.system() == 'Linux' and platform.machine() in ('x86_64', 'aarch64')
+    windows = platform.system() == 'Windows'
     limits = list(dict.fromkeys(args.stack_limit_kib or ()))
-    if limits and (not stack or any(kib < 1 for kib in limits)):
-        p.error('stack limits require Linux x86_64/aarch64 and positive KiB values')
+    if limits and (not (stack or windows) or any(kib < 1 for kib in limits)):
+        p.error('stack limits require Linux x86_64/aarch64 or Windows and positive KiB values')
+    if windows and any(kib % 64 for kib in limits):
+        p.error('Windows stack reserves must be multiples of 64 KiB')
     compiler = args.compiler.resolve()
     report = {'platform': platform.platform(), 'machine': platform.machine(),
               'compiler_sha256': digest(compiler), 'runtime_sha256': digest(RUNTIME_C),
@@ -121,6 +176,13 @@ def main():
                     name, size, kind = line.rsplit('\t', 2)
                     frames.append({'function': name.split(':')[-1], 'bytes': int(size), 'kind': kind})
                 row['largest_reported_frames'] = sorted(frames, key=lambda x: -x['bytes'])[:5]
+            elif windows and limits:
+                # Relink the same objects for every stack reservation.
+                objects = (directory / 'compiler.o', directory / 'runtime.o')
+                for source, obj in zip((references[mode], RUNTIME_C), objects):
+                    run([cc, *flags, '-I', RUNTIME, '-c', source, '-o', obj])
+                run([cc, *flags, *objects, *link_flags(cc), '-o', binary])
+                row['default_pe_stack_reserve_bytes'] = pe_stack_reserve(binary)
             else:
                 run([cc, *flags, '-I', RUNTIME, references[mode], RUNTIME_C,
                      *link_flags(cc), '-o', binary])
@@ -166,6 +228,12 @@ def main():
                     row['main_stack_limits_KiB'] = constrained_stack(
                         binary, row['host_layout'], references[row['host_layout']],
                         root / 'out.c', limits)
+            elif windows and limits:
+                directory = binary.parent
+                row['pe_stack_reserves_KiB'] = windows_constrained_stack(
+                    row['cc'], row['flags'], (directory / 'compiler.o', directory / 'runtime.o'),
+                    directory, row['host_layout'], references[row['host_layout']],
+                    root / 'out.c', limits)
             report['builds'].append(row)
     args.json.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 

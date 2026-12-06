@@ -22,14 +22,14 @@ C_FLAGS = ('-std=c11', '-O0', '-Wall', '-Wextra', '-Werror', '-pedantic')
 # Windows PE executables default to a small stack; self-hosting needs more.
 # MSVC link.exe and MinGW GNU ld use different flags. Include the math library
 # only where it is separate from the C runtime (not with the MSVC/UCRT target).
-def link_flags(cc: str) -> tuple[str, ...]:
+def link_flags(cc: str, *, stack_reserve_bytes: int = 16 * 1024 * 1024) -> tuple[str, ...]:
 	if sys.platform != 'win32':
 		return ('-lm',)
 	target = execute([cc, '-dumpmachine']).stdout.strip().lower()
 	if 'msvc' in target:
-		return ('-Xlinker', '/STACK:16777216')
+		return ('-Xlinker', f'/STACK:{stack_reserve_bytes}')
 	if 'mingw' in target or 'windows-gnu' in target:
-		return ('-Wl,--stack,16777216', '-lm')
+		return (f'-Wl,--stack,{stack_reserve_bytes}', '-lm')
 	raise RuntimeError(f'Unsupported Windows C compiler target: {target!r}')
 
 

@@ -1,0 +1,523 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "compiler_sha256": "6fe03da34315ef54cf39bcd1c104567913a048538a801e503726255c4412646b",
+  "runtime_sha256": "70e79b1a1a01c4702557298b655c25ef050d431adff7fda3fbce5f0019528af8",
+  "runtime_header_sha256": "59045c63c89c01588c50cae51759eb58d925aec0529cee98429255faa7f1e611",
+  "stack_probe_sha256": "54b19df7445f8d942dfc95e95bb471f0f2d3a8479d047499da706e49dede92a4",
+  "sources": {
+    "emit_c.sirius": "d03214b025cfceb87d873be0d6045aff941d73e69145146aaef4b21aea6f83af",
+    "ir.sirius": "50122b592df585f494f6b21e7d9bdde7702a216e65cd78aa21bbe2e558731f66",
+    "lexer.sirius": "57c515c8c4fa41ade10d9bb62b11951dc059cbd533308e068db590008abe7333",
+    "lower.sirius": "3f04d108224cd2d92f6a30f2bee7790c86e1b454fc059f069ec83e075c71ddaf",
+    "main.sirius": "7a488b231fc373c0f60a9dda09aa03a75f2c833db512f1f815947c27f37858bc",
+    "modules.sirius": "93a3ea189b9970681609f2e244227f882986e71eab8e0cdb6b5d85205be6d12e",
+    "parser.sirius": "d660e8b93233da2b7f11c2c60050bb6728e3ccf5c4e72663e5a033332f010eff",
+    "semantic.sirius": "702c38185fffc60065c125ba798f60d636a53e8eadbaa6a58b2ba6ead9ca4fdc"
+  },
+  "repeats": 3,
+  "reference": {
+    "default": {
+      "sha256": "9acc13281f9fa7399a481dcfee14724e1c22b3399f784d1ac4d7bd48c87ad3ef",
+      "bytes": 5052819
+    },
+    "reuse-slots": {
+      "sha256": "17cacfe4bcda0cc4fd40ee6123a4549570dc9071ededc76468aea543150855be",
+      "bytes": 4878360
+    }
+  },
+  "builds": [
+    {
+      "cc": "/usr/local/swift/usr/bin/clang",
+      "version": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+      "flags": [
+        "-std=c11",
+        "-O0",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic",
+        "-Wno-unused-function"
+      ],
+      "host_layout": "default",
+      "optimization": "0",
+      "timings_seconds": {
+        "default": [
+          2.534799062001184,
+          2.5919510169987916,
+          2.5359836139996332
+        ],
+        "reuse-slots": [
+          2.7350761239995336,
+          2.831001484999433,
+          2.823283363999508
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f162",
+          "bytes": 223816,
+          "kind": "static"
+        },
+        {
+          "function": "f180",
+          "bytes": 160008,
+          "kind": "static"
+        },
+        {
+          "function": "f159",
+          "bytes": 122680,
+          "kind": "static"
+        },
+        {
+          "function": "f203",
+          "bytes": 108184,
+          "kind": "static"
+        },
+        {
+          "function": "f71",
+          "bytes": 107512,
+          "kind": "static"
+        }
+      ],
+      "binary_bytes": 2165632,
+      "stack_write_extent_bytes": 2751656,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "1024": "SIGSEGV",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/local/swift/usr/bin/clang",
+      "version": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+      "flags": [
+        "-std=c11",
+        "-O0",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic",
+        "-Wno-unused-function"
+      ],
+      "host_layout": "reuse-slots",
+      "optimization": "0",
+      "timings_seconds": {
+        "default": [
+          2.406185109000944,
+          2.4324350759998197,
+          2.3393004210010986
+        ],
+        "reuse-slots": [
+          2.74225397400005,
+          2.7601377129994944,
+          2.6354993660006585
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f162",
+          "bytes": 109928,
+          "kind": "static"
+        },
+        {
+          "function": "f180",
+          "bytes": 72200,
+          "kind": "static"
+        },
+        {
+          "function": "f203",
+          "bytes": 64376,
+          "kind": "static"
+        },
+        {
+          "function": "f159",
+          "bytes": 59576,
+          "kind": "static"
+        },
+        {
+          "function": "f71",
+          "bytes": 52136,
+          "kind": "static"
+        }
+      ],
+      "binary_bytes": 2079616,
+      "stack_write_extent_bytes": 1340103,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "1024": "SIGSEGV",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/local/swift/usr/bin/clang",
+      "version": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+      "flags": [
+        "-std=c11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic",
+        "-Wno-unused-function"
+      ],
+      "host_layout": "default",
+      "optimization": "2",
+      "timings_seconds": {
+        "default": [
+          0.5461158569996769,
+          0.45071424699926865,
+          0.5303686339993874
+        ],
+        "reuse-slots": [
+          0.5109876450005686,
+          0.5016601099996478,
+          0.5182972040001914
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f162",
+          "bytes": 113288,
+          "kind": "static"
+        },
+        {
+          "function": "f180",
+          "bytes": 81832,
+          "kind": "static"
+        },
+        {
+          "function": "f159",
+          "bytes": 48968,
+          "kind": "static"
+        },
+        {
+          "function": "f158",
+          "bytes": 30088,
+          "kind": "static"
+        },
+        {
+          "function": "f203",
+          "bytes": 24088,
+          "kind": "static"
+        }
+      ],
+      "binary_bytes": 983400,
+      "stack_write_extent_bytes": 1299016,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "1024": "SIGSEGV",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/local/swift/usr/bin/clang",
+      "version": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+      "flags": [
+        "-std=c11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic",
+        "-Wno-unused-function"
+      ],
+      "host_layout": "reuse-slots",
+      "optimization": "2",
+      "timings_seconds": {
+        "default": [
+          0.444511228999545,
+          0.5144323170006828,
+          0.4826658879992465
+        ],
+        "reuse-slots": [
+          0.4902456260006147,
+          0.5218300420001469,
+          0.5803864410008828
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f268",
+          "bytes": 7048,
+          "kind": "static"
+        },
+        {
+          "function": "f209",
+          "bytes": 5880,
+          "kind": "static"
+        },
+        {
+          "function": "f180",
+          "bytes": 4440,
+          "kind": "static"
+        },
+        {
+          "function": "f269",
+          "bytes": 2616,
+          "kind": "static"
+        },
+        {
+          "function": "f77",
+          "bytes": 2376,
+          "kind": "static"
+        }
+      ],
+      "binary_bytes": 934192,
+      "stack_write_extent_bytes": 38456,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "fixed point",
+        "1024": "fixed point",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/bin/gcc",
+      "version": "gcc (Debian 14.2.0-19) 14.2.0",
+      "flags": [
+        "-std=c11",
+        "-O0",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic"
+      ],
+      "host_layout": "default",
+      "optimization": "0",
+      "timings_seconds": {
+        "default": [
+          1.8152752540008805,
+          1.7959214510010497,
+          1.9053669669992814
+        ],
+        "reuse-slots": [
+          2.060825697999462,
+          2.013381484001002,
+          2.034561835000204
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f162",
+          "bytes": 135008,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f180",
+          "bytes": 118608,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f203",
+          "bytes": 74960,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f159",
+          "bytes": 73840,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f71",
+          "bytes": 66912,
+          "kind": "dynamic,bounded"
+        }
+      ],
+      "binary_bytes": 2702128,
+      "stack_write_extent_bytes": 1687832,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "1024": "SIGSEGV",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/bin/gcc",
+      "version": "gcc (Debian 14.2.0-19) 14.2.0",
+      "flags": [
+        "-std=c11",
+        "-O0",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic"
+      ],
+      "host_layout": "reuse-slots",
+      "optimization": "0",
+      "timings_seconds": {
+        "default": [
+          1.8010412070016173,
+          1.9116634000001795,
+          1.7930879880004795
+        ],
+        "reuse-slots": [
+          2.0535052070008533,
+          2.083239311001307,
+          2.047712624998894
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f203",
+          "bytes": 31072,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f180",
+          "bytes": 30784,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f162",
+          "bytes": 21120,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f268",
+          "bytes": 15536,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f209",
+          "bytes": 14576,
+          "kind": "dynamic,bounded"
+        }
+      ],
+      "binary_bytes": 2665264,
+      "stack_write_extent_bytes": 276312,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "fixed point",
+        "1024": "fixed point",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/bin/gcc",
+      "version": "gcc (Debian 14.2.0-19) 14.2.0",
+      "flags": [
+        "-std=c11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic"
+      ],
+      "host_layout": "default",
+      "optimization": "2",
+      "timings_seconds": {
+        "default": [
+          0.5033548610008438,
+          0.51656636700136,
+          0.5116012489997956
+        ],
+        "reuse-slots": [
+          0.5838843130004534,
+          0.557402770000408,
+          0.5709291029997985
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f162",
+          "bytes": 115136,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f180",
+          "bytes": 93200,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f159",
+          "bytes": 58928,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f164",
+          "bytes": 50416,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f71",
+          "bytes": 48976,
+          "kind": "dynamic,bounded"
+        }
+      ],
+      "binary_bytes": 1258184,
+      "stack_write_extent_bytes": 1421440,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "SIGSEGV",
+        "1024": "SIGSEGV",
+        "4096": "fixed point"
+      }
+    },
+    {
+      "cc": "/usr/bin/gcc",
+      "version": "gcc (Debian 14.2.0-19) 14.2.0",
+      "flags": [
+        "-std=c11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic"
+      ],
+      "host_layout": "reuse-slots",
+      "optimization": "2",
+      "timings_seconds": {
+        "default": [
+          0.5783263570010604,
+          0.5516019030001189,
+          0.5024537290009903
+        ],
+        "reuse-slots": [
+          0.5448720010008401,
+          0.528092098000343,
+          0.5438453459992161
+        ]
+      },
+      "largest_reported_frames": [
+        {
+          "function": "f268",
+          "bytes": 13040,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f209.isra",
+          "bytes": 6208,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f180",
+          "bytes": 6032,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f77.isra",
+          "bytes": 5840,
+          "kind": "dynamic,bounded"
+        },
+        {
+          "function": "f203",
+          "bytes": 5136,
+          "kind": "dynamic,bounded"
+        }
+      ],
+      "binary_bytes": 1184432,
+      "stack_write_extent_bytes": 48992,
+      "stack_probe_capacity_bytes": 16777216,
+      "main_stack_limits_KiB": {
+        "512": "fixed point",
+        "1024": "fixed point",
+        "4096": "fixed point"
+      }
+    }
+  ]
+}

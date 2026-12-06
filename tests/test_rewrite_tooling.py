@@ -3,13 +3,15 @@
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_support import build_runtime, run_list
-from build_support import BuildCache, compiler_override, register_compiler, require_cc
+from build_support import BuildCache, compiler_override, link_flags, register_compiler, require_cc
+from benchmark_rewrite_slot_promotion import pe_stack_reserve, windows_constrained_stack
 from project_paths import ROOT
 from rewrite_paths import ENTRY, MODULES, DRIVERS
 from test_rewrite_lexer import golden_fixtures
@@ -132,6 +134,76 @@ def test_selection(root, cc):
         assert compiler_override() == Path(python)
 
 
+
+def test_windows_stack_probe(root):
+    # Synthetic PE headers make the parser and error paths testable on Linux.
+    def image(path, reserve, magic=0x20b, fmt='<Q'):
+        dos = bytearray(64)
+        dos[:2] = b'MZ'
+        struct.pack_into('<I', dos, 60, 64)
+        coff = bytearray(24)
+        coff[:4] = b'PE\0\0'
+        optional = bytearray(240 if magic == 0x20b else 224)
+        struct.pack_into('<H', coff, 20, len(optional))
+        struct.pack_into('<H', optional, 0, magic)
+        struct.pack_into(fmt, optional, 72, reserve)
+        path.write_bytes(dos + coff + optional)
+
+    binary = root / 'probe.exe'
+    for magic, fmt in ((0x10b, '<I'), (0x20b, '<Q')):
+        image(binary, 512 * 1024, magic, fmt)
+        assert pe_stack_reserve(binary) == 512 * 1024
+    image(binary, 2**32 + 65536)
+    assert pe_stack_reserve(binary) == 2**32 + 65536
+    binary.write_bytes(binary.read_bytes()[:-1])
+    rejects(ValueError, lambda: pe_stack_reserve(binary), 'truncated')
+    binary.write_bytes(b'not PE')
+    rejects(ValueError, lambda: pe_stack_reserve(binary), 'missing DOS')
+
+    with patch('build_support.sys.platform', 'win32'):
+        for target, expected in (
+                ('x86_64-pc-windows-msvc', ('-Xlinker', '/STACK:524288')),
+                ('x86_64-w64-mingw32', ('-Wl,--stack,524288', '-lm')),
+                ('x86_64-w64-windows-gnu', ('-Wl,--stack,524288', '-lm'))):
+            with patch('build_support.execute', return_value=subprocess.CompletedProcess([], 0, target, '')):
+                assert link_flags('cc', stack_reserve_bytes=524288) == expected
+                assert any('16777216' in flag for flag in link_flags('cc'))
+    with patch('build_support.sys.platform', 'linux'):
+        assert link_flags('cc') == ('-lm',)
+
+    reference = root / 'reference.c'
+    reference.write_bytes(b'fixed point')
+    output = root / 'stack-output.c'
+    objects = (root / 'compiler.o', root / 'runtime.o')
+
+    def check(code, expected=None, wrong_output=False, wrong_reserve=False):
+        def link(command):
+            assert all(obj in command for obj in objects)
+            reserve = int(command[-3])
+            image(Path(command[-1]), 65536 if wrong_reserve else reserve)
+
+        def execute(command, **kwargs):
+            assert not output.exists()
+            output.write_bytes(b'wrong' if wrong_output else reference.read_bytes())
+            return subprocess.CompletedProcess(command, code, b'', b'')
+        with patch('benchmark_rewrite_slot_promotion.run', side_effect=link), \
+             patch('benchmark_rewrite_slot_promotion.link_flags', side_effect=lambda cc, stack_reserve_bytes: (str(stack_reserve_bytes),)), \
+             patch('benchmark_rewrite_slot_promotion.subprocess.run', side_effect=execute):
+            action = lambda: windows_constrained_stack('cc', (), objects, root, 'default', reference, output, [512])
+            if expected is None:
+                rejects(RuntimeError, action, 'expected stack reserve' if wrong_reserve else None)
+            else:
+                assert action() == {'512': {'reserve_bytes': 524288, 'result': expected}}
+
+    check(0, 'fixed point')
+    check(0xc00000fd, 'STATUS_STACK_OVERFLOW')
+    check(0xc00000fd - 2**32, 'STATUS_STACK_OVERFLOW')
+    check(0xc0000005)  # access violation is not a stack overflow
+    check(0, wrong_output=True)
+    check(0, wrong_reserve=True)
+    print('PASS Windows stack probe tooling: PE reserve, linker flags, fixed point and overflow status')
+
+
 def main():
     for script, args in ((ROOT / 'tools/test_all.py', ['--list']),
                          (ROOT / 'tests/test_rewrite_layout.py', [])):
@@ -142,6 +214,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-tooling-') as td:
         root = Path(td)
         test_fresh_output(root)
+        test_windows_stack_probe(root)
         test_goldens(root)
         test_selection(root, cc)
         cache = BuildCache(cc)

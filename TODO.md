@@ -307,9 +307,16 @@ Do not expand this phase into speculative ownership opcode or storage changes.
   rows and avoids unchanged liveness transfers. Matched ordinary reuse output
   is 13–18% faster across Clang -O0/-O2 and GCC -O2; the incremental reuse
   cost falls from 111 to 70 ms on Clang -O2. Median peak RSS changes are
-  within 1.2%. All six preceding-graph outputs remain identical. Keep dense
-  default pending native Windows correctness and stack-limit evidence plus
-  matched measurements on the new graph; combined cleanup remains separate. Reused-cell occupancy, static operand checks,
+  within 1.2%. All six preceding-graph outputs remain identical. The [final
+  Linux assessment](benchmarks/frames/README.md#final-slot-reuse-promotion-assessment-optimized-analysis)
+  on the optimized graph reproduces all 48 timed translations, preserves the
+  51–97% stack-write reduction and shows an 11–14% unoptimized output-policy
+  cost (optimized medians are noisy). Linux evidence favors promotion. The
+  runner now supports verified Windows PE stack reservations and distinguishes
+  stack-overflow status from unrelated crashes; its parser and error paths
+  pass local tests, not native Windows execution. Keep dense default until
+  that native correctness and stack-reserve gate is met; combined cleanup
+  remains separate. Reused-cell occupancy, static operand checks,
   ordinary MSan and logical loan/call auditing are complementary bounded
   evidence, not a proof against common-mode emitter faults. Slot reuse has a
   distinct measured benefit and must not be tied to combined cleanup.
@@ -1485,7 +1492,14 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   and slot occupancy have been audited on compiler workloads in earlier
   tasks; the [slot-analysis optimization](benchmarks/frames/README.md#slot-analysis-cost)
   substantially reduces but does not remove the incremental emission cost.
-  Windows validation and a final matched promotion assessment remain gates.
+  Final matched Linux assessment passes on the optimized graph. Native Windows
+  fixed points, stack-reserve and regression tests remain the promotion gate;
+  use the [Windows runner instructions](benchmarks/frames/README.md#native-windows-gate).
+  On promotion retain an explicit dense mode for differential emission and
+  `--slot-audit`, update CLI and tooling policy selection, and regenerate the
+  bootstrap. Do not spend further effort remeasuring Linux or speculative
+  layout optimization without new evidence. If Windows is unavailable, proceed
+  with another roadmap item instead of repeating the same promotion assessment.
 - [ ] **Escape analysis** for backing allocations. Start with function-local
   temporaries of known size and lifetime, and propagate escape through returns,
   aggregate fields, collection elements and calls (including recursive calls and
