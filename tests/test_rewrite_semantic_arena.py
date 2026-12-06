@@ -48,12 +48,16 @@ def main():
             # not clone the already-private resolved arena again.
             assert counts['array_clone'] <= 1, counts
             assert counts['array_copied'] <= 7 * n + 8, counts
+            # Pre-interning scans token spans without creating name strings.
+            # At n=128, the old semantic pass allocated 27,558 strings,
+            # versus 23,695 after eliminating comparison-only materialization.
+            assert counts['string_new'] <= 185 * n + 500, counts
         source.write_text(HEADER + BODY * 32 + '\treturn missing\n', encoding='utf-8', newline='\n')
         result = run_command([str(binary), str(source)], capture_output=True, timeout=60)
         assert result.returncode == 1 and normalize_newlines(result.stdout) == b'38: unknown name: missing\n', result
         counts = parse_profile(result.stderr)
         assert counts['array_clone'] <= 1, counts
-    print('PASS semantic arena: original and checked fingerprints, failed-check snapshot, ARC and CoW budget')
+    print('PASS semantic arena: original and checked fingerprints, failed-check snapshot, ARC, CoW and string-allocation budget')
 
 
 if __name__ == '__main__':

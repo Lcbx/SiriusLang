@@ -122,7 +122,7 @@ def text(p: State) -> string
 
 # Tokens are byte spans in the original source, including remapped interpolation
 # tokens. Compare the span itself when no independent string value is needed.
-def span_matches(source: string, token: Lex.Token, expected: string) -> bool
+export def span_matches(source: string, token: Lex.Token, expected: string) -> bool
 	let length = len(expected)
 	if token.end - token.start != length
 		return false

@@ -18,6 +18,9 @@ def name(parsed: Parser.State, token_id: i64) -> string
 	let token = parsed.tokens[!token_id]
 	return parsed.source.slice(token.start, token.end)
 
+def name_matches(parsed: Parser.State, token_id: i64, expected: string) -> bool
+	return Parser.span_matches(parsed.source, parsed.tokens[!token_id], expected)
+
 def constant_error(parsed: Parser.State, error: string) -> Parser.State
 	var result = parsed
 	result.error = error
@@ -67,7 +70,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 			else
 				# Preserve the diagnostic for a one-alternative record union.
 				for record in parsed.records
-					if name(parsed, record.token) == source
+					if name_matches(parsed, record.token, source)
 						return constant_error(result, "union requires two distinct alternatives")
 			let found = result.constant_values.get(source) else return constant_error(result, "unknown or nonconstant name: " + source)
 			value = found
@@ -132,33 +135,33 @@ def resolve_type(parsed: Parser.State, token: i64, table: IR.TypeTable, records:
 		return ResolvedType(table, IR.NO_TYPE, token)
 	let type_name = name(parsed, token)
 	if type_name == "Dict"
-		if token + 1 >= len(parsed.tokens) or name(parsed, token + 1) != "["
+		if token + 1 >= len(parsed.tokens) or not name_matches(parsed, token + 1, "[")
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let key = resolve_type(parsed, token + 2, table, records)
 		if key.type != IR.TYPE_I64 and key.type != IR.TYPE_STRING
 			return ResolvedType(table, IR.NO_TYPE, token)
-		if key.next >= len(parsed.tokens) or name(parsed, key.next) != ","
+		if key.next >= len(parsed.tokens) or not name_matches(parsed, key.next, ",")
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let value = resolve_type(parsed, key.next + 1, key.table, records)
-		if value.type == IR.NO_TYPE or value.next >= len(parsed.tokens) or name(parsed, value.next) != "]" or not IR.runtime_type(value.table, value.type)
+		if value.type == IR.NO_TYPE or value.next >= len(parsed.tokens) or not name_matches(parsed, value.next, "]") or not IR.runtime_type(value.table, value.type)
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let dict = IR.intern_dict(value.table, key.type, value.type)
 		return ResolvedType(dict.table, dict.id, value.next + 1)
 	if type_name == "Array"
-		if token + 1 >= len(parsed.tokens) or name(parsed, token + 1) != "["
+		if token + 1 >= len(parsed.tokens) or not name_matches(parsed, token + 1, "[")
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let inner = resolve_type(parsed, token + 2, table, records)
-		if inner.type == IR.NO_TYPE or inner.next >= len(parsed.tokens) or name(parsed, inner.next) != "]"
+		if inner.type == IR.NO_TYPE or inner.next >= len(parsed.tokens) or not name_matches(parsed, inner.next, "]")
 			return ResolvedType(table, IR.NO_TYPE, token)
 		if not IR.runtime_type(inner.table, inner.type)
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let array = IR.intern_array(inner.table, inner.type)
 		return ResolvedType(array.table, array.id, inner.next + 1)
 	if type_name == "Optional"
-		if token + 1 >= len(parsed.tokens) or name(parsed, token + 1) != "["
+		if token + 1 >= len(parsed.tokens) or not name_matches(parsed, token + 1, "[")
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let inner = resolve_type(parsed, token + 2, table, records)
-		if inner.type == IR.NO_TYPE or inner.next >= len(parsed.tokens) or name(parsed, inner.next) != "]" or not IR.runtime_type(inner.table, inner.type)
+		if inner.type == IR.NO_TYPE or inner.next >= len(parsed.tokens) or not name_matches(parsed, inner.next, "]") or not IR.runtime_type(inner.table, inner.type)
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let optional = IR.intern_optional(inner.table, inner.type)
 		return ResolvedType(optional.table, optional.id, inner.next + 1)
@@ -168,7 +171,7 @@ def resolve_type(parsed: Parser.State, token: i64, table: IR.TypeTable, records:
 		return ResolvedType(table, IR.TYPE_BOOL, token + 1)
 	if type_name == "string"
 		return ResolvedType(table, IR.TYPE_STRING, token + 1)
-	if token + 2 < len(parsed.tokens) and name(parsed, token + 1) == "."
+	if token + 2 < len(parsed.tokens) and name_matches(parsed, token + 1, ".")
 		let qualified = type_name + "." + name(parsed, token + 2)
 		return ResolvedType(table, records.get(qualified) or IR.NO_TYPE, token + 3)
 	return ResolvedType(table, records.get(type_name) or IR.NO_TYPE, token + 1)
@@ -376,7 +379,9 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# preserving stable IDs for existing programs. Record-dependent arrays are
 	# resolved after the referenced record has been declared.
 	for i in 0..len(parsed.tokens)
-		if (name(parsed, i) == "Array" or name(parsed, i) == "Dict") and i + 1 < len(parsed.tokens) and name(parsed, i + 1) == "["
+		let token = parsed.tokens[!i]
+		let length = token.end - token.start
+		if ((length == 5 and Parser.span_matches(parsed.source, token, "Array")) or (length == 4 and Parser.span_matches(parsed.source, token, "Dict"))) and i + 1 < len(parsed.tokens) and name_matches(parsed, i + 1, "[")
 			let resolved = resolve_type(parsed, i, type_table, record_types)
 			if resolved.type != IR.NO_TYPE
 				type_table = resolved.table
@@ -827,7 +832,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					error = accepted.error
 			Parser.ArrayLiteral
 				var element = integer
-				if name(parsed, node.token) == "Array"
+				if name_matches(parsed, node.token, "Array")
 					let resolved = resolve_type(parsed, node.token, type_table, record_types)
 					type_table = resolved.table
 					type = resolved.type

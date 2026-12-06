@@ -150,6 +150,21 @@ def main() -> i64
 	print(take([], 7))
 	return 0
 ''', b'0\n1\n7\n'),
+        # Equal-length near-matches must not be interpreted as built-in type
+        # names; nested annotations in record declarations still pre-intern.
+        ('''rec Arrax(value: i64)
+rec Dicx(value: i64)
+rec Box(rows: Dict[string, Array[i64]])
+def main() -> i64
+	let ArrayX = Arrax(3)
+	let DictX = Dicx(4)
+	let rows = Dict[string, Array[i64]]().insert("x", [7])
+	let box = Box(rows)
+	print(ArrayX.value + DictX.value)
+	print(box.rows[!"x"][!0])
+	print(f"${ArrayX.value}:${DictX.value}")
+	return 0
+''', b'7\n7\n3:4\n'),
     ]
     # String arrays are valid now; managed ownership is also checked in
     # test_rewrite_managed_arrays.py. Keep this suite for integer regressions.

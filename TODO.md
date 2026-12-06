@@ -1538,11 +1538,16 @@ measurements taken afterwards. Older text used "arena" for bump regions; pools
   comparisons now compare token byte spans directly; matched self-compilation
   removes 565,763 slice allocations with no other allocation, retain or CoW
   counter increases. The residual computed-string profile is 1,013,704
-  explicit creations; `semantic.name` and C emission formatting are now
-  substantial targets. Start with the semantic pre-intern scan (which compares
-  token text without needing a name value), then investigate reuse of
-  already-materialized names and repeated C formatting/assembly before new
-  string representations or general frame regions. In the preceding pooling experiment, the
+  explicit creations on that graph. The subsequent [semantic name comparison
+  experiment](benchmarks/computed_strings/semantic-names.md) shares the parser's
+  span comparison helper and rejects impossible collection type names by
+  length before constructing comparison literals. On its matched graph it
+  eliminates 236,367 slices and 216,766 literal allocations (heap ABI),
+  without changing other computed-string operations, retain, or CoW counters.
+  The remaining 777,613 explicit computed-string creations are dominated by
+  C emission: investigate repeated slot/label formatting, byte escaping and
+  string assembly before new string representations or general frame regions.
+  In the preceding pooling experiment, the
   pooled compiler was 9.7%/12.3% faster for identical ordinary output with
   Clang 17/GCC 14.2 `-O2`, but RSS is essentially unchanged. Separately assess
   the extra heap descriptor word, sentinel checks, binary size and native
