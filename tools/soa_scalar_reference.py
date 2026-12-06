@@ -10,10 +10,12 @@ MARKER = re.compile(r"^/\* S_SOA_SUM_KERNEL \*/$", re.M)
 SUM_KERNEL = re.compile(
     r'^#if !defined\(SIRIUS_ARC_AUDIT\) && !defined\(SIRIUS_SOA_SCALAR_REFERENCE\)\n'
     r'/\* S_SOA_SUM_KERNEL \*/\n'
-    r'S_SoaColumn column = s_array_soa_field\(p0, \d+,'
-    r' sizeof\(uint64_t\)\);\n'
+    r'(?:S_SoaColumn column = s_array_soa_field\(p0, \d+, sizeof\(uint64_t\)\);\n'
     r'uint64_t total = 0;\n'
     r'for \(size_t i = 0; i < column.length; \+\+i\) \{ uint64_t value; memcpy\(&value, column.data \+ i \* sizeof\(value\), sizeof\(value\)\); total \+= value; \}\n'
+    r'|const S_Array_i64 \*column = p0\.f\d+;\n'
+    r'uint64_t total = 0;\n'
+    r'for \(size_t i = 0; i < column->length; \+\+i\) total \+= \(uint64_t\)column->data\[i\];\n)'
     r'return total;\n#else\n')
 
 

@@ -398,10 +398,10 @@ mutable root, `rows.field[!i] = value` and integer compound assignments
 paths. Negative indices work as for checked row access. A shared column is copied on write, while untouched columns remain shared;
 row updates and appends touch all columns. Standalone column values and optional column reads are not
 yet supported.
-There is no implicit `Array`/`SoA` conversion or SoA array literal. Native builds
-with explicit SoA require `-DSIRIUS_EXPERIMENTAL_SOA` in the generated C and
-runtime. The legacy `--experimental-soa` emission mode remains for differential
-benchmarks only. Explicit SoA is selected by type without that compiler flag.
+There is no implicit `Array`/`SoA` conversion or SoA array literal. Explicit SoA uses ordinary array backing storage and requires no special
+native build flags. The legacy `--experimental-soa` emission mode remains for
+differential benchmarks only and requires `-DSIRIUS_EXPERIMENTAL_SOA` in both
+C translation units.
 
 `Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
 `bool`, `string`, a previously declared record, or another supported array

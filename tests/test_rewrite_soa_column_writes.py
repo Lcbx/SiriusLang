@@ -80,7 +80,7 @@ def main():
         def emit(*opts):
             run_command([str(compiler), *opts, str(source), str(generated)], check=True, timeout=120)
             return generated.read_text(encoding='utf-8')
-        soa = ('-DSIRIUS_EXPERIMENTAL_SOA',)
+        soa = ()  # Explicit SoA uses the ordinary array ABI.
         audit = soa + ('-DSIRIUS_ARC_AUDIT',)
         def execute(text, flags, expected=EXPECTED, trap=False):
             generated.write_text(text, encoding='utf-8')

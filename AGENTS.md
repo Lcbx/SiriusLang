@@ -31,8 +31,8 @@ Target arrays have static rank, dynamic shape and CoW buffers. Explicit
 gather/scatter costs and do not implicitly convert between them. Fusion, SIMD and parallelism preserve semantics; numerics
 are deterministic by default. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
-current ARC and default array-of-struct storage are transitional. The explicit SoA prototype has independent primitive columns behind an opaque
-handle; it is not the final inline ordinary-column-array ABI. Keep projection
+current ARC and default array-of-struct storage are transitional. Explicit SoA uses inline aggregates of ordinary independently counted
+primitive array columns. First-class column projection is pending; keep it
 zero-copy and measure gather, scatter and numerical kernel costs before promotion. Prefer
 portable C11 auto-vectorization first; evaluate SIMDe only against a measured
 baseline and preserve default numerical semantics. `Dict` has unordered

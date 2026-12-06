@@ -79,10 +79,11 @@ def main():
             result = run_command([str(binary)], env=env, capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
                 0, expected, b'Sirius ARC audit: clean exit\n' if audit else b''), result
-        soa = ('-DSIRIUS_EXPERIMENTAL_SOA',)
+        soa = ()  # Explicit SoA uses the ordinary array ABI.
         for policy in POLICIES:
             text = emit(*policy)
-            assert 's_array_make_soa(' in text and 's_array_make(' in text
+            assert 'soa_make_R' in text and 's_array_make(' in text
+            assert 's_array_make_soa(' not in text
             assert 'array_column_' in text and '_explicit_field_' in text
             _, n = scalar_reference(text)
             assert n == (0 if any(p in policy for p in ('--conservative-ownership', '--scope-drops')) else 1), (policy, n)

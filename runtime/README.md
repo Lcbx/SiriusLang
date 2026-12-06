@@ -12,11 +12,26 @@ The committed C seed and compiler/IR drivers link this same runtime.
 
 ## Experimental SoA
 
-Explicit `SoA[Record]` requires compiling generated C and the runtime with
-`-DSIRIUS_EXPERIMENTAL_SOA`. It is a distinct logical type; ordinary `Array`
-remains AoS. The historical `--experimental-soa` emission flag is retained
-only for differential benchmarks. Row extraction gathers, and row append or
-replacement scatters fields; `rows.field[!i]` reads or writes a single cell.
+Explicit `SoA[Record]` is an inline aggregate of ordinary independently
+counted array columns. It requires no special native runtime flag. Integer
+columns use `S_Array_i64 *`; bool and enum columns use trivial generic
+`S_Array *` cells. The compiler emits type-specific row gather/scatter helpers
+and ownership helpers; the container itself has no runtime allocation or
+reference count. Ordinary array setters and append operations detach only
+written shared columns. Row operations preserve the equal-length invariant;
+empty values allocate ordinary empty array headers and follow the existing
+empty-payload policies. Exact ARC scanners visit each column pointer in the
+inline value, including in nested collections. Ordinary array profiling
+counters include these allocations, copies and references, not `soa_*`.
+First-class projection, whole-column replacement and managed/nested columns
+remain pending. See [inline columns](../benchmarks/numerics/soa-inline.md).
+
+### Historical automatic-layout reference
+
+The compiler's `--experimental-soa` flag retains the previous opaque runtime
+representation for eligible ordinary record arrays. It requires
+`-DSIRIUS_EXPERIMENTAL_SOA` for both C translation units. The following
+runtime details and `soa_*` counters refer only to this legacy experiment.
 
 The opaque `S_Array` handle owns a table of independently counted primitive
 column buffers (one per flat `i64`, `bool` or enum field). The handle itself
@@ -56,12 +71,11 @@ Column allocations, growth and credits participate in total heap and ARC
 object measurements. Constructor-lineage and escape-report tooling still
 only describe ordinary array payload sites.
 
-The handle ABI is an intermediate representation, not the proposed inline
-aggregate of ordinary column arrays. First-class column projection requires
-compatible `Array[T]` backing storage, and is not implemented. Managed/nested
-columns, ranked arrays and general SIMD kernel lowering also remain pending.
 The narrow full-range modular i64 field-sum kernel retains a scalar reference
-for ARC/loan/slot audit builds. See [independent columns](../benchmarks/numerics/soa-independent.md), [grouped baseline](../benchmarks/memory/soa-grouped.md) and [emitted reduction](../benchmarks/numerics/soa-reduction.md).
+for ARC/loan/slot audit builds in both representations. See [independent
+columns](../benchmarks/numerics/soa-independent.md), [grouped
+baseline](../benchmarks/memory/soa-grouped.md) and [emitted
+reduction](../benchmarks/numerics/soa-reduction.md).
 
 ## Experimental static string ABI
 

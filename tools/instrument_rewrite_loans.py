@@ -19,7 +19,7 @@ ROOT = re.compile(ROOT_CELL)
 # in-place array setters and explicit release helpers. A field write changes
 # the whole root's epoch, matching the current whole-owner loan contract.
 WRITE = re.compile(r'\b(' + ROOT_CELL + r')(?:\.\w+)*\s*=(?!=)'
-                   r'|\b(?:store_\w+|s_array(?:_i64)?_set(?:_item_take|_soa_column)?|array_set_column_\d+_explicit_field_\d+)\(&(' + ROOT_CELL + r')'
+                   r'|\b(?:store_\w+|s_array(?:_i64)?_set(?:_item_take|_soa_column)?|array_set_column_\d+_explicit_field_\d+|soa_set_R\d+)\(&(' + ROOT_CELL + r')'
                    r'|\b(?:release_[ROU]\d+|s_(?:dict|array|array_i64|string)_release)\((' + ROOT_CELL + r')')
 LABEL = re.compile(r'^S_MIR_LABEL\((\d+)\);$')
 
