@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "workload": "preceding C-interop compiler source graph",
+  "repeats": 5,
+  "generated_sha256": {
+    "baseline": "049bd80a53daf2bdc7d52af216b39a27d56f298fbd382926dfedb0c54fc2a4fb",
+    "map": "049bd80a53daf2bdc7d52af216b39a27d56f298fbd382926dfedb0c54fc2a4fb"
+  },
+  "compiler_sha256": {
+    "baseline": "6c0e5f71f0c45cbbc2217eddf000ed0a5ebba3ea7724f847dbac0605bf411361",
+    "map": "f72998ad4b37773c82ec2339796221110796136f860f8383686e90d0d7b02099"
+  },
+  "rows": {
+    "baseline": [
+      {
+        "seconds": 3.14,
+        "rss_kib": 34656
+      },
+      {
+        "seconds": 3.46,
+        "rss_kib": 34760
+      },
+      {
+        "seconds": 3.11,
+        "rss_kib": 34688
+      },
+      {
+        "seconds": 3.18,
+        "rss_kib": 34752
+      },
+      {
+        "seconds": 3.11,
+        "rss_kib": 34432
+      }
+    ],
+    "map": [
+      {
+        "seconds": 3.28,
+        "rss_kib": 34804
+      },
+      {
+        "seconds": 3.17,
+        "rss_kib": 34692
+      },
+      {
+        "seconds": 3.17,
+        "rss_kib": 34708
+      },
+      {
+        "seconds": 3.26,
+        "rss_kib": 34800
+      },
+      {
+        "seconds": 3.33,
+        "rss_kib": 34792
+      }
+    ]
+  },
+  "median": {
+    "baseline": {
+      "seconds": 3.14,
+      "rss_kib": 34688
+    },
+    "map": {
+      "seconds": 3.26,
+      "rss_kib": 34792
+    }
+  }
+}

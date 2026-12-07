@@ -1351,19 +1351,27 @@ static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_D
 #error Sirius f64 requires strict floating-point semantics
 #endif
 _Static_assert(FLT_EVAL_METHOD == 0, "Sirius requires binary64 evaluation");
-const double *s_array_f64_data(const S_Array *a) {
+const void *s_array_trivial_data(const S_Array *a, size_t size) {
     if (!a) return NULL;
-    if (a->size != sizeof(double) || a->copy || a->drop) s_panic("invalid f64 array storage");
+    if (a->size != size || a->copy || a->drop) s_panic("invalid trivial array storage");
 #ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) s_panic("invalid f64 array storage");
+    if (a->soa) s_panic("invalid trivial array storage");
 #endif
     return a->data;
+}
+const double *s_array_f64_data(const S_Array *a) {
+    return s_array_trivial_data(a, sizeof(double));
 }
 /* Writable span only for a unique owned ordinary trivial-cell array. */
 double *s_array_f64_unique_data(S_Array *a) {
     if (!s_array_is_unique(a)) s_panic("non-unique f64 array storage");
     (void)s_array_f64_data(a);
     return a->data;
+}
+S_Array *s_array_trivial_make(size_t n, size_t size, void **cells) {
+    S_Array *out = s_array_make_storage(n, size, NULL, NULL);
+    *cells = out->data;
+    return out;
 }
 S_Array *s_array_f64_make(size_t n, double **cells) {
     S_Array *out = s_array_make_storage(n, sizeof(double), NULL, NULL);

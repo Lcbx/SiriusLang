@@ -236,6 +236,7 @@ def factorial(n, acc = 1)
 - Evaluation is strict (eager).
 - Higher-order functions (`map`, `reduce`, `filter`, and similar) specialize statically. Passing a lambda does not require heap allocation; implementation strategies are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Functions and lambdas are first-class values with concrete function types `Fn[parameters..., return]`, determined by parameter types and return type, not by implementation identity. Every `Fn` is pure (see Callback purity below). Lambda parameter types are specialized from a contextual `Fn` type where one exists; otherwise annotate them.
+- The implemented subset supports named noncapturing function values with concrete `i64`, `f64` and `bool` parameter/result signatures, including C externals. Managed signatures and lambda syntax are not implemented.
 - **Two kinds of function value (proposed, D2).**
   - A *function reference* is a named function or a noncapturing lambda. It is an unowned reference and can be stored in records and arrays, returned, and passed anywhere an `Fn` is expected.
   - A *scoped closure* is a lambda or nested `def` that reads surrounding local bindings. Captures are taken **by value**: the closure sees a snapshot of the captured bindings at the point it is formed, so no aliasing is possible. A scoped closure may only be passed as an argument to a parameter of type `Fn` (and forwarded onward as such an argument). It cannot be stored in a record, array, or `var`, returned, or converted to a function reference; the compiler rejects those uses statically. The rule is a property of the program, not of an optimization.
@@ -447,7 +448,7 @@ First-class column projection (`ps.mass` as an `Array[i64]`) returns an independ
 
 The minimal collection API is:
 
-- `map`: pure elementwise transformation, preserving array shape.
+- `map`: pure elementwise transformation, producing the broadcast shape of its inputs.
 - `filter`: pure selection, initially 1D, preserving relative element order.
 - `generate`: pure construction from indices and a shape.
 
@@ -457,6 +458,16 @@ let doubled = map(values, fn(x) x * 2)
 let positive = filter(values, fn(x) x > 0)
 let grid = generate((100, 100), fn(i, j) i*i + j*j)
 ```
+
+The initial implemented subset uses `map(f, a, b, ...)` with a statically
+resolved named scalar function (including imported functions and C externals),
+concrete `i64`, `f64` or `bool` signatures, and at least one rank-one ordinary
+array. Scalar and singleton broadcasting follow the arithmetic rules. The
+initial spelling is callback-first. Ordinary generic library loops can now
+accept scalar `Fn` values; the provisional `Std.FunctionalCore` demonstrates
+array-first same-type mapping and mapping into a caller-provided typed array.
+Efficient general construction, broadcasting and fusion of library loops remain
+targets; the named intrinsic is retained as a reference.
 
 Callbacks follow the purity rules of 5.5. Results preserve the specified shape and ordering semantics regardless of execution order.
 

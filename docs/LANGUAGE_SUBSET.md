@@ -13,7 +13,7 @@ This reference describes the active native compiler, not the full [language desi
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
-| Functions | Direct calls, bounded module specialization | Noncapturing first-class functions, pure functional callbacks with transitive effect checks, structural constraints (§5.5, §6.4) |
+| Functions | Direct calls, bounded module specialization, named noncapturing scalar `Fn` values, transitive purity checks, bounded callback specialization | Managed callback signatures, generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 | C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
 
@@ -56,9 +56,45 @@ scratch state is fine, but observable effects or hidden mutable state violate
 [D33](../LANGUAGE_DESIGN.md#131-c-interop-d33). Sirius checks signatures and
 MIR slots, not the C implementation. No general C strings, aggregate ABI,
 opaque handles, array views, callbacks or interpreter execution are implemented.
-Ordinary direct calls work; generic lifting and fusion of foreign scalar
-functions are not implemented. Existing built-in `fma` still supplies the
-fused array path pending that work. See `python tests/test_rewrite_ffi.py`.
+Ordinary direct calls and named scalar `map` work. Existing built-in `fma`
+still supplies the fused array path. See `python tests/test_rewrite_ffi.py`.
+
+## Named scalar maps
+
+`map(f, a, b, ...)` applies a statically resolved named function (including
+`Alias.f` or a scalar C external) to rank-one arrays and scalar arguments.
+The concrete callback parameters and result must be `i64`, `f64` or `bool`;
+argument cell types must match, without implicit conversions. At least one
+argument is an ordinary array. Scalar and singleton broadcasting use the
+ordinary arithmetic shape rule; all shape checks precede callback execution.
+The output is a fresh ordinary array of the result type. Empty results do
+not invoke the callback. Sirius I/O is rejected transitively; C purity is
+trusted. Evaluation is in ascending element order. This intrinsic still accepts only named callbacks, not local `Fn` values.
+Map fusion and intrinsic map buffer reuse remain unimplemented. The initial `map` name is reserved. See
+`python tests/test_rewrite_map.py`.
+
+## Noncapturing function values
+
+`Fn[parameters..., result]` is structural: `Fn[i64]` denotes a zero-argument
+function returning `i64`. Each parameter and result currently must be `i64`,
+`f64` or `bool`. A concrete named Sirius function or scalar C external can be
+referenced without calling it (`let f = twice`, or `let f = Alias.twice`).
+The value can be passed, returned, assigned to a mutable binding or stored
+in an aggregate. Invoke it through a local name (`f(x)`); invoking an arbitrary
+expression directly is not supported. Function equality and formatting are
+not supported. Generic named function references, managed signatures and lambda
+syntax are deferred. Function values must be pure, including all reachable
+Sirius callees; foreign purity is trusted.
+
+Ordinary generic functions in source modules can accept a callback and infer
+its result type. A bounded MIR pass specializes known callback identities;
+unknown or multiply assigned values retain dynamic dispatch. This is not a
+source-level change of type. `Std.FunctionalCore.map_same(values, callback)`
+transforms a same-element-type array through ordinary local indexed updates;
+`map_append(values, callback, output)` appends results to a supplied typed
+array. Import the provisional module under an explicit module root. Neither
+function requires the named `map` intrinsic. See
+`python tests/test_rewrite_function_values.py`.
 
 ## Source modules and specialization
 
@@ -142,16 +178,18 @@ left operand has an inferable result rule. Parameter-dependent results can also
 follow checked index reads (`values[!0]`, including dictionaries) and record
 fields (`box.items[!0].name`) across multiple levels. Inferred projection
 paths carry field **names**, not physical field offsets, and can be composed
-through local or imported forwarding calls. Immutable local bindings can
-carry these rules across several declarations (`let item = box.items[!0]`;
-`return item.name`). Inference follows source order and respects conditional,
+through local or imported forwarding calls. Local bindings can carry these
+rules across several declarations (`let item = box.items[!0]`;
+`return item.name`). An unannotated mutable initializer can also supply a
+type rule, because subsequent assignments preserve its type. Invocation of a
+local callback can project the result type from its concrete `Fn` signature. Inference follows source order and respects conditional,
 match-arm, and loop scopes, including shadowed names. For parameter-dependent results,
 the caller's concrete argument type determines the result type *before*
 checking the caller; every instantiated body is checked against that type.
 Invalid projected types are diagnosed rather than treated as unspecified
 results. Inference also works through forward local function declarations.
-Multiple return paths must agree for each instantiated type. Mutable
-aliases, explicitly annotated local bindings (which can perform conversions),
+Multiple return paths must agree for each instantiated type. Explicitly
+annotated local bindings (which can perform conversions),
 local aggregate literals without an inferable rule, and optional/unchecked
 index reads (`values[?0]`) still require an explicit `-> Type` in these
 cases. Cyclic inferred-result dependencies without an anchored

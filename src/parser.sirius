@@ -100,6 +100,9 @@ export enum NodeKind
 	FloatLiteral
 	NumericConvert
 	IntrinsicCall # Internal: resolved from an ordinary call during checking.
+	MapCall # A statically named scalar callback, not a runtime function value.
+	FunctionReference # Resolved ordinary name expression.
+	FunctionInvoke # Resolved call through a local function binding.
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
@@ -396,6 +399,23 @@ def named_primary(initial: State, token: i64) -> Parsed
 			return node(expect(payload.state, ")"), UnionConstruct(), payload.node, label_token, token)
 	if matches(next, "(")
 		next.index += 1
+		# map has ordinary argument expressions but a statically named callback.
+		# Keep its name out of the expression arena: no first-class Fn is needed.
+		var callback = -1
+		var callback_qualifier = -1
+		if next.tokens[!token].end - next.tokens[!token].start == 3 and span_matches(next.source, next.tokens[!token], "map")
+			if current(next).kind != Lex.TokenKind.index(Lex.Name)
+				return Parsed(fail(next, "map requires a named scalar callback"), -1)
+			callback = next.index
+			next.index += 1
+			if matches(next, ".")
+				callback_qualifier = callback
+				next.index += 1
+				if current(next).kind != Lex.TokenKind.index(Lex.Name)
+					return Parsed(fail(next, "map requires a named scalar callback"), -1)
+				callback = next.index
+				next.index += 1
+			next = expect(next, ",")
 		var arguments = -1
 		var count = 0
 		while next.error == "" and not matches(next, ")")
@@ -409,6 +429,11 @@ def named_primary(initial: State, token: i64) -> Parsed
 			next.index += 1
 			if matches(next, ")")
 				next = fail(next, "expected argument after comma")
+		if callback >= 0
+			var result = node(expect(next, ")"), MapCall(), arguments, count, callback)
+			if result.node >= 0 and callback_qualifier >= 0
+				result.state.qualified_calls = result.state.qualified_calls.insert(result.node, callback_qualifier)
+			return result
 		return node(expect(next, ")"), Call(), arguments, count, token)
 	return node(next, Variable(), -1, -1, token)
 
@@ -678,6 +703,14 @@ def is_assignment(p: State) -> bool
 
 def annotation(p: State) -> State
 	var result = p
+	if matches(result, "Fn")
+		result.index += 1
+		result = expect(result, "[")
+		result = annotation(result)
+		while result.error == "" and matches(result, ",")
+			result.index += 1
+			result = annotation(result)
+		return expect(result, "]")
 	if matches(result, "Dict")
 		result.index += 1
 		result = expect(result, "[")

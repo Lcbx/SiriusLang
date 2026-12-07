@@ -295,11 +295,26 @@ def main() -> i64
     return 0
 '''}, b'42\n', 3),
 ])
+# Mutable bindings keep a fixed type even as their values change; the
+# initializer's type projection is valid for result inference.
+VALID.extend([
+    ({'Lib': '''export def mutable(values)
+    var item = values[!0]
+    item = values[!1]
+    return item
+''', 'Main': '''import Lib alias L
+def main() -> i64
+    print(L.mutable([1, 2]))
+    print(L.mutable(["old", "new"]))
+    return 0
+'''}, b'2\nnew\n', 3),
+])
 INVALID.extend([
     ({'Lib': '''export def mutable(values)
     var item = values[!0]
+    item = "wrong"
     return item
-''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.mutable([1])\n'}, 'cannot infer function result'),
+''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.mutable([1])\n'}, 'assignment type mismatch'),
     ({'Lib': '''export def escape(values)
     if true
         let item = values[!0]

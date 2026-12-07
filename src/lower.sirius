@@ -433,7 +433,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				field_updates = field_updates.insert(node.right, update)
 				for skip in update.skipped
 					skipped_fields = skipped_fields.insert(skip, true)
-		elif Parser.kind_is(node.kind, Parser.Call()) and checked.references[!i] >= 0 and (checked.constructor_calls.get(i) or Semantic.Constructor(IR.NO_TYPE, [])).type == IR.NO_TYPE
+		elif (Parser.kind_is(node.kind, Parser.Call()) or Parser.kind_is(node.kind, Parser.MapCall())) and checked.references[!i] >= 0 and (checked.constructor_calls.get(i) or Semantic.Constructor(IR.NO_TYPE, [])).type == IR.NO_TYPE
 			# Arguments are evaluated left to right, but expressions cannot
 			# reassign caller bindings. A bare, unconverted managed name can
 			# therefore be read at the call without creating an owned snapshot.
@@ -622,7 +622,14 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				instructions = instructions.append(IR.SetField(input, checked.references[!i], input_slot(node.right, redirects), false))
 			Parser.Parameter | Parser.Argument
 				instructions = instructions.append(IR.Nop())
-			Parser.Call | Parser.IntrinsicCall
+			Parser.FunctionReference
+				var target = checked.references[!i]
+				if target < len(parsed.functions)
+					target += function_base
+				else
+					target = checked.external_targets[!target - len(parsed.functions)]
+				instructions = instructions.append(IR.FunctionRef(i, target))
+			Parser.Call | Parser.IntrinsicCall | Parser.MapCall | Parser.FunctionInvoke
 				if IR.is_enum(checked.type_table, checked.types[!i]) and checked.references[!i] < -1
 					instructions = instructions.append(IR.EnumConstant(i, -checked.references[!i] - 2))
 					continue
@@ -636,6 +643,12 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				for index in 0..len(reversed)
 					let item = reversed[!len(reversed) - 1 - index]
 					arguments = arguments.append(direct_reads.get(item) or input_slot(item, redirects))
+				if Parser.kind_is(node.kind, Parser.FunctionInvoke())
+					var inputs = [checked.references[!i]]
+					for argument in arguments
+						inputs = inputs.append(argument)
+					instructions = instructions.append(IR.Invoke(i, inputs))
+					continue
 				if Parser.kind_is(node.kind, Parser.IntrinsicCall())
 					let token = parsed.tokens[!node.token]
 					let kind = IR.intrinsic_named(source.slice(token.start, token.end))
@@ -658,7 +671,10 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 						target += function_base
 					else
 						target = checked.external_targets[!target - len(parsed.functions)]
-					instructions = instructions.append(IR.Call(i, target, arguments, IR.NoTransfer()))
+					if Parser.kind_is(node.kind, Parser.MapCall())
+						instructions = instructions.append(IR.ElementwiseCall(i, target, arguments))
+					else
+						instructions = instructions.append(IR.Call(i, target, arguments, IR.NoTransfer()))
 			Parser.OptionalConstruct
 				instructions = instructions.append(IR.MakeOptional(i, input_slot(node.left, redirects), false))
 			Parser.OptionalUnwrap
@@ -1114,7 +1130,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 						count += 1
 					function.body.instructions[!pc] = IR.Call(dst, instance, arguments, takes)
 					changed = true
-				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
+				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.FunctionRef | IR.Invoke
 					let unused = 0
 		if changed
 			functions[!cursor] = function
@@ -1142,7 +1158,19 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 					if target != remap[!target]
 						function.body.instructions[!pc] = IR.Call(dst, remap[!target], arguments, takes)
 						changed = true
-				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
+				IR.FunctionRef(dst, target)
+					if target < 0 or target >= len(remap) or remap[!target] < 0
+						return IR.plain_module([], -1, table, "unresolved function reference", function.body.line)
+					if target != remap[!target]
+						function.body.instructions[!pc] = IR.FunctionRef(dst, remap[!target])
+						changed = true
+				IR.ElementwiseCall(dst, target, arguments)
+					if target < 0 or target >= len(remap) or remap[!target] < 0
+						return IR.plain_module([], -1, table, "unresolved map callback", function.body.line)
+					if target != remap[!target]
+						function.body.instructions[!pc] = IR.ElementwiseCall(dst, remap[!target], arguments)
+						changed = true
+				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Invoke
 					let unused = 0
 		if changed
 			compact[!id] = function

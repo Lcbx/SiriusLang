@@ -1,0 +1,59 @@
+import ir alias IR
+import emit_c alias Emit
+
+def module(code: Array[IR.Instruction], types: Array[i64], callee: IR.Function, table: IR.TypeTable) -> IR.Module
+	let entry = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.plain_module([entry, callee], 0, table, "", 0)
+
+def main() -> i64
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let signature = IR.intern_function(IR.runtime_types(), [i], i)
+	let f = signature.id
+	let table = signature.table
+	if IR.intern_function(table, [i], i).id != f or len(IR.intern_function(table, [i], i).table.entries) != len(table.entries)
+		return 1
+	let wrong = IR.intern_function(table, [b], i)
+	if wrong.id == f or IR.intern_function(table, [IR.TYPE_STRING], i).id != IR.NO_TYPE
+		return 2
+	let good = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [i], i, [i])
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1)]
+	let code = prefix.append(IR.Invoke(2, [1, 0])).append(IR.Return(2))
+	let valid = module(code, [i, f, i], good, table)
+	if IR.verify_module(valid) != "" or Emit.emit(valid).error != ""
+		return 3
+	if IR.verify_module(module([IR.FunctionRef(0, 9), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
+		return 4
+	if IR.verify_module(module(code, [i, wrong.id, i], good, wrong.table)) == ""
+		return 5
+	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1])).append(IR.Return(2)), [i, f, i], good, table)) == ""
+		return 6
+	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1, 1])).append(IR.Return(2)), [i, f, i], good, table)) == ""
+		return 7
+	if IR.verify_module(module(prefix.append(IR.Invoke(2, [3, 0])).append(IR.Return(2)), [i, f, i, f], good, table)) == ""
+		return 8
+	if IR.verify_module(module([IR.Constant(0, 1), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
+		return 9
+	let effect = IR.owned_function("effect", IR.plain_program([IR.Output(0, IR.Integer(), false), IR.Return(0)], 1, "", 0), [i], i, [i])
+	if IR.verify_module(module(code, [i, f, i], effect, table)) == ""
+		return 10
+	# The same callback specialization is reused, and the original dynamic
+	# function remains available to callers with unknown function identities.
+	let apply = IR.owned_function("apply", IR.plain_program([IR.Invoke(2, [0, 1]), IR.Return(2)], 3, "", 0), [f, i], i, [f, i, i])
+	let calls = prefix.append(IR.Call(2, 2, [1, 0], IR.NoTransfer())).append(IR.Call(3, 2, [1, 2], IR.NoTransfer())).append(IR.Return(3))
+	var input = module(calls, [i, f, i, i], good, table)
+	input.functions = input.functions.append(apply)
+	if IR.verify_module(input) != ""
+		return 11
+	let optimized = IR.specialize_callbacks(input)
+	if IR.verify_module(optimized) != "" or len(optimized.functions) != 4
+		return 12
+	let first: IR.Instruction = IR.Call(2, 3, [1, 0], IR.NoTransfer())
+	let second: IR.Instruction = IR.Call(3, 3, [1, 2], IR.NoTransfer())
+	if optimized.functions[!0].body.instructions[!2] != first or optimized.functions[!0].body.instructions[!3] != second
+		return 13
+	let dynamic: IR.Instruction = IR.Invoke(2, [0, 1])
+	let direct: IR.Instruction = IR.Call(2, 1, [1], IR.NoTransfer())
+	if optimized.functions[!2].body.instructions[!0] != dynamic or optimized.functions[!3].body.instructions[!0] != direct
+		return 14
+	return 0

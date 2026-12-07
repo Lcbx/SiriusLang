@@ -698,7 +698,15 @@ walks distinct array operands, ignoring scalar operands. Scalar C calls and
 fused cell expressions share the emitter call builder. Standalone array
 intrinsics use a generated fresh-result traversal rather than operation-specific
 runtime code. The public `fma`
-name remains reserved pending a general library/intrinsic declaration model.
+name remains reserved pending migration to the library. Named scalar `map`
+uses typed `ElementwiseCall` with a resolved function ID and ordered slots.
+The same array traversal generator handles mixed scalar signatures, with
+one helper per callback, direct scalar calls, shape validation before
+allocation and fresh output. The partial result is registered as an owned
+root during callback execution for exact ARC reconciliation. A transitive
+MIR graph walk rejects Sirius I/O in callbacks (including recursive and
+nested calls), trusting foreign purity under D33. Arbitrary callbacks remain
+fusion boundaries because they may trap or diverge. See [map validation](../benchmarks/numerics/map.md).
 The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
 can reuse a uniquely owned generic buffer under the same guards as integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
 and [floating array evidence](../benchmarks/numerics/f64-array.md).
@@ -869,6 +877,23 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 ### Functional lowering and library representations
 
+Implemented scalar `Fn` descriptors are canonical ordered parameter/result
+signatures. A function reference is a non-owning 64-bit module-local function
+identifier. Typed `FunctionRef` and `Invoke` MIR validate signature and
+argument compatibility; a C11 switch dispatcher for each invoked signature
+uses only verified address-taken functions. The module verifier checks purity
+transitively for every referenced function. No function identity participates
+in type interning, and no function handle has ARC traffic of its own.
+
+Before ownership and numerical region planning, the callback pass identifies
+slots with a single static definition (including known entry parameters),
+propagates references through copies, rewrites known invocations to direct
+calls, and caches specialized callee clones by original function plus known
+argument identities. Recursive instances reuse the cache. A 64-clone / 8192
+instruction bound retains ordinary dispatch when exhausted. The original
+functions remain valid dynamic fallbacks. Managed signatures are not yet
+admitted to `Fn`, so dynamic calls require no new ownership convention.
+
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
 
 The array optimization target fuses expressions such as `a * b + c` into a single loop with no temporary arrays. Elementwise conditionals may lower to masked selects. `map`, `filter`, `reduce` and any adopted comprehension fuse across inlined calls. `reshape` may share storage; transpose initially copies. The eight virtual lanes proposed in D16 are intended to hide FMA latency while preserving the same reduction tree on different hardware. These transformations must preserve the design's shape, ordering, trap and numeric semantics.
@@ -916,8 +941,8 @@ adapter; the foreign instruction accepts only valid scalar slots and a C
 identifier. The backend emits file-scope C prototypes and direct-call bridges
 before generated Sirius functions, converts word-storage `i64` to signed
 `int64_t` at the C boundary, and lets the C compiler/linker check the native ABI.
-No runtime callback dispatch or effect inference is added. Foreign calls remain
-fusion boundaries pending general pure-function lifting. The trusted purity
+No runtime callback dispatch or effect inference is added. Named scalar foreign functions can be lifted by `map`; mapped callbacks remain
+fusion boundaries pending trap-preserving optimization. The trusted purity
 contract is in the [design](../LANGUAGE_DESIGN.md#131-c-interop-d33).
 
 #### 13.4 C backend requirements

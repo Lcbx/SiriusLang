@@ -184,6 +184,9 @@ typedef bool (*S_EqualKey)(const void *, const void *);
    a fresh owned trivial array and writable cells for initializing it.
    unique_data requires an owned unique ordinary trivial array. Both spans
    remain valid only while their array storage remains live and unchanged in size. */
+/* Trivial ordinary cells only; caller supplies the compiler-checked width. */
+const void *s_array_trivial_data(const S_Array *a, size_t size);
+S_Array *s_array_trivial_make(size_t n, size_t size, void **cells);
 const double *s_array_f64_data(const S_Array *a);
 double *s_array_f64_unique_data(S_Array *a);
 S_Array *s_array_f64_make(size_t n, double **cells);

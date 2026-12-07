@@ -1,0 +1,11 @@
+export def map_same(values, callback)
+	var result = values
+	for i in 0..len(result)
+		result[!i] = callback(result[!i])
+	return result
+
+export def map_append(values, callback, output)
+	var result = output
+	for i in 0..len(values)
+		result = result.append(callback(values[!i]))
+	return result

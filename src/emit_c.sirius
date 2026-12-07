@@ -46,7 +46,7 @@ def c_storage(table: IR.TypeTable, type: i64) -> CStorage
 	match table.entries[!type].kind
 		IR.F64
 			return CFloat()
-		IR.I64 | IR.Enum
+		IR.I64 | IR.Enum | IR.FunctionType
 			return CWord()
 		IR.Bool
 			return CBoolean()
@@ -930,7 +930,7 @@ def rewrap_definitions(module: IR.Module, soa: bool) -> string
 			match instruction
 				IR.RewrapValue(dst, input, take_input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump | IR.FunctionRef | IR.Invoke
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -1281,7 +1281,7 @@ def sum_op(instruction: IR.Instruction) -> SumOp
 			return SumOp(kind, input, -1, -1)
 		IR.Nop
 			return SumOp(kind, -1, -1, -1)
-		IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.ColumnProject | IR.ColumnSet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate
+		IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.ColumnProject | IR.ColumnSet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.FunctionRef | IR.Invoke
 			let unused = 0
 	return SumOp(-1, -1, -1, -1)
 
@@ -1423,28 +1423,74 @@ def intrinsic_call(kind: IR.IntrinsicKind, arguments: Array[string], array: bool
 # Generate one direct-call fresh-result helper per used intrinsic. The runtime
 # supplies typed spans and storage, not a bespoke array implementation per op.
 # Array/scalar pairs keep the existing ABI and a fixed loop with no indirect call.
-def intrinsic_array_helper(kind: IR.IntrinsicKind) -> string
-	let spec = IR.intrinsic_spec(kind)
+# Borrow array inputs and pass scalar inputs as an empty pointer/scalar pair.
+def map_operand(type: i64, name: string) -> string
+	if IR.foreign_scalar(type)
+		return "NULL, " + name
+	return name + ", 0"
+
+# Generate one direct-call traversal per scalar signature/target, not per
+# scalar/array mask. Shape validation completes before allocation or callback.
+def elementwise_array_helper(name: string, scalar_name: string, cells_types: Array[i64], result: i64, table: IR.TypeTable, callback: bool) -> string
 	var parameters = Array[string]()
 	var lines = ["size_t n = 1; bool has_array = false;\n"]
 	var arguments = Array[string]()
-	for position in 0..spec.arity
+	for position in 0..len(cells_types)
+		let cell = cells_types[!position]
 		let suffix = str(position)
 		let array = "a" + suffix
 		let scalar = "v" + suffix
 		let length = "n" + suffix
 		let data = "d" + suffix
-		parameters = parameters.append("const S_Array *" + array + ", double " + scalar)
-		lines = lines.append("size_t " + length + " = " + array + " ? s_array_length(" + array + ") : 1;\n")
+		var handle = "const S_Array *"
+		if cell == IR.TYPE_I64
+			handle = "const S_Array_i64 *"
+		parameters = parameters.append(handle + array + ", " + c_type(cell, table) + scalar)
+		var extent = "s_array_length(" + array + ")"
+		if cell == IR.TYPE_I64
+			extent = array + "->length"
+		lines = lines.append("size_t " + length + " = " + array + " ? " + extent + " : 1;\n")
 		lines = lines.append("if (" + array + ") { has_array = true; n = s_array_i64_broadcast_length(n, " + length + "); }\n")
-		arguments = arguments.append(array + " ? " + data + "[i * (" + length + " != 1)] : " + scalar)
+		var load = data + "[i * (" + length + " != 1)]"
+		if cell == IR.TYPE_I64
+			load = "(uint64_t)" + load
+		arguments = arguments.append(array + " ? " + load + " : " + scalar)
 	lines = lines.append("if (!has_array) s_panic(\"array intrinsic requires an array\");\n")
-	for position in 0..spec.arity
+	for position in 0..len(cells_types)
+		let cell = cells_types[!position]
 		let suffix = str(position)
-		lines = lines.append("const double *d" + suffix + " = s_array_f64_data(a" + suffix + ");\n")
-	lines = lines.append("double *cells; S_Array *out = s_array_f64_make(n, &cells);\n")
-	lines = lines.append("for (size_t i = 0; i < n; ++i) cells[i] = " + intrinsic_call(kind, arguments, false) + ";\nreturn out;\n}\n")
-	return "static inline S_Array *s_array_f64_" + spec.name + "(" + ", ".join(parameters) + ") {\n" + "".join(lines)
+		let array = "a" + suffix
+		var span = "s_array_f64_data(" + array + ")"
+		if cell == IR.TYPE_I64
+			span = array + " ? " + array + "->data : NULL"
+		elif cell == IR.TYPE_BOOL
+			span = "s_array_trivial_data(" + array + ", sizeof(bool))"
+		lines = lines.append("const " + foreign_c_type(cell) + " *d" + suffix + " = " + span + ";\n")
+	let output = IR.find_array(table, result)
+	var assignment = "cells[i] = " + scalar_name + "(" + ", ".join(arguments) + ")"
+	if result == IR.TYPE_I64
+		lines = lines.append("S_Array_i64 *out = s_array_i64_make(n, NULL);\n")
+		assignment = "out->data[i] = signed_value(" + scalar_name + "(" + ", ".join(arguments) + "))"
+	elif result == IR.TYPE_BOOL
+		lines = lines.append("void *raw; S_Array *out = s_array_trivial_make(n, sizeof(bool), &raw); bool *cells = raw;\n")
+	else
+		lines = lines.append("double *cells; S_Array *out = s_array_f64_make(n, &cells);\n")
+	# A Sirius callback can run exact root checkpoints while this helper owns
+	# its not-yet-returned buffer. Borrowed inputs are rooted by the caller.
+	if callback
+		lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame map_frame;\nconst S_ArcAuditRootRange map_roots[] = {{&out, 1, sizeof(out), " + audit_scanner(table, output) + "}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&map_frame, map_roots, 1);\n#endif\n")
+	lines = lines.append("for (size_t i = 0; i < n; ++i) " + assignment + ";\n")
+	if callback
+		lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&map_frame);\n#endif\n")
+	lines = lines.append("return out;\n}\n")
+	return "static inline " + c_type(output, table) + name + "(" + ", ".join(parameters) + ") {\n" + "".join(lines)
+
+def intrinsic_array_helper(kind: IR.IntrinsicKind, table: IR.TypeTable) -> string
+	let spec = IR.intrinsic_spec(kind)
+	var parameters = Array[i64]()
+	for i in 0..spec.arity
+		parameters = parameters.append(spec.cell)
+	return elementwise_array_helper("s_array_f64_" + spec.name, spec.name, parameters, spec.cell, table, false)
 
 def intrinsic_array_helpers(module: IR.Module) -> string
 	var emitted = Array[IR.IntrinsicKind]()
@@ -1455,8 +1501,72 @@ def intrinsic_array_helpers(module: IR.Module) -> string
 				IR.ElementwiseIntrinsic(dst, kind, arguments)
 					if IR.is_array(module.type_table, function.types[!dst]) and not contains_intrinsic(emitted, kind)
 						emitted = emitted.append(kind)
-						lines = lines.append(intrinsic_array_helper(kind))
-				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict | IR.StringConstant
+						lines = lines.append(intrinsic_array_helper(kind, module.type_table))
+				IR.ForeignCall | IR.ElementwiseCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict | IR.StringConstant | IR.FunctionRef | IR.Invoke
+					continue
+	return "".join(lines)
+
+# Word handles never encode C pointers. Generate typed dispatch only for
+# used signatures and only for verified address-taken functions.
+def function_dispatch(module: IR.Module) -> string
+	if not IR.has_function_types(module.type_table)
+		return ""
+	var targets = Dict[i64, Array[i64]]()
+	var invoked = Dict[i64, bool]()
+	for function in module.functions
+		for instruction in function.body.instructions
+			match instruction
+				IR.FunctionRef(dst, target)
+					let type = function.types[!dst]
+					var entries = targets.get(type) or Array[i64]()
+					var exists = false
+					for entry in entries
+						if entry == target
+							exists = true
+					if not exists
+						targets = targets.insert(type, entries.append(target))
+				IR.Invoke(dst, inputs)
+					invoked = invoked.insert(function.types[!inputs[!0]], true)
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet | IR.ColumnProject | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.ElementwiseCall
+					continue
+	var lines = Array[string]()
+	let table = module.type_table
+	for type in 0..len(table.entries)
+		if not (invoked.get(type) or false)
+			continue
+		let descriptor = table.entries[!type]
+		var parameters = ["uint64_t target"]
+		var arguments = Array[string]()
+		for position in 0..len(descriptor.fields)
+			let name = "a" + str(position)
+			parameters = parameters.append(c_type(descriptor.fields[!position].type, table) + name)
+			arguments = arguments.append(name)
+		lines = lines.append("static inline " + c_type(descriptor.payload, table) + "s_invoke_" + str(type) + "(" + ", ".join(parameters) + ") { switch (target) {\n")
+		let entries = targets.get(type) or Array[i64]()
+		for target in entries
+			lines = lines.append("case " + str(target) + ": return f" + str(target) + "(" + ", ".join(arguments) + ");\n")
+		# An invocation without any reference of this signature can occur in
+		# an unused function. Suppress unused parameter warnings in that case.
+		lines = lines.append("default: ")
+		for argument in arguments
+			lines = lines.append("(void)" + argument + "; ")
+		lines = lines.append("s_panic(\"invalid function value\"); } }\n")
+	return "".join(lines)
+
+def map_array_helpers(module: IR.Module) -> string
+	var emitted = Array[i64]()
+	var lines = Array[string]()
+	for function in module.functions
+		for instruction in function.body.instructions
+			if IR.Instruction.index(instruction) != IR.Instruction.index(IR.ElementwiseCall)
+				continue
+			match instruction
+				IR.ElementwiseCall(dst, target, arguments)
+					if not IR.contains_slot(emitted, target)
+						emitted = emitted.append(target)
+						let callee = module.functions[!target]
+						lines = lines.append(elementwise_array_helper("s_map_" + str(target), "f" + str(target), callee.parameters, callee.result, module.type_table, true))
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet | IR.ColumnProject | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
 					continue
 	return "".join(lines)
 
@@ -1685,7 +1795,7 @@ def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures:
 				stage = 4
 			IR.Nop | IR.Drop | IR.Clear
 				let unused = 0
-			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet | IR.FunctionRef | IR.Invoke
 				return ""
 	if stage != 4
 		return ""
@@ -2326,6 +2436,20 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				let definition = "static inline " + result_type + " " + bridge + "(" + bridge_list + ") { return (" + symbol + ")(" + ", ".join(bridge_arguments) + "); }\n"
 				native += prototype + definition
 				lines = lines.append(names[!dst] + " = " + bridge + "(" + ", ".join(arguments) + ");\n")
+			IR.FunctionRef(dst, target)
+				lines = lines.append(names[!dst] + " = UINT64_C(" + str(target) + ");\n")
+			IR.Invoke(dst, inputs)
+				var arguments = Array[string]()
+				for input in inputs
+					arguments = arguments.append(names[!input])
+				let type = function.types[!inputs[!0]]
+				lines = lines.append(names[!dst] + " = s_invoke_" + str(type) + "(" + ", ".join(arguments) + ");\n")
+			IR.ElementwiseCall(dst, target, inputs)
+				var arguments = Array[string]()
+				for input in inputs
+					arguments = arguments.append(map_operand(function.types[!input], names[!input]))
+				let call = "s_map_" + str(target) + "(" + ", ".join(arguments) + ")"
+				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call, initialize))
 			IR.ElementwiseIntrinsic(dst, kind, inputs)
 				let array = IR.is_array(table, function.types[!dst])
 				var arguments = Array[string]()
@@ -2466,7 +2590,7 @@ def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 					if (ids.get(value) or -1) < 0
 						ids = ids.insert(value, len(entries))
 						entries = entries.append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "},\n")
-				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
+				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict | IR.FunctionRef | IR.Invoke
 					continue
 	if len(entries) == 0
 		return LiteralPool(ids, "", "")
@@ -2546,6 +2670,8 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	lines = lines.append("")
 	for id in 0..len(prepared.module.functions)
 		lines = lines.append(declaration(prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
+	lines = lines.append(map_array_helpers(prepared.module))
+	lines = lines.append(function_dispatch(prepared.module))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
 	# across function emission; completed rows are no longer consulted.
 	let signatures = IR.call_signatures(prepared.module.functions)
