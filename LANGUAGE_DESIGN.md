@@ -282,7 +282,7 @@ def main() -> i64
 - **Checked and saturating arithmetic** are named functions, not operators (proposed, D18): `checked_add(a, b) -> Optional[i64]`, `saturating_add(a, b) -> i64`, and likewise for `sub`, `mul`, and `neg`. Wrapping stays the operator default.
 - Signed `/` truncates toward zero and `%` has the dividend's sign. Both trap as listed in 5.6. `/` is type-directed (proposed, D7): truncating on integers and IEEE division on floats, which strict numeric typing makes unambiguous. Draft 0.1's float-valued `/` on integers is not adopted, and there is no `//`; `div_floor` and `rem_euclid` are library functions.
 - Bitwise `&`, `|`, `<<`, and `>>` operate on `i64`. They are distinct from `|` in type-union expressions and from elementwise `&`, `|`, `~` on boolean arrays.
-- Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded, bit-identical across execution modes (7.6). The scalar `f64` subset is implemented; see the [supported subset](docs/LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
+- Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded, bit-identical across execution modes (7.6). The scalar and rank-one array `f64` subset is implemented; see the [supported subset](docs/LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
 - `Vec2`, `Vec3`, `Vec4`, `Mat4`, and similar small vector types are ordinary records, not special SIMD registers (7.3).
 
 ### 6.2 Structural records

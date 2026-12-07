@@ -29,12 +29,18 @@ def allocation(instruction: IR.Instruction, function: IR.Function, table: IR.Typ
 				return Site("array-managed", len(inputs))
 			return Site("array-trivial", len(inputs))
 		(IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder)(dst, left, right)
-			if function.types[!dst] != IR.TYPE_I64
+			let element = IR.array_element(table, function.types[!dst])
+			if element == IR.TYPE_I64
 				return Site("array-i64-computed", -1)
+			if element == IR.TYPE_F64
+				return Site("array-f64-computed", -1)
 			return Site("", -1)
 		IR.Negate(dst, input)
-			if function.types[!dst] != IR.TYPE_I64
+			let element = IR.array_element(table, function.types[!dst])
+			if element == IR.TYPE_I64
 				return Site("array-i64-computed", -1)
+			if element == IR.TYPE_F64
+				return Site("array-f64-computed", -1)
 			return Site("", -1)
 		IR.MakeDict
 			return Site("dictionary", -1)

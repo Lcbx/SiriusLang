@@ -8,7 +8,7 @@ This reference describes the active native compiler, not the full [language desi
 | --- | --- | --- |
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
-| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
+| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64/f64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
@@ -185,9 +185,8 @@ flags; explicitly use `-ffp-contract=off` (Clang `-ffp-contract=fast` can
 override source pragmas).
 
 Arrays and SoA columns of `f64` use ordinary generic contiguous `double`
-cells; scalar element access and updates are supported. Elementwise arithmetic
-and fusion remain integer-only. Annotate functions returning float array
-literals if inference cannot determine the result. Floating module constants,
+cells; scalar element access, updates and elementwise arithmetic are supported.
+Fusion and in-place numerical buffer reuse remain integer-only. Floating module constants,
 floating dictionary keys, other numeric widths and explicit FMA are pending.
 See [scalar validation](../benchmarks/numerics/f64-scalar.md).
 
@@ -454,6 +453,11 @@ scalar in either order. Equal lengths are used directly; length one
 broadcasts to the other length, including zero. Other length mismatches
 trap before evaluating cells. Empty results perform no cell operations.
 Integer wrapping and division/remainder traps match scalar operations.
+`Array[f64]` accepts `+`, `-`, `*`, `/` and unary `-` with the same shape
+rules, using `f64` scalars and IEEE binary64 division (including zero divisors).
+Negation preserves signed zero; mixed integer/float operands and floating
+remainder are rejected. Float results are fresh, exact-length generic arrays.
+See [floating array kernels](../benchmarks/numerics/f64-array.md).
 Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
@@ -465,8 +469,8 @@ and control-flow edges remain boundaries. Not all expressions are eligible;
 nonselected operations retain ordinary evaluation. See [fusion](../benchmarks/numerics/array-fusion.md)
 and [regions](../benchmarks/numerics/array-regions.md), and [buffer reuse](../benchmarks/numerics/array-reuse.md).
 Nested arrays and direct SoA arithmetic are not numeric operands. Use
-`Array[i64]()` for an empty arithmetic operand without an expected type.
-Result inference handles known integer literals and parameter-derived
+`Array[i64]()` or `Array[f64]()` for an empty arithmetic operand without an expected type.
+Result inference handles homogeneous numeric literals and parameter-derived
 arrays; a generic result depending on two independent untyped operands
 can still require an explicit return annotation. See
 [arithmetic kernels](../benchmarks/numerics/array-arithmetic.md).

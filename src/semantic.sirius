@@ -287,20 +287,24 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 		return ResultRule(IR.TYPE_BOOL, -1, [])
 	if Parser.kind_is(node.kind, Parser.StringLiteral()) or Parser.kind_is(node.kind, Parser.StringPart()) or Parser.kind_is(node.kind, Parser.StringConvert()) or Parser.kind_is(node.kind, Parser.StringJoin())
 		return ResultRule(IR.TYPE_STRING, -1, [])
-	# The canonical i64 array is always available. Recognize known numeric
-	# literals here as well as parameter-derived arrays, without guessing
-	# the type of an uncontextualized empty literal or a generic element.
+	# Recognize homogeneous numeric literals and explicit empty numeric arrays.
 	if Parser.kind_is(node.kind, Parser.ArrayLiteral())
-		if name_matches(parsed, node.token, "Array") and name_matches(parsed, node.token + 2, "i64") and name_matches(parsed, node.token + 3, "]")
-			return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
+		if name_matches(parsed, node.token, "Array") and name_matches(parsed, node.token + 3, "]")
+			if name_matches(parsed, node.token + 2, "i64")
+				return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
+			if name_matches(parsed, node.token + 2, "f64")
+				return ResultRule(IR.find_array(table, IR.TYPE_F64), -1, [])
 		if name_matches(parsed, node.token, "[") and node.right > 0
 			var argument = node.left
+			var element = IR.NO_TYPE
 			while argument >= 0
 				let item = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
-				if known_rule_type(table, item, parameters) != IR.TYPE_I64
+				let cell = known_rule_type(table, item, parameters)
+				if (cell != IR.TYPE_I64 and cell != IR.TYPE_F64) or (element != IR.NO_TYPE and cell != element)
 					return ResultRule(IR.NO_TYPE, -1, [])
+				element = cell
 				argument = parsed.nodes[!argument].right
-			return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
+			return ResultRule(IR.find_array(table, element), -1, [])
 		return ResultRule(IR.NO_TYPE, -1, [])
 	if Parser.kind_is(node.kind, Parser.Arguments())
 		return ResultRule(IR.find_array(table, IR.TYPE_STRING), -1, [])
@@ -324,7 +328,7 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 			if IR.has_kind(table, lt, IR.Array())
 				return left
 			return right
-		if lt == IR.TYPE_I64 and right.parameter >= 0 and rt == IR.NO_TYPE
+		if (lt == IR.TYPE_I64 or lt == IR.TYPE_F64) and right.parameter >= 0 and rt == IR.NO_TYPE
 			return right
 		if left.parameter >= 0 or left.type != IR.NO_TYPE
 			return left
@@ -433,9 +437,12 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# Pre-intern complete builtin array annotations before record declarations,
 	# preserving stable IDs for existing programs. Record-dependent arrays are
 	# resolved after the referenced record has been declared.
+	var has_float = false
 	for i in 0..len(parsed.tokens)
 		let token = parsed.tokens[!i]
 		let length = token.end - token.start
+		if token.kind == Lex.TokenKind.index(Lex.Float) or (length == 3 and Parser.span_matches(parsed.source, token, "f64"))
+			has_float = true
 		if ((length == 5 and Parser.span_matches(parsed.source, token, "Array")) or (length == 4 and Parser.span_matches(parsed.source, token, "Dict"))) and i + 1 < len(parsed.tokens) and name_matches(parsed, i + 1, "[")
 			let resolved = resolve_type(parsed, i, type_table, record_types)
 			if resolved.type != IR.NO_TYPE
@@ -574,6 +581,10 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 		functions = functions.insert(item.name, len(signatures))
 		signatures = signatures.append(item.signature)
 		external_targets = external_targets.append(item.function_id)
+	# A numeric literal can infer an array return before its body is checked.
+	# Avoid changing descriptor IDs in modules that never use floating values.
+	if has_float
+		type_table = IR.intern_array(type_table, IR.TYPE_F64).table
 	# Resolve body-derived return rules after all names are collected, allowing
 	# imported forwarding calls and forward local signatures. A bounded fixed
 	# point handles local forwarding chains; cycles without an anchor are errors.
@@ -1365,7 +1376,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					error = "expected numeric operand"
 			Parser.Subtract | Parser.Multiply | Parser.Divide | Parser.Remainder
 				type = IR.numeric_arithmetic_type(type_table, types[!node.left], types[!node.right])
-				if type == IR.TYPE_F64 and Parser.kind_is(node.kind, Parser.Remainder())
+				if Parser.kind_is(node.kind, Parser.Remainder()) and IR.numeric_cell_type(type_table, type) == IR.TYPE_F64
 					type = IR.NO_TYPE
 				if type == IR.NO_TYPE
 					error = "invalid integer arithmetic operands"

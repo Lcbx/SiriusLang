@@ -193,7 +193,7 @@ def main():
             source.write_text('def main() -> i64\n\treturn ' + expression + '\n')
             execute(emit(), (), trap=True)
         for expression in ['1.0 + 1', '1.0 % 2.0', 'f64(true)', 'i64("3")', '1.0 & 2.0',
-                           '1.0 == 1', '[1.0] + [2.0]', 'Dict[f64, i64]()']:
+                           '1.0 == 1', '[1.0] + [2]', 'Dict[f64, i64]()']:
             source.write_text('def main() -> i64\n\tlet invalid = ' + expression + '\n\treturn 0\n')
             r = run_command([str(compiler), str(source), str(generated)], capture_output=True, timeout=60)
             assert r.returncode != 0, expression

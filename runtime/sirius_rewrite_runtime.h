@@ -178,6 +178,13 @@ typedef void (*S_CopyElem)(void *, const void *);
 typedef void (*S_DropElem)(void *);
 typedef uint64_t (*S_HashKey)(const void *);
 typedef bool (*S_EqualKey)(const void *, const void *);
+/* Ordinary trivial-cell Array[f64] numerical kernels. Same shape and
+   ownership contract as the integer kernels; division follows IEEE binary64. */
+S_Array *s_array_f64_add(const S_Array *left, double lhs, const S_Array *right, double rhs);
+S_Array *s_array_f64_sub(const S_Array *left, double lhs, const S_Array *right, double rhs);
+S_Array *s_array_f64_mul(const S_Array *left, double lhs, const S_Array *right, double rhs);
+S_Array *s_array_f64_div(const S_Array *left, double lhs, const S_Array *right, double rhs);
+S_Array *s_array_f64_neg(const S_Array *input);
 S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_make(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 /* Each initial element already owns its credit; callbacks remain active. */

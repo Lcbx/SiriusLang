@@ -1381,13 +1381,21 @@ def soa_sum_kernel(field: i64, explicit: bool) -> string
 def arithmetic_operand(type: i64, name: string) -> string
 	if type == IR.TYPE_I64
 		return "NULL, signed_value(" + name + ")"
+	if type == IR.TYPE_F64
+		return "NULL, " + name
 	return name + ", 0"
 
-def array_arithmetic(op: string, dst: i64, left: i64, right: i64, types: Array[i64], names: Array[string], initialize: bool) -> string
+def array_arithmetic(table: IR.TypeTable, op: string, dst: i64, left: i64, right: i64, types: Array[i64], names: Array[string], initialize: bool) -> string
+	let floating = IR.array_element(table, types[!dst]) == IR.TYPE_F64
+	if floating and left < 0
+		# 0.0 - x is not equivalent to unary negation for signed zero.
+		return store_named("store_managed_array", names[!dst], "s_array_f64_neg(" + names[!right] + ")", initialize)
 	var lhs = "NULL, 0"
 	if left >= 0
 		lhs = arithmetic_operand(types[!left], names[!left])
 	let rhs = arithmetic_operand(types[!right], names[!right])
+	if floating
+		return store_named("store_managed_array", names[!dst], "s_array_f64_" + op + "(" + lhs + ", " + rhs + ")", initialize)
 	return store_named("store_array", names[!dst], "s_array_i64_" + op + "(" + lhs + ", " + rhs + ")", initialize)
 
 # A bounded straight-line expression DAG, built from verified logical MIR.
@@ -2210,24 +2218,24 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				elif function.types[!dst] == IR.TYPE_I64
 					lines = lines.append(names[!dst] + " = UINT64_C(0) - " + names[!input] + ";\n")
 				else
-					lines = lines.append(array_arithmetic("sub", dst, -1, input, function.types, names, initialize))
+					lines = lines.append(array_arithmetic(table, "sub", dst, -1, input, function.types, names, initialize))
 			IR.Not(dst, input)
 				lines = lines.append(names[!dst] + " = !" + names[!input] + ";\n")
 			IR.Add(dst, left, right)
 				if function.types[!dst] == IR.TYPE_I64 or function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " + " + names[!right] + ";\n")
 				else
-					lines = lines.append(array_arithmetic("add", dst, left, right, function.types, names, initialize))
+					lines = lines.append(array_arithmetic(table, "add", dst, left, right, function.types, names, initialize))
 			IR.Subtract(dst, left, right)
 				if function.types[!dst] == IR.TYPE_I64 or function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " - " + names[!right] + ";\n")
 				else
-					lines = lines.append(array_arithmetic("sub", dst, left, right, function.types, names, initialize))
+					lines = lines.append(array_arithmetic(table, "sub", dst, left, right, function.types, names, initialize))
 			IR.Multiply(dst, left, right)
 				if function.types[!dst] == IR.TYPE_I64 or function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " * " + names[!right] + ";\n")
 				else
-					lines = lines.append(array_arithmetic("mul", dst, left, right, function.types, names, initialize))
+					lines = lines.append(array_arithmetic(table, "mul", dst, left, right, function.types, names, initialize))
 			(IR.Divide | IR.Remainder)(dst, left, right)
 				if function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " / " + names[!right] + ";\n")
@@ -2235,7 +2243,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					var op = "div"
 					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder)
 						op = "rem"
-					lines = lines.append(array_arithmetic(op, dst, left, right, function.types, names, initialize))
+					lines = lines.append(array_arithmetic(table, op, dst, left, right, function.types, names, initialize))
 				else
 					let numerator = "signed_value(" + names[!left] + ")"
 					let denominator = "signed_value(" + names[!right] + ")"

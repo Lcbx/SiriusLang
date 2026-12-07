@@ -70,29 +70,30 @@ export def array_element(table: TypeTable, id: i64) -> i64
 		return NO_TYPE
 	return table.entries[!id].payload
 
-# The first numerical array operators are rank-one i64 operations. A scalar
-# operand broadcasts; the result uses the existing canonical array type.
-export def integer_arithmetic_type(table: TypeTable, left: i64, right: i64) -> i64
-	if left == TYPE_I64 and right == TYPE_I64
-		return TYPE_I64
-	let left_array = has_kind(table, left, Array()) and array_element(table, left) == TYPE_I64
-	let right_array = has_kind(table, right, Array()) and array_element(table, right) == TYPE_I64
-	if left_array and (right_array or right == TYPE_I64)
-		return left
-	if right_array and left == TYPE_I64
-		return right
-	return NO_TYPE
+# Rank-one numerical operators accept homogeneous cells or a matching scalar.
+# Explicit SoA types and nested arrays are not arithmetic operands.
+export def numeric_cell_type(table: TypeTable, type: i64) -> i64
+	if type == TYPE_I64 or type == TYPE_F64
+		return type
+	if has_kind(table, type, Array())
+		return array_element(table, type)
+	return type
 
-# Floating arithmetic is scalar-only until the numerical array kernels support it.
 export def numeric_arithmetic_type(table: TypeTable, left: i64, right: i64) -> i64
-	if left == TYPE_F64 and right == TYPE_F64
-		return TYPE_F64
-	return integer_arithmetic_type(table, left, right)
+	if left == right and (left == TYPE_I64 or left == TYPE_F64)
+		return left
+	let cell = numeric_cell_type(table, left)
+	if (cell != TYPE_I64 and cell != TYPE_F64) or numeric_cell_type(table, right) != cell
+		return NO_TYPE
+	if left != cell
+		return left
+	return right
 
 export def numeric_negation_type(table: TypeTable, input: i64) -> i64
-	if input == TYPE_F64
-		return TYPE_F64
-	return integer_arithmetic_type(table, TYPE_I64, input)
+	let cell = numeric_cell_type(table, input)
+	if cell == TYPE_I64 or cell == TYPE_F64
+		return input
+	return NO_TYPE
 
 export def find_array(table: TypeTable, element: i64) -> i64
 	for id in PRIMITIVE_TYPE_COUNT..len(table.entries)
@@ -1829,7 +1830,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			(Add | Subtract | Multiply | Divide | Remainder)(target, left, right)
 				if typed
 					output_type = numeric_arithmetic_type(table, types[!left], types[!right])
-					if output_type == TYPE_F64 and Instruction.index(instruction) == Instruction.index(Remainder)
+					if Instruction.index(instruction) == Instruction.index(Remainder) and numeric_cell_type(table, output_type) == TYPE_F64
 						return invalid_flow("invalid floating remainder")
 					if output_type == NO_TYPE
 						return invalid_flow("slot type mismatch")
@@ -3175,7 +3176,7 @@ def no_kernel() -> KernelPlan
 # It also supplies a conservative ownership preference before borrow inference.
 export def array_fusion_candidate(function: Function, table: TypeTable) -> bool
 	let array = function.result
-	return array != TYPE_I64 and integer_arithmetic_type(table, array, TYPE_I64) == array and len(function.body.instructions) <= 160
+	return array != TYPE_I64 and numeric_arithmetic_type(table, array, TYPE_I64) == array and len(function.body.instructions) <= 160
 
 export def plan_array_fusion(function: Function, table: TypeTable) -> KernelPlan
 	let array = function.result

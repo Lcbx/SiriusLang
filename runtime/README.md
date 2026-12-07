@@ -20,9 +20,10 @@ Compile both the generated C and runtime without fast-math, under ordinary
 binary64 evaluation and round-to-nearest. Use `-ffp-contract=off`; generated
 floating-point functions request no implicit contraction, but Clang
 `-ffp-contract=fast` can override source pragmas. Generic array cells of `double` need no
-managed-child callbacks; elementwise float arithmetic is not implemented yet.
+managed-child callbacks. Both generated floating C and the runtime reject
+fast-math and non-binary64 evaluation.
 
-## Integer array arithmetic
+## Numerical array arithmetic
 
 `S_Array_i64` kernels (`s_array_i64_add`, `sub`, `mul`, `div`, `rem` with
 that prefix) borrow both operands and return an owned exact-length result.
@@ -35,7 +36,14 @@ the compiler can auto-vectorize nontrapping loops. Each result participates
 in ordinary integer-array allocation and ARC accounting. No additional
 runtime flags are needed. `s_array_i64_broadcast_length` is the shared shape
 rule for the unfused kernels and the emitter's straight-line expression DAGs.
-A fused function allocates its final buffer with `s_array_i64_make` and writes
+`s_array_f64_add`, `sub`, `mul`, `div` borrow ordinary trivial-cell `S_Array`
+buffers or scalar operands using the same broadcasting traversal. The separate
+`s_array_f64_neg` kernel preserves signed zero. Float division follows IEEE
+binary64, not the integer trap rules. All floating kernels allocate a fresh
+exact-length generic buffer with no child callbacks. They do not yet fuse or reuse
+input storage.
+
+An integer fused function allocates its final buffer with `s_array_i64_make` and writes
 it using unsigned wrapping C11 expressions. Native ARC builds register the
 actual result and owned parameter roots. Define
 `SIRIUS_ARRAY_UNFUSED_REFERENCE` when compiling generated C to select the

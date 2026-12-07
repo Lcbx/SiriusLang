@@ -659,9 +659,10 @@ Evaluate [SIMD Everywhere (SIMDe)](https://github.com/simd-everywhere/simde) as 
 
 The first numerical benchmark uses real grouped runtime spans in standalone C addition and modular dot-product kernels; it compares scalar AoS/SoA against C auto-vectorization with odd lengths and unaligned columns. See [kernel evidence](../benchmarks/numerics/README.md).
 
-**Rank-one integer arithmetic kernels:** typed MIR reuses `Add`, `Subtract`,
+**Rank-one numerical arithmetic kernels:** typed MIR reuses `Add`, `Subtract`,
 `Multiply`, `Divide`, `Remainder` and `Negate` for scalar and `Array[i64]`
-results. `IR.integer_arithmetic_type` is shared by semantic checking and
+results, and uses the same operations except `Remainder` for scalar and array
+`f64`. `IR.numeric_arithmetic_type` is shared by semantic checking and
 MIR verification. For array results the emitter calls the appropriate
 `s_array_i64_*` kernel and stores its owned return through ordinary ARC-aware
 storage. The runtime validates shape first, selects one of three loops
@@ -673,9 +674,16 @@ is fresh. Unsigned arithmetic plus bit-preserving conversion implements
 wrapping; signed division/remainder check both traps in element order.
 No per-cell ARC, bounds or shape checks are needed after shape validation.
 Unfused operations are executed directly by the ARC, loan and slot audit paths.
-Escape reports mark computed integer array allocations with dynamic extent
-(`array-i64-computed`) and no inherited input backing identities. See
-[arithmetic evidence](../benchmarks/numerics/array-arithmetic.md).
+Escape reports mark computed numerical array allocations with dynamic extent
+(`array-i64-computed`, `array-f64-computed`) and no inherited input backing identities.
+Float kernels share the rank-one length and cell-loop selection with integer
+kernels. They use the existing generic trivial-cell `S_Array` ABI and
+exact-length storage allocator with `sizeof(double)`. Direct unary negation
+is not subtraction from zero; preserving negative zero matters. Float kernels
+perform each original operation separately without contraction or reassociation.
+The compiler and runtime both reject fast-math; fusion and reuse remain restricted
+to integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
+and [floating array evidence](../benchmarks/numerics/f64-array.md).
 
 **Integer expression-DAG fusion:** `IR.plan_array_fusion` maps
 verified logical slots to successive value versions and represents wrapping

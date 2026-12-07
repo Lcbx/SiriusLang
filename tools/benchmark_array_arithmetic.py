@@ -15,17 +15,19 @@ from project_paths import executable_path, normalize_newlines
 from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
 
 
-def program(n, passes, op, manual):
-    rhs = 'b[!i]' if op == 'add' else '3'
+def program(n, passes, op, manual, cell="i64"):
+    factor = '3.0' if cell == 'f64' else '3'
+    rhs = 'b[!i]' if op == 'add' else factor
     symbol = '+' if op == 'add' else '*'
-    body = (f'\tvar result = Array[i64]()\n\tfor i in 0..len(a)\n\t\tresult = result.append(a[!i] {symbol} {rhs})\n\treturn result' if manual
-            else f'\treturn a {symbol} '+('b' if op == 'add' else '3'))
-    return f'''def build(n: i64, base: i64) -> Array[i64]
-\tvar a = Array[i64]()
+    body = (f'\tvar result = Array[{cell}]()\n\tfor i in 0..len(a)\n\t\tresult = result.append(a[!i] {symbol} {rhs})\n\treturn result' if manual
+            else f'\treturn a {symbol} '+('b' if op == 'add' else factor))
+    value = 'f64(base + i)' if cell == 'f64' else 'base + i'
+    return f'''def build(n: i64, base: i64) -> Array[{cell}]
+\tvar a = Array[{cell}]()
 \tfor i in 0..n
-\t\ta = a.append(base + i)
+\t\ta = a.append({value})
 \treturn a
-def step(a: Array[i64], b: Array[i64]) -> Array[i64]
+def step(a: Array[{cell}], b: Array[{cell}]) -> Array[{cell}]
 {body}
 def main() -> i64
 \tvar a = build({n}, 1)
@@ -47,6 +49,7 @@ def signed(v):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--cc', default='clang')
+    p.add_argument('--cell', choices=('i64','f64'), default='i64')
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
@@ -62,9 +65,11 @@ def main():
     remarks = ['-Rpass=loop-vectorize'] if clang else ['-fopt-info-vec-optimized']
     isa = ['-march=native'] if args.native else []
     common = [cc,'-std=c11','-O2',*isa,'-I',RUNTIME]
+    if args.cell == 'f64':
+        common.append('-ffp-contract=off')
     compiler = BuildCache(cc).rewrite_compiler()
     report = dict(schema=1, cc=version, platform=platform.platform(), native=args.native,
-                  size=args.size, passes=args.passes, repeats=args.repeats,
+                  size=args.size, passes=args.passes, repeats=args.repeats, cell=args.cell, fp_contract_off=(args.cell == 'f64'),
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
                   runtime_header_sha256=digest(RUNTIME/'sirius_rewrite_runtime.h'), rows=[])
     with tempfile.TemporaryDirectory(prefix='array-arithmetic-') as td:
@@ -72,12 +77,22 @@ def main():
         for op in ('add','mul'):
             expected = ('\n'.join(map(str, [signed(1+2*args.passes), signed(args.size+(args.size+1)*args.passes), args.size])) if op == 'add' else
                         '\n'.join(map(str, [signed(3**args.passes), signed(args.size*3**args.passes), args.size]))) + '\n'
+            if args.cell == 'f64':
+                first, last = 1.0, float(args.size)
+                for _ in range(args.passes):
+                    if op == 'add':
+                        first += 2.0
+                        last += args.size + 1.0
+                    else:
+                        first *= 3.0
+                        last *= 3.0
+                expected = ''.join(format(x, '.17g') + '\n' for x in (first,last,float(args.size)))
             variants = []
             for name, manual, flags in (('append-reference',True,[]),('kernel-scalar',False,disable),('kernel-auto',False,remarks)):
                 source, generated = root/f'{name}.sirius', root/f'{name}.c'
-                source.write_text(program(args.size,args.passes,op,manual),encoding='utf-8')
+                source.write_text(program(args.size,args.passes,op,manual,args.cell),encoding='utf-8')
                 run([compiler,source,generated])
-                assert (f's_array_i64_{op}(' in generated.read_text()) == (not manual)
+                assert (f's_array_{args.cell}_{op}(' in generated.read_text()) == (not manual)
                 binary, profile = executable_path(root/name), executable_path(root/(name+'-profile'))
                 compiled = run([*common,*flags,generated,RUNTIME_C,*link_flags(cc),'-o',binary])
                 run([*common,*PROFILE,*MEMORY,generated,RUNTIME_C,*link_flags(cc),'-o',profile])

@@ -593,12 +593,6 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
 }
 /* Shape validation precedes allocation and element evaluation. In particular,
    broadcasting length 1 against length 0 produces length 0. */
-static size_t s_i64_binary_length(const S_Array_i64 *a, const S_Array_i64 *b) {
-    if (!a && !b) s_panic("array arithmetic requires an array");
-    if (!a) return b->length;
-    if (!b) return a->length;
-    return s_array_i64_broadcast_length(a->length, b->length);
-}
 size_t s_array_i64_broadcast_length(size_t a, size_t b) {
     if (a == b || b == 1) return a;
     if (a == 1) return b;
@@ -633,21 +627,29 @@ static inline int64_t s_i64_rem_cell(int64_t a, int64_t b) {
 /* Select the broadcast case once, not once per element. The result is a
    fresh allocation; input arrays may alias each other. No mutable view or
    ownership credit escapes from an input. Empty results evaluate no cells. */
+/* Both physical array ABIs use this rank-one traversal. Callers establish
+   the result length before touching input cells or allocating output. */
+#define ARRAY_BINARY_CELLS(cell, dst, left, right) do { \
+    if (!a || (a->length == 1 && n != 1)) { \
+        if (a) lhs = (left)[0]; \
+        for (size_t i = 0; i < n; ++i) (dst)[i] = cell(lhs, (right)[i]); \
+    } else if (!b || (b->length == 1 && n != 1)) { \
+        if (b) rhs = (right)[0]; \
+        for (size_t i = 0; i < n; ++i) (dst)[i] = cell((left)[i], rhs); \
+    } else { \
+        for (size_t i = 0; i < n; ++i) (dst)[i] = cell((left)[i], (right)[i]); \
+    } \
+} while (0)
+
+#define ARRAY_BINARY_LENGTH(a, b) \
+    s_array_i64_broadcast_length((a) ? (a)->length : 1, (b) ? (b)->length : 1)
 #define I64_BINARY_KERNEL(op) \
 S_Array_i64 *s_array_i64_##op(const S_Array_i64 *a, int64_t lhs, \
                              const S_Array_i64 *b, int64_t rhs) { \
-    size_t n = s_i64_binary_length(a, b); \
+    if (!a && !b) s_panic("array arithmetic requires an array"); \
+    size_t n = ARRAY_BINARY_LENGTH(a, b); \
     S_Array_i64 *out = s_array_i64_make(n, NULL); \
-    if (!n) return out; \
-    if (!a || (a->length == 1 && n != 1)) { \
-        if (a) lhs = a->data[0]; \
-        for (size_t i = 0; i < n; ++i) out->data[i] = s_i64_##op##_cell(lhs, b->data[i]); \
-    } else if (!b || (b->length == 1 && n != 1)) { \
-        if (b) rhs = b->data[0]; \
-        for (size_t i = 0; i < n; ++i) out->data[i] = s_i64_##op##_cell(a->data[i], rhs); \
-    } else { \
-        for (size_t i = 0; i < n; ++i) out->data[i] = s_i64_##op##_cell(a->data[i], b->data[i]); \
-    } \
+    if (n) ARRAY_BINARY_CELLS(s_i64_##op##_cell, out->data, a->data, b->data); \
     return out; \
 }
 I64_BINARY_KERNEL(add)
@@ -1342,6 +1344,49 @@ static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_D
     MEM_CAP(array_data, 0, 0, n * size, n * size);
     ARRAY_SITE(s_array_site_initial(a));
     return a;
+}
+/* Float arrays use the ordinary generic, trivial-cell ABI. No separate
+   reference count, callbacks or physical array representation is needed. */
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)
+#error Sirius f64 requires strict floating-point semantics
+#endif
+_Static_assert(FLT_EVAL_METHOD == 0, "Sirius requires binary64 evaluation");
+static const double *s_f64_array_data(const S_Array *a) {
+    if (!a) return NULL;
+    if (a->size != sizeof(double) || a->copy || a->drop) s_panic("invalid f64 array storage");
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (a->soa) s_panic("invalid f64 array storage");
+#endif
+    return a->data;
+}
+static inline double s_f64_add_cell(double a, double b) { return a + b; }
+static inline double s_f64_sub_cell(double a, double b) { return a - b; }
+static inline double s_f64_mul_cell(double a, double b) { return a * b; }
+static inline double s_f64_div_cell(double a, double b) { return a / b; }
+#define F64_BINARY_KERNEL(op) \
+S_Array *s_array_f64_##op(const S_Array *a, double lhs, const S_Array *b, double rhs) { \
+    if (!a && !b) s_panic("array arithmetic requires an array"); \
+    size_t n = ARRAY_BINARY_LENGTH(a, b); \
+    const double *left = s_f64_array_data(a), *right = s_f64_array_data(b); \
+    S_Array *out = s_array_make_storage(n, sizeof(double), NULL, NULL); \
+    double *dst = out->data; \
+    if (n) ARRAY_BINARY_CELLS(s_f64_##op##_cell, dst, left, right); \
+    return out; \
+}
+F64_BINARY_KERNEL(add)
+F64_BINARY_KERNEL(sub)
+F64_BINARY_KERNEL(mul)
+F64_BINARY_KERNEL(div)
+#undef F64_BINARY_KERNEL
+#undef ARRAY_BINARY_LENGTH
+#undef ARRAY_BINARY_CELLS
+S_Array *s_array_f64_neg(const S_Array *a) {
+    if (!a) s_panic("array negation requires an array");
+    const double *src = s_f64_array_data(a);
+    S_Array *out = s_array_make_storage(a->length, sizeof(double), NULL, NULL);
+    double *dst = out->data;
+    for (size_t i = 0; i < a->length; ++i) dst[i] = -src[i];
+    return out;
 }
 S_Array *s_array_make_take(size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
     S_Array *a = s_array_make_storage(n, size, copy, drop);

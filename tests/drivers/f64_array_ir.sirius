@@ -1,0 +1,27 @@
+import ir alias IR
+import emit_c alias Emit
+
+def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+
+def main() -> i64
+	let f = IR.TYPE_F64
+	let i = IR.TYPE_I64
+	let interned = IR.intern_array(IR.runtime_types(), f)
+	let a = interned.id
+	let table = interned.table
+	let good: Array[IR.Instruction] = [IR.Constant(0, 4607182418800017408), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(2, 1, 0), IR.Negate(1, 2), IR.Divide(2, 0, 1), IR.ArrayLength(3, 2), IR.Return(3)]
+	let module = entry(table, good, [f, a, a, i])
+	if IR.verify_module(module) != "" or Emit.emit(module).error != ""
+		return 1
+	let rem: Array[IR.Instruction] = [IR.Constant(0, 4607182418800017408), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Remainder(2, 1, 0), IR.Constant(3, 0), IR.Return(3)]
+	if IR.verify_module(entry(table, rem, [f, a, a, i])) == ""
+		return 2
+	let mixed: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 1), IR.Add(3, 1, 2), IR.Return(2)]
+	if IR.verify_module(entry(table, mixed, [f, a, i, a])) == ""
+		return 3
+	let bad_result: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Multiply(2, 1, 0), IR.Constant(3, 0), IR.Return(3)]
+	if IR.verify_module(entry(table, bad_result, [f, a, f, i])) == ""
+		return 4
+	print("PASS f64 array IR")
+	return 0
