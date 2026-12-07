@@ -186,7 +186,8 @@ override source pragmas).
 
 Arrays and SoA columns of `f64` use ordinary generic contiguous `double`
 cells; scalar element access, updates and elementwise arithmetic are supported.
-Fusion and in-place numerical buffer reuse remain integer-only. Floating module constants,
+Strict floating-point addition, subtraction, multiplication and negation can fuse;
+in-place numerical buffer reuse remains integer-only. Floating module constants,
 floating dictionary keys, other numeric widths and explicit FMA are pending.
 See [scalar validation](../benchmarks/numerics/f64-scalar.md).
 
@@ -458,11 +459,14 @@ rules, using `f64` scalars and IEEE binary64 division (including zero divisors).
 Negation preserves signed zero; mixed integer/float operands and floating
 remainder are rejected. Float results are fresh, exact-length generic arrays.
 See [floating array kernels](../benchmarks/numerics/f64-array.md).
-Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
+Each kernel returns an owned array, preserving input snapshots. Unfused operations and fused floating-point operations allocate a fresh result; fused integer operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
-expressions can fuse two or more wrapping operations (`+`, `-`, `*`, unary `-`)
-into a single result, including direct column replacement in larger functions.
+expressions can fuse two or more integer wrapping or strict binary64 operations
+(`+`, `-`, `*`, unary `-`) into a single result, including direct column
+replacement in larger functions. Floating kernels preserve operation order,
+rounding and signed zeros; no implicit FMA or reassociation. See
+[floating fusion](../benchmarks/numerics/f64-fusion.md).
 The optimizer requires a dependency-closed single-basic-block region with no
 escaping intermediate definitions. Division, remainder, observable effects
 and control-flow edges remain boundaries. Not all expressions are eligible;

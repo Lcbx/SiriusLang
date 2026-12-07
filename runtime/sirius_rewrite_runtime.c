@@ -1351,13 +1351,18 @@ static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_D
 #error Sirius f64 requires strict floating-point semantics
 #endif
 _Static_assert(FLT_EVAL_METHOD == 0, "Sirius requires binary64 evaluation");
-static const double *s_f64_array_data(const S_Array *a) {
+const double *s_array_f64_data(const S_Array *a) {
     if (!a) return NULL;
     if (a->size != sizeof(double) || a->copy || a->drop) s_panic("invalid f64 array storage");
 #ifdef SIRIUS_EXPERIMENTAL_SOA
     if (a->soa) s_panic("invalid f64 array storage");
 #endif
     return a->data;
+}
+S_Array *s_array_f64_make(size_t n, double **cells) {
+    S_Array *out = s_array_make_storage(n, sizeof(double), NULL, NULL);
+    *cells = out->data;
+    return out;
 }
 static inline double s_f64_add_cell(double a, double b) { return a + b; }
 static inline double s_f64_sub_cell(double a, double b) { return a - b; }
@@ -1367,7 +1372,7 @@ static inline double s_f64_div_cell(double a, double b) { return a / b; }
 S_Array *s_array_f64_##op(const S_Array *a, double lhs, const S_Array *b, double rhs) { \
     if (!a && !b) s_panic("array arithmetic requires an array"); \
     size_t n = ARRAY_BINARY_LENGTH(a, b); \
-    const double *left = s_f64_array_data(a), *right = s_f64_array_data(b); \
+    const double *left = s_array_f64_data(a), *right = s_array_f64_data(b); \
     S_Array *out = s_array_make_storage(n, sizeof(double), NULL, NULL); \
     double *dst = out->data; \
     if (n) ARRAY_BINARY_CELLS(s_f64_##op##_cell, dst, left, right); \
@@ -1382,7 +1387,7 @@ F64_BINARY_KERNEL(div)
 #undef ARRAY_BINARY_CELLS
 S_Array *s_array_f64_neg(const S_Array *a) {
     if (!a) s_panic("array negation requires an array");
-    const double *src = s_f64_array_data(a);
+    const double *src = s_array_f64_data(a);
     S_Array *out = s_array_make_storage(a->length, sizeof(double), NULL, NULL);
     double *dst = out->data;
     for (size_t i = 0; i < a->length; ++i) dst[i] = -src[i];

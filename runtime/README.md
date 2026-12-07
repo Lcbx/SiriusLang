@@ -40,14 +40,20 @@ rule for the unfused kernels and the emitter's straight-line expression DAGs.
 buffers or scalar operands using the same broadcasting traversal. The separate
 `s_array_f64_neg` kernel preserves signed zero. Float division follows IEEE
 binary64, not the integer trap rules. All floating kernels allocate a fresh
-exact-length generic buffer with no child callbacks. They do not yet fuse or reuse
-input storage.
+exact-length generic buffer with no child callbacks. Fused floating kernels
+use the internal `s_array_f64_data` read-only span and `s_array_f64_make` fresh
+result/initialization span, sharing the same exact-length storage allocator.
+The spans are local to the kernel and their array owners remain live. Floating
+kernels do not yet reuse input storage.
 
-An integer fused function allocates its final buffer with `s_array_i64_make` and writes
-it using unsigned wrapping C11 expressions. Native ARC builds register the
+A fused integer function can allocate its final buffer with `s_array_i64_make`
+or reuse a unique owned input and writes it using unsigned wrapping C11
+expressions. A floating fused function writes fresh `double` cells in the
+original arithmetic dependency order under strict FP flags. Native ARC builds register the
 actual result and owned parameter roots. Define
 `SIRIUS_ARRAY_UNFUSED_REFERENCE` when compiling generated C to select the
-ordinary MIR reference instead. See [fusion](../benchmarks/numerics/array-fusion.md).
+ordinary MIR reference instead. See [integer fusion](../benchmarks/numerics/array-fusion.md)
+and [strict floating fusion](../benchmarks/numerics/f64-fusion.md).
 
 ## Experimental SoA
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure fused and unfused execution of identical integer-array source/C."""
+"""Measure fused and unfused execution of identical numerical-array source/C."""
 import argparse
 import json
 from pathlib import Path
@@ -20,39 +20,38 @@ def signed(v):
     return ((v + 2**63) % 2**64) - 2**63
 
 
-def program(n, passes, singleton, region=None):
-    b = '[2]' if singleton else f'build({n}, 2)'
-    if region == 'soa':
-        return f'''rec Particle(mass: i64, id: i64)
-def build(n: i64, base: i64) -> Array[i64]
-\tvar a = Array[i64]()
+def program(n, passes, singleton, region=None, cell='i64'):
+    three, one, two = ('3.0', '1.0', '2.0') if cell == 'f64' else ('3', '1', '2')
+    b = f'[{two}]' if singleton else f'build({n}, 2)'
+    value = 'f64(base + i)' if cell == 'f64' else 'base + i'
+    row = 'f64(i + 1)' if cell == 'f64' else 'i + 1'
+    builder = f'''def build(n: i64, base: i64) -> Array[{cell}]
+\tvar a = Array[{cell}]()
 \tfor i in 0..n
-\t\ta = a.append(base + i)
+\t\ta = a.append({value})
 \treturn a
-def build_rows(n: i64) -> SoA[Particle]
+'''
+    if region == 'soa':
+        return f'''rec Particle(mass: {cell}, id: i64)
+{builder}def build_rows(n: i64) -> SoA[Particle]
 \tvar rows = SoA[Particle]()
 \tfor i in 0..n
-\t\trows = rows.append(Particle(i + 1, i))
+\t\trows = rows.append(Particle({row}, i))
 \treturn rows
 def main() -> i64
 \tvar a = build_rows({n})
 \tlet b = {b}
 \tlet snapshot = a
 \tfor pass in 0..{passes}
-\t\ta.mass = a.mass * 3 + b - 1
+\t\ta.mass = a.mass * {three} + b - {one}
 \tprint(a.mass[!0])
 \tprint(a.mass[!-1])
 \tprint(snapshot.mass[!-1])
 \treturn 0
 '''
-    helper = '' if region == 'array' else 'def step(a: Array[i64], b: Array[i64]) -> Array[i64]\n\treturn a * 3 + b - 1\n'
-    expression = 'a * 3 + b - 1' if region == 'array' else 'step(a, b)'
-    return f'''def build(n: i64, base: i64) -> Array[i64]
-\tvar a = Array[i64]()
-\tfor i in 0..n
-\t\ta = a.append(base + i)
-\treturn a
-{helper}def main() -> i64
+    helper = '' if region == 'array' else f'def step(a: Array[{cell}], b: Array[{cell}]) -> Array[{cell}]\n\treturn a * {three} + b - {one}\n'
+    expression = f'a * {three} + b - {one}' if region == 'array' else 'step(a, b)'
+    return f'''{builder}{helper}def main() -> i64
 \tvar a = build({n}, 1)
 \tlet b = {b}
 \tlet snapshot = a
@@ -65,7 +64,13 @@ def main() -> i64
 '''
 
 
-def expected(n, passes, singleton):
+def expected(n, passes, singleton, cell='i64'):
+    if cell == 'f64':
+        first, last = 1.0, float(n)
+        for _ in range(passes):
+            first = (first * 3.0 + 2.0) - 1.0
+            last = (last * 3.0 + (2.0 if singleton else float(n+1))) - 1.0
+        return ''.join(format(x, '.17g')+'\n' for x in (first,last,float(n))).encode()
     first, last = 1, n
     for _ in range(passes):
         first = signed(first*3+1)
@@ -76,6 +81,7 @@ def expected(n, passes, singleton):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--cc', default='clang')
+    p.add_argument('--cell', choices=('i64','f64'), default='i64')
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
@@ -96,11 +102,15 @@ def main():
     remarks = ['-Rpass=loop-vectorize'] if clang else ['-fopt-info-vec-optimized']
     isa = ['-march=native'] if args.native else []
     common = [cc,'-std=c11','-O2',*isa,'-I',RUNTIME]
+    if args.cell == 'f64':
+        common.append('-ffp-contract=off')
+        if args.compare_reuse:
+            p.error('f64 fusion does not yet reuse buffers')
     compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_compiler()
-    if args.baseline_compiler and not args.region:
+    if args.baseline_compiler and not args.region and args.cell == 'i64':
         p.error('--baseline-compiler requires --region')
     report = dict(schema=1, cc=version, platform=platform.platform(), native=args.native,
-                  size=args.size, passes=args.passes, repeats=args.repeats, region=args.region,
+                  size=args.size, passes=args.passes, repeats=args.repeats, region=args.region, cell=args.cell,
                   baseline_compiler_sha256=digest(args.baseline_compiler) if args.baseline_compiler else None,
                   previous_fused_compiler_sha256=digest(args.previous_fused_compiler) if args.previous_fused_compiler else None,
                   compare_reuse=args.compare_reuse,
@@ -111,11 +121,11 @@ def main():
         for singleton in (False, True):
             workload = 'singleton' if singleton else 'equal-length'
             source, generated = root/'workload.sirius', root/'workload.c'
-            source.write_text(program(args.size, args.passes, singleton, args.region), encoding='utf-8')
+            source.write_text(program(args.size, args.passes, singleton, args.region, args.cell), encoding='utf-8')
             run([compiler,source,generated])
             assert exclusion_counts(generated.read_text())['excluded_fused_kernels'] == 1
-            assert scalar_reference(generated.read_text())[1] == (2 if args.region == 'soa' else 1)
-            wanted = expected(args.size,args.passes,singleton)
+            assert scalar_reference(generated.read_text())[1] == (2 if args.region == 'soa' and args.cell == 'i64' else 1)
+            wanted = expected(args.size,args.passes,singleton,args.cell)
             variants = []
             configurations = [('unfused-auto',generated,['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
                               ('fused-scalar',generated,disable),('fused-auto',generated,remarks)]
@@ -140,7 +150,7 @@ def main():
                 run([*common,*flags,*PROFILE,*MEMORY,code,RUNTIME_C,*link_flags(cc),'-o',profile])
                 measured = run([profile])
                 assert normalize_newlines(measured.stdout) == wanted, measured.stdout
-                row = dict(workload=workload,variant=name,flags=flags+isa,source_sha256=digest(source),
+                row = dict(workload=workload,variant=name,flags=flags+isa+(['-ffp-contract=off'] if args.cell == 'f64' else []),source_sha256=digest(source),
                            generated_sha256=digest(code),vectorization_remarks=compiled.stderr.decode().replace(str(root)+'/', ''),
                            seconds=[],**checked_profile(measured.stderr))
                 variants.append((binary,row))
@@ -154,7 +164,7 @@ def main():
                     assert normalize_newlines(result.stdout) == wanted and not result.stderr, result
             for _,row in variants:
                 row['median_seconds']=statistics.median(row['seconds'])
-                print(workload,row['variant'],row['median_seconds'],row['memory']['peak'],row['ownership']['i64_new'],flush=True)
+                print(workload,row['variant'],row['median_seconds'],row['memory']['peak'],row['ownership']['i64_new' if args.cell == 'i64' else 'array_new'],flush=True)
     args.json.parent.mkdir(parents=True,exist_ok=True)
     args.json.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
 

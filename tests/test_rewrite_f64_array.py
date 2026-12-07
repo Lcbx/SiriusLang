@@ -99,7 +99,7 @@ def main():
             text = emit(*policy)
             for op in ('add','sub','mul','div','neg'):
                 assert f's_array_f64_{op}(' in text, op
-            assert 'S_ARRAY_FUSION_KERNEL' not in text and 'S_COLUMN_REGION_KERNEL' not in text
+            assert 'S_COLUMN_REGION_KERNEL' not in text  # reuse remains integer-only
             execute(text)
         execute(emit(), ('-O2','-ffp-contract=off'))
         execute(emit(), ('-O2','-march=native','-ffp-contract=off') if sys.platform == 'linux' else ('-O2','-ffp-contract=off'))

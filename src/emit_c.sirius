@@ -1406,8 +1406,10 @@ def kernel_length(nodes: Array[IR.KernelNode], id: i64) -> string
 		return "n" + str(id)
 	return "1"
 
-def kernel_cell(node: IR.KernelNode) -> string
+def kernel_cell(node: IR.KernelNode, floating: bool) -> string
 	if node.op == IR.KNegate()
+		if floating
+			return "-k" + str(node.right)
 		return "UINT64_C(0) - k" + str(node.right)
 	var symbol = "+"
 	if node.op == IR.KSubtract()
@@ -1416,7 +1418,10 @@ def kernel_cell(node: IR.KernelNode) -> string
 		symbol = "*"
 	return "k" + str(node.left) + " " + symbol + " k" + str(node.right)
 
-def kernel_loop(nodes: Array[IR.KernelNode], needed: Array[i64], result: i64, broadcast: bool) -> string
+def kernel_loop(nodes: Array[IR.KernelNode], needed: Array[i64], result: i64, broadcast: bool, floating: bool) -> string
+	var scalar = "uint64_t"
+	if floating
+		scalar = "double"
 	var lines = ["for (size_t i = 0; i < n" + str(result) + "; ++i) {\n"]
 	for id in 0..len(nodes)
 		let node = nodes[!id]
@@ -1427,11 +1432,17 @@ def kernel_loop(nodes: Array[IR.KernelNode], needed: Array[i64], result: i64, br
 			var index = "i"
 			if broadcast
 				index = "n" + str(id) + " == 1 ? 0 : i"
-			value = "(uint64_t)in" + str(node.value) + "->data[" + index + "]"
+			if floating
+				value = "in" + str(node.value) + "[" + index + "]"
+			else
+				value = "(uint64_t)in" + str(node.value) + "->data[" + index + "]"
 		else
-			value = kernel_cell(node)
-		lines = lines.append("uint64_t k" + str(id) + " = " + value + ";\n")
-	lines = lines.append("out->data[i] = signed_value(k" + str(result) + ");\n}\n")
+			value = kernel_cell(node, floating)
+		lines = lines.append(scalar + " k" + str(id) + " = " + value + ";\n")
+	if floating
+		lines = lines.append("cells[i] = k" + str(result) + ";\n}\n")
+	else
+		lines = lines.append("out->data[i] = signed_value(k" + str(result) + ");\n}\n")
 	return "".join(lines)
 
 # Allocate a plan only for eligible result types and bounded code. This is
@@ -1446,7 +1457,13 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 	let nodes = plan.nodes
 	let needed = plan.needed
 	let result = plan.result
-	var lines = ["#if !defined(SIRIUS_ARRAY_UNFUSED_REFERENCE)\n/* S_ARRAY_FUSION_KERNEL */\nS_Array_i64 *out = NULL;\n"]
+	let floating = IR.array_element(table, array) == IR.TYPE_F64
+	var scalar = "uint64_t"
+	var handle = "S_Array_i64"
+	if floating
+		scalar = "double"
+		handle = "S_Array"
+	var lines = ["#if !defined(SIRIUS_ARRAY_UNFUSED_REFERENCE)\n/* S_ARRAY_FUSION_KERNEL */\n" + handle + " *out = NULL;\n"]
 	# The fused branch has no intermediate owned arrays. Register the actual
 	# output cell and original owned parameter credits, not borrowed aliases.
 	let scanner = audit_scanner(table, array)
@@ -1464,7 +1481,10 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 		if node.array
 			var length = ""
 			if node.op == IR.KParameter()
-				length = "p" + str(node.value) + "->length"
+				if floating
+					length = "s_array_length(p" + str(node.value) + ")"
+				else
+					length = "p" + str(node.value) + "->length"
 				lengths = lengths.append("n" + str(id) + " == n" + str(result))
 			elif node.op == IR.KNegate() or not nodes[!node.left].array
 				length = kernel_length(nodes, node.right)
@@ -1482,9 +1502,11 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 				if node.value < 0
 					let digits = str(node.value)
 					value = "UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ")"
+				if floating
+					value = "s_f64_from_bits(" + value + ")"
 			else
-				value = kernel_cell(node)
-			lines = lines.append("uint64_t k" + str(id) + " = " + value + ";\n")
+				value = kernel_cell(node, floating)
+			lines = lines.append(scalar + " k" + str(id) + " = " + value + ";\n")
 	# Capture the read aliases before transferring an owned input credit. Every
 	# shape has already been checked; a full-length leaf is read at i, never
 	# at a different index. Reject aliases through *any* other parameter.
@@ -1493,9 +1515,12 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 		if function.parameters[!slot] != array or needed[!slot] == 0
 			continue
 		let name = "p" + str(slot)
-		lines = lines.append("const S_Array_i64 *in" + str(slot) + " = " + name + ";\n")
-		if IR.borrow_owner(function.borrows, slot) < 0
-			candidates = candidates.append(slot)
+		if floating
+			lines = lines.append("const double *in" + str(slot) + " = s_array_f64_data(" + name + ");\n")
+		else
+			lines = lines.append("const S_Array_i64 *in" + str(slot) + " = " + name + ";\n")
+			if IR.borrow_owner(function.borrows, slot) < 0
+				candidates = candidates.append(slot)
 	if len(candidates) != 0
 		lines = lines.append("#ifndef SIRIUS_ARRAY_FRESH_RESULT\n")
 		for slot in candidates
@@ -1506,22 +1531,25 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 					condition += " && " + name + " != p" + str(other)
 			lines = lines.append("if (" + condition + ") { out = " + name + "; " + name + " = NULL; }\n")
 		lines = lines.append("#endif\n")
-	lines = lines.append("if (!out) out = s_array_i64_make(n" + str(result) + ", NULL);\n")
+	if floating
+		lines = lines.append("double *cells;\nout = s_array_f64_make(n" + str(result) + ", &cells);\n")
+	else
+		lines = lines.append("if (!out) out = s_array_i64_make(n" + str(result) + ", NULL);\n")
 	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_check_frames();\n#endif\n")
 	# For nonempty outputs all contributing array leaves are either singleton
 	# or full length. An empty intermediate cannot become nonempty. The fast
 	# path uses contiguous loads; the general path repeats singleton cells.
 	if len(lengths) > 1
 		lines = lines.append("if (" + " && ".join(lengths) + ") {\n")
-		lines = lines.append(kernel_loop(nodes, needed, result, false))
+		lines = lines.append(kernel_loop(nodes, needed, result, false, floating))
 		lines = lines.append("} else {\n")
-		lines = lines.append(kernel_loop(nodes, needed, result, true))
+		lines = lines.append(kernel_loop(nodes, needed, result, true, floating))
 		lines = lines.append("}\n")
 	else
-		lines = lines.append(kernel_loop(nodes, needed, result, false))
+		lines = lines.append(kernel_loop(nodes, needed, result, false, floating))
 	for slot in 0..len(function.parameters)
 		if function.parameters[!slot] == array and IR.borrow_owner(function.borrows, slot) < 0
-			lines = lines.append("s_array_i64_release(p" + str(slot) + ");\np" + str(slot) + " = NULL;\n")
+			lines = lines.append(release_value(table, array, "p" + str(slot)) + ";\np" + str(slot) + " = NULL;\n")
 		# Unused scalar/borrowed parameters must still compile with -Werror.
 		if needed[!slot] == 0
 			lines = lines.append("(void)p" + str(slot) + ";\n")

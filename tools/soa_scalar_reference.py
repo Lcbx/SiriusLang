@@ -54,6 +54,34 @@ FUSION_KERNEL = re.compile(
     r'#endif\nreturn out;\n#else\n')
 
 
+# Same verified reference envelope, with opaque generic array handles and
+# fresh typed double cells. No integer storage assumptions or reuse path.
+_FLOAT_EXPR = (r'(?:p\d+|s_f64_from_bits\((?:UINT64_C\(\d+\)|UINT64_C\(0\) - UINT64_C\(\d+\))\)'
+               r'|-k\d+|k\d+ [+*\-] k\d+)')
+_FLOAT_SHAPE = r'(?:s_array_length\(p\d+\)|n\d+|s_array_i64_broadcast_length\(n\d+, n\d+\))'
+_FLOAT_LOAD = r'in\d+\[(?:i|n\d+ == 1 \? 0 : i)\]'
+_FLOAT_LOOP = (r'for \(size_t i = 0; i < n\d+; \+\+i\) \{\n'
+               r'(?:double k\d+ = (?:' + _FLOAT_EXPR + '|' + _FLOAT_LOAD + r');\n)+'
+               r'cells\[i\] = k\d+;\n\}\n')
+FLOAT_FUSION_KERNEL = re.compile(
+    r'^#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)\n'
+    r'/\* S_ARRAY_FUSION_KERNEL \*/\n'
+    r'S_Array \*out = NULL;\n'
+    r'#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame kernel_frame;\n'
+    r'const S_ArcAuditRootRange kernel_roots\[\] = \{' + _ROOT + r'(?:, ' + _ROOT + r')*\};\n'
+    r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_frame_enter\(&kernel_frame, kernel_roots, \d+\); s_arc_audit_check_frames\(\); \}\n#endif\n'
+    r'(?:(?:size_t n\d+ = ' + _FLOAT_SHAPE + r'|double k\d+ = ' + _FLOAT_EXPR + r');\n)+'
+    r'(?:const double \*in\d+ = s_array_f64_data\(p\d+\);\n)+'
+    r'double \*cells;\nout = s_array_f64_make\(n\d+, &cells\);\n'
+    r'#ifdef SIRIUS_ARC_AUDIT\nif \(s_arc_audit_roots_enabled\(\)\) s_arc_audit_check_frames\(\);\n#endif\n'
+    r'(?:' + _FLOAT_LOOP + r'|if \(n\d+ == n\d+(?: && n\d+ == n\d+)+\) \{\n'
+    + _FLOAT_LOOP + r'\} else \{\n' + _FLOAT_LOOP + r'\}\n)'
+    r'(?:(?:s_array_release\(p\d+\);\np\d+ = NULL;|\(void\)p\d+;)\n)*'
+    r'#ifdef SIRIUS_ARC_AUDIT\n'
+    r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_check_frames\(\); s_arc_audit_frame_leave\(&kernel_frame\); \}\n'
+    r'#endif\nreturn out;\n#else\n')
+
+
 # A complete aggregate is transferred into and out of the wrapper. The
 # independently verified MIR branch does not model its native transient hole.
 _COLUMN_ARG = r'(?:p\d+|taken\d+|s_array_i64_retain\(p\d+\))'
@@ -99,7 +127,7 @@ def scalar_reference(code):
         body = code[start:end]
         if not has_kernel(body):
             continue
-        header = SUM_KERNEL.match(body) or FUSION_KERNEL.match(body) or COLUMN_KERNEL.match(body)
+        header = SUM_KERNEL.match(body) or FUSION_KERNEL.match(body) or FLOAT_FUSION_KERNEL.match(body) or COLUMN_KERNEL.match(body)
         if not header or not body.endswith('#endif\n}\n') or sum(exclusion_counts(body).values()) != 1:
             raise ValueError('unrecognized native kernel envelope')
         code = code[:start] + body[header.end():-len('#endif\n}\n')] + '}\n' + code[end:]

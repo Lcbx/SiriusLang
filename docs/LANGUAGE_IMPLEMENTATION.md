@@ -6,7 +6,7 @@ The active compiler is self-hosted in Sirius and emits C11. Source and tests est
 
 `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler.
 
-Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general cross-block fusion and interpretation are targets. Straight-line wrapping integer-array expressions have bounded DAG fusion, including verified single-block regions outlined into ordinary MIR helpers. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
+Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general cross-block fusion and interpretation are targets. Straight-line homogeneous integer and strict floating-array expressions have bounded DAG fusion, including verified single-block regions outlined into ordinary MIR helpers. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
 
 ## Current optimization overview
 
@@ -681,15 +681,16 @@ kernels. They use the existing generic trivial-cell `S_Array` ABI and
 exact-length storage allocator with `sizeof(double)`. Direct unary negation
 is not subtraction from zero; preserving negative zero matters. Float kernels
 perform each original operation separately without contraction or reassociation.
-The compiler and runtime both reject fast-math; fusion and reuse remain restricted
-to integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
+The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
+uses fresh results; buffer reuse remains restricted to integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
 and [floating array evidence](../benchmarks/numerics/f64-array.md).
 
-**Integer expression-DAG fusion:** `IR.plan_array_fusion` maps
-verified logical slots to successive value versions and represents wrapping
-arithmetic as typed DAG nodes. The first implementation selects whole straight-line
-functions returning an ordinary `Array[i64]`, with only integer/array parameters,
-wrapping arithmetic, constants, ownership copies/moves/clears and one return.
+**Numerical expression-DAG fusion:** `IR.plan_array_fusion` maps
+verified logical slots to successive value versions and represents integer wrapping
+or strict binary64 arithmetic as DAG nodes. The homogeneous scalar type is derived
+from the ordinary array result descriptor (`Array[i64]` or `Array[f64]`); parameters
+and live slots must use that scalar or array type. The planner selects straight-line
+functions with arithmetic, constants, ownership copies/moves/clears and one return.
 Untyped slot holes are ignored. It requires at least two contributing array
 operations and rejects dead array operations, division/remainder, calls,
 mutation and control flow. A 160-instruction limit bounds generated code and
@@ -702,12 +703,21 @@ shape check. A nonempty final shape implies every contributing array leaf has
 length one or the result length; an empty intermediate cannot produce a
 nonempty result. The equal-length loop uses direct contiguous loads; a second
 loop handles singleton leaves. Each needed array node becomes one unsigned
-scalar calculation per result element. Scalar arithmetic is computed outside
-the loop. Fresh results use an exact-size ordinary array allocation.
+integer or typed `double` calculation per result element. Scalar arithmetic is
+computed outside the loop. Fresh results use an exact-size ordinary array allocation.
+Floating literal nodes are emitted from exact binary64 bits, and negation uses
+unary minus. `s_array_f64_data` obtains a read-only typed span of a live ordinary
+generic array; `s_array_f64_make` returns a fresh owned trivial array and its writable
+initialization span. Neither span escapes the generated kernel. Floating kernels
+preserve every arithmetic dependency and rounding boundary under strict native
+flags (`-ffp-contract=off`, no fast-math, binary64 evaluation). Floating-point
+exception flags and NaN payload/sign are not observable guarantees. Division
+remains outside the supported DAG operations. See [floating fusion evidence](../benchmarks/numerics/f64-fusion.md).
 
-**Ownership-aware result reuse:** the shared DAG planner also runs before
-borrow inference, preferring the first contributing array parameter to be
-owned. This seeds the existing ownership-convention fixed point, not a new
+**Ownership-aware integer result reuse:** the shared DAG planner also runs before
+borrow inference for integer kernels, preferring the first contributing array parameter
+to be owned. Floating kernels retain the ordinary inferred ABI and always allocate
+a fresh result. This seeds the existing ownership-convention fixed point, not a new
 calling convention. Last-use call transfers can then hand the kernel an
 existing credit; live inputs are retained as usual. A cheap candidate gate
 avoids allocating a plan for nonnumeric functions. After all shape checks,
@@ -758,11 +768,13 @@ functions and multi-output, cross-block or escaping regions are not outlined.
 `--escape-report` disables outlining and native fusion so it describes original
 allocation sites. Independent loan and slot checks see the outlined caller and
 ordinary helper reference; native helper roots are checked directly by ARC.
+The outliner selects the numerical type at each region endpoint in a single
+backward scan, so integer and floating regions can coexist in one function.
 Outlining may delay input credit reclamation or add a call in the reference
-path. Outlined helpers use the same guarded result reuse as whole-function
-kernels. See [region evidence](../benchmarks/numerics/array-regions.md).
+path. Outlined integer helpers use the same guarded result reuse as whole-function
+kernels; floating helpers use fresh results. See [region evidence](../benchmarks/numerics/array-regions.md).
 
-**Consuming column regions:** before ownership elaboration, an eligible numeric
+**Consuming column regions:** before ownership elaboration, an eligible integer
 region may also absorb a private `ColumnProject` (and its private receiver
 snapshot, if present) and the immediately following `SetField` of that same
 column. All operations lie in one basic block; the projection and arithmetic

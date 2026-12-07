@@ -3170,20 +3170,24 @@ export rec KernelPlan(nodes: Array[KernelNode], needed: Array[i64], result: i64)
 def no_kernel() -> KernelPlan
 	return KernelPlan([], [], -1)
 
-# Only numeric parameters, wrapping arithmetic, ownership copies/clears and
+# Only homogeneous numeric parameters, nontrapping arithmetic, ownership copies/clears and
 # one return are admitted. No observable effects, branches, or cell traps.
 # The DAG records logical value versions independently of native slots.
 # It also supplies a conservative ownership preference before borrow inference.
 export def array_fusion_candidate(function: Function, table: TypeTable) -> bool
 	let array = function.result
-	return array != TYPE_I64 and numeric_arithmetic_type(table, array, TYPE_I64) == array and len(function.body.instructions) <= 160
+	if len(function.body.instructions) > 160 or not has_kind(table, array, Array())
+		return false
+	let cell = array_element(table, array)
+	return cell == TYPE_I64 or cell == TYPE_F64
 
 export def plan_array_fusion(function: Function, table: TypeTable) -> KernelPlan
 	let array = function.result
 	if not array_fusion_candidate(function, table)
 		return no_kernel()
+	let cell = array_element(table, array)
 	for type in function.types
-		if type != array and type != TYPE_I64 and type != NO_TYPE
+		if type != array and type != cell and type != NO_TYPE
 			return no_kernel()
 	var values = Array[i64]()
 	for slot in 0..len(function.types)
@@ -3274,7 +3278,8 @@ export def plan_array_fusion(function: Function, table: TypeTable) -> KernelPlan
 # Prefer one owned parameter, not all inputs. Callers still retain when the
 # argument is live and ordinary last-use analysis decides whether to transfer.
 def preferred_kernel_input(function: Function, table: TypeTable) -> i64
-	if not array_fusion_candidate(function, table)
+	# Floating kernels currently always produce a fresh result.
+	if not array_fusion_candidate(function, table) or array_element(table, function.result) != TYPE_I64
 		return -1
 	let plan = plan_array_fusion(function, table)
 	if plan.result < 0
@@ -4439,7 +4444,7 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 
 rec RegionFunction(function: Function, helpers: Array[Function])
 
-def outline_function_regions(function: Function, signatures: Array[CallSignature], table: TypeTable, array: i64, base: i64) -> RegionFunction
+def outline_function_regions(function: Function, signatures: Array[CallSignature], table: TypeTable, integers: i64, floats: i64, base: i64) -> RegionFunction
 	let decoded = decode_body(function.body, function.types, function.parameters, function.result, signatures, table, function.borrows)
 	let flows = decoded.flows
 	let blocks = block_boundaries(flows)
@@ -4465,8 +4470,15 @@ def outline_function_regions(function: Function, signatures: Array[CallSignature
 		var cursor = end
 		while cursor > start
 			cursor -= 1
+			let dst = flows[!cursor].dst
+			if dst < 0
+				continue
+			let array = function.types[!dst]
+			if array == NO_TYPE or (array != integers and array != floats)
+				continue
 			if not array_region_arithmetic(function.body.instructions[!cursor], function.types, array)
 				continue
+			let cell = array_element(table, array)
 			var first = cursor
 			while first > start and cursor - first < 24
 				let previous = first - 1
@@ -4478,14 +4490,16 @@ def outline_function_regions(function: Function, signatures: Array[CallSignature
 				if flow.dst < 0 or not numeric_region_op(instruction)
 					break
 				let type = function.types[!flow.dst]
-				if type != array and type != TYPE_I64
+				if type != array and type != cell
 					break
 				first = previous
 			let region = plan_array_region(function, flows, writes, reads, first, cursor, array)
 			if region.start < 0
 				continue
 			let target = base + len(helpers)
-			let column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
+			var column = no_column_region()
+			if cell == TYPE_I64
+				column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
 			for pc in region.start..cursor
 				result.body.instructions[!pc] = Nop()
 			helpers = helpers.append(region.helper)
@@ -4504,19 +4518,22 @@ def outline_function_regions(function: Function, signatures: Array[CallSignature
 
 # Called after raw verification. Append helpers to preserve original IDs.
 def outline_array_regions(raw: Module) -> Module
-	let array = find_array(raw.type_table, TYPE_I64)
-	if array == NO_TYPE
+	let integers = find_array(raw.type_table, TYPE_I64)
+	let floats = find_array(raw.type_table, TYPE_F64)
+	if integers == NO_TYPE and floats == NO_TYPE
 		return raw
 	var result = raw
 	let count = len(result.functions)
 	var signatures = Array[CallSignature]()
 	for id in 0..count
 		let function = result.functions[!id]
-		if not contains_slot(function.types, array) or not region_candidate(function, array)
+		let integer_candidate = integers != NO_TYPE and contains_slot(function.types, integers) and region_candidate(function, integers)
+		let float_candidate = floats != NO_TYPE and contains_slot(function.types, floats) and region_candidate(function, floats)
+		if not integer_candidate and not float_candidate
 			continue
 		if len(signatures) == 0
 			signatures = call_signatures(result.functions)
-		let outlined = outline_function_regions(function, signatures, result.type_table, array, len(result.functions))
+		let outlined = outline_function_regions(function, signatures, result.type_table, integers, floats, len(result.functions))
 		if len(outlined.helpers) == 0
 			continue
 		result.functions[!id] = outlined.function
