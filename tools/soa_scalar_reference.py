@@ -26,7 +26,7 @@ SUM_KERNEL = re.compile(
 _CELL_EXPR = (r'(?:p\d+|UINT64_C\(\d+\)|UINT64_C\(0\) - (?:UINT64_C\(\d+\)|k\d+)'
               r'|k\d+ [+*\-] k\d+)')
 _SHAPE = r'(?:p\d+->length|n\d+|s_array_i64_broadcast_length\(n\d+, n\d+\))'
-_LOAD = r'\(uint64_t\)p\d+->data\[(?:i|n\d+ == 1 \? 0 : i)\]'
+_LOAD = r'\(uint64_t\)(?:p|in)\d+->data\[(?:i|n\d+ == 1 \? 0 : i)\]'
 _LOOP = (r'for \(size_t i = 0; i < n\d+; \+\+i\) \{\n'
          r'(?:uint64_t k\d+ = (?:' + _CELL_EXPR + '|' + _LOAD + r');\n)+'
          r'out->data\[i\] = signed_value\(k\d+\);\n\}\n')
@@ -39,7 +39,12 @@ FUSION_KERNEL = re.compile(
     r'const S_ArcAuditRootRange kernel_roots\[\] = \{' + _ROOT + r'(?:, ' + _ROOT + r')*\};\n'
     r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_frame_enter\(&kernel_frame, kernel_roots, \d+\); s_arc_audit_check_frames\(\); \}\n#endif\n'
     r'(?:(?:size_t n\d+ = ' + _SHAPE + r'|uint64_t k\d+ = ' + _CELL_EXPR + r');\n)+'
-    r'out = s_array_i64_make\(n\d+, NULL\);\n'
+    r'(?:const S_Array_i64 \*in\d+ = p\d+;\n)*'
+    r'(?:#ifndef SIRIUS_ARRAY_FRESH_RESULT\n'
+    r'(?:if \(!out && n\d+ == n\d+ && p\d+->refcount == 1(?: && p\d+ != p\d+)*\) \{ out = p\d+; p\d+ = NULL; \}\n)+'
+    r'#endif\n)?'
+    r'(?:out = s_array_i64_make\(n\d+, NULL\);\n|if \(!out\) out = s_array_i64_make\(n\d+, NULL\);\n'
+    r'#ifdef SIRIUS_ARC_AUDIT\nif \(s_arc_audit_roots_enabled\(\)\) s_arc_audit_check_frames\(\);\n#endif\n)'
     r'(?:' + _LOOP + r'|if \(n\d+ == n\d+(?: && n\d+ == n\d+)+\) \{\n'
     + _LOOP + r'\} else \{\n' + _LOOP + r'\}\n)'
     r'(?:(?:s_array_i64_release\(p\d+\);\np\d+ = NULL;|\(void\)p\d+;)\n)*'

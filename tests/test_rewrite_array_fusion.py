@@ -176,7 +176,7 @@ def main():
             text = emit(*policy)
             assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': 7}, policy
             assert scalar_reference(text)[1] == 7
-            for flags in (audit, audit + reference):
+            for flags in (audit, audit + reference, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',)):
                 build(text, flags)
                 execute(flags)
                 traps()
@@ -202,7 +202,10 @@ def main():
         # allocation site corresponds to the actually emitted reference.
         source.write_text('def f(a: Array[i64]) -> Array[i64]\n\treturn a * 2 + 1\ndef main() -> i64\n\treturn len(f([3])) - 1\n')
         plain, sites = parse_report(emit('--escape-report'))
-        assert scalar_reference(emit())[0] == plain
+        # The preferred owned kernel parameter changes the call ABI;
+        # escape reporting deliberately describes the original unfused ABI.
+        assert scalar_reference(emit())[1] == 1
+        assert 'S_ARRAY_FUSION_KERNEL' not in plain
         assert len([s for s in sites if s.name == 'f' and s.kind == 'array-i64-computed']) == 2
         # Audit format checking must not silently strip unknown native code.
         try:

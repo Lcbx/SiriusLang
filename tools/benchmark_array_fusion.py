@@ -83,6 +83,8 @@ def main():
     p.add_argument('--region', choices=('array', 'soa'), help='inline the expression in an array or SoA update loop')
     p.add_argument('--compiler', type=Path, help='use an existing current compiler')
     p.add_argument('--baseline-compiler', type=Path, help='optional preceding compiler without region outlining')
+    p.add_argument('--compare-reuse', action='store_true', help='also measure fused kernels forced to allocate a fresh result')
+    p.add_argument('--previous-fused-compiler', type=Path, help='optional preceding compiler with fusion but without reuse')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
     if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
@@ -100,6 +102,8 @@ def main():
     report = dict(schema=1, cc=version, platform=platform.platform(), native=args.native,
                   size=args.size, passes=args.passes, repeats=args.repeats, region=args.region,
                   baseline_compiler_sha256=digest(args.baseline_compiler) if args.baseline_compiler else None,
+                  previous_fused_compiler_sha256=digest(args.previous_fused_compiler) if args.previous_fused_compiler else None,
+                  compare_reuse=args.compare_reuse,
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
                   runtime_header_sha256=digest(RUNTIME/'sirius_rewrite_runtime.h'), rows=[])
     with tempfile.TemporaryDirectory(prefix='array-fusion-') as td:
@@ -114,6 +118,13 @@ def main():
             variants = []
             configurations = [('unfused-auto',generated,['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
                               ('fused-scalar',generated,disable),('fused-auto',generated,remarks)]
+            if args.compare_reuse:
+                configurations.append(('fused-fresh',generated,['-DSIRIUS_ARRAY_FRESH_RESULT',*remarks]))
+            if args.previous_fused_compiler:
+                previous = root/'previous-fused.c'
+                run([args.previous_fused_compiler.resolve(),source,previous])
+                assert scalar_reference(previous.read_text())[1] == 1
+                configurations.insert(0, ('previous-fused',previous,remarks))
             if args.baseline_compiler:
                 baseline = root/'baseline.c'
                 run([args.baseline_compiler.resolve(),source,baseline])

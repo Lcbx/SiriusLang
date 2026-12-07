@@ -653,7 +653,7 @@ Escape reports mark computed integer array allocations with dynamic extent
 (`array-i64-computed`) and no inherited input backing identities. See
 [arithmetic evidence](../benchmarks/numerics/array-arithmetic.md).
 
-**Integer expression-DAG fusion:** `plan_array_fusion` in the C emitter maps
+**Integer expression-DAG fusion:** `IR.plan_array_fusion` maps
 verified logical slots to successive value versions and represents wrapping
 arithmetic as typed DAG nodes. The first implementation selects whole straight-line
 functions returning an ordinary `Array[i64]`, with only integer/array parameters,
@@ -671,15 +671,35 @@ length one or the result length; an empty intermediate cannot produce a
 nonempty result. The equal-length loop uses direct contiguous loads; a second
 loop handles singleton leaves. Each needed array node becomes one unsigned
 scalar calculation per result element. Scalar arithmetic is computed outside
-the loop. The result uses one exact-size ordinary array allocation. There is
-no in-place buffer reuse; original owned parameter credits are held to exit,
-then released once. This can delay their reclamation compared with last-use
-MIR cleanup. Allocation failures are not promised to occur at identical sites.
+the loop. Fresh results use an exact-size ordinary array allocation.
+
+**Ownership-aware result reuse:** the shared DAG planner also runs before
+borrow inference, preferring the first contributing array parameter to be
+owned. This seeds the existing ownership-convention fixed point, not a new
+calling convention. Last-use call transfers can then hand the kernel an
+existing credit; live inputs are retained as usual. A cheap candidate gate
+avoids allocating a plan for nonnumeric functions. After all shape checks,
+the emitter may reuse a contributing owned array whose length equals the
+final length, reference count is one, and pointer differs from every other
+array parameter (including unused/borrowed parameters). Immortal empty-array
+sentinels cannot pass the uniqueness check. A full-length leaf is accessed
+at the current index before that index is overwritten; expanding singleton
+leaves are never reused. Read-only local aliases remain valid via the result
+credit. The selected parameter credit is transferred to the result cell and
+its original root is cleared; other owned credits are released at exit.
+No capacity or logical length changes are needed. Unsuccessful checks use
+fresh allocation. `SIRIUS_ARRAY_FRESH_RESULT` forces fresh allocation without
+changing the inferred ABI. This preference can add retain/release work at
+shared call sites; it does not yet detach a column from a live SoA receiver.
+Allocation failures are not promised to occur at identical sites. See
+[reuse evidence](../benchmarks/numerics/array-reuse.md).
 
 The native fused branch registers the actual output cell and original owned
-parameter cells with the exact ARC auditor, checking the frames at entry and
-exit when root auditing is enabled. It does not expose a borrowed span or
-mutate an input. `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects the retained ordinary
+parameter cells with the exact ARC auditor, checking the frames at entry,
+after result selection and at exit when root auditing is enabled. In-place
+execution mutates only a transferred unique allocation, never a borrowed
+input. Read aliases do not escape the kernel.
+`SIRIUS_ARRAY_UNFUSED_REFERENCE` selects the retained ordinary
 MIR emission for differential testing. Independent loan/physical-slot audits
 and `--escape-report` use that reference; audit tooling counts excluded fused
 kernels separately from excluded SoA sum kernels. See [fusion measurements](../benchmarks/numerics/array-fusion.md).
@@ -707,7 +727,8 @@ functions and multi-output, cross-block or escaping regions are not outlined.
 allocation sites. Independent loan and slot checks see the outlined caller and
 ordinary helper reference; native helper roots are checked directly by ARC.
 Outlining may delay input credit reclamation or add a call in the reference
-path. No in-place buffer reuse is attempted. See [region evidence](../benchmarks/numerics/array-regions.md).
+path. Outlined helpers use the same guarded result reuse as whole-function
+kernels. See [region evidence](../benchmarks/numerics/array-regions.md).
 
 **Current emitted reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed parameter of an eligible array type, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Explicit SoA requires `ColumnRead` and permits managed sibling columns because none are read. The older row-read/projection pattern is accepted only for the historical primitive emission experiment. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 

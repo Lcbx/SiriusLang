@@ -3106,10 +3106,138 @@ def borrow_function(function: Function, flows: Array[Flow], demand: Array[bool],
 				code = code.append(instruction)
 	return Function(function.name, Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, function.types, borrows)
 
-export def infer_borrows(module: Module) -> Module
-	return infer_borrows_checked(module, true)
+export enum KernelOp
+	KParameter
+	KConstant
+	KNegate
+	KAdd
+	KSubtract
+	KMultiply
 
-def infer_borrows_checked(module: Module, check_types: bool) -> Module
+export rec KernelNode(op: KernelOp, array: bool, left: i64, right: i64, value: i64)
+export rec KernelPlan(nodes: Array[KernelNode], needed: Array[i64], result: i64)
+
+def no_kernel() -> KernelPlan
+	return KernelPlan([], [], -1)
+
+# Only numeric parameters, wrapping arithmetic, ownership copies/clears and
+# one return are admitted. No observable effects, branches, or cell traps.
+# The DAG records logical value versions independently of native slots.
+# It also supplies a conservative ownership preference before borrow inference.
+export def array_fusion_candidate(function: Function, table: TypeTable) -> bool
+	let array = function.result
+	return array != TYPE_I64 and integer_arithmetic_type(table, array, TYPE_I64) == array and len(function.body.instructions) <= 160
+
+export def plan_array_fusion(function: Function, table: TypeTable) -> KernelPlan
+	let array = function.result
+	if not array_fusion_candidate(function, table)
+		return no_kernel()
+	for type in function.types
+		if type != array and type != TYPE_I64 and type != NO_TYPE
+			return no_kernel()
+	var values = Array[i64]()
+	for slot in 0..len(function.types)
+		values = values.append(-1)
+	var nodes = Array[KernelNode]()
+	for slot in 0..len(function.parameters)
+		values[!slot] = len(nodes)
+		nodes = nodes.append(KernelNode(KParameter(), function.types[!slot] == array, -1, -1, slot))
+	var result = -1
+	for instruction in function.body.instructions
+		if result >= 0
+			return no_kernel()
+		var dst = -1
+		var left = -1
+		var right = -1
+		var op = KAdd()
+		match instruction
+			Constant(target, value)
+				values[!target] = len(nodes)
+				nodes = nodes.append(KernelNode(KConstant(), false, -1, -1, value))
+			(Copy | Dup | DupInit | BorrowCopy | CopyArray)(target, input)
+				if values[!input] < 0
+					return no_kernel()
+				values[!target] = values[!input]
+			(Move | MoveInit)(target, input)
+				if values[!input] < 0
+					return no_kernel()
+				if target != input
+					values[!target] = values[!input]
+					values[!input] = -1
+			(Drop | Clear)(input)
+				values[!input] = -1
+			Nop
+				let unused = 0
+			Negate(target, input)
+				dst = target
+				right = input
+				op = KNegate()
+			(Add | Subtract | Multiply)(target, a, b)
+				dst = target
+				left = a
+				right = b
+				op = KAdd()
+				if Instruction.index(instruction) == Instruction.index(Subtract)
+					op = KSubtract()
+				elif Instruction.index(instruction) == Instruction.index(Multiply)
+					op = KMultiply()
+			ReturnTake(input, cleanup)
+				result = values[!input]
+				if result < 0
+					return no_kernel()
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ColumnProject | ColumnRead | ColumnSet | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowField | BorrowPath | SetField | Not | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | ArrayAppendTake | DictInsertTake | FieldUpdate
+				return no_kernel()
+		if dst >= 0
+			if values[!right] < 0 or (left >= 0 and values[!left] < 0)
+				return no_kernel()
+			var a = -1
+			if left >= 0
+				a = values[!left]
+			let b = values[!right]
+			values[!dst] = len(nodes)
+			nodes = nodes.append(KernelNode(op, function.types[!dst] == array, a, b, 0))
+	if result < 0
+		return no_kernel()
+	var needed = Array[i64]()
+	for node in nodes
+		needed = needed.append(0)
+	needed[!result] = 1
+	var cursor = len(nodes)
+	var operations = 0
+	while cursor > 0
+		cursor -= 1
+		let node = nodes[!cursor]
+		if node.array and node.op != KParameter()
+			# Reject dead array computations: they may have shape traps.
+			if needed[!cursor] == 0
+				return no_kernel()
+			operations += 1
+		if needed[!cursor] != 0
+			if node.left >= 0
+				needed[!node.left] = 1
+			if node.right >= 0
+				needed[!node.right] = 1
+	if operations < 2
+		return no_kernel()
+	return KernelPlan(nodes, needed, result)
+
+# Prefer one owned parameter, not all inputs. Callers still retain when the
+# argument is live and ordinary last-use analysis decides whether to transfer.
+def preferred_kernel_input(function: Function, table: TypeTable) -> i64
+	if not array_fusion_candidate(function, table)
+		return -1
+	let plan = plan_array_fusion(function, table)
+	if plan.result < 0
+		return -1
+	for slot in 0..len(function.parameters)
+		if plan.needed[!slot] != 0 and plan.nodes[!slot].array
+			return slot
+	return -1
+
+export def infer_borrows(module: Module) -> Module
+	return infer_borrows_checked(module, true, false)
+
+def infer_borrows_checked(module: Module, check_types: bool, kernel_ownership: bool) -> Module
 	let error = verify_module_signatures(module, check_types)
 	if error != ""
 		return Module([], -1, module.type_table, error, module.line)
@@ -3131,6 +3259,10 @@ def infer_borrows_checked(module: Module, check_types: bool) -> Module
 		var consumed = Array[bool]()
 		for parameter in function.parameters
 			consumed = consumed.append(false)
+		if kernel_ownership
+			let preferred = preferred_kernel_input(function, module.type_table)
+			if preferred >= 0
+				consumed[!preferred] = true
 		conventions = conventions.append(consumed)
 		demands = demands.append([])
 	# An explicit transfer in hand-written MIR is an existing ABI constraint.
@@ -4243,7 +4375,7 @@ export def prepare_emission_with_kernels(raw: Module, early_drops: bool, scope_d
 	if scope_drops
 		module = drop_lexical_values_checked(module, false)
 	if early_drops and module.error == ""
-		module = infer_borrows_checked(module, false)
+		module = infer_borrows_checked(module, false, kernels)
 		if module.error == ""
 			module = drop_dead_values_checked(module, false)
 	if module.error != ""

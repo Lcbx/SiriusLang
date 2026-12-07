@@ -125,6 +125,7 @@ def main():
             assert scalar_reference(text)[1] == expected_kernels
             execute(text, audit)
             execute(text, audit + reference)
+            execute(text, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',))
         text = emit('--reuse-slots')
         assert check_slots(emit('--slot-audit'), text)['excluded_fused_kernels'] == expected_kernels
         assert check_loans(text, emit('--loan-audit', '--reuse-slots'))['excluded_fused_kernels'] == expected_kernels

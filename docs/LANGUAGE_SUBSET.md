@@ -421,7 +421,7 @@ scalar in either order. Equal lengths are used directly; length one
 broadcasts to the other length, including zero. Other length mismatches
 trap before evaluating cells. Empty results perform no cell operations.
 Integer wrapping and division/remainder traps match scalar operations.
-Each kernel returns a fresh owned array, preserving input snapshots.
+Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused operations can reuse uniquely owned input storage when shape and alias checks permit.
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
 expressions can fuse two or more wrapping operations (`+`, `-`, `*`, unary `-`)
@@ -430,7 +430,7 @@ The optimizer requires a dependency-closed single-basic-block region with no
 escaping intermediate definitions. Division, remainder, observable effects
 and control-flow edges remain boundaries. Not all expressions are eligible;
 nonselected operations retain ordinary evaluation. See [fusion](../benchmarks/numerics/array-fusion.md)
-and [regions](../benchmarks/numerics/array-regions.md).
+and [regions](../benchmarks/numerics/array-regions.md), and [buffer reuse](../benchmarks/numerics/array-reuse.md).
 Nested arrays and direct SoA arithmetic are not numeric operands. Use
 `Array[i64]()` for an empty arithmetic operand without an expected type.
 Result inference handles known integer literals and parameter-derived

@@ -1359,7 +1359,7 @@ def soa_sum_kernel(field: i64, explicit: bool) -> string
 		return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nconst S_Array_i64 *column = p0.f" + str(field) + ";\nuint64_t total = 0;\nfor (size_t i = 0; i < column->length; ++i) total += (uint64_t)column->data[i];\nreturn total;\n#else\n"
 	return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nS_SoaColumn column = s_array_soa_field(p0, " + str(field) + ", sizeof(uint64_t));\nuint64_t total = 0;\nfor (size_t i = 0; i < column.length; ++i) { uint64_t value; memcpy(&value, column.data + i * sizeof(value), sizeof(value)); total += value; }\nreturn total;\n#else\n"
 
-# Array kernels borrow their inputs and produce a fresh owned result. The
+# Unfused array kernels borrow their inputs and produce a fresh owned result. The
 # ordinary store helper evaluates the call before releasing an overwritten slot.
 def arithmetic_operand(type: i64, name: string) -> string
 	if type == IR.TYPE_I64
@@ -1376,156 +1376,46 @@ def array_arithmetic(op: string, dst: i64, left: i64, right: i64, types: Array[i
 # A bounded straight-line expression DAG, built from verified logical MIR.
 # Slots map to value versions, not physical C cells. Array nodes carry a
 # separately computed shape; their cells are evaluated only in the final loop.
-enum KernelOp
-	KParameter
-	KConstant
-	KNegate
-	KAdd
-	KSubtract
-	KMultiply
-
-rec KernelNode(op: KernelOp, array: bool, left: i64, right: i64, value: i64)
-rec KernelPlan(nodes: Array[KernelNode], needed: Array[i64], result: i64)
-
-def no_kernel() -> KernelPlan
-	return KernelPlan([], [], -1)
-
-def kernel_length(nodes: Array[KernelNode], id: i64) -> string
+def kernel_length(nodes: Array[IR.KernelNode], id: i64) -> string
 	if nodes[!id].array
 		return "n" + str(id)
 	return "1"
 
-def kernel_cell(node: KernelNode) -> string
-	if node.op == KNegate()
+def kernel_cell(node: IR.KernelNode) -> string
+	if node.op == IR.KNegate()
 		return "UINT64_C(0) - k" + str(node.right)
 	var symbol = "+"
-	if node.op == KSubtract()
+	if node.op == IR.KSubtract()
 		symbol = "-"
-	elif node.op == KMultiply()
+	elif node.op == IR.KMultiply()
 		symbol = "*"
 	return "k" + str(node.left) + " " + symbol + " k" + str(node.right)
 
-def kernel_loop(nodes: Array[KernelNode], needed: Array[i64], result: i64, broadcast: bool) -> string
+def kernel_loop(nodes: Array[IR.KernelNode], needed: Array[i64], result: i64, broadcast: bool) -> string
 	var lines = ["for (size_t i = 0; i < n" + str(result) + "; ++i) {\n"]
 	for id in 0..len(nodes)
 		let node = nodes[!id]
 		if needed[!id] == 0 or not node.array
 			continue
 		var value = ""
-		if node.op == KParameter()
+		if node.op == IR.KParameter()
 			var index = "i"
 			if broadcast
 				index = "n" + str(id) + " == 1 ? 0 : i"
-			value = "(uint64_t)p" + str(node.value) + "->data[" + index + "]"
+			value = "(uint64_t)in" + str(node.value) + "->data[" + index + "]"
 		else
 			value = kernel_cell(node)
 		lines = lines.append("uint64_t k" + str(id) + " = " + value + ";\n")
 	lines = lines.append("out->data[i] = signed_value(k" + str(result) + ");\n}\n")
 	return "".join(lines)
 
-# Only numeric parameters, wrapping arithmetic, ownership copies/clears and
-# one return are admitted. No observable effects, branches, or cell traps.
-# Holding original parameter credits until exit makes local copies/moves
-# unnecessary. Native ARC roots are checked separately; the ordinary MIR
-# remains the independent loan/physical-slot reference.
-def plan_array_fusion(function: IR.Function) -> KernelPlan
-	let array = function.result
-	for type in function.types
-		if type != array and type != IR.TYPE_I64 and type != IR.NO_TYPE
-			return no_kernel()
-	var values = Array[i64]()
-	for slot in 0..len(function.types)
-		values = values.append(-1)
-	var nodes = Array[KernelNode]()
-	for slot in 0..len(function.parameters)
-		values[!slot] = len(nodes)
-		nodes = nodes.append(KernelNode(KParameter(), function.types[!slot] == array, -1, -1, slot))
-	var result = -1
-	for instruction in function.body.instructions
-		if result >= 0
-			return no_kernel()
-		var dst = -1
-		var left = -1
-		var right = -1
-		var op = KAdd()
-		match instruction
-			IR.Constant(target, value)
-				values[!target] = len(nodes)
-				nodes = nodes.append(KernelNode(KConstant(), false, -1, -1, value))
-			(IR.Copy | IR.Dup | IR.DupInit | IR.BorrowCopy | IR.CopyArray)(target, input)
-				if values[!input] < 0
-					return no_kernel()
-				values[!target] = values[!input]
-			(IR.Move | IR.MoveInit)(target, input)
-				if values[!input] < 0
-					return no_kernel()
-				if target != input
-					values[!target] = values[!input]
-					values[!input] = -1
-			(IR.Drop | IR.Clear)(input)
-				values[!input] = -1
-			IR.Nop
-				let unused = 0
-			IR.Negate(target, input)
-				dst = target
-				right = input
-				op = KNegate()
-			(IR.Add | IR.Subtract | IR.Multiply)(target, a, b)
-				dst = target
-				left = a
-				right = b
-				op = KAdd()
-				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Subtract)
-					op = KSubtract()
-				elif IR.Instruction.index(instruction) == IR.Instruction.index(IR.Multiply)
-					op = KMultiply()
-			IR.ReturnTake(input, cleanup)
-				result = values[!input]
-				if result < 0
-					return no_kernel()
-			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Not | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate
-				return no_kernel()
-		if dst >= 0
-			if values[!right] < 0 or (left >= 0 and values[!left] < 0)
-				return no_kernel()
-			var a = -1
-			if left >= 0
-				a = values[!left]
-			let b = values[!right]
-			values[!dst] = len(nodes)
-			nodes = nodes.append(KernelNode(op, function.types[!dst] == array, a, b, 0))
-	if result < 0
-		return no_kernel()
-	var needed = Array[i64]()
-	for node in nodes
-		needed = needed.append(0)
-	needed[!result] = 1
-	var cursor = len(nodes)
-	var operations = 0
-	while cursor > 0
-		cursor -= 1
-		let node = nodes[!cursor]
-		if node.array and node.op != KParameter()
-			# Reject dead array computations: they may have shape traps.
-			if needed[!cursor] == 0
-				return no_kernel()
-			operations += 1
-		if needed[!cursor] != 0
-			if node.left >= 0
-				needed[!node.left] = 1
-			if node.right >= 0
-				needed[!node.right] = 1
-	if operations < 2
-		return no_kernel()
-	return KernelPlan(nodes, needed, result)
-
 # Allocate a plan only for eligible result types and bounded code. This is
 # a backend optimization of already verified MIR, not a legality requirement.
 export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> string
 	let array = function.result
-	if array == IR.TYPE_I64 or IR.integer_arithmetic_type(table, array, IR.TYPE_I64) != array or len(function.body.instructions) > 160
+	if not IR.array_fusion_candidate(function, table)
 		return ""
-	let plan = plan_array_fusion(function)
+	let plan = IR.plan_array_fusion(function, table)
 	if plan.result < 0
 		return ""
 	let nodes = plan.nodes
@@ -1548,10 +1438,10 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 			continue
 		if node.array
 			var length = ""
-			if node.op == KParameter()
+			if node.op == IR.KParameter()
 				length = "p" + str(node.value) + "->length"
 				lengths = lengths.append("n" + str(id) + " == n" + str(result))
-			elif node.op == KNegate() or not nodes[!node.left].array
+			elif node.op == IR.KNegate() or not nodes[!node.left].array
 				length = kernel_length(nodes, node.right)
 			elif not nodes[!node.right].array or node.left == node.right
 				length = kernel_length(nodes, node.left)
@@ -1560,9 +1450,9 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 			lines = lines.append("size_t n" + str(id) + " = " + length + ";\n")
 		else
 			var value = ""
-			if node.op == KParameter()
+			if node.op == IR.KParameter()
 				value = "p" + str(node.value)
-			elif node.op == KConstant()
+			elif node.op == IR.KConstant()
 				value = "UINT64_C(" + str(node.value) + ")"
 				if node.value < 0
 					let digits = str(node.value)
@@ -1570,7 +1460,29 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 			else
 				value = kernel_cell(node)
 			lines = lines.append("uint64_t k" + str(id) + " = " + value + ";\n")
-	lines = lines.append("out = s_array_i64_make(n" + str(result) + ", NULL);\n")
+	# Capture the read aliases before transferring an owned input credit. Every
+	# shape has already been checked; a full-length leaf is read at i, never
+	# at a different index. Reject aliases through *any* other parameter.
+	var candidates = Array[i64]()
+	for slot in 0..len(function.parameters)
+		if function.parameters[!slot] != array or needed[!slot] == 0
+			continue
+		let name = "p" + str(slot)
+		lines = lines.append("const S_Array_i64 *in" + str(slot) + " = " + name + ";\n")
+		if IR.borrow_owner(function.borrows, slot) < 0
+			candidates = candidates.append(slot)
+	if len(candidates) != 0
+		lines = lines.append("#ifndef SIRIUS_ARRAY_FRESH_RESULT\n")
+		for slot in candidates
+			let name = "p" + str(slot)
+			var condition = "!out && n" + str(slot) + " == n" + str(result) + " && " + name + "->refcount == 1"
+			for other in 0..len(function.parameters)
+				if other != slot and function.parameters[!other] == array
+					condition += " && " + name + " != p" + str(other)
+			lines = lines.append("if (" + condition + ") { out = " + name + "; " + name + " = NULL; }\n")
+		lines = lines.append("#endif\n")
+	lines = lines.append("if (!out) out = s_array_i64_make(n" + str(result) + ", NULL);\n")
+	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_check_frames();\n#endif\n")
 	# For nonempty outputs all contributing array leaves are either singleton
 	# or full length. An empty intermediate cannot become nonempty. The fast
 	# path uses contiguous loads; the general path repeats singleton cells.
