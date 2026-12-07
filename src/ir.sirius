@@ -87,7 +87,11 @@ export def intern_array(table: TypeTable, element: i64) -> InternedType
 
 # Explicit column arrays never silently fall back to row storage.
 export def soa_element_supported(table: TypeTable, element: i64) -> bool
-	if not is_record(table, element) or len(table.entries[!element].fields) == 0
+	return is_record(table, element) and len(table.entries[!element].fields) != 0
+
+# Only the historical packed runtime layout requires trivial primitive rows.
+export def soa_primitive_element(table: TypeTable, element: i64) -> bool
+	if not soa_element_supported(table, element)
 		return false
 	for field in table.entries[!element].fields
 		if field.type != TYPE_I64 and field.type != TYPE_BOOL and not is_enum(table, field.type)

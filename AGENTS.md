@@ -31,8 +31,10 @@ Target arrays have static rank, dynamic shape and CoW buffers. Explicit
 gather/scatter costs and do not implicitly convert between them. Fusion, SIMD and parallelism preserve semantics; numerics
 are deterministic by default. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
-current ARC and default array-of-struct storage are transitional. Explicit SoA uses inline aggregates of ordinary independently counted
-primitive array columns. First-class column projection returns an owned ordinary
+current ARC and default array-of-struct storage are transitional. Explicit SoA
+uses inline aggregates of ordinary independently counted array columns, including
+managed and composite field values. Record-valued columns remain ordinary arrays,
+not implicit recursive SoA. First-class column projection returns an owned ordinary
 array sharing the existing buffer; keep it zero-copy and measure gather, scatter
 and numerical kernel costs before promotion. Whole-column replacement must check
 lengths before changing the receiver. Prefer

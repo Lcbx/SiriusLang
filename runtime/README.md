@@ -14,8 +14,7 @@ The committed C seed and compiler/IR drivers link this same runtime.
 
 Explicit `SoA[Record]` is an inline aggregate of ordinary independently
 counted array columns. It requires no special native runtime flag. Integer
-columns use `S_Array_i64 *`; bool and enum columns use trivial generic
-`S_Array *` cells. The compiler emits type-specific row gather/scatter helpers
+columns use `S_Array_i64 *`; other columns use generic `S_Array *` cells. Managed cells use the existing type-specific copy/drop callbacks and ARC scanners. Record fields remain ordinary AoS columns, and explicit nested SoA values are supported. The compiler emits type-specific row gather/scatter helpers
 and ownership helpers; the container itself has no runtime allocation or
 reference count. Ordinary array setters and append operations detach only
 written shared columns. Row operations preserve the equal-length invariant;
@@ -26,12 +25,12 @@ counters include these allocations, copies and references, not `soa_*`.
 First-class projection retains the existing ordinary array buffer, without
 copying its payload; no extra runtime helper is needed. Whole-column
 replacement uses the ordinary store helpers after a generated equal-length
-check. Managed/nested columns remain pending. See [inline columns](../benchmarks/numerics/soa-inline.md).
+check. Gathers retain managed children and consuming scatter releases the original row credit after the field copies. See [inline columns](../benchmarks/numerics/soa-inline.md).
 
 ### Historical automatic-layout reference
 
 The compiler's `--experimental-soa` flag retains the previous opaque runtime
-representation for eligible ordinary record arrays. It requires
+representation for eligible ordinary primitive record arrays, except array types used as columns of an explicit SoA. It requires
 `-DSIRIUS_EXPERIMENTAL_SOA` for both C translation units. The following
 runtime details and `soa_*` counters refer only to this legacy experiment.
 

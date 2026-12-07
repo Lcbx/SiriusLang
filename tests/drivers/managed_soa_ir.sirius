@@ -1,0 +1,40 @@
+import ir alias IR
+import emit_c alias Emit
+
+# Explicit transfer forms that ordinary source lowering is not guaranteed
+# to produce. A borrowing scatter must discharge the consumed row credit.
+def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
+	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let soa = IR.intern_soa(row.table, row.id)
+	let holder = IR.intern_record(soa.table, [IR.RecordField("rows", soa.id)])
+	let opt = IR.intern_optional(holder.table, row.id)
+	let types = [t, row.id, soa.id, i, t, row.id, holder.id, soa.id, opt.id]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "first"), IR.MakeRecord(1, row.id, [0], IR.NoTransfer()), IR.Constant(3, 0), IR.MakeArray(2, [1, 1], IR.TransferPositions([1]))]
+	var code = prefix.append(IR.ColumnRead(4, 2, 3, 0)).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "set")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ArraySet(2, 3, 5, true)).append(IR.ColumnRead(4, 2, 3, 0)).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "append")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ArrayAppendTake(7, 2, 5, true)).append(IR.MakeRecord(6, holder.id, [7], IR.TransferPositions([0])))
+	code = code.append(IR.StringConstant(0, "replace field")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.FieldUpdate(6, [0], IR.FieldReplace(), 3, 5, IR.TransferPositions([2])))
+	code = code.append(IR.StringConstant(0, "append field")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.FieldUpdate(6, [0], IR.FieldAppend(), -1, 5, IR.TransferPositions([1])))
+	code = code.append(IR.ReadField(7, 6, 0, false)).append(IR.ColumnRead(4, 7, 3, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(3, 3)).append(IR.ArrayGet(8, 7, 3, true)).append(IR.OptionalUnwrap(1, 8, true)).append(IR.ReadField(4, 1, 0, true)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(3, 0)).append(IR.Return(3))
+	let raw = module(code, types, opt.table)
+	let failure = IR.verify_module(raw)
+	if failure != ""
+		print(failure)
+		return 1
+	let invalid: Array[IR.Instruction] = [IR.ColumnRead(3, 2, 3, 0), IR.ColumnSet(2, 3, 0, 3), IR.ColumnSet(2, 3, 0, 1)]
+	for bad in invalid
+		if IR.verify_module(module(prefix.append(bad).append(IR.Return(3)), types, opt.table)) == ""
+			return 2
+	let result = Emit.emit_conservative(raw)
+	if result.error != ""
+		print(result.error)
+		return 3
+	let args = arguments()
+	if not write_text(args[!1], result.code)
+		return 4
+	return 0

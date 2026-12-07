@@ -103,9 +103,9 @@ def main():
             '\tprint(R.first(a))\n\tprint(R.pick(a))\n\treturn 0\n', encoding='utf-8')
         run_command([str(compiler), '--compile-modules', str(root), 'Main', str(generated)], check=True, timeout=120)
         execute(generated.read_text(), soa + ('-DSIRIUS_ARC_AUDIT',), audit=True, expected=b'9\n9\n')
-        prefix = 'rec Row(mass: i64, flag: bool)\nrec Managed(text: string)\n'
+        prefix = 'rec Row(mass: i64, flag: bool)\nrec Empty()\n'
         for invalid in (
-            'let p = SoA[i64]()', 'let p = SoA[Managed]()',
+            'let p = SoA[i64]()', 'let p = SoA[Empty]()',
             'let p: SoA[Row] = Array[Row]()', 'let p: Array[Row] = SoA[Row]()',
             'let p: SoA[Row] = [Row(1, true)]',
             'let p = SoA[Row]()\n\tlet x: Array[bool] = p.mass',
