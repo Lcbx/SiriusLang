@@ -1503,7 +1503,109 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) { s_arc_audit_check_frames(); s_arc_audit_frame_leave(&kernel_frame); }\n#endif\nreturn out;\n#else\n")
 	return "".join(lines)
 
-def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string, soa: bool, fuse: bool) -> string
+# The outlined wrapper owns a complete SoA at entry and exit. Recheck the
+# exact verified reference shape, not just the private helper's name. No
+# partially initialized aggregate is exposed to MIR, callers or user code.
+def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures: Array[IR.CallSignature], numeric_kernels: Array[i64]) -> string
+	if function.name != "column_region" or len(function.parameters) == 0
+		return ""
+	let soa = function.parameters[!0]
+	let array = IR.find_array(table, IR.TYPE_I64)
+	let column = len(function.parameters)
+	let output = column + 1
+	if not IR.is_soa(table, soa) or function.result != soa or IR.borrow_owner(function.borrows, 0) >= 0 or len(function.types) != column + 2
+		return ""
+	if function.types[!column] != array or function.types[!output] != array
+		return ""
+	for position in 1..column
+		if function.parameters[!position] != array and function.parameters[!position] != IR.TYPE_I64
+			return ""
+	var field = -1
+	var target = -1
+	var selected_position = -1
+	var stage = 0
+	for instruction in function.body.instructions
+		match instruction
+			IR.ColumnProject(dst, input, index)
+				if stage != 0 or dst != column or input != 0 or IR.soa_field_type(table, soa, index) != IR.TYPE_I64
+					return ""
+				field = index
+				stage = 1
+			IR.Call(dst, callee, arguments, takes)
+				if stage != 1 or dst != output or len(arguments) != column
+					return ""
+				var next = 1
+				for position in 0..column
+					if arguments[!position] == column and selected_position < 0
+						selected_position = position
+					elif arguments[!position] == next and next < column
+						next += 1
+					else
+						return ""
+				# The numeric helper is emitted first. Require its successful DAG
+				# kernel selection, not merely a name or an array-returning ABI.
+				if selected_position < 0 or not IR.contains_slot(numeric_kernels, callee) or IR.borrow_owner(signatures[!callee].borrows, selected_position) >= 0
+					return ""
+				target = callee
+				stage = 2
+			IR.SetField(record, index, input, take_input)
+				if stage != 2 or record != 0 or index != field or input != output
+					return ""
+				stage = 3
+			IR.ReturnTake(input, cleanup)
+				if stage != 3 or input != 0
+					return ""
+				stage = 4
+			IR.Nop | IR.Drop | IR.Clear
+				let unused = 0
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet
+				return ""
+	if stage != 4
+		return ""
+	let signature = signatures[!target]
+	# Register actual owners in this frame. During the numeric call the
+	# detached pointer is owned by the callee, and the empty field contributes
+	# no ARC edge. Other fields and owned borrowed-to-callee arguments remain
+	# registered. No callback or aggregate read can see the temporary hole.
+	var roots = ["{&p0, 1, sizeof(p0), " + audit_scanner(table, soa) + "}"]
+	for position in 1..column
+		if function.parameters[!position] == array and IR.borrow_owner(function.borrows, position) < 0
+			let name = "p" + str(position)
+			roots = roots.append("{&" + name + ", 1, sizeof(" + name + "), " + audit_scanner(table, array) + "}")
+	var lines = ["#if !defined(SIRIUS_ARRAY_UNFUSED_REFERENCE) && !defined(SIRIUS_COLUMN_RETAIN_REFERENCE)\n/* S_COLUMN_REGION_KERNEL */\n"]
+	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame kernel_frame;\nconst S_ArcAuditRootRange kernel_roots[] = {" + ", ".join(roots) + "};\nif (s_arc_audit_roots_enabled()) { s_arc_audit_frame_enter(&kernel_frame, kernel_roots, " + str(len(roots)) + "); s_arc_audit_check_frames(); }\n#endif\n")
+	let selected = "p0.f" + str(field)
+	lines = lines.append("size_t expected = " + selected + "->length;\nS_Array_i64 *column = " + selected + "; " + selected + " = NULL;\n")
+	var inputs = Array[string]()
+	var position = 1
+	for argument in 0..column
+		if argument == selected_position
+			inputs = inputs.append("column")
+			continue
+		let name = "p" + str(position)
+		var value = name
+		if function.parameters[!position] == array and IR.borrow_owner(signature.borrows, argument) < 0
+			if IR.borrow_owner(function.borrows, position) < 0
+				value = "taken" + str(position)
+				lines = lines.append("S_Array_i64 *" + value + " = " + name + "; " + name + " = NULL;\n")
+			else
+				value = "s_array_i64_retain(" + name + ")"
+		inputs = inputs.append(value)
+		position += 1
+	lines = lines.append("S_Array_i64 *updated = f" + str(target) + "(" + ", ".join(inputs) + ");\nif (updated->length != expected) s_panic(\"SoA column length mismatch\");\n" + selected + " = updated;\n")
+	for position in 1..column
+		var argument = position
+		if position <= selected_position
+			argument -= 1
+		if function.parameters[!position] == array and IR.borrow_owner(function.borrows, position) < 0 and IR.borrow_owner(signature.borrows, argument) >= 0
+			let name = "p" + str(position)
+			lines = lines.append("s_array_i64_release(" + name + ");\n" + name + " = NULL;\n")
+	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) { s_arc_audit_check_frames(); s_arc_audit_frame_leave(&kernel_frame); }\n#endif\nreturn p0;\n#else\n")
+	return "".join(lines)
+
+rec EmittedFunction(code: string, numeric_kernel: bool)
+
+def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string, soa: bool, fuse: bool, numeric_kernels: Array[i64]) -> EmittedFunction
 	let program = function.body
 	let names = layout.names
 	var column_reads = Array[i64]()
@@ -1514,8 +1616,12 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	if soa
 		column_reads = IR.single_field_array_reads(function, functions, table)
 	var kernel = ""
+	var numeric_kernel = false
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(function, table)
+		numeric_kernel = kernel != ""
+		if kernel == "" and has_columns
+			kernel = column_region_kernel(function, table, functions, numeric_kernels)
 	if kernel == "" and has_columns and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		let field = soa_sum_field(function, table)
 		if field >= 0 and soa_array(table, function.parameters[!0], soa)
@@ -1776,7 +1882,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append("}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
-				return ""
+				return EmittedFunction("", false)
 			IR.ArraySet(input, index, item, take_item)
 				lines = lines.append(array_set_statement(table, function.types[!input], names[!input], names[!index], names[!item], take_item))
 				if take_item
@@ -2114,7 +2220,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.Copy(dst, input)
 				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
 			IR.Return
-				return ""
+				return EmittedFunction("", false)
 			IR.ReturnTake(input, slots)
 				if auditing
 					lines = lines.append(loan_cleanup(function))
@@ -2152,7 +2258,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	if kernel != ""
 		lines = lines.append("#endif\n")
 	lines = lines.append("}\n")
-	return "".join(lines)
+	return EmittedFunction("".join(lines), numeric_kernel)
 
 # Pool IDs follow first occurrence in the verified module, never hash-table order.
 rec LiteralPool(ids: Dict[string, i64], code: string, register: string)
@@ -2236,6 +2342,8 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	let empty_function = IR.owned_function("", IR.plain_program([], 0, "", 0), [], IR.TYPE_I64, [])
 	let empty_intervals = Array[IR.SlotInterval]()
 	let empty_plan = IR.CleanupPlan([], [], [], [])
+	# Record only successful numerical kernel IDs, never preceding bodies.
+	var numeric_kernels = Array[i64]()
 	for id in 0..len(prepared.module.functions)
 		let function = prepared.module.functions[!id]
 		var intervals = Array[IR.SlotInterval]()
@@ -2266,10 +2374,12 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			if report.error != ""
 				return Result("", function.name + ": " + report.error, prepared.module.line)
 			lines = lines.append(report.text)
-		let code = emit_function(function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, soa, not escape_report)
-		if code == ""
+		let emitted = emit_function(function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, soa, not escape_report, numeric_kernels)
+		if emitted.code == ""
 			return Result("", "unelaborated ownership instruction", prepared.module.line)
-		lines = lines.append(code)
+		lines = lines.append(emitted.code)
+		if emitted.numeric_kernel
+			numeric_kernels = numeric_kernels.append(id)
 		# The prepared value is local. Clearing these rows releases their
 		# storage unless the caller deliberately retains a snapshot.
 		prepared.module.functions[!id] = empty_function

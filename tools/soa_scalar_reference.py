@@ -8,6 +8,7 @@ from benchmark_rewrite_frames import FUNCTION, MAIN
 # independently registers its actual native roots in ARC builds.
 # Reject format drift instead of silently ignoring arbitrary native code.
 MARKER = re.compile(r"^/\* S_SOA_SUM_KERNEL \*/$", re.M)
+COLUMN_MARKER = re.compile(r"^/\* S_COLUMN_REGION_KERNEL \*/$", re.M)
 FUSION_MARKER = re.compile(r"^/\* S_ARRAY_FUSION_KERNEL \*/$", re.M)
 SUM_KERNEL = re.compile(
     r'^#if !defined\(SIRIUS_ARC_AUDIT\) && !defined\(SIRIUS_SOA_SCALAR_REFERENCE\)\n'
@@ -53,13 +54,35 @@ FUSION_KERNEL = re.compile(
     r'#endif\nreturn out;\n#else\n')
 
 
+# A complete aggregate is transferred into and out of the wrapper. The
+# independently verified MIR branch does not model its native transient hole.
+_COLUMN_ARG = r'(?:p\d+|taken\d+|s_array_i64_retain\(p\d+\))'
+COLUMN_KERNEL = re.compile(
+    r'^#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\) && !defined\(SIRIUS_COLUMN_RETAIN_REFERENCE\)\n'
+    r'/\* S_COLUMN_REGION_KERNEL \*/\n'
+    r'#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame kernel_frame;\n'
+    r'const S_ArcAuditRootRange kernel_roots\[\] = \{' + _ROOT + r'(?:, ' + _ROOT + r')*\};\n'
+    r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_frame_enter\(&kernel_frame, kernel_roots, \d+\); s_arc_audit_check_frames\(\); \}\n#endif\n'
+    r'size_t expected = p0\.(f\d+)->length;\n'
+    r'S_Array_i64 \*column = p0\.\1; p0\.\1 = NULL;\n'
+    r'(?:S_Array_i64 \*taken\d+ = p\d+; p\d+ = NULL;\n)*'
+    r'S_Array_i64 \*updated = f\d+\((?:' + _COLUMN_ARG + r', )*column(?:, ' + _COLUMN_ARG + r')*\);\n'
+    r'if \(updated->length != expected\) s_panic\("SoA column length mismatch"\);\n'
+    r'p0\.\1 = updated;\n'
+    r'(?:s_array_i64_release\(p\d+\);\np\d+ = NULL;\n)*'
+    r'#ifdef SIRIUS_ARC_AUDIT\n'
+    r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_check_frames\(\); s_arc_audit_frame_leave\(&kernel_frame\); \}\n'
+    r'#endif\nreturn p0;\n#else\n')
+
+
 def exclusion_counts(code):
     return {'excluded_soa_kernels': len(MARKER.findall(code)),
-            'excluded_fused_kernels': len(FUSION_MARKER.findall(code))}
+            'excluded_fused_kernels': len(FUSION_MARKER.findall(code)),
+            'excluded_column_kernels': len(COLUMN_MARKER.findall(code))}
 
 
 def has_kernel(code):
-    return MARKER.search(code) or FUSION_MARKER.search(code)
+    return MARKER.search(code) or FUSION_MARKER.search(code) or COLUMN_MARKER.search(code)
 
 
 def scalar_reference(code):
@@ -76,7 +99,7 @@ def scalar_reference(code):
         body = code[start:end]
         if not has_kernel(body):
             continue
-        header = SUM_KERNEL.match(body) or FUSION_KERNEL.match(body)
+        header = SUM_KERNEL.match(body) or FUSION_KERNEL.match(body) or COLUMN_KERNEL.match(body)
         if not header or not body.endswith('#endif\n}\n') or sum(exclusion_counts(body).values()) != 1:
             raise ValueError('unrecognized native kernel envelope')
         code = code[:start] + body[header.end():-len('#endif\n}\n')] + '}\n' + code[end:]

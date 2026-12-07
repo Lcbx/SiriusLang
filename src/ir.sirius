@@ -4283,6 +4283,108 @@ def region_candidate(function: Function, array: i64) -> bool
 			return true
 	return false
 
+# Wrap a self-column transformation in a normal owned aggregate call. The
+# wrapper reference is ordinary MIR: no partially initialized SoA type is
+# introduced. The native backend can transfer the field inside this boundary.
+rec ColumnRegion(projection: i64, replacement: i64, receiver: i64, arguments: Array[i64], helper: Function)
+
+def no_column_region() -> ColumnRegion
+	return ColumnRegion(-1, -1, -1, [], owned_function("", plain_program([], 0, "", 0), [], TYPE_I64, []))
+
+def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64], reads: Array[i64], region: RegionOutline, start: i64, end: i64, last: i64, target: i64, table: TypeTable) -> ColumnRegion
+	# Require the first contributing kernel argument to be a private projection.
+	# No other instructions (except Nops) may separate these three operations.
+	if len(region.arguments) == 0 or reads[!region.output] != 1
+		return no_column_region()
+	var projection = region.start - 1
+	while projection >= start and Instruction.index(function.body.instructions[!projection]) == Instruction.index(Nop)
+		projection -= 1
+	if projection < start
+		return no_column_region()
+	var receiver = -1
+	var field = -1
+	var projected = -1
+	match function.body.instructions[!projection]
+		ColumnProject(dst, input, index)
+			projected = dst
+			receiver = input
+			field = index
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | ColumnRead | ColumnSet
+			let unused = 0
+	if receiver < 0 or soa_field_type(table, function.types[!receiver], field) != TYPE_I64 or writes[!projected] != 1
+		return no_column_region()
+	# Only the first array leaf is preferred for consumption. Scalar leaves
+	# may precede it in the numeric helper's first-use argument ordering.
+	var selected = -1
+	for position in 0..len(region.arguments)
+		if region.arguments[!position] == projected
+			selected = position
+			break
+		if region.helper.parameters[!position] != TYPE_I64
+			return no_column_region()
+	if selected < 0
+		return no_column_region()
+	# Lowering may snapshot the receiver before projecting a field. Eliminate
+	# only a private, immediately preceding copy with no other readers.
+	var copy_pc = -1
+	if projection > start and reads[!receiver] == 1 and writes[!receiver] == 1
+		let previous = function.body.instructions[!projection - 1]
+		match previous
+			CopyArray(dst, input)
+				if dst == receiver
+					copy_pc = projection - 1
+					receiver = input
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | ColumnRead | ColumnSet | ColumnProject
+				let unused = 0
+	var replacement = last + 1
+	while replacement < end and Instruction.index(function.body.instructions[!replacement]) == Instruction.index(Nop)
+		replacement += 1
+	if replacement >= end
+		return no_column_region()
+	var matches = false
+	match function.body.instructions[!replacement]
+		SetField(record, index, input, take_input)
+			matches = record == receiver and index == field and input == region.output and not take_input
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | ColumnRead | ColumnSet | ColumnProject
+			let unused = 0
+	if not matches
+		return no_column_region()
+	var count = 0
+	for pc in region.start..last + 1
+		let flow = flows[!pc]
+		for operand in 0..slot_count(flow.inputs)
+			if slot_at(flow.inputs, operand) == projected
+				count += 1
+	if reads[!projected] != count
+		return no_column_region()
+	if copy_pc >= 0
+		projection = copy_pc
+	let lexical = function.body.lexical
+	if len(lexical.points) != 0
+		for pc in projection..replacement + 1
+			if not lexical_active(lexical.ranges[!receiver], lexical.points[!pc])
+				return no_column_region()
+	# The original numeric output becomes a private aggregate temporary in
+	# the caller. Its only read is the subsequent writeback.
+	let array = region.helper.parameters[!selected]
+	let soa = function.types[!receiver]
+	var arguments = [receiver]
+	var parameters = [soa]
+	let column = len(region.arguments)
+	let output = column + 1
+	var inputs = Array[i64]()
+	for position in 0..column
+		if position == selected
+			inputs = inputs.append(column)
+		else
+			inputs = inputs.append(len(parameters))
+			parameters = parameters.append(region.helper.parameters[!position])
+			arguments = arguments.append(region.arguments[!position])
+	let code: Array[Instruction] = [ColumnProject(column, 0, field), Call(output, target, inputs, NoTransfer()), SetField(0, field, output, false), Return(0)]
+	let types = parameters.append(array).append(array)
+	let helper = owned_function("column_region", plain_program(code, len(types), "", function.body.line), parameters, soa, types)
+	return ColumnRegion(projection, replacement, receiver, arguments, helper)
+
 rec RegionFunction(function: Function, helpers: Array[Function])
 
 def outline_function_regions(function: Function, signatures: Array[CallSignature], table: TypeTable, array: i64, base: i64) -> RegionFunction
@@ -4330,11 +4432,22 @@ def outline_function_regions(function: Function, signatures: Array[CallSignature
 			let region = plan_array_region(function, flows, writes, reads, first, cursor, array)
 			if region.start < 0
 				continue
+			let target = base + len(helpers)
+			let column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
 			for pc in region.start..cursor
 				result.body.instructions[!pc] = Nop()
-			result.body.instructions[!cursor] = Call(region.output, base + len(helpers), region.arguments, NoTransfer())
 			helpers = helpers.append(region.helper)
-			cursor = region.start
+			if column.projection >= 0
+				for pc in column.projection..region.start
+					result.body.instructions[!pc] = Nop()
+				result.types[!region.output] = function.types[!column.receiver]
+				result.body.instructions[!cursor] = Call(region.output, target + 1, column.arguments, NoTransfer())
+				result.body.instructions[!column.replacement] = CopyArray(column.receiver, region.output)
+				helpers = helpers.append(column.helper)
+				cursor = column.projection
+			else
+				result.body.instructions[!cursor] = Call(region.output, target, region.arguments, NoTransfer())
+				cursor = region.start
 	return RegionFunction(result, helpers)
 
 # Called after raw verification. Append helpers to preserve original IDs.

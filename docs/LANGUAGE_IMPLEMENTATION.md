@@ -601,7 +601,7 @@ The target separates these logical descriptors and operation capabilities from b
 
 The historical `--experimental-soa` flag remains a differential reference for automatic layout. It uses `S_Array` with a static `S_SoaLayout` and independently counted private buffers, requiring `SIRIUS_EXPERIMENTAL_SOA`. It remains primitive-only, and skips automatic transposition for ordinary array types used as explicit SoA columns, so their ABI is consistent with projection and replacement. Its extra container count, deferred empty columns and profiling counters are specific to that experiment; see [independent handle baseline](../benchmarks/numerics/soa-independent.md).
 
-Explicit `rows.field[!i]` lowers to typed `IR.ColumnRead`, with the owner, index, canonical field index and cell destination verified. `rows.field[!i] = value` and compound assignments lower to `IR.ColumnSet(input, index, field, item)`. Both use the shared logical `IR.soa_field_type` lookup. The store mutates an owned receiver slot, borrows a cell RHS and never transfers an element credit. `IR.mutation_slot` is shared by verification, borrow analysis and escape reporting. The parser’s synthetic reverse column writeback lowers to a Nop (no column value exists); real nested record/array writebacks remain. C helpers pass the cell by value, normalize and check the index before CoW, then write one cell at its post-uniqueness address. No writable span escapes. The ordinary array setter checks the selected column’s uniqueness; other column pointers remain unchanged. Nested path snapshots can cause additional copies. Row-first indexing gathers the record; append and row replacement scatter its fields. No implicit conversion is supported. First-class column values lower to `IR.ColumnProject(dst, input, field)`, which verifies an ordinary canonical `Array[FieldType]` destination and produces one owned reference to the existing column. Canonical column array descriptors are interned before the SoA descriptor, including for inferred result paths. Optional indexing uses ordinary `ArrayGet` on a projected value. Projection is not currently rewritten into a borrowed or consuming field extraction; enclosing temporary values follow ordinary ownership rules. See [projection validation](../benchmarks/numerics/soa-projection.md).
+Explicit `rows.field[!i]` lowers to typed `IR.ColumnRead`, with the owner, index, canonical field index and cell destination verified. `rows.field[!i] = value` and compound assignments lower to `IR.ColumnSet(input, index, field, item)`. Both use the shared logical `IR.soa_field_type` lookup. The store mutates an owned receiver slot, borrows a cell RHS and never transfers an element credit. `IR.mutation_slot` is shared by verification, borrow analysis and escape reporting. The parser’s synthetic reverse column writeback lowers to a Nop (no column value exists); real nested record/array writebacks remain. C helpers pass the cell by value, normalize and check the index before CoW, then write one cell at its post-uniqueness address. No writable span escapes. The ordinary array setter checks the selected column’s uniqueness; other column pointers remain unchanged. Nested path snapshots can cause additional copies. Row-first indexing gathers the record; append and row replacement scatter its fields. No implicit conversion is supported. First-class column values lower to `IR.ColumnProject(dst, input, field)`, which verifies an ordinary canonical `Array[FieldType]` destination and produces one owned reference to the existing column. Canonical column array descriptors are interned before the SoA descriptor, including for inferred result paths. Optional indexing uses ordinary `ArrayGet` on a projected value. Standalone projection is not currently rewritten into a borrowed or consuming field extraction; enclosing temporary values follow ordinary ownership rules. Private same-column numerical transformations can use the consuming region described below. See [projection validation](../benchmarks/numerics/soa-projection.md).
 
 Whole-column assignment reuses `IR.SetField(record, index, input, take_input)` with `IR.set_field_type` resolving the required ordinary array descriptor for SoA receivers. Its existing mutation and transfer checks apply; emitted C compares the incoming length with the original receiver length before storing, including when replacing the first column. Both array ABIs use the normal field store helpers, with a retained RHS or a transferred owned credit. No payload copy is required. Record-only `field_path_type` remains unchanged, so append/insert path fusion cannot bypass the length check. Nested writeback retains the existing value semantics. See [replacement validation](../benchmarks/numerics/soa-replacement.md).
 
@@ -690,7 +690,7 @@ its original root is cleared; other owned credits are released at exit.
 No capacity or logical length changes are needed. Unsuccessful checks use
 fresh allocation. `SIRIUS_ARRAY_FRESH_RESULT` forces fresh allocation without
 changing the inferred ABI. This preference can add retain/release work at
-shared call sites; it does not yet detach a column from a live SoA receiver.
+shared call sites; eligible SoA self-transformations use the private column-region helper described below.
 Allocation failures are not promised to occur at identical sites. See
 [reuse evidence](../benchmarks/numerics/array-reuse.md).
 
@@ -729,6 +729,32 @@ ordinary helper reference; native helper roots are checked directly by ARC.
 Outlining may delay input credit reclamation or add a call in the reference
 path. Outlined helpers use the same guarded result reuse as whole-function
 kernels. See [region evidence](../benchmarks/numerics/array-regions.md).
+
+**Consuming column regions:** before ownership elaboration, an eligible numeric
+region may also absorb a private `ColumnProject` (and its private receiver
+snapshot, if present) and the immediately following `SetField` of that same
+column. All operations lie in one basic block; the projection and arithmetic
+result have no outside reads, and the original receiver is lexically live.
+Scalar arguments may precede the projected column, but it must be the first
+contributing array argument. The region's numeric helper is unchanged; a
+second ordinary typed helper accepts an owned complete SoA, calls the numeric
+helper and returns the restored SoA. The caller transfers the receiver when
+last-use permits and writes back the returned aggregate. The rewritten module
+is verified by the usual pipeline. Native emission rechecks the helper's exact
+verified projection/call/replacement/return shape and owned column convention.
+It also requires the callee to have successfully emitted a numeric DAG kernel;
+only that fact is retained, not its earlier MIR body.
+The selected length is captured, the column credit is transferred to the
+numeric helper and the restored column is checked against the saved length.
+Only the private native frame has a temporarily empty field, scanned as no
+ARC edge; no incomplete aggregate crosses a MIR or source-level boundary.
+All arithmetic shape checks precede cell mutation, and a mismatched final
+length cannot reuse the original column. Shared siblings and snapshots are
+protected by ordinary reference counts and the numeric kernel's alias guard.
+`SIRIUS_COLUMN_RETAIN_REFERENCE` selects ordinary projection/replacement while
+keeping numeric fusion; `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects both MIR
+references. Independent loan/slot tools report the column wrapper separately;
+exact ARC checks the native frames. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
 
 **Current emitted reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed parameter of an eligible array type, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Explicit SoA requires `ColumnRead` and permits managed sibling columns because none are read. The older row-read/projection pattern is accepted only for the historical primitive emission experiment. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 

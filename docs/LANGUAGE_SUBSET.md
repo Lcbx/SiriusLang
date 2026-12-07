@@ -421,7 +421,7 @@ scalar in either order. Equal lengths are used directly; length one
 broadcasts to the other length, including zero. Other length mismatches
 trap before evaluating cells. Empty results perform no cell operations.
 Integer wrapping and division/remainder traps match scalar operations.
-Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused operations can reuse uniquely owned input storage when shape and alias checks permit.
+Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
 expressions can fuse two or more wrapping operations (`+`, `-`, `*`, unary `-`)

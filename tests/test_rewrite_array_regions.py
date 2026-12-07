@@ -119,18 +119,21 @@ def main():
         # Two regions in transform, two in two, one each in repeated,
         # branch, effect, dead, separated. The escaping t is not fused.
         expected_kernels = 9
+        expected_columns = 2
         for policy in POLICIES:
             text = emit(*policy)
-            assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': expected_kernels}, (policy, exclusion_counts(text))
-            assert scalar_reference(text)[1] == expected_kernels
+            assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': expected_kernels, 'excluded_column_kernels': expected_columns}, (policy, exclusion_counts(text))
+            assert scalar_reference(text)[1] == expected_kernels + expected_columns
             execute(text, audit)
             execute(text, audit + reference)
+            execute(text, audit + ('-DSIRIUS_COLUMN_RETAIN_REFERENCE',))
             execute(text, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',))
         text = emit('--reuse-slots')
         assert check_slots(emit('--slot-audit'), text)['excluded_fused_kernels'] == expected_kernels
         assert check_loans(text, emit('--loan-audit', '--reuse-slots'))['excluded_fused_kernels'] == expected_kernels
         checked, stats = instrument(text)
         assert stats['excluded_fused_kernels'] == expected_kernels
+        assert stats['excluded_column_kernels'] == expected_columns
         execute(checked, audit + ('-I', str(Path(__file__).resolve().parents[1]/'tools')))
         execute(text, ())
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):

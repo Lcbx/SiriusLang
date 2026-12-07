@@ -13,7 +13,7 @@ from benchmark_rewrite_static_literals import PROFILE
 from build_support import BuildCache, require_cc, link_flags
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
-from soa_scalar_reference import scalar_reference
+from soa_scalar_reference import scalar_reference, exclusion_counts
 
 
 def signed(v):
@@ -113,17 +113,21 @@ def main():
             source, generated = root/'workload.sirius', root/'workload.c'
             source.write_text(program(args.size, args.passes, singleton, args.region), encoding='utf-8')
             run([compiler,source,generated])
-            assert scalar_reference(generated.read_text())[1] == 1
+            assert exclusion_counts(generated.read_text())['excluded_fused_kernels'] == 1
+            assert scalar_reference(generated.read_text())[1] == (2 if args.region == 'soa' else 1)
             wanted = expected(args.size,args.passes,singleton)
             variants = []
             configurations = [('unfused-auto',generated,['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
                               ('fused-scalar',generated,disable),('fused-auto',generated,remarks)]
             if args.compare_reuse:
                 configurations.append(('fused-fresh',generated,['-DSIRIUS_ARRAY_FRESH_RESULT',*remarks]))
+                if args.region == 'soa':
+                    configurations.append(('column-retain', generated, ['-DSIRIUS_COLUMN_RETAIN_REFERENCE', *remarks]))
             if args.previous_fused_compiler:
                 previous = root/'previous-fused.c'
                 run([args.previous_fused_compiler.resolve(),source,previous])
-                assert scalar_reference(previous.read_text())[1] == 1
+                assert exclusion_counts(previous.read_text())['excluded_fused_kernels'] == 1
+                scalar_reference(previous.read_text())
                 configurations.insert(0, ('previous-fused',previous,remarks))
             if args.baseline_compiler:
                 baseline = root/'baseline.c'
