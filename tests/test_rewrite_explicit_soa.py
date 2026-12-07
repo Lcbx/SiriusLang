@@ -110,7 +110,7 @@ def main():
             'let p: SoA[Row] = [Row(1, true)]',
             'let p = SoA[Row]()\n\tlet x: Array[bool] = p.mass',
             'let p = SoA[Row]()\n\tlet x = p.missing',
-            'var p = SoA[Row]()\n\tp.mass = [1]',
+            'var p = SoA[Row]()\n\tp.mass = [true]',
             'let p = SoA[Row]()\n\tlet x = p.mass[!true]',
             'let p = SoA[Row]()\n\tlet x = p.missing[!0]',
             'let p = SoA[Row]()\n\tp.mass[!0] = 9',

@@ -273,6 +273,19 @@ export def field_index(table: TypeTable, type: i64, name: string) -> i64
 			return i
 	return -1
 
+
+# A SoA field replacement assigns an ordinary column array, not a row scalar.
+# Keep record-only lookup/path operations separate from this mutation contract.
+export def set_field_type(table: TypeTable, type: i64, index: i64) -> i64
+	if is_soa(table, type)
+		let scalar = soa_field_type(table, type, index)
+		if scalar == NO_TYPE
+			return NO_TYPE
+		return find_array(table, scalar)
+	if not is_record(table, type) or not in_bounds(index, len(table.entries[!type].fields))
+		return NO_TYPE
+	return table.entries[!type].fields[!index].type
+
 # Direct structural comparison is a logical operation, not a storage class.
 # Direct array comparison remains reserved (D15); nested array comparisons
 # are already supported by aggregate equality helpers.
@@ -1325,14 +1338,14 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			SetField(record, index, input, take_input)
 				if not in_bounds(record, program.slots) or not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not is_record(table, types[!record])
-					return invalid_flow("field update requires record")
-				let fields = table.entries[!types[!record]].fields
-				if not in_bounds(index, len(fields))
-					return invalid_flow("invalid record field index")
+				if not typed or (not is_record(table, types[!record]) and not is_soa(table, types[!record]))
+					return invalid_flow("field update requires record or SoA")
+				let field_type = set_field_type(table, types[!record], index)
+				if field_type == NO_TYPE
+					return invalid_flow("invalid record or SoA field index")
 				inputs = inline_slots(2, record, input, -1)
 				expected_first = types[!record]
-				expected_second = fields[!index].type
+				expected_second = field_type
 				if take_input
 					aggregate_take = true
 					aggregate_receiver = record

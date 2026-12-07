@@ -1641,14 +1641,21 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.FieldUpdate(record, path, kind, key, value, takes)
 				lines = lines.append(emit_field_update(table, function, names, record, path, kind, key, value, IR.taken_positions(takes)))
 			IR.SetField(record, field, input, take_input)
+				let record_type = function.types[!record]
+				if IR.is_soa(table, record_type)
+					# Validate before releasing the old field or moving the incoming credit.
+					let incoming = names[!input]
+					var length = "s_array_length(" + incoming + ")"
+					if IR.array_element(table, function.types[!input]) == IR.TYPE_I64
+						length = "(" + incoming + " ? " + incoming + "->length : 0)"
+					lines = lines.append("if (" + length + " != soa_length_R" + str(record_type) + "(" + names[!record] + ")) s_panic(\"SoA column length mismatch\");\n")
 				if take_input
 					let type = function.types[!input]
 					let target = names[!record] + ".f" + str(field)
 					lines = lines.append(store_value(table, type, target, names[!input], false))
 					lines = lines.append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
 				else
-					let record_type = function.types[!record]
-					let field_type = table.entries[!record_type].fields[!field].type
+					let field_type = IR.set_field_type(table, record_type, field)
 					let target = names[!record] + ".f" + str(field)
 					let value = names[!input]
 					lines = lines.append(store_value(table, field_type, target, retain_value(table, field_type, value), false))

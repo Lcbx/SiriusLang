@@ -984,11 +984,14 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					type = IR.NO_TYPE
 				else
 					type = types[!node.left]
-					reference = IR.field_index(type_table, type, name(parsed, node.token))
+					var field_owner = type
+					if IR.is_soa(type_table, type)
+						field_owner = IR.array_element(type_table, type)
+					reference = IR.field_index(type_table, field_owner, name(parsed, node.token))
 					if reference < 0
 						error = "unknown record field: " + name(parsed, node.token)
 					else
-						let accepted = accept_value(parsed, type_table, node.right, types[!node.right], type_table.entries[!type].fields[!reference].type, conversions, "assignment type mismatch")
+						let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.set_field_type(type_table, type, reference), conversions, "assignment type mismatch")
 						conversions = accepted.conversions
 						error = accepted.error
 			Parser.FieldAssign
@@ -996,13 +999,16 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let target = name(parsed, base.token)
 				let binding = bindings.get(target) or Binding(-1, false, -1)
 				type = types[!node.left]
-				reference = IR.field_index(type_table, type, name(parsed, node.token))
+				var field_owner = type
+				if IR.is_soa(type_table, type)
+					field_owner = IR.array_element(type_table, type)
+				reference = IR.field_index(type_table, field_owner, name(parsed, node.token))
 				if not binding.mutable
 					error = "cannot assign to immutable binding: " + target
 				elif reference < 0
 					error = "unknown record field: " + name(parsed, node.token)
 				else
-					let accepted = accept_value(parsed, type_table, node.right, types[!node.right], type_table.entries[!type].fields[!reference].type, conversions, "assignment type mismatch")
+					let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.set_field_type(type_table, type, reference), conversions, "assignment type mismatch")
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.Parameter

@@ -25,7 +25,8 @@ inline value, including in nested collections. Ordinary array profiling
 counters include these allocations, copies and references, not `soa_*`.
 First-class projection retains the existing ordinary array buffer, without
 copying its payload; no extra runtime helper is needed. Whole-column
-replacement and managed/nested columns remain pending. See [inline columns](../benchmarks/numerics/soa-inline.md).
+replacement uses the ordinary store helpers after a generated equal-length
+check. Managed/nested columns remain pending. See [inline columns](../benchmarks/numerics/soa-inline.md).
 
 ### Historical automatic-layout reference
 

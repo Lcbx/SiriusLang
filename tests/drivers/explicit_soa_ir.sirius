@@ -98,4 +98,33 @@ def main() -> i64
 			return 19
 	if IR.remap_instruction(IR.ColumnProject(12, 10, 4), [8, 7, 6], [], 10) != IR.Instruction.ColumnProject(IR.ColumnProject(6, 8, 4))
 		return 20
+	# Whole-column replacement reuses the SetField mutation/transfer contract.
+	let replacement = prefix.append(IR.MakeArray(6, [0], IR.NoTransfer())).append(IR.MakeArray(7, [1], IR.NoTransfer()))
+	for take in [false, true]
+		let set = replacement.append(IR.SetField(3, 0, 6, take)).append(IR.SetField(3, 1, 7, take)).append(IR.ColumnRead(5, 3, 4, 0)).append(IR.Return(5))
+		if checked(soa.table, set, projected_types) != ""
+			return 21
+	let bad_replacements: Array[IR.Instruction] = [IR.SetField(3, -1, 6, false), IR.SetField(3, 2, 6, false), IR.SetField(3, 0, 7, false), IR.SetField(3, 1, 6, true), IR.SetField(3, 0, 0, false), IR.SetField(3, 0, 99, false), IR.SetField(3, 0, 3, true), IR.SetField(99, 0, 6, false), IR.SetField(2, 0, 6, false)]
+	for instruction in bad_replacements
+		if checked(soa.table, replacement.append(instruction).append(IR.Return(0)), projected_types) == ""
+			return 22
+	let replacement_loan_types = projected_types.append(soa.id)
+	let replacement_loans = [-1, -1, -1, -1, -1, -1, -1, -1, 3]
+	let replace_loan = replacement.append(IR.BorrowCopy(8, 3))
+	let cleanup = [2, 3, 6, 7]
+	let positive_body = IR.plain_program(replace_loan.append(IR.ColumnRead(5, 8, 4, 0)).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
+	let positive = IR.Function("main", positive_body, [], i, replacement_loan_types, replacement_loans)
+	let positive_error = IR.verify_module(IR.Module([positive], 0, soa.table, "", 0))
+	if positive_error != ""
+		print(positive_error)
+		return 23
+	var loan_target = 8
+	for expected in ["main: mutation of borrowed slot", "main: borrow outlives stable owner or lexical lifetime"]
+		let body = IR.plain_program(replace_loan.append(IR.SetField(loan_target, 0, 6, false)).append(IR.ColumnRead(5, 8, 4, 0)).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
+		let invalid_loan = IR.Function("main", body, [], i, replacement_loan_types, replacement_loans)
+		let error = IR.verify_module(IR.Module([invalid_loan], 0, soa.table, "", 0))
+		if error != expected
+			print(error)
+			return 24
+		loan_target = 3
 	return 0
