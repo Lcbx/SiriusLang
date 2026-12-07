@@ -22,7 +22,7 @@ from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, SOURCE
 
 FUNCTION = re.compile(r'^static inline [^\n]+?\bf(\d+)\([^\n]*\) \{\n', re.M)
 MAIN = re.compile(r'^int main\(int argc, char \*\*argv\) \{.*\}\n?$', re.M)
-DECL = re.compile(r'^([^\n]+?)\b(v|[dsab]|[rou]\d+)\[(\d+)\]( = \{0\})?; \(void\)\2;\n', re.M)
+DECL = re.compile(r'^([^\n]+?)\b([vf]|[dsab]|[rou]\d+)\[(\d+)\]( = \{0\})?; \(void\)\2;\n', re.M)
 MIR_FUNCTION = re.compile(r'^S_MIR_FUNCTION\((\d+)\)\n')
 BORROW_DECL = re.compile(r'^([^\n]+?)\b(borrowed\d+); \(void\)&\2;\n', re.M)
 # Accept exactly the generated release helpers, never arbitrary C calls.
@@ -30,7 +30,7 @@ RELEASE = r'(s_dict_release|s_array_release|s_array_i64_release|s_string_release
 GROUP = r'([dsab]|[rou]\d+)'
 CLEAN = re.compile(r'^for \(size_t i = (\d+); i < (\d+); \+\+i\) ' + RELEASE + r'\(' + GROUP + r'\[i\]\);\n', re.M)
 SINGLE = re.compile(r'^' + RELEASE + r'\(' + GROUP + r'\[(\d+)\]\);\n', re.M)
-RESULT = re.compile(r'^\{ [^\n]+?result = ([vdsab]|[rou]\d+)\[(\d+)\];\n', re.M)
+RESULT = re.compile(r'^\{ [^\n]+?result = ([vfdsab]|[rou]\d+)\[(\d+)\];\n', re.M)
 RESET = re.compile(r'^([dsab]|[rou]\d+)\[(\d+)\] = \([^\n]+?\)\{0\};\n', re.M)
 RETURN = 'return result; }\n'
 
@@ -41,7 +41,7 @@ def return_sites(body, offset, groups, number):
     This checks the emission format, not MIR ownership coverage (the verifier
     checks that separately). A reset of the transferred result is not a visit.
     """
-    managed = {k: v for k, v in groups.items() if k != 'v'}
+    managed = {k: v for k, v in groups.items() if k not in ('v', 'f')}
     cursor = offset
     for result in RESULT.finditer(body, offset):
         if result.start() < cursor:
@@ -49,7 +49,7 @@ def return_sites(body, offset, groups, number):
         if result[1] not in groups or int(result[2]) >= groups[result[1]]:
             raise ValueError(f'f{number}: invalid result slot')
         start = result.end()
-        if result[1] != 'v':
+        if result[1] not in ('v', 'f'):
             reset = RESET.match(body, start)
             if not reset or reset.groups() != result.groups():
                 raise ValueError(f'f{number}: missing result reset')
@@ -114,7 +114,7 @@ def instrument(code, sample_every):
             offset = loan.end()
         while decl := DECL.match(body, offset):
             name, count, zero = decl[2], int(decl[3]), decl[4]
-            if name in groups or count <= 0 or (zero and name == 'v'):
+            if name in groups or count <= 0 or (zero and name in ('v', 'f')):
                 raise ValueError(f'f{number}: unexpected slot declaration')
             groups[name] = count
             if zero:

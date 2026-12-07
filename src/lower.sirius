@@ -8,6 +8,140 @@ let DECIMAL_RADIX = 10
 let I64_MAX_DECIMAL_PREFIX = 922337203685477580
 let I64_MAX_DECIMAL_LAST_DIGIT = 7
 
+# Exact decimal-to-binary64 conversion using little-endian decimal integers.
+# Only the compiler uses these temporaries. Scale and round with integer
+# arithmetic, so host locale, C literal conversion and FP rounding are irrelevant.
+def decimal_compare(a: Array[i64], b: Array[i64]) -> i64
+	for i in 0..len(a)
+		let j = len(a) - i - 1
+		if a[!j] < b[!j]
+			return -1
+		if a[!j] > b[!j]
+			return 1
+	return 0
+
+def decimal_twice(a: Array[i64]) -> Array[i64]
+	var result = a
+	var carry = 0
+	for i in 0..len(result)
+		let digit = result[!i] * 2 + carry
+		result[!i] = digit % 10
+		carry = digit / 10
+	return result
+
+def decimal_subtract(a: Array[i64], b: Array[i64]) -> Array[i64]
+	var result = a
+	var borrow = 0
+	for i in 0..len(result)
+		var digit = result[!i] - b[!i] - borrow
+		borrow = 0
+		if digit < 0
+			borrow = 1
+			digit += 10
+		result[!i] = digit
+	return result
+
+export def decimal_f64_bits(source: string, start: i64, end: i64) -> i64
+	# The lexer guarantees a nonnegative decimal significand and optional
+	# signed exponent. Unary minus is a separate IEEE operation.
+	var digits = Array[i64]()
+	var fractional = 0
+	var point = false
+	var pos = start
+	while pos < end
+		let c = source.byte_at(pos) or -1
+		if c == Lex.ASCII_LOWER_E or c == Lex.ASCII_UPPER_E
+			break
+		if c == Lex.ASCII_DOT
+			point = true
+		else
+			digits = digits.append(c - Lex.ASCII_ZERO)
+			if point
+				fractional += 1
+		pos += 1
+	var first = 0
+	while first < len(digits) and digits[!first] == 0
+		first += 1
+	if first == len(digits)
+		return 0
+	var exp = 0
+	if pos < end
+		pos += 1
+		let sign = source.byte_at(pos) or -1
+		if sign == Lex.ASCII_MINUS or sign == Lex.ASCII_PLUS
+			pos += 1
+		# Saturate relative to literal length: larger magnitudes cannot be
+		# cancelled by the significand's decimal point or leading zeros.
+		let cap = end - start + 400
+		while pos < end and exp < cap
+			exp = exp * 10 + (source.byte_at(pos) or -1) - Lex.ASCII_ZERO
+			pos += 1
+		if sign == Lex.ASCII_MINUS
+			exp = -exp
+	let scale = exp - fractional
+	let significant = len(digits) - first
+	let order = significant - 1 + scale
+	let infinity = 9218868437227405312
+	if order > 308
+		return infinity
+	if order < -324
+		return 0
+	var numerator_shift = 0
+	var denominator_shift = 0
+	if scale >= 0
+		numerator_shift = scale
+	else
+		denominator_shift = -scale
+	var size = significant + numerator_shift
+	if denominator_shift + 1 > size
+		size = denominator_shift + 1
+	# One extra digit suffices for doubling a normalized remainder.
+	size += 1
+	var numerator = Array[i64]()
+	for i in 0..size
+		numerator = numerator.append(0)
+	var denominator = numerator
+	denominator[!denominator_shift] = 1
+	for i in 0..significant
+		numerator[!i + numerator_shift] = digits[!len(digits) - 1 - i]
+	var exponent = 0
+	while decimal_compare(numerator, denominator) < 0
+		numerator = decimal_twice(numerator)
+		exponent -= 1
+	while true
+		let twice = decimal_twice(denominator)
+		if decimal_compare(numerator, twice) < 0
+			break
+		denominator = twice
+		exponent += 1
+	if exponent > 1023
+		return infinity
+	if exponent < -1075
+		return 0
+	if exponent == -1075
+		# Exactly half the smallest subnormal rounds to even zero.
+		if decimal_compare(numerator, denominator) == 0
+			return 0
+		return 1
+	var fraction_bits = 52
+	if exponent < -1022
+		fraction_bits = exponent + 1074
+	var remainder = decimal_subtract(numerator, denominator)
+	var significand = 1
+	for i in 0..fraction_bits
+		remainder = decimal_twice(remainder)
+		significand *= 2
+		if decimal_compare(remainder, denominator) >= 0
+			remainder = decimal_subtract(remainder, denominator)
+			significand += 1
+	let comparison = decimal_compare(decimal_twice(remainder), denominator)
+	if comparison > 0 or (comparison == 0 and significand % 2 != 0)
+		significand += 1
+	if exponent < -1022
+		return significand
+	# A rounding carry naturally advances the exponent (including infinity).
+	return ((exponent + 1023) << 52) + significand - (1 << 52)
+
 rec Decoded(value: string, error: string)
 rec ExportedConstant(name: string, value: i64)
 rec ExportedType(name: string, type: i64)
@@ -574,6 +708,8 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					var format: IR.FormatType = IR.Integer()
 					if type == IR.TYPE_BOOL
 						format = IR.FormatType.Boolean(IR.Boolean())
+					elif type == IR.TYPE_F64
+						format = IR.FormatType.Floating(IR.Floating())
 					elif IR.is_optional(checked.type_table, type)
 						format = IR.FormatType.OptionalInteger(IR.OptionalInteger())
 					instructions = instructions.append(IR.StringFormat(i, node.left, format))
@@ -635,6 +771,11 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				instructions = instructions.append(IR.Constant(i, node.left))
 			Parser.QualifiedConstant
 				return IR.plain_program(instructions, 0, "unresolved constant", parsed.tokens[!node.token].line)
+			Parser.FloatLiteral
+				let token = parsed.tokens[!node.token]
+				instructions = instructions.append(IR.Constant(i, decimal_f64_bits(source, token.start, token.end)))
+			Parser.NumericConvert
+				instructions = instructions.append(IR.NumericConvert(i, node.left))
 			Parser.IntegerLiteral
 				let token = parsed.tokens[!node.token]
 				var value = 0
@@ -698,6 +839,8 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					type = IR.OutputType.Boolean(IR.Boolean())
 				elif checked.types[!node.left] == IR.TYPE_STRING
 					type = IR.OutputType.Text(IR.Text())
+				elif checked.types[!node.left] == IR.TYPE_F64
+					type = IR.OutputType.Floating(IR.Floating())
 				instructions = instructions.append(IR.Output(node.left, type, Parser.kind_is(node.kind, Parser.Eprint())))
 			Parser.Return
 				instructions = instructions.append(IR.Return(input_slot(node.left, redirects)))
@@ -955,7 +1098,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 						count += 1
 					function.body.instructions[!pc] = IR.Call(dst, instance, arguments, takes)
 					changed = true
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
+				IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
 					let unused = 0
 		if changed
 			functions[!cursor] = function
@@ -983,7 +1126,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 					if target != remap[!target]
 						function.body.instructions[!pc] = IR.Call(dst, remap[!target], arguments, takes)
 						changed = true
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
+				IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap
 					let unused = 0
 		if changed
 			compact[!id] = function

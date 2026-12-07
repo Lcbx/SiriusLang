@@ -20,6 +20,7 @@ enum CStorage
 	CRecord
 	COptional
 	CUnion
+	CFloat
 
 # The current array ABI has two representations. Keep the selection shared
 # with value storage (including function parameters and physical slots).
@@ -43,6 +44,8 @@ def c_storage(table: IR.TypeTable, type: i64) -> CStorage
 	if not IR.valid_type(table, type)
 		return CWord()
 	match table.entries[!type].kind
+		IR.F64
+			return CFloat()
 		IR.I64 | IR.Enum
 			return CWord()
 		IR.Bool
@@ -115,7 +118,7 @@ def ownership_helper(table: IR.TypeTable, type: i64, operation: string) -> strin
 			return "s_array_" + operation
 		CIntegerArray
 			return "s_array_i64_" + operation
-		CWord | CBoolean
+		CWord | CBoolean | CFloat
 			return ""
 
 def retain_value(table: IR.TypeTable, type: i64, value: string) -> string
@@ -135,6 +138,8 @@ def output(value: string, type: IR.OutputType, stderr: bool) -> string
 	if stderr
 		function = "s_eprint_"
 	match type
+		IR.Floating
+			return function + "f64(" + value + ");\n"
 		IR.Integer
 			return function + "i64(signed_value(" + value + "));\n"
 		IR.Boolean
@@ -181,6 +186,8 @@ def c_type(type: i64, table: IR.TypeTable) -> string
 			return "O" + str(type) + " "
 		CBoolean
 			return "bool "
+		CFloat
+			return "double "
 		CWord
 			return "uint64_t "
 
@@ -206,7 +213,7 @@ def storage_group(table: IR.TypeTable, type: i64) -> i64
 			return SLOT_ARRAY
 		CString
 			return SLOT_STRING
-		CRecord | CUnion | COptional
+		CRecord | CUnion | COptional | CFloat
 			return SLOT_AGGREGATE_BASE + type
 		CWord | CBoolean
 			return SLOT_SCALAR
@@ -214,6 +221,8 @@ def storage_group(table: IR.TypeTable, type: i64) -> i64
 def storage_prefix(table: IR.TypeTable, group: i64) -> string
 	if group == SLOT_SCALAR
 		return "v"
+	if group == SLOT_AGGREGATE_BASE + IR.TYPE_F64
+		return "f"
 	if group == SLOT_DICT
 		return "d"
 	if group == SLOT_MANAGED_ARRAY
@@ -400,7 +409,7 @@ def slot_layout(function: IR.Function, table: IR.TypeTable, intervals: Array[IR.
 			let type = group - SLOT_AGGREGATE_BASE
 			c = c_type(type, table)
 		var initial = ""
-		if group != SLOT_SCALAR and (not sparse or IR.contains_slot(zero_groups, group))
+		if group != SLOT_SCALAR and group != SLOT_AGGREGATE_BASE + IR.TYPE_F64 and (not sparse or IR.contains_slot(zero_groups, group))
 			initial = " = {0}"
 		declarations = declarations.append(c + prefix + "[" + str(count) + "]" + initial + "; (void)" + prefix + ";\n")
 	return SlotLayout(names, "".join(declarations), counts)
@@ -411,6 +420,8 @@ def exit_cleanup(table: IR.TypeTable, counts: Array[i64]) -> string
 	var cleanup = Array[string]()
 	# The upper half of a reused layout contains only non-owning cells.
 	for group in 1..SLOT_AGGREGATE_BASE + len(table.entries)
+		if group == SLOT_AGGREGATE_BASE + IR.TYPE_F64
+			continue
 		let count = counts[!group]
 		if count == 0
 			continue
@@ -471,7 +482,7 @@ def store_value(table: IR.TypeTable, type: i64, target: string, value: string, i
 			return "store_array(&" + target + ", " + value + ");\n"
 		CString
 			return "store_string(&" + target + ", " + value + ");\n"
-		CWord | CBoolean
+		CWord | CBoolean | CFloat
 			return target + " = " + value + ";\n"
 
 # Record helpers discard retain's unchanged result and skip scalar fields.
@@ -558,7 +569,7 @@ def soa_inline_definition(table: IR.TypeTable, type: i64) -> string
 	lines = lines.append("static inline size_t soa_length_" + name + "(" + name + " a) { return " + length + "; }\n")
 	lines = lines.append("static inline int64_t soa_index_" + name + "(" + name + " a, int64_t i) { size_t n = soa_length_" + name + "(a); if (i < 0 && n <= INT64_MAX && i >= -(int64_t)n) return i + (int64_t)n; return i; }\n")
 	lines = lines.append("static inline " + name + " soa_append_" + name + "(" + name + " a, " + row + " value) {\n" + "".join(appends) + "return a; }\n")
-	lines = lines.append("static inline " + name + " soa_make_" + name + "(size_t n, const " + row + " *rows) { " + name + " result = {0};\n" + "".join(empty) + "for (size_t j = 0; j < n; ++j) result = soa_append_" + name + "(result, rows[j]); return result; }\n")
+	lines = lines.append("static inline " + name + " soa_make_" + name + "(size_t n, const " + row + " *rows) { " + name + " result = {0};\n" + "".join(empty) + "for (size_t j = 0; j < n; ++j) { result = soa_append_" + name + "(result, rows[j]); } return result; }\n")
 	lines = lines.append("static inline bool soa_read_" + name + "(" + name + " a, int64_t i, " + row + " *out) { i = soa_index_" + name + "(a, i); if (i < 0 || (uint64_t)i >= soa_length_" + name + "(a)) return false;\n" + "".join(reads) + "return true; }\n")
 	lines = lines.append("static inline " + row + " array_get_" + suffix + "(" + name + " a, int64_t i) { " + row + " value = {0}; if (!soa_read_" + name + "(a, i, &value)) s_panic(\"index out of bounds\"); return value; }\n")
 	lines = lines.append("static inline void soa_set_" + name + "(" + name + " *a, int64_t i, " + row + " value) { i = soa_index_" + name + "(*a, i); if (i < 0 || (uint64_t)i >= soa_length_" + name + "(*a)) s_panic(\"index out of bounds\");\n" + "".join(writes) + "}\n")
@@ -614,7 +625,7 @@ def equal_value(table: IR.TypeTable, type: i64, left: string, right: string) -> 
 		return "equal_D" + str(type) + "(" + left + ", " + right + ")"
 	return "(" + left + " == " + right + ")"
 
-def equality_definition(table: IR.TypeTable, type: i64, soa: bool) -> string
+def equality_definition(table: IR.TypeTable, type: i64, soa: bool, floating_types: Array[bool]) -> string
 	if IR.is_record(table, type)
 		let name = "R" + str(type)
 		var lines = ["static inline bool equal_" + name + "(" + name + " a, " + name + " b) {\n"]
@@ -649,17 +660,23 @@ def equality_definition(table: IR.TypeTable, type: i64, soa: bool) -> string
 		if layout.storage == CIntegerArray()
 			return "static inline bool " + name + "(const S_Array_i64 *a, const S_Array_i64 *b) { if (a == b) return true; if (!a || !b || a->length != b->length) return false; for (size_t i = 0; i < a->length; ++i) if (a->data[i] != b->data[i]) return false; return true; }\n"
 		let c = c_type(element, table)
+		var identity = ""
+		if not floating_types[!element]
+			identity = "if (a == b) return true; "
 		if soa_array(table, type, soa)
-			return "static inline bool " + name + "(const S_Array *a, const S_Array *b) { if (a == b) return true; if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) { " + c + "left = {0}, right = {0}; s_array_read_soa(a, (int64_t)i, &left); s_array_read_soa(b, (int64_t)i, &right); if (!" + equal_value(table, element, "left", "right") + ") return false; } return true; }\n"
+			return "static inline bool " + name + "(const S_Array *a, const S_Array *b) { " + identity + "if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) { " + c + "left = {0}, right = {0}; s_array_read_soa(a, (int64_t)i, &left); s_array_read_soa(b, (int64_t)i, &right); if (!" + equal_value(table, element, "left", "right") + ") return false; } return true; }\n"
 		let left = "*(" + c + "const *)s_array_at(a, (int64_t)i)"
 		let right = "*(" + c + "const *)s_array_at(b, (int64_t)i)"
-		return "static inline bool " + name + "(const S_Array *a, const S_Array *b) { if (a == b) return true; if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) if (!" + equal_value(table, element, left, right) + ") return false; return true; }\n"
+		return "static inline bool " + name + "(const S_Array *a, const S_Array *b) { " + identity + "if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) if (!" + equal_value(table, element, left, right) + ") return false; return true; }\n"
 	if IR.is_dict(table, type)
 		let value = IR.dict_value(table, type)
 		let c = c_type(value, table)
 		let left = "*(" + c + "const *)s_dict_value_slot(a, cursor)"
 		let right = "*(" + c + "const *)found"
-		return "static inline bool equal_D" + str(type) + "(const S_Dict *a, const S_Dict *b) { if (a == b) return true; if (!a || !b || s_dict_length(a) != s_dict_length(b)) return false; int64_t cursor = -1; while ((cursor = s_dict_next_slot(a, cursor)) >= 0) { const void *found = s_dict_get(b, s_dict_key_slot(a, cursor)); if (!found || !" + equal_value(table, value, left, right) + ") return false; } return true; }\n"
+		var identity = ""
+		if not floating_types[!value]
+			identity = "if (a == b) return true; "
+		return "static inline bool equal_D" + str(type) + "(const S_Dict *a, const S_Dict *b) { " + identity + "if (!a || !b || s_dict_length(a) != s_dict_length(b)) return false; int64_t cursor = -1; while ((cursor = s_dict_next_slot(a, cursor)) >= 0) { const void *found = s_dict_get(b, s_dict_key_slot(a, cursor)); if (!found || !" + equal_value(table, value, left, right) + ") return false; } return true; }\n"
 	return ""
 
 # Enumerate owned buffer references in an actual inline cell.
@@ -741,7 +758,7 @@ def audit_dict_registration(table: IR.TypeTable, key: i64, value: i64, dict: str
 
 # Composite layout definitions are emitted in descriptor order: a record may
 # contain an optional and an optional may contain an earlier record.
-def value_definitions(table: IR.TypeTable, soa: bool) -> string
+def value_definitions(table: IR.TypeTable, soa: bool, floating_types: Array[bool]) -> string
 	var parts = Array[string]()
 	for type in 0..len(table.entries)
 		if not IR.runtime_type(table, type)
@@ -754,7 +771,7 @@ def value_definitions(table: IR.TypeTable, soa: bool) -> string
 			parts = parts.append(optional_definition(table, type))
 		elif IR.is_union(table, type)
 			parts = parts.append(union_definition(table, type))
-		parts = parts.append(equality_definition(table, type, soa))
+		parts = parts.append(equality_definition(table, type, soa, floating_types))
 		if IR.has_managed_children(table, type)
 			parts = parts.append("#ifdef SIRIUS_ARC_AUDIT\n" + audit_scan_definition(table, type) + "#endif\n")
 	return "".join(parts)
@@ -906,7 +923,7 @@ def rewrap_definitions(module: IR.Module, soa: bool) -> string
 			match instruction
 				IR.RewrapValue(dst, input, take_input)
 					pairs = add_rewrap_pair(module.type_table, function.types[!input], function.types[!dst], pairs)
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Branch | IR.ShortCircuit | IR.Jump
 					continue
 	var lines = Array[string]()
 	for pair in pairs
@@ -1257,7 +1274,7 @@ def sum_op(instruction: IR.Instruction) -> SumOp
 			return SumOp(kind, input, -1, -1)
 		IR.Nop
 			return SumOp(kind, -1, -1, -1)
-		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.ColumnProject | IR.ColumnSet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate
+		IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.ColumnProject | IR.ColumnSet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate
 			let unused = 0
 	return SumOp(-1, -1, -1, -1)
 
@@ -1558,7 +1575,7 @@ def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures:
 				stage = 4
 			IR.Nop | IR.Drop | IR.Clear
 				let unused = 0
-			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.OptionalDefaultTake | IR.StringConcatMany | IR.ColumnRead | IR.ColumnSet
 				return ""
 	if stage != 4
 		return ""
@@ -2037,6 +2054,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 			IR.StringFormat(dst, input, type)
 				let target = names[!dst]
 				match type
+					IR.Floating
+						lines = lines.append(store_named("store_string", target, "s_string_from_f64(" + names[!input] + ")", initialize))
 					IR.Integer
 						lines = lines.append(store_named("store_string", target, "s_string_from_i64(signed_value(" + names[!input] + "))", initialize))
 					IR.Boolean
@@ -2083,7 +2102,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					condition = names[!input]
 				lines = lines.append("if (" + condition + ") goto L" + str(target) + ";\n")
 			IR.Compare(dst, left, right, op)
-				lines = lines.append(names[!dst] + " = signed_value(" + names[!left] + ") " + op + " signed_value(" + names[!right] + ");\n")
+				if function.types[!left] == IR.TYPE_F64
+					lines = lines.append(names[!dst] + " = " + names[!left] + " " + op + " " + names[!right] + ";\n")
+				else
+					lines = lines.append(names[!dst] + " = signed_value(" + names[!left] + ") " + op + " signed_value(" + names[!right] + ");\n")
 			IR.ValueCompare(dst, left, right, op)
 				let type = function.types[!left]
 				let same = equal_value(table, type, names[!left], names[!right])
@@ -2163,36 +2185,53 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				lines = lines.append(names[!dst] + " = UINT64_C(" + str(tag) + ");\n")
 			IR.EnumIndex(dst, input)
 				lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
+			IR.NumericConvert(dst, input)
+				if function.types[!dst] == function.types[!input]
+					lines = lines.append(names[!dst] + " = " + names[!input] + ";\n")
+				elif function.types[!dst] == IR.TYPE_F64
+					lines = lines.append(names[!dst] + " = s_f64_from_i64(signed_value(" + names[!input] + "));\n")
+				else
+					lines = lines.append(names[!dst] + " = (uint64_t)s_i64_from_f64(" + names[!input] + ");\n")
 			IR.Constant(dst, value)
-				if value < 0
+				if function.types[!dst] == IR.TYPE_F64
+					var bits = "UINT64_C(" + str(value) + ")"
+					if value < 0
+						let digits = str(value)
+						bits = "UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ")"
+					lines = lines.append(names[!dst] + " = s_f64_from_bits(" + bits + ");\n")
+				elif value < 0
 					let digits = str(value)
 					lines = lines.append(names[!dst] + " = UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ");\n")
 				else
 					lines = lines.append(names[!dst] + " = UINT64_C(" + str(value) + ");\n")
 			IR.Negate(dst, input)
-				if function.types[!dst] == IR.TYPE_I64
+				if function.types[!dst] == IR.TYPE_F64
+					lines = lines.append(names[!dst] + " = -" + names[!input] + ";\n")
+				elif function.types[!dst] == IR.TYPE_I64
 					lines = lines.append(names[!dst] + " = UINT64_C(0) - " + names[!input] + ";\n")
 				else
 					lines = lines.append(array_arithmetic("sub", dst, -1, input, function.types, names, initialize))
 			IR.Not(dst, input)
 				lines = lines.append(names[!dst] + " = !" + names[!input] + ";\n")
 			IR.Add(dst, left, right)
-				if function.types[!dst] == IR.TYPE_I64
+				if function.types[!dst] == IR.TYPE_I64 or function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " + " + names[!right] + ";\n")
 				else
 					lines = lines.append(array_arithmetic("add", dst, left, right, function.types, names, initialize))
 			IR.Subtract(dst, left, right)
-				if function.types[!dst] == IR.TYPE_I64
+				if function.types[!dst] == IR.TYPE_I64 or function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " - " + names[!right] + ";\n")
 				else
 					lines = lines.append(array_arithmetic("sub", dst, left, right, function.types, names, initialize))
 			IR.Multiply(dst, left, right)
-				if function.types[!dst] == IR.TYPE_I64
+				if function.types[!dst] == IR.TYPE_I64 or function.types[!dst] == IR.TYPE_F64
 					lines = lines.append(names[!dst] + " = " + names[!left] + " * " + names[!right] + ";\n")
 				else
 					lines = lines.append(array_arithmetic("mul", dst, left, right, function.types, names, initialize))
 			(IR.Divide | IR.Remainder)(dst, left, right)
-				if function.types[!dst] != IR.TYPE_I64
+				if function.types[!dst] == IR.TYPE_F64
+					lines = lines.append(names[!dst] + " = " + names[!left] + " / " + names[!right] + ";\n")
+				elif function.types[!dst] != IR.TYPE_I64
 					var op = "div"
 					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder)
 						op = "rem"
@@ -2273,7 +2312,7 @@ def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 					if (ids.get(value) or -1) < 0
 						ids = ids.insert(value, len(entries))
 						entries = entries.append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "},\n")
-				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeDict
 					continue
 	if len(entries) == 0
 		return LiteralPool(ids, "", "")
@@ -2295,6 +2334,17 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	if prepared.layout.error != ""
 		return Result("", prepared.layout.error, prepared.module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
+	let floating_types = IR.floating_types(prepared.module.type_table)
+	var floating = false
+	for function in prepared.module.functions
+		for type in function.types
+			if type >= 0 and floating_types[!type]
+				floating = true
+				break
+		if floating
+			break
+	if floating
+		lines = lines.append("#include <float.h>\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)\n#error Sirius f64 requires strict floating-point semantics\n#endif\n_Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021 && sizeof(double) == 8 && FLT_EVAL_METHOD == 0, \"Sirius requires binary64 evaluation\");\n#if defined(__clang__)\n#pragma clang fp contract(off)\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"fp-contract=off\")\n#else\n#pragma STDC FP_CONTRACT OFF\n#endif\n")
 	if soa
 		lines = lines.append("#ifndef SIRIUS_EXPERIMENTAL_SOA\n#error experimental SoA requires matching runtime and C flags\n#endif\n")
 	if loan_audit
@@ -2329,7 +2379,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	if has_strings
 		lines = lines.append("static inline void store_string(S_String **dst, S_String *value) { s_string_release(*dst); *dst = value; }\n")
 	lines = lines.append("static int64_t signed_value(uint64_t n) { int64_t r; memcpy(&r, &n, sizeof r); return r; }\n")
-	lines = lines.append(value_definitions(prepared.module.type_table, soa))
+	lines = lines.append(value_definitions(prepared.module.type_table, soa, floating_types))
 	lines = lines.append(dict_item_helpers(prepared.module.type_table))
 	if has_managed_arrays
 		lines = lines.append(array_item_helpers(prepared.module.type_table, soa))

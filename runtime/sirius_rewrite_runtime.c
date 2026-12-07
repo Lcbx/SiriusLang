@@ -3,6 +3,8 @@
 #endif
 #include "sirius_rewrite_runtime.h"
 #include <inttypes.h>
+#include <float.h>
+#include <math.h>
 #include <limits.h>
 #include <wchar.h>
 #include <errno.h>
@@ -851,12 +853,56 @@ void s_print_string_take(S_String *s) {
 }
 void s_print_string(const S_String *s) { fwrite(s->data, 1, s->length, stdout); putchar('\n'); }
 void s_print_i64(int64_t x) { printf("%" PRId64 "\n", x); }
-void s_print_f64(double x) { printf("%.15g\n", x); }
+/* Finite binary64 output uses enough significant digits for round-trip.
+   Canonical nonfinite spellings do not expose NaN sign/payload. */
+static int format_f64(char *buf, size_t size, double x) {
+    if (isnan(x)) return snprintf(buf, size, "nan");
+    if (isinf(x)) return snprintf(buf, size, signbit(x) ? "-inf" : "inf");
+    return snprintf(buf, size, "%.17g", x);
+}
+void s_print_f64(double x) { char buf[64]; format_f64(buf, sizeof buf, x); puts(buf); }
+
+double s_f64_from_bits(uint64_t bits) {
+    _Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021 && sizeof(double) == sizeof(uint64_t), "binary64 required");
+    double result;
+    memcpy(&result, &bits, sizeof result);
+    return result;
+}
+/* Round integers explicitly, including ties and INT64_MIN. */
+double s_f64_from_i64(int64_t value) {
+    uint64_t magnitude = (uint64_t)value;
+    uint64_t sign = 0;
+    if (value < 0) {
+        sign = UINT64_C(1) << 63;
+        magnitude = UINT64_C(0) - magnitude;
+    }
+    if (!magnitude) return 0.0;
+    unsigned exponent = 0;
+    for (uint64_t n = magnitude; n > 1; n >>= 1) ++exponent;
+    uint64_t sig;
+    if (exponent <= 52) {
+        sig = magnitude << (52 - exponent);
+    } else {
+        unsigned shift = exponent - 52;
+        sig = magnitude >> shift;
+        uint64_t discarded = magnitude & ((UINT64_C(1) << shift) - 1);
+        uint64_t half = UINT64_C(1) << (shift - 1);
+        if (discarded > half || (discarded == half && (sig & 1))) ++sig;
+    }
+    /* Addition carries into the exponent if rounding reaches 2^53. */
+    return s_f64_from_bits(sign | (((uint64_t)(exponent + 1023) << 52) + sig - (UINT64_C(1) << 52)));
+}
+int64_t s_i64_from_f64(double value) {
+    /* Ordered comparisons reject NaN as well as both infinities. No
+       out-of-range C floating-to-integer cast can be reached. */
+    if (!(value >= -0x1p63 && value < 0x1p63)) s_panic("f64 to i64 out of range");
+    return (int64_t)value;
+}
 void s_print_bool(bool x) { puts(x ? "true" : "false"); }
 void s_eprint_string(const S_String *s) { fwrite(s->data, 1, s->length, stderr); fputc('\n', stderr); }
 void s_eprint_string_take(S_String *s) { s_eprint_string(s); s_string_release(s); }
 void s_eprint_i64(int64_t x) { fprintf(stderr, "%" PRId64 "\n", x); }
-void s_eprint_f64(double x) { fprintf(stderr, "%.15g\n", x); }
+void s_eprint_f64(double x) { char buf[64]; format_f64(buf, sizeof buf, x); fprintf(stderr, "%s\n", buf); }
 void s_eprint_bool(bool x) { fputs(x ? "true\n" : "false\n", stderr); }
 
 /* Small, deterministic hash map used by the golden C examples. */
@@ -1980,6 +2026,12 @@ bool s_string_starts_with(const S_String *s,const S_String *p) {
 }
 bool s_string_ends_with(const S_String *s,const S_String *p) {
     return p->length<=s->length && !memcmp(s->data+s->length-p->length,p->data,p->length);
+}
+S_String *s_string_from_f64(double value) {
+    char buf[64];
+    int n = format_f64(buf, sizeof buf, value);
+    if (n < 0 || (size_t)n >= sizeof buf) s_panic("floating formatting failed");
+    return s_string_from_bytes(buf, (size_t)n);
 }
 S_String *s_string_from_i64(int64_t value) {
     /* At most 19 decimal digits and a sign. Unsigned subtraction also

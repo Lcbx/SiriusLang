@@ -97,6 +97,8 @@ export enum NodeKind
 	ReadText
 	WriteText
 	ColumnReceiver # Internal: resolved by semantic checking, never parsed directly.
+	FloatLiteral
+	NumericConvert
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
@@ -492,6 +494,13 @@ def expression(p: State, minimum: i64) -> Parsed
 		next = expect(next, "(")
 		let value = expression(next, PREC_OR)
 		result = node(expect(value.state, ")"), kind, value.node, -1, token)
+	elif (matches(next, "f64") or matches(next, "i64")) and next_matches(next, "(")
+		next.index += 1
+		let value = expression(expect(next, "("), PREC_OR)
+		result = node(expect(value.state, ")"), NumericConvert(), value.node, -1, token)
+	elif current(next).kind == Lex.TokenKind.index(Lex.Float)
+		next.index += 1
+		result = node(next, FloatLiteral(), -1, -1, token)
 	elif current(next).kind == Lex.TokenKind.index(Lex.Integer)
 		next.index += 1
 		result = node(next, IntegerLiteral(), -1, -1, token)

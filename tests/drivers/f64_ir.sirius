@@ -1,0 +1,38 @@
+import ir alias IR
+import emit_c alias Emit
+
+def entry(code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+
+def main() -> i64
+	let f = IR.TYPE_F64
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let good = entry([IR.Constant(0, 4607182418800017408), IR.NumericConvert(1, 0), IR.NumericConvert(2, 1), IR.Add(3, 0, 2), IR.Compare(4, 3, 2, ">"), IR.Return(1)], [f, i, f, f, b])
+	if IR.verify_module(good) != "" or Emit.emit(good).error != ""
+		return 1
+	let mixed = entry([IR.Constant(0, 0), IR.Constant(1, 1), IR.Add(2, 0, 1), IR.Return(1)], [f, i, f])
+	if IR.verify_module(mixed) == ""
+		return 2
+	let remainder = entry([IR.Constant(0, 0), IR.Remainder(1, 0, 0), IR.Constant(2, 0), IR.Return(2)], [f, f, i])
+	if IR.verify_module(remainder) == ""
+		return 3
+	let bad_conversion = entry([IR.Constant(0, 1), IR.NumericConvert(1, 0), IR.Constant(2, 0), IR.Return(2)], [b, f, i])
+	if IR.verify_module(bad_conversion) == ""
+		return 4
+	let bad_copy = entry([IR.Constant(0, 0), IR.Copy(1, 0), IR.Return(1)], [f, i])
+	if IR.verify_module(bad_copy) == ""
+		return 5
+	let bad_comparison = entry([IR.Constant(0, 0), IR.Constant(1, 1), IR.Compare(2, 0, 1, "=="), IR.Return(1)], [f, i, b])
+	if IR.verify_module(bad_comparison) == ""
+		return 6
+	let bad_output = entry([IR.Constant(0, 0), IR.Output(0, IR.Floating(), false), IR.Return(0)], [i])
+	if IR.verify_module(bad_output) == ""
+		return 7
+	let array = IR.intern_array(IR.initial_types(), f)
+	let record = IR.intern_record(array.table, [IR.RecordField("samples", array.id)])
+	let nested = IR.intern_optional(record.table, record.id)
+	let flags = IR.floating_types(nested.table)
+	if flags[!i] or not flags[!f] or not flags[!array.id] or not flags[!record.id] or not flags[!nested.id]
+		return 8
+	return 0

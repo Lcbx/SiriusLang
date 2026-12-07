@@ -7,7 +7,7 @@ This reference describes the active native compiler, not the full [language desi
 | Area | Current compiler | Design target |
 | --- | --- | --- |
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
-| Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
+| Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
@@ -157,6 +157,39 @@ bindings, assignments (`=`, `+=`, `-=`, `*=`, `/=`), integer `print`,
 `break`, `continue`, `condition else return value` (also `break`/`continue`),
 and `for i in start..end`. Guards evaluate the condition once and evaluate the
 exit only when it is false. They reuse ordinary branch and exit nodes.
+
+## Scalar floating point
+
+`f64` is IEEE binary64. Decimal and exponent literals (for example `0.1`, `.5`,
+`2e-10`) are rounded to nearest, ties to even, by the compiler using integer
+arithmetic. Unary minus is separate and preserves negative zero. Overflow
+rounds to infinity; underflow rounds to subnormal values or zero.
+
+Scalar `+`, `-`, `*`, `/`, unary `-` and comparisons support two `f64` operands
+where applicable; `%` and bitwise operators do not. Division is IEEE division,
+including infinities and NaNs on zero divisors. Signed zeros compare equal and
+NaN is unequal to every value, including itself. The same comparison rules
+apply to floating values inside records, optionals, unions and collection
+contents (including nested arrays and dictionaries with supported key types).
+
+`f64(i64)` rounds to nearest, ties to even; `i64(f64)` truncates toward zero
+and traps on NaN, infinity or values outside `[-2^63, 2^63)`. There is no
+implicit numeric promotion; contextual integer-to-float literal adoption is
+not implemented. `print`, `eprint`, `str` and interpolation use 17 significant
+digits for finite floats (not necessarily the shortest representation), and
+`nan`, `inf`, `-inf` for nonfinite values. NaN payload/sign is not a portable
+semantic guarantee. The native backend requires binary64 evaluation with the
+normal round-to-nearest environment and disables implicit contraction; build
+both generated C and the runtime without fast-math or unsafe floating-point
+flags; explicitly use `-ffp-contract=off` (Clang `-ffp-contract=fast` can
+override source pragmas).
+
+Arrays and SoA columns of `f64` use ordinary generic contiguous `double`
+cells; scalar element access and updates are supported. Elementwise arithmetic
+and fusion remain integer-only. Annotate functions returning float array
+literals if inference cannot determine the result. Floating module constants,
+floating dictionary keys, other numeric widths and explicit FMA are pending.
+See [scalar validation](../benchmarks/numerics/f64-scalar.md).
 
 ## Enums, unions, matching and equality
 
@@ -317,7 +350,7 @@ sources and ARC; `tests/drivers/enum_ir_test_driver.sirius` checks enum typed IR
 ## Functions, optionals and records
 
 The compiler supports multiple functions with annotated parameters
-and results (`i64`, `bool`, `string`, `Optional[T]` for executable payload types, record types, and
+and results (`i64`, `f64`, `bool`, `string`, `Optional[T]` for executable payload types, record types, and
 recursively composed `Array[T]` annotations over supported element types). It collects all signatures
 before checking bodies, so direct calls, forward calls and mutual recursion work
 natively. Parameters are immutable locals; functions have
@@ -360,7 +393,7 @@ native execution, string snapshots and ARC coverage.
 type-table snapshots and optional IDs that differ from the default table,
 including native execution, C emission and ARC auditing.
 
-`rec` declarations support `i64`, `bool`, `string`, previously declared
+`rec` declarations support `i64`, `f64`, `bool`, `string`, previously declared
 record types, and recursively composed arrays of these types as fields, positional
 construction, field reads, local bindings/assignment, and function parameters
 and results. Declarations may appear after their uses. Constructors evaluate
@@ -408,7 +441,7 @@ differential benchmarks only and requires `-DSIRIUS_EXPERIMENTAL_SOA` in both
 C translation units. This flag only transposes eligible primitive records; an ordinary array used as an explicit SoA column keeps ordinary contiguous storage.
 
 `Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
-`bool`, `string`, a previously declared record, or another supported array
+`f64`, `bool`, `string`, a previously declared record, or another supported array
 type (for example, `Array[Array[Token]]`). Nonempty
 literals (`[1, 2]`), `Array[T]()` for explicitly typed empty arrays, annotations, function
 parameters and results, `len(array)`, `.append(value)`, checked `[!index]`
@@ -527,9 +560,9 @@ upper-bound name remains live (use `end + 0` to snapshot its value).
 path must return a value matching the function's declared result.
 String literals, `string` annotations, bindings, assignment, `+`/`+=`,
 comparisons, `len(string)` (UTF-8 byte length), and printing are supported.
-`str` formats integers (including minimum `i64`), booleans (`true`/`false`),
+`str` formats integers (including minimum `i64`), floating-point values, booleans (`true`/`false`),
 strings (unchanged), and `Optional[i64]` (`Some(value)`/`None`).
-`eprint` writes integers, booleans and strings to stderr
+`eprint` writes integers, floating-point values, booleans and strings to stderr
 with a newline, using the same ownership rules as `print`.
 Both lower to `Output(input, type, stderr)`; the C emitter chooses the specialized
 runtime function.

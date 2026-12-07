@@ -54,9 +54,10 @@ def main():
         rejects(plain.replace(original, original + '\n(void)borrowed4;', 1), audited, 'borrowed operands differ')
         # A caller-owned cell can be overwritten without changing its
         # managed references; a runtime loan scan alone would not notice.
-        call = 'v[0] = f0(r8[1], r8[2]);'
-        assert call in plain
-        rejects(plain.replace(call, 'r8[1] = r8[1];\n' + call, 1), audited, 'unexpected tracked owner write')
+        call = re.search(r'^v\[0\] = f0\((r\d+\[1\]), r\d+\[2\]\);$', plain, re.M)
+        assert call
+        owner = call[1]
+        rejects(plain.replace(call[0], f'{owner} = {owner};\n' + call[0], 1), audited, 'unexpected tracked owner write')
         # Ignore comments and literals rather than treating textual names as
         # actual storage references.
         check(plain.replace(original, original + '\n/* borrowed999 */ (void)"borrowed998";', 1), audited)

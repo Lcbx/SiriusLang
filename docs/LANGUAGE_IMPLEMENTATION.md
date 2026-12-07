@@ -563,6 +563,30 @@ After adding branches and verification, this workload measured 0.063 s with
 the linear verification path (0.274 s using the general CFG analysis).
 
 
+## Scalar binary64 implementation
+
+`IR.TYPE_F64` is a canonical unmanaged primitive. Its descriptor is appended
+alongside the previous three primitives; nonprimitive numeric IDs shift and
+are not portable identities. Typed `Constant` carries a binary64 bit pattern,
+and `NumericConvert` verifies scalar integer/float source and destination.
+The lexer supplies the decimal significand and exponent; lowering normalizes
+an exact rational using decimal digit vectors and extracts a rounded binary
+significand with remainder comparison, including ties, subnormals and exponent
+carry. Emission reconstructs the bit pattern using `memcpy` in the runtime.
+Explicit integer conversion uses integer bit rounding; float-to-integer
+conversion checks the range before the C cast.
+
+C arithmetic uses `double` and a separate physical slot class; emitted native
+code checks binary64 evaluation and requests no contraction; pass
+`-ffp-contract=off` to both compilation units, since explicit unsafe flags
+can override the pragma. Integer-only kernel
+planning remains unchanged in scope. `IR.floating_types` computes a forward
+fact over the verified acyclic descriptor table: a value containing a float
+may be non-reflexive. Array/dictionary content equality must not short-circuit
+on shared backing identity for those types. ARC classification is unchanged
+for floating cells; ordinary generic arrays and inline SoA columns use
+`sizeof(double)` with trivial cell callbacks. See [validation](../benchmarks/numerics/f64-scalar.md).
+
 ## Target implementation strategies (not current behavior)
 
 These notes were moved from the design document. Decision IDs refer to [the open decisions](LANGUAGE_DESIGN.md#14-open-decisions). Proposed strategies remain proposals; they do not establish current features or accepted language semantics. Section numbers below retain their original design references. Where a reference points to a semantic rule, consult the design.
@@ -581,7 +605,7 @@ These notes were moved from the design document. Decision IDs refer to [the open
 
 ### 6.8 Type descriptors (compiler-internal)
 
-The active compiler interns logical descriptors in `IR.TypeTable`: kind, canonical record fields or ordered union/enum labels, payload and dictionary-key type IDs, and a verified managed-child fact. IDs are local to the table; they are not portable identities. `IR.structural_comparison_type` identifies the types accepted by direct structural comparison, independently of storage and ownership. Direct `Dict` comparison uses the same content helper already used for nested dictionaries. The C backend classifies physical representation through `c_storage`: word, boolean, string pointer, specialized i64 array pointer, generic array pointer, dictionary pointer, and three inline aggregate families. Value type spelling, retain/release and replacement helpers, and physical slot grouping use that single policy. Boolean values use `bool` in aggregates and parameters but share word-sized slots with other scalars. Inline aggregate slots retain their exact logical type ID; pointer storage families can share slots across types. Array representation selection is shared by `array_storage` and the value-storage classifier. The private `CArrayLayout` plan carries the logical element ID, the selected C storage family and the verified managed-element fact. It is computed on demand for verified array types, not stored in logical descriptors. Construction, generic cell helper generation, optional/checked reads, length, nonconsuming-item append/set, fused field updates, nested equality and rewrap emission consult the plan; generic construction and rewraps share `array_item_abi` for the cell size and callbacks.
+The active compiler interns logical descriptors in `IR.TypeTable`: kind, canonical record fields or ordered union/enum labels, payload and dictionary-key type IDs, and a verified managed-child fact. IDs are local to the table; they are not portable identities. `IR.structural_comparison_type` identifies the types accepted by direct structural comparison, independently of storage and ownership. Direct `Dict` comparison uses the same content helper already used for nested dictionaries. The C backend classifies physical representation through `c_storage`: word, boolean, double, string pointer, specialized i64 array pointer, generic array pointer, dictionary pointer, and three inline aggregate families. Value type spelling, retain/release and replacement helpers, and physical slot grouping use that single policy. Boolean values use `bool` in aggregates and parameters but share word-sized slots with integer/tag scalars. `f64` has its own non-owning `double` physical slot class. Inline aggregate slots retain their exact logical type ID; pointer storage families can share slots across types. Array representation selection is shared by `array_storage` and the value-storage classifier. The private `CArrayLayout` plan carries the logical element ID, the selected C storage family and the verified managed-element fact. It is computed on demand for verified array types, not stored in logical descriptors. Construction, generic cell helper generation, optional/checked reads, length, nonconsuming-item append/set, fused field updates, nested equality and rewrap emission consult the plan; generic construction and rewraps share `array_item_abi` for the cell size and callbacks.
 
 | Current array ABI | Cell representation | Copy/drop and auditing |
 |---|---|---|

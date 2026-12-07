@@ -16,7 +16,7 @@ from benchmark_rewrite_frames import BORROW_DECL, DECL, FUNCTION, MAIN, MIR_FUNC
 from check_rewrite_loan_operands import blocks, functions, LITERAL
 from soa_scalar_reference import scalar_reference, exclusion_counts
 
-CELL = r'(?:borrowed\d+|(?:[vdsab]|[rou]\d+)\[\d+\])'
+CELL = r'(?:borrowed\d+|(?:[vfdsab]|[rou]\d+)\[\d+\])'
 TOKEN = re.compile(LITERAL.pattern + r'|(?P<cell>\b' + CELL + r'(?!\w))', re.S)
 MAP = re.compile(r'^/\* S_SLOT_MAP (\d+) (' + CELL + r') \*/\n', re.M)
 PARAMETERS = re.compile(r'^/\* S_SLOT_PARAMETERS (\d+) \*/\n')
@@ -41,7 +41,7 @@ class Cell:
 
     @property
     def owning(self):
-        return self.group not in ('v', 'borrowed')
+        return self.group not in ('v', 'f', 'borrowed')
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ def entry_parts(entry, reference):
         offset = match.end()
     while match := DECL.match(entry, offset):
         ctype, group, count, zero = match.groups()
-        if int(count) <= 0 or (group == 'v' and zero):
+        if int(count) <= 0 or (group in ('v', 'f') and zero):
             raise ValueError('invalid storage declaration')
         for i in range(int(count)):
             declare(f'{group}[{i}]', Cell(group, ctype.strip(), bool(zero)))

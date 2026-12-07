@@ -18,7 +18,7 @@ def main() -> None:
 	driver = DRIVERS / 'frontend_test_driver.sirius'
 	native = cache.rewrite_driver('rewrite-frontend', driver, extra_modules=modules)
 	valid = [
-		('rec A(z: i64, a: string)\nrec B(a: string, z: i64)\ndef make() -> A\n\treturn B("ok", 7)\ndef main() -> i64\n\tprint(make().a)\n\treturn 0\n', 'make() -> 7\nmain() -> 0\nconstruct -> 7\ncall make -> 7\n'),
+		('rec A(z: i64, a: string)\nrec B(a: string, z: i64)\ndef make() -> A\n\treturn B("ok", 7)\ndef main() -> i64\n\tprint(make().a)\n\treturn 0\n', 'make() -> 8\nmain() -> 0\nconstruct -> 8\ncall make -> 8\n'),
 		('def main() -> i64\n\treturn 0\n', 'main() -> 0\n'),
 		('def main() -> i64\n\treturn 0\ndef f(x) -> i64\n\treturn 0\n', 'main() -> 0\nf( -1) -> 0\n'),
 		('def main() -> i64\n\treturn 0\ndef f()\n\treturn 0\n', 'main() -> 0\nf() -> 0\n'),
@@ -36,7 +36,7 @@ def main() -> None:
 		('def lookup(text: string, index: i64) -> Optional[i64]\n\treturn text.byte_at(index)\n'
 		 'def default(value: Optional[i64], fallback: i64) -> i64\n\treturn value or fallback\n'
 		 'def main() -> i64\n\treturn default(lookup("x", 0), 0)\n',
-		 'lookup( 2 0) -> 3\ndefault( 3 0) -> 0\nmain() -> 0\ncall lookup -> 3\ncall default -> 0\n'),
+		 'lookup( 2 0) -> 4\ndefault( 4 0) -> 0\nmain() -> 0\ncall lookup -> 4\ncall default -> 0\n'),
 		('def first() -> string\n\treturn "a"\n'
 		 'def second() -> bool\n\treturn true\n'
 		 'def select(a: string, b: bool) -> i64\n\tif b\n\t\treturn len(a)\n\treturn 0\n'
@@ -50,7 +50,7 @@ def main() -> None:
 		 'main() -> 0\nlater() -> 2\ncall later -> 2\n'),
 		('def main() -> i64\n\treturn 0\n'
 		 'def strings() -> Array[string]\n\treturn ["hello"]\n',
-		 'main() -> 0\nstrings() -> 5\n'),
+		 'main() -> 0\nstrings() -> 6\n'),
 	]
 	entry = 'def main() -> i64\n\treturn 0\n'
 	invalid = [

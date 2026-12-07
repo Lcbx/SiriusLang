@@ -10,6 +10,18 @@ cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 
 The committed C seed and compiler/IR drivers link this same runtime.
 
+## Scalar binary64
+
+`s_f64_from_bits` reconstructs a compile-time rounded binary64 literal;
+`s_f64_from_i64` performs exact nearest-even integer conversion and
+`s_i64_from_f64` checks the range before truncating. Printing and string
+formatting use 17 significant digits and canonical nonfinite spellings.
+Compile both the generated C and runtime without fast-math, under ordinary
+binary64 evaluation and round-to-nearest. Use `-ffp-contract=off`; generated
+floating-point functions request no implicit contraction, but Clang
+`-ffp-contract=fast` can override source pragmas. Generic array cells of `double` need no
+managed-child callbacks; elementwise float arithmetic is not implemented yet.
+
 ## Integer array arithmetic
 
 `S_Array_i64` kernels (`s_array_i64_add`, `sub`, `mul`, `div`, `rem` with

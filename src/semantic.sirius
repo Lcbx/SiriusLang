@@ -46,7 +46,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 	for declaration in parsed.constants
 		let target = name(parsed, declaration.token)
 		result.error_line = parsed.tokens[!declaration.token].line
-		if (reserved.get(target) or false) or target == "i64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
+		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
 			return constant_error(result, "duplicate or reserved constant: " + target)
 		reserved = reserved.insert(target, true)
 		let token = parsed.tokens[!declaration.value_token]
@@ -168,6 +168,8 @@ def resolve_type(parsed: Parser.State, token: i64, table: IR.TypeTable, records:
 			return ResolvedType(table, IR.NO_TYPE, token)
 		let optional = IR.intern_optional(inner.table, inner.type)
 		return ResolvedType(optional.table, optional.id, inner.next + 1)
+	if type_name == "f64"
+		return ResolvedType(table, IR.TYPE_F64, token + 1)
 	if type_name == "i64"
 		return ResolvedType(table, IR.TYPE_I64, token + 1)
 	if type_name == "bool"
@@ -273,6 +275,12 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 	if expression < 0
 		return ResultRule(IR.NO_TYPE, -1, [])
 	let node = parsed.nodes[!expression]
+	if Parser.kind_is(node.kind, Parser.FloatLiteral())
+		return ResultRule(IR.TYPE_F64, -1, [])
+	if Parser.kind_is(node.kind, Parser.NumericConvert())
+		if name_matches(parsed, node.token, "f64")
+			return ResultRule(IR.TYPE_F64, -1, [])
+		return ResultRule(IR.TYPE_I64, -1, [])
 	if Parser.kind_is(node.kind, Parser.IntegerLiteral()) or Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(node.kind, Parser.EnumIndex())
 		return ResultRule(IR.TYPE_I64, -1, [])
 	if Parser.kind_is(node.kind, Parser.BooleanLiteral()) or Parser.kind_is(node.kind, Parser.Compare()) or Parser.kind_is(node.kind, Parser.Not()) or Parser.kind_is(node.kind, Parser.StringStarts()) or Parser.kind_is(node.kind, Parser.StringEnds())
@@ -436,7 +444,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# canonical descriptors. A bare label call is valid only when unambiguous.
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
-		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
@@ -466,7 +474,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			let alias = parsed.unions[!union_cursor]
 			union_cursor += 1
 			let target = name(parsed, alias.token)
-			if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or (constructors.get(target) or Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE or (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Optional" or target == "Dict"
+			if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or (constructors.get(target) or Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE or (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Optional" or target == "Dict"
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved union: " + target, parsed.tokens[!alias.token].line)
 			var variants = Array[IR.RecordField]()
 			for label in alias.labels
@@ -489,7 +497,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				error = "duplicate record or enum: " + target
 			elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 				error = "record name conflicts with enum label: " + target
-			elif target == "main" or target == "i64" or target == "bool" or target == "string" or target == "Optional" or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!record.token].line)
@@ -527,7 +535,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			error = "function name conflicts with type: " + target
 		elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 			error = "function name conflicts with enum label: " + target
-		elif target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		elif target == "i64" or target == "f64" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			error = "reserved builtin function: " + target
 		var parameters = Array[i64]()
 		var parameter_id = 0
@@ -1266,6 +1274,15 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 						else
 							resolved_nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
+			Parser.FloatLiteral
+				type = IR.TYPE_F64
+			Parser.NumericConvert
+				type = integer
+				if name_matches(parsed, node.token, "f64")
+					type = IR.TYPE_F64
+				let input = types[!node.left]
+				if input != integer and input != IR.TYPE_F64
+					error = "numeric conversion requires i64 or f64"
 			Parser.IntegerLiteral | Parser.ConstantInteger
 				type = integer
 			Parser.BooleanLiteral
@@ -1291,7 +1308,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				if left == text and right == text
 					type = text
 				else
-					type = IR.integer_arithmetic_type(type_table, left, right)
+					type = IR.numeric_arithmetic_type(type_table, left, right)
 					if type == IR.NO_TYPE
 						error = "invalid addition operands"
 			Parser.Not
@@ -1343,11 +1360,13 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				if IR.is_array(type_table, left) or left != types[!node.right] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
 					error = "invalid comparison operands"
 			Parser.Negate
-				type = IR.integer_arithmetic_type(type_table, integer, types[!node.left])
+				type = IR.numeric_negation_type(type_table, types[!node.left])
 				if type == IR.NO_TYPE
-					error = "expected i64 or Array[i64] operand"
+					error = "expected numeric operand"
 			Parser.Subtract | Parser.Multiply | Parser.Divide | Parser.Remainder
-				type = IR.integer_arithmetic_type(type_table, types[!node.left], types[!node.right])
+				type = IR.numeric_arithmetic_type(type_table, types[!node.left], types[!node.right])
+				if type == IR.TYPE_F64 and Parser.kind_is(node.kind, Parser.Remainder())
+					type = IR.NO_TYPE
 				if type == IR.NO_TYPE
 					error = "invalid integer arithmetic operands"
 			Parser.BitAnd | Parser.BitOr | Parser.ShiftLeft | Parser.ShiftRight
