@@ -23,8 +23,9 @@ empty values allocate ordinary empty array headers and follow the existing
 empty-payload policies. Exact ARC scanners visit each column pointer in the
 inline value, including in nested collections. Ordinary array profiling
 counters include these allocations, copies and references, not `soa_*`.
-First-class projection, whole-column replacement and managed/nested columns
-remain pending. See [inline columns](../benchmarks/numerics/soa-inline.md).
+First-class projection retains the existing ordinary array buffer, without
+copying its payload; no extra runtime helper is needed. Whole-column
+replacement and managed/nested columns remain pending. See [inline columns](../benchmarks/numerics/soa-inline.md).
 
 ### Historical automatic-layout reference
 

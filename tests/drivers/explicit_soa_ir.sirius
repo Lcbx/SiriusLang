@@ -84,4 +84,18 @@ def main() -> i64
 		loan_case += 1
 	if IR.remap_instruction(IR.ColumnSet(13, 11, 42, 12), [7, 4, 9, 2], [], 10) != IR.Instruction.ColumnSet(IR.ColumnSet(2, 4, 42, 9))
 		return 16
+	# Owned projection has a canonical Array[field] destination. It does not
+	# consume the receiver, so ordinary ownership elaboration can retain it.
+	let mass = IR.find_array(soa.table, i)
+	let flags = IR.find_array(soa.table, b)
+	let projected_types = types.append(mass).append(flags)
+	let projected = prefix.append(IR.ColumnProject(6, 3, 0)).append(IR.ColumnProject(7, 3, 1)).append(IR.ArrayRead(5, 6, 4, false)).append(IR.Return(5))
+	if checked(soa.table, projected, projected_types) != ""
+		return 18
+	let bad_projections: Array[IR.Instruction] = [IR.ColumnProject(6, 3, -1), IR.ColumnProject(6, 3, 2), IR.ColumnProject(6, 3, 1), IR.ColumnProject(7, 3, 0), IR.ColumnProject(6, 2, 0), IR.ColumnProject(6, 99, 0), IR.ColumnProject(99, 3, 0), IR.ColumnProject(3, 3, 0)]
+	for instruction in bad_projections
+		if checked(soa.table, prefix.append(instruction).append(IR.Return(0)), projected_types) == ""
+			return 19
+	if IR.remap_instruction(IR.ColumnProject(12, 10, 4), [8, 7, 6], [], 10) != IR.Instruction.ColumnProject(IR.ColumnProject(6, 8, 4))
+		return 20
 	return 0

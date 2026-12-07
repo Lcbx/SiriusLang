@@ -230,13 +230,7 @@ rec ResultRule(type: i64, parameter: i64, path: Array[string])
 
 def projected_result(table: IR.TypeTable, type: i64, path: Array[string]) -> i64
 	var current = type
-	var column_pending = false
 	for step in path
-		if column_pending
-			if step != ""
-				return IR.NO_TYPE
-			column_pending = false
-			continue
 		if step == ""
 			if IR.is_array(table, current)
 				current = IR.array_element(table, current)
@@ -245,15 +239,15 @@ def projected_result(table: IR.TypeTable, type: i64, path: Array[string]) -> i64
 			else
 				return IR.NO_TYPE
 		else
-			if IR.is_soa(table, current)
+			let column = IR.is_soa(table, current)
+			if column
 				current = IR.array_element(table, current)
-				column_pending = true
 			let index = IR.field_index(table, current, step)
 			if index < 0
 				return IR.NO_TYPE
 			current = table.entries[!current].fields[!index].type
-	if column_pending
-		return IR.NO_TYPE
+			if column
+				current = IR.find_array(table, current)
 	return current
 
 def append_projection(table: IR.TypeTable, rule: ResultRule, path: Array[string]) -> ResultRule
@@ -967,13 +961,15 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			Parser.FieldRead
 				let source = types[!node.left]
 				if IR.is_soa(type_table, source)
-					# An indexed column is a projection syntax, not a first-class
-					# value. No row or column value is materialized in a slot.
+					# Checked cell access keeps its fused path. Other uses produce
+					# an owned ordinary array sharing the column buffer.
 					reference = IR.field_index(type_table, IR.array_element(type_table, source), name(parsed, node.token))
-					if reference < 0 or not (checked_column_receivers.get(i) or false)
-						error = "SoA field requires a known column and [!i]"
-					else
+					if reference < 0
+						error = "unknown SoA column: " + name(parsed, node.token)
+					elif checked_column_receivers.get(i) or false
 						resolved_nodes[!i] = Parser.Node(Parser.ColumnReceiver(), node.left, -1, node.token, node.scope)
+					else
+						type = IR.find_array(type_table, IR.soa_field_type(type_table, source, reference))
 				else
 					reference = IR.field_index(type_table, source, name(parsed, node.token))
 					if reference < 0
@@ -1177,10 +1173,13 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					let source = types[!binding.node]
 					if IR.is_soa(type_table, source)
 						reference = IR.field_index(type_table, IR.array_element(type_table, source), member)
-						if reference < 0 or not (checked_column_receivers.get(i) or false)
-							error = "SoA field requires a known column and [!i]"
-						else
+						if reference < 0
+							error = "unknown SoA column: " + member
+						elif checked_column_receivers.get(i) or false
 							resolved_nodes[!i] = Parser.Node(Parser.ColumnReceiver(), binding.node, -1, node.token, node.scope)
+						else
+							type = IR.find_array(type_table, IR.soa_field_type(type_table, source, reference))
+							resolved_nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 					else
 						reference = IR.field_index(type_table, source, member)
 						if reference < 0

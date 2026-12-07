@@ -396,8 +396,12 @@ one scatters them. `rows.field[!i]` reads a single column cell directly. On a
 mutable root, `rows.field[!i] = value` and integer compound assignments
 (`+=`, `-=`, `*=`, `/=`) write a single cell, including through nested value
 paths. Negative indices work as for checked row access. A shared column is copied on write, while untouched columns remain shared;
-row updates and appends touch all columns. Standalone column values and optional column reads are not
-yet supported.
+row updates and appends touch all columns. `rows.field` returns an ordinary
+`Array[FieldType]` sharing the column buffer; subsequent updates to either value
+use independent CoW. The projection can be returned from functions, passed to
+ordinary array operations, or stored in other collections. Optional column
+indexing (`rows.field[?i]`) follows the ordinary array rules, including negative
+indices. Whole-column assignment (`rows.field = values`) is not yet supported.
 There is no implicit `Array`/`SoA` conversion or SoA array literal. Explicit SoA uses ordinary array backing storage and requires no special
 native build flags. The legacy `--experimental-soa` emission mode remains for
 differential benchmarks only and requires `-DSIRIUS_EXPERIMENTAL_SOA` in both

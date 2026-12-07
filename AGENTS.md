@@ -32,8 +32,10 @@ gather/scatter costs and do not implicitly convert between them. Fusion, SIMD an
 are deterministic by default. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
 current ARC and default array-of-struct storage are transitional. Explicit SoA uses inline aggregates of ordinary independently counted
-primitive array columns. First-class column projection is pending; keep it
-zero-copy and measure gather, scatter and numerical kernel costs before promotion. Prefer
+primitive array columns. First-class column projection returns an owned ordinary
+array sharing the existing buffer; keep it zero-copy and measure gather, scatter
+and numerical kernel costs before promotion. Whole-column replacement must check
+lengths before changing the receiver. Prefer
 portable C11 auto-vectorization first; evaluate SIMDe only against a measured
 baseline and preserve default numerical semantics. `Dict` has unordered
 mapping semantics and content equality; `OrderedDict` is a deferred separate
