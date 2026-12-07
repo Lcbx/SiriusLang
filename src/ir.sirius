@@ -68,6 +68,19 @@ export def array_element(table: TypeTable, id: i64) -> i64
 		return NO_TYPE
 	return table.entries[!id].payload
 
+# The first numerical array operators are rank-one i64 operations. A scalar
+# operand broadcasts; the result uses the existing canonical array type.
+export def integer_arithmetic_type(table: TypeTable, left: i64, right: i64) -> i64
+	if left == TYPE_I64 and right == TYPE_I64
+		return TYPE_I64
+	let left_array = has_kind(table, left, Array()) and array_element(table, left) == TYPE_I64
+	let right_array = has_kind(table, right, Array()) and array_element(table, right) == TYPE_I64
+	if left_array and (right_array or right == TYPE_I64)
+		return left
+	if right_array and left == TYPE_I64
+		return right
+	return NO_TYPE
+
 export def find_array(table: TypeTable, element: i64) -> i64
 	for id in PRIMITIVE_TYPE_COUNT..len(table.entries)
 		if has_kind(table, id, Array()) and array_element(table, id) == element
@@ -1770,6 +1783,19 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 						return invalid_flow("optional default requires optional")
 					expected_first = input_type
 					output_type = optional_payload(table, input_type)
+			(Add | Subtract | Multiply | Divide | Remainder)(target, left, right)
+				if typed
+					output_type = integer_arithmetic_type(table, types[!left], types[!right])
+					if output_type == NO_TYPE
+						return invalid_flow("slot type mismatch")
+					expected_first = types[!left]
+					expected_second = types[!right]
+			Negate(target, input)
+				if typed
+					output_type = integer_arithmetic_type(table, TYPE_I64, types[!input])
+					if output_type == NO_TYPE
+						return invalid_flow("slot type mismatch")
+					expected_first = types[!input]
 			Not
 				output_type = boolean
 				expected_first = boolean
@@ -1793,7 +1819,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			StringFormat(target, input, type)
 				if type == FormatType.Boolean(Boolean())
 					expected_first = boolean
-			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ColumnProject | ColumnRead | ColumnSet | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | Negate | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringSlice | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText
+			EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ColumnProject | ColumnRead | ColumnSet | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Call | BitAnd | BitOr | ShiftLeft | ShiftRight | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringSlice | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText
 				if not valid_type(table, output_type)
 					return invalid_flow("invalid instruction type")
 		if typed

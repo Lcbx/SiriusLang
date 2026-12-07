@@ -1,0 +1,25 @@
+import ir alias IR
+import emit_c alias Emit
+
+def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+
+def main() -> i64
+	let table = IR.runtime_types()
+	let array = IR.find_array(table, IR.TYPE_I64)
+	let code: Array[IR.Instruction] = [IR.Constant(0, 7), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(1, 1, 1), IR.Subtract(2, 0, 1), IR.Multiply(2, 2, 1), IR.Negate(1, 2), IR.ArrayLength(3, 1), IR.Return(3)]
+	let module = entry(table, code, [IR.TYPE_I64, array, array, IR.TYPE_I64])
+	if IR.verify_module(module) != "" or Emit.emit(module).error != ""
+		return 1
+	let bad_result = entry(table, code, [IR.TYPE_I64, array, IR.TYPE_I64, IR.TYPE_I64])
+	if IR.verify_module(bad_result) == ""
+		return 2
+	let flag = IR.intern_array(table, IR.TYPE_BOOL)
+	let bad_input: Array[IR.Instruction] = [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(2, 1, 1), IR.Constant(3, 0), IR.Return(3)]
+	if IR.verify_module(entry(flag.table, bad_input, [IR.TYPE_BOOL, flag.id, array, IR.TYPE_I64])) == ""
+		return 3
+	let wrong: Array[IR.Instruction] = [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(2, 0, 0), IR.Return(0)]
+	if IR.verify_module(entry(table, wrong, [IR.TYPE_I64, array, array])) == ""
+		return 4
+	print("PASS array arithmetic IR")
+	return 0

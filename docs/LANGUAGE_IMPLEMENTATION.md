@@ -635,6 +635,26 @@ Evaluate [SIMD Everywhere (SIMDe)](https://github.com/simd-everywhere/simde) as 
 
 The first numerical benchmark uses real grouped runtime spans in standalone C addition and modular dot-product kernels; it compares scalar AoS/SoA against C auto-vectorization with odd lengths and unaligned columns. See [kernel evidence](../benchmarks/numerics/README.md).
 
+**Rank-one integer arithmetic kernels:** typed MIR reuses `Add`, `Subtract`,
+`Multiply`, `Divide`, `Remainder` and `Negate` for scalar and `Array[i64]`
+results. `IR.integer_arithmetic_type` is shared by semantic checking and
+MIR verification. For array results the emitter calls the appropriate
+`s_array_i64_*` kernel and stores its owned return through ordinary ARC-aware
+storage. The runtime validates shape first, selects one of three loops
+(equal-length, left broadcast, right broadcast), and allocates an exact-size
+result with the existing integer-array constructor. The scalar operand ABI
+uses a null array pointer and a separate scalar value. Unary negation is
+subtraction from scalar zero. Inputs are borrowed and may alias; the output
+is fresh. Unsigned arithmetic plus bit-preserving conversion implements
+wrapping; signed division/remainder check both traps in element order.
+No per-cell ARC, bounds or shape checks are needed after shape validation.
+The ordinary ARC, loan and slot audit paths still execute these operations;
+there is no audit-only alternate kernel. Escape reports mark computed integer
+array allocations with dynamic extent (`array-i64-computed`) and no inherited
+input backing identities. This remains unfused; explicit kernel reuse,
+multidimensional broadcasting and floating point are future work. See
+[arithmetic evidence](../benchmarks/numerics/array-arithmetic.md).
+
 **Current emitted reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed parameter of an eligible array type, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Explicit SoA requires `ColumnRead` and permits managed sibling columns because none are read. The older row-read/projection pattern is accepted only for the historical primitive emission experiment. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 
 For explicit SoA, the native loop acquires the ordinary integer-array pointer once from the borrowed parameter and adds its typed `int64_t` cells as `uint64_t`. The legacy automatic-layout kernel instead acquires a byte span and uses fixed-size `memcpy`. Both walk the length with `size_t` and use unsigned modular addition. The actual SoA payload has at least one word per row, so its allocatable length fits the signed loop bound on supported 32/64-bit targets. Empty spans perform no load. No new logical MIR instruction or runtime ABI is introduced. This is not a general loop optimizer. The ordinary labeled body is retained as a scalar reference (`SIRIUS_SOA_SCALAR_REFERENCE`) and used for `SIRIUS_ARC_AUDIT`, `--loan-audit` and `--slot-audit`. Independent audit tooling explicitly excludes the kernel branch and reports the count; it verifies the scalar reference, not the native kernel's byte-span lifetime. Differential and sanitizer execution cover the native branch separately. See [emitted reduction measurements](../benchmarks/numerics/soa-reduction.md).

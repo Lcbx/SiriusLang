@@ -264,7 +264,12 @@ def constant_rule(parsed: Parser.State, target: string) -> ResultRule
 	let value = parsed.constant_values.get(target) else return ResultRule(IR.NO_TYPE, -1, [])
 	return ResultRule(IR.TYPE_I64, -1, [])
 
-def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, locals: Dict[string, ResultRule]) -> ResultRule
+def known_rule_type(table: IR.TypeTable, rule: ResultRule, parameters: Array[i64]) -> i64
+	if rule.parameter >= 0 and rule.parameter < len(parameters)
+		return projected_result(table, parameters[!rule.parameter], rule.path)
+	return rule.type
+
+def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, locals: Dict[string, ResultRule], parameters: Array[i64]) -> ResultRule
 	if expression < 0
 		return ResultRule(IR.NO_TYPE, -1, [])
 	let node = parsed.nodes[!expression]
@@ -274,18 +279,52 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 		return ResultRule(IR.TYPE_BOOL, -1, [])
 	if Parser.kind_is(node.kind, Parser.StringLiteral()) or Parser.kind_is(node.kind, Parser.StringPart()) or Parser.kind_is(node.kind, Parser.StringConvert()) or Parser.kind_is(node.kind, Parser.StringJoin())
 		return ResultRule(IR.TYPE_STRING, -1, [])
+	# The canonical i64 array is always available. Recognize known numeric
+	# literals here as well as parameter-derived arrays, without guessing
+	# the type of an uncontextualized empty literal or a generic element.
+	if Parser.kind_is(node.kind, Parser.ArrayLiteral())
+		if name_matches(parsed, node.token, "Array") and name_matches(parsed, node.token + 2, "i64") and name_matches(parsed, node.token + 3, "]")
+			return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
+		if name_matches(parsed, node.token, "[") and node.right > 0
+			var argument = node.left
+			while argument >= 0
+				let item = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
+				if known_rule_type(table, item, parameters) != IR.TYPE_I64
+					return ResultRule(IR.NO_TYPE, -1, [])
+				argument = parsed.nodes[!argument].right
+			return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
+		return ResultRule(IR.NO_TYPE, -1, [])
 	if Parser.kind_is(node.kind, Parser.Arguments())
 		return ResultRule(IR.find_array(table, IR.TYPE_STRING), -1, [])
 	if Parser.kind_is(node.kind, Parser.ReadText())
 		return ResultRule(IR.find_optional(table, IR.TYPE_STRING), -1, [])
 	if Parser.kind_is(node.kind, Parser.WriteText())
 		return ResultRule(IR.TYPE_BOOL, -1, [])
-	# Integer-only operators and addition have known result rules; the body
-	# checker still rejects invalid operand combinations at instantiation.
-	if Parser.kind_is(node.kind, Parser.Negate()) or Parser.kind_is(node.kind, Parser.Subtract()) or Parser.kind_is(node.kind, Parser.Multiply()) or Parser.kind_is(node.kind, Parser.Divide()) or Parser.kind_is(node.kind, Parser.Remainder()) or Parser.kind_is(node.kind, Parser.BitAnd()) or Parser.kind_is(node.kind, Parser.BitOr()) or Parser.kind_is(node.kind, Parser.ShiftLeft()) or Parser.kind_is(node.kind, Parser.ShiftRight())
+	if Parser.kind_is(node.kind, Parser.BitAnd()) or Parser.kind_is(node.kind, Parser.BitOr()) or Parser.kind_is(node.kind, Parser.ShiftLeft()) or Parser.kind_is(node.kind, Parser.ShiftRight())
 		return ResultRule(IR.TYPE_I64, -1, [])
-	if Parser.kind_is(node.kind, Parser.Add())
-		return inferred_expression(parsed, node.left, signatures, functions, table, locals)
+	if Parser.kind_is(node.kind, Parser.Negate())
+		let operand = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
+		if operand.parameter >= 0 or operand.type != IR.NO_TYPE
+			return operand
+		return ResultRule(IR.TYPE_I64, -1, [])
+	if Parser.kind_is(node.kind, Parser.Add()) or Parser.kind_is(node.kind, Parser.Subtract()) or Parser.kind_is(node.kind, Parser.Multiply()) or Parser.kind_is(node.kind, Parser.Divide()) or Parser.kind_is(node.kind, Parser.Remainder())
+		let left = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
+		let right = inferred_expression(parsed, node.right, signatures, functions, table, locals, parameters)
+		let lt = known_rule_type(table, left, parameters)
+		let rt = known_rule_type(table, right, parameters)
+		if IR.has_kind(table, lt, IR.Array()) or IR.has_kind(table, rt, IR.Array())
+			if IR.has_kind(table, lt, IR.Array())
+				return left
+			return right
+		if lt == IR.TYPE_I64 and right.parameter >= 0 and rt == IR.NO_TYPE
+			return right
+		if left.parameter >= 0 or left.type != IR.NO_TYPE
+			return left
+		if right.parameter >= 0 or right.type != IR.NO_TYPE
+			return right
+		if not Parser.kind_is(node.kind, Parser.Add())
+			return ResultRule(IR.TYPE_I64, -1, [])
+		return left
 	if Parser.kind_is(node.kind, Parser.Variable())
 		let target = name(parsed, node.token)
 		let rule = locals.get(target) else return constant_rule(parsed, target)
@@ -295,10 +334,10 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 		let rule = locals.get(receiver) else return constant_rule(parsed, receiver + "." + name(parsed, node.token))
 		return append_projection(table, rule, [name(parsed, node.token)])
 	if Parser.kind_is(node.kind, Parser.ArrayRead())
-		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals)
+		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
 		return append_projection(table, base, [""])
 	if Parser.kind_is(node.kind, Parser.FieldRead())
-		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals)
+		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
 		return append_projection(table, base, [name(parsed, node.token)])
 	if Parser.kind_is(node.kind, Parser.Call())
 		let target = functions.get(call_name(parsed, expression)) or -1
@@ -312,7 +351,7 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 				while argument >= 0
 					position -= 1
 					if position == signature.result_parameter
-						let rule = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals)
+						let rule = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
 						return append_projection(table, rule, signature.result_path)
 					argument = parsed.nodes[!argument].right
 	return ResultRule(IR.NO_TYPE, -1, [])
@@ -321,7 +360,7 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 # checker's If/Else/EndIf and loop scopes; no inferred rule crosses a branch
 # or loop boundary. A mutable binding or match binder shadows earlier rules
 # without claiming a stable inferred value.
-def inferred_result(parsed: Parser.State, function: Parser.Function, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable) -> ResultRule
+def inferred_result(parsed: Parser.State, function: Parser.Function, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, parameters: Array[i64]) -> ResultRule
 	var locals = Dict[string, ResultRule]()
 	for position in 0..len(function.parameters)
 		let parameter = parsed.nodes[!function.parameters[!position]]
@@ -331,13 +370,13 @@ def inferred_result(parsed: Parser.State, function: Parser.Function, signatures:
 	for i in function.start..function.end
 		let node = parsed.nodes[!i]
 		if Parser.kind_is(node.kind, Parser.Return())
-			return inferred_expression(parsed, node.left, signatures, functions, table, locals)
+			return inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
 		if Parser.kind_is(node.kind, Parser.Binding())
 			var rule = ResultRule(IR.NO_TYPE, -1, [])
 			# An annotation can change an aggregate's representation through
 			# contextual injection/rewrapping. Do not reuse the source's rule.
 			if node.right < 0
-				rule = inferred_expression(parsed, node.left, signatures, functions, table, locals)
+				rule = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
 			locals = locals.insert(name(parsed, node.token), rule)
 		elif Parser.kind_is(node.kind, Parser.MutableBinding()) or Parser.kind_is(node.kind, Parser.MatchBind())
 			locals = locals.insert(name(parsed, node.token), ResultRule(IR.NO_TYPE, -1, []))
@@ -536,7 +575,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			let function = parsed.functions[!fid]
 			if function.result >= 0 or signatures[!fid].result != IR.NO_TYPE or signatures[!fid].result_parameter >= 0
 				continue
-			let rule = inferred_result(parsed, function, signatures, functions, type_table)
+			let rule = inferred_result(parsed, function, signatures, functions, type_table, signatures[!fid].parameters)
 			if rule.type != IR.NO_TYPE or rule.parameter >= 0
 				var result = rule.type
 				if rule.parameter >= 0 and signatures[!fid].parameters[!rule.parameter] != IR.NO_TYPE
@@ -1247,9 +1286,14 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				elif IR.is_optional(type_table, source) and source != optional
 					error = "str(Optional[T]) is currently supported only for i64"
 			Parser.Add
-				type = types[!node.left]
-				if (type != integer and type != text) or types[!node.right] != type
-					error = "invalid addition operands"
+				let left = types[!node.left]
+				let right = types[!node.right]
+				if left == text and right == text
+					type = text
+				else
+					type = IR.integer_arithmetic_type(type_table, left, right)
+					if type == IR.NO_TYPE
+						error = "invalid addition operands"
 			Parser.Not
 				type = boolean
 				if types[!node.left] != boolean
@@ -1298,7 +1342,15 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let left = types[!node.left]
 				if IR.is_array(type_table, left) or left != types[!node.right] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
 					error = "invalid comparison operands"
-			Parser.Negate | Parser.Subtract | Parser.Multiply | Parser.Divide | Parser.Remainder | Parser.BitAnd | Parser.BitOr | Parser.ShiftLeft | Parser.ShiftRight
+			Parser.Negate
+				type = IR.integer_arithmetic_type(type_table, integer, types[!node.left])
+				if type == IR.NO_TYPE
+					error = "expected i64 or Array[i64] operand"
+			Parser.Subtract | Parser.Multiply | Parser.Divide | Parser.Remainder
+				type = IR.integer_arithmetic_type(type_table, types[!node.left], types[!node.right])
+				if type == IR.NO_TYPE
+					error = "invalid integer arithmetic operands"
+			Parser.BitAnd | Parser.BitOr | Parser.ShiftLeft | Parser.ShiftRight
 				type = integer
 				if types[!node.left] != integer
 					error = "expected i64 operand"

@@ -1359,6 +1359,20 @@ def soa_sum_kernel(field: i64, explicit: bool) -> string
 		return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nconst S_Array_i64 *column = p0.f" + str(field) + ";\nuint64_t total = 0;\nfor (size_t i = 0; i < column->length; ++i) total += (uint64_t)column->data[i];\nreturn total;\n#else\n"
 	return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nS_SoaColumn column = s_array_soa_field(p0, " + str(field) + ", sizeof(uint64_t));\nuint64_t total = 0;\nfor (size_t i = 0; i < column.length; ++i) { uint64_t value; memcpy(&value, column.data + i * sizeof(value), sizeof(value)); total += value; }\nreturn total;\n#else\n"
 
+# Array kernels borrow their inputs and produce a fresh owned result. The
+# ordinary store helper evaluates the call before releasing an overwritten slot.
+def arithmetic_operand(type: i64, name: string) -> string
+	if type == IR.TYPE_I64
+		return "NULL, signed_value(" + name + ")"
+	return name + ", 0"
+
+def array_arithmetic(op: string, dst: i64, left: i64, right: i64, types: Array[i64], names: Array[string], initialize: bool) -> string
+	var lhs = "NULL, 0"
+	if left >= 0
+		lhs = arithmetic_operand(types[!left], names[!left])
+	let rhs = arithmetic_operand(types[!right], names[!right])
+	return store_named("store_array", names[!dst], "s_array_i64_" + op + "(" + lhs + ", " + rhs + ")", initialize)
+
 def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: IR.CleanupPlan, sparse: bool, audit: IR.LoanAuditPlan, loan: LoanLayout, occupancy: IR.SlotAuditPlan, literals: Dict[string, i64], escapes: string, soa: bool) -> string
 	let program = function.body
 	let names = layout.names
@@ -1918,24 +1932,42 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				else
 					lines = lines.append(names[!dst] + " = UINT64_C(" + str(value) + ");\n")
 			IR.Negate(dst, input)
-				lines = lines.append(names[!dst] + " = UINT64_C(0) - " + names[!input] + ";\n")
+				if function.types[!dst] == IR.TYPE_I64
+					lines = lines.append(names[!dst] + " = UINT64_C(0) - " + names[!input] + ";\n")
+				else
+					lines = lines.append(array_arithmetic("sub", dst, -1, input, function.types, names, initialize))
 			IR.Not(dst, input)
 				lines = lines.append(names[!dst] + " = !" + names[!input] + ";\n")
 			IR.Add(dst, left, right)
-				lines = lines.append(names[!dst] + " = " + names[!left] + " + " + names[!right] + ";\n")
+				if function.types[!dst] == IR.TYPE_I64
+					lines = lines.append(names[!dst] + " = " + names[!left] + " + " + names[!right] + ";\n")
+				else
+					lines = lines.append(array_arithmetic("add", dst, left, right, function.types, names, initialize))
 			IR.Subtract(dst, left, right)
-				lines = lines.append(names[!dst] + " = " + names[!left] + " - " + names[!right] + ";\n")
+				if function.types[!dst] == IR.TYPE_I64
+					lines = lines.append(names[!dst] + " = " + names[!left] + " - " + names[!right] + ";\n")
+				else
+					lines = lines.append(array_arithmetic("sub", dst, left, right, function.types, names, initialize))
 			IR.Multiply(dst, left, right)
-				lines = lines.append(names[!dst] + " = " + names[!left] + " * " + names[!right] + ";\n")
+				if function.types[!dst] == IR.TYPE_I64
+					lines = lines.append(names[!dst] + " = " + names[!left] + " * " + names[!right] + ";\n")
+				else
+					lines = lines.append(array_arithmetic("mul", dst, left, right, function.types, names, initialize))
 			(IR.Divide | IR.Remainder)(dst, left, right)
-				let numerator = "signed_value(" + names[!left] + ")"
-				let denominator = "signed_value(" + names[!right] + ")"
-				lines = lines.append("if (" + denominator + " == 0) s_panic(\"division by zero\");\n")
-				lines = lines.append("if (" + numerator + " == INT64_MIN && " + denominator + " == -1) s_panic(\"integer overflow\");\n")
-				var op = " / "
-				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder)
-					op = " % "
-				lines = lines.append(names[!dst] + " = " + numerator + op + denominator + ";\n")
+				if function.types[!dst] != IR.TYPE_I64
+					var op = "div"
+					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder)
+						op = "rem"
+					lines = lines.append(array_arithmetic(op, dst, left, right, function.types, names, initialize))
+				else
+					let numerator = "signed_value(" + names[!left] + ")"
+					let denominator = "signed_value(" + names[!right] + ")"
+					lines = lines.append("if (" + denominator + " == 0) s_panic(\"division by zero\");\n")
+					lines = lines.append("if (" + numerator + " == INT64_MIN && " + denominator + " == -1) s_panic(\"integer overflow\");\n")
+					var op = " / "
+					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder)
+						op = " % "
+					lines = lines.append(names[!dst] + " = " + numerator + op + denominator + ";\n")
 			IR.BitAnd(dst, left, right)
 				lines = lines.append(names[!dst] + " = " + names[!left] + " & " + names[!right] + ";\n")
 			IR.BitOr(dst, left, right)

@@ -466,7 +466,7 @@ Callbacks follow the purity rules of 5.5. Results preserve the specified shape a
 ### 7.5 Broadcasting and numerical operations
 
 - Dimensions align from the right and must match or have size 1; scalars broadcast to compatible arrays.
-- Rank mismatches are compile-time errors where rank is static. Remaining shape mismatches are reported explicitly; whether a higher-level API uses checked results or panics is undecided.
+- Rank mismatches are compile-time errors where rank is static. Remaining shape mismatches are reported explicitly. Rank-one arithmetic operators trap on incompatible lengths; higher-level checked APIs remain open. A dimension of size one broadcasts to size zero, producing an empty result.
 - Matrix multiplication is a separate operation. Conditions require scalar booleans. `&`, `|`, and `~` operate elementwise on boolean arrays.
 - Arithmetic operators on arrays are elementwise with broadcasting. Elementwise comparisons use named functions (`equal`, `greater`, and so on); `==` on arrays is whole-value equality (6.5).
 - `reshape` and `transpose` preserve value semantics. Arbitrary strided views and advanced indexing are deferred; physical storage choices are implementation details.

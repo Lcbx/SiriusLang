@@ -589,6 +589,69 @@ S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
     if (n && values) memcpy(a->data, values, n * sizeof(int64_t));
     return a;
 }
+/* Shape validation precedes allocation and element evaluation. In particular,
+   broadcasting length 1 against length 0 produces length 0. */
+static size_t s_i64_binary_length(const S_Array_i64 *a, const S_Array_i64 *b) {
+    if (!a && !b) s_panic("array arithmetic requires an array");
+    if (!a) return b->length;
+    if (!b) return a->length;
+    if (a->length == b->length || b->length == 1) return a->length;
+    if (a->length == 1) return b->length;
+    s_panic("array shape mismatch");
+}
+static inline int64_t s_i64_bits(uint64_t bits) {
+    int64_t value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+static inline int64_t s_i64_add_cell(int64_t a, int64_t b) {
+    return s_i64_bits((uint64_t)a + (uint64_t)b);
+}
+static inline int64_t s_i64_sub_cell(int64_t a, int64_t b) {
+    return s_i64_bits((uint64_t)a - (uint64_t)b);
+}
+static inline int64_t s_i64_mul_cell(int64_t a, int64_t b) {
+    return s_i64_bits((uint64_t)a * (uint64_t)b);
+}
+static inline void s_i64_check_divisor(int64_t a, int64_t b) {
+    if (b == 0) s_panic("division by zero");
+    if (a == INT64_MIN && b == -1) s_panic("integer overflow");
+}
+static inline int64_t s_i64_div_cell(int64_t a, int64_t b) {
+    s_i64_check_divisor(a, b);
+    return a / b;
+}
+static inline int64_t s_i64_rem_cell(int64_t a, int64_t b) {
+    s_i64_check_divisor(a, b);
+    return a % b;
+}
+/* Select the broadcast case once, not once per element. The result is a
+   fresh allocation; input arrays may alias each other. No mutable view or
+   ownership credit escapes from an input. Empty results evaluate no cells. */
+#define I64_BINARY_KERNEL(op) \
+S_Array_i64 *s_array_i64_##op(const S_Array_i64 *a, int64_t lhs, \
+                             const S_Array_i64 *b, int64_t rhs) { \
+    size_t n = s_i64_binary_length(a, b); \
+    S_Array_i64 *out = s_array_i64_make(n, NULL); \
+    if (!n) return out; \
+    if (!a || (a->length == 1 && n != 1)) { \
+        if (a) lhs = a->data[0]; \
+        for (size_t i = 0; i < n; ++i) out->data[i] = s_i64_##op##_cell(lhs, b->data[i]); \
+    } else if (!b || (b->length == 1 && n != 1)) { \
+        if (b) rhs = b->data[0]; \
+        for (size_t i = 0; i < n; ++i) out->data[i] = s_i64_##op##_cell(a->data[i], rhs); \
+    } else { \
+        for (size_t i = 0; i < n; ++i) out->data[i] = s_i64_##op##_cell(a->data[i], b->data[i]); \
+    } \
+    return out; \
+}
+I64_BINARY_KERNEL(add)
+I64_BINARY_KERNEL(sub)
+I64_BINARY_KERNEL(mul)
+I64_BINARY_KERNEL(div)
+I64_BINARY_KERNEL(rem)
+#undef I64_BINARY_KERNEL
+
 S_Array_i64 *s_array_i64_retain(S_Array_i64 *a) {
 #ifdef SIRIUS_EMPTY_I64_SENTINEL
     if (s_i64_is_empty_sentinel(a)) return a;

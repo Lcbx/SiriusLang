@@ -36,6 +36,13 @@ void s_string_register_literals(const S_String *pool, size_t count);
 #endif
 
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values);
+/* Borrow both inputs; NULL denotes a scalar operand. Return one owned array.
+   At least one operand is an array; rank-one lengths must match or be one. */
+S_Array_i64 *s_array_i64_add(const S_Array_i64 *left, int64_t lhs, const S_Array_i64 *right, int64_t rhs);
+S_Array_i64 *s_array_i64_sub(const S_Array_i64 *left, int64_t lhs, const S_Array_i64 *right, int64_t rhs);
+S_Array_i64 *s_array_i64_mul(const S_Array_i64 *left, int64_t lhs, const S_Array_i64 *right, int64_t rhs);
+S_Array_i64 *s_array_i64_div(const S_Array_i64 *left, int64_t lhs, const S_Array_i64 *right, int64_t rhs);
+S_Array_i64 *s_array_i64_rem(const S_Array_i64 *left, int64_t lhs, const S_Array_i64 *right, int64_t rhs);
 S_Array_i64 *s_array_i64_retain(S_Array_i64 *arr);
 void s_array_i64_release(S_Array_i64 *arr);
 S_Optional_i64 s_array_i64_get(const S_Array_i64 *arr, int64_t index);

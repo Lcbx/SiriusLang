@@ -28,16 +28,24 @@ def allocation(instruction: IR.Instruction, function: IR.Function, table: IR.Typ
 			if IR.has_managed_children(table, element)
 				return Site("array-managed", len(inputs))
 			return Site("array-trivial", len(inputs))
+		(IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder)(dst, left, right)
+			if function.types[!dst] != IR.TYPE_I64
+				return Site("array-i64-computed", -1)
+			return Site("", -1)
+		IR.Negate(dst, input)
+			if function.types[!dst] != IR.TYPE_I64
+				return Site("array-i64-computed", -1)
+			return Site("", -1)
 		IR.MakeDict
 			return Site("dictionary", -1)
-		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake
+		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Not | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake
 			return Site("", -1)
 
 # Only these results are known to contain no backing identities from their
 # inputs. In particular MakeArray is fresh *but* can retain element backings.
 def fresh_without_children(instruction: IR.Instruction) -> bool
 	let tag = IR.Instruction.index(instruction)
-	return tag == IR.Instruction.index(IR.StringConstant) or tag == IR.Instruction.index(IR.StringConcat) or tag == IR.Instruction.index(IR.StringConcatMany) or tag == IR.Instruction.index(IR.StringSlice) or tag == IR.Instruction.index(IR.StringFormat) or tag == IR.Instruction.index(IR.StringJoin) or tag == IR.Instruction.index(IR.MakeDict) or tag == IR.Instruction.index(IR.Arguments) or tag == IR.Instruction.index(IR.ReadText)
+	return tag == IR.Instruction.index(IR.StringConstant) or tag == IR.Instruction.index(IR.StringConcat) or tag == IR.Instruction.index(IR.StringConcatMany) or tag == IR.Instruction.index(IR.StringSlice) or tag == IR.Instruction.index(IR.StringFormat) or tag == IR.Instruction.index(IR.StringJoin) or tag == IR.Instruction.index(IR.MakeDict) or tag == IR.Instruction.index(IR.Arguments) or tag == IR.Instruction.index(IR.ReadText) or tag == IR.Instruction.index(IR.Add) or tag == IR.Instruction.index(IR.Subtract) or tag == IR.Instruction.index(IR.Multiply) or tag == IR.Instruction.index(IR.Divide) or tag == IR.Instruction.index(IR.Remainder) or tag == IR.Instruction.index(IR.Negate)
 
 # Mark any receiver update, even fixed-size updates and inline field stores.
 # CoW can preserve or replace the backing identity; neither is assumed here.

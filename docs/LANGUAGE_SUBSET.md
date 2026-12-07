@@ -8,7 +8,7 @@ This reference describes the active native compiler, not the full [language desi
 | --- | --- | --- |
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `bool`; wrapping integer arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
-| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
+| Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
@@ -415,6 +415,22 @@ parameters and results, `len(array)`, `.append(value)`, checked `[!index]`
 reads, `for item in array`, and mutable local indexed updates (`a[!i] = value`,
 `a[!i] += value`, etc.) work through the native backend. Negative indices count
 from the end for both checked `[!index]` and optional `[?index]` reads.
+Numerical operators `+`, `-`, `*`, `/`, `%` and unary `-` accept ordinary
+`Array[i64]`. Binary operations accept another integer array or an `i64`
+scalar in either order. Equal lengths are used directly; length one
+broadcasts to the other length, including zero. Other length mismatches
+trap before evaluating cells. Empty results perform no cell operations.
+Integer wrapping and division/remainder traps match scalar operations.
+Each kernel returns a fresh owned array, preserving input snapshots.
+For example, `rows.mass = rows.mass * 3 + [1]` computes two array results
+then replaces the column after checking its length. There is no fusion yet.
+Nested arrays and direct SoA arithmetic are not numeric operands. Use
+`Array[i64]()` for an empty arithmetic operand without an expected type.
+Result inference handles known integer literals and parameter-derived
+arrays; a generic result depending on two independent untyped operands
+can still require an explicit return annotation. See
+[arithmetic kernels](../benchmarks/numerics/array-arithmetic.md).
+
 An empty literal `[]` takes its element type from an expected array type in an
 annotated binding, reassignment to a mutable array binding, typed return,
 typed function argument, record constructor, nested contextually typed array

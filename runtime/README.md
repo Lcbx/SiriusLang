@@ -10,6 +10,19 @@ cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 
 The committed C seed and compiler/IR drivers link this same runtime.
 
+## Integer array arithmetic
+
+`S_Array_i64` kernels (`s_array_i64_add`, `sub`, `mul`, `div`, `rem` with
+that prefix) borrow both operands and return an owned exact-length result.
+A null array pointer denotes its separate scalar argument. At least one
+operand must be an array. Shapes must match or have a singleton operand;
+length one broadcasts to zero as well. The shape check precedes allocation
+and the element loops. No mutable aliases or input credits escape. The
+kernels use portable C11 unsigned wrapping and checked signed division;
+the compiler can auto-vectorize nontrapping loops. Each result participates
+in ordinary integer-array allocation and ARC accounting. No additional
+runtime flags are needed.
+
 ## Experimental SoA
 
 Explicit `SoA[Record]` is an inline aggregate of ordinary independently
