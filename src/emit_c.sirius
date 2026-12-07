@@ -815,6 +815,8 @@ def array_item_helpers(table: IR.TypeTable, soa: bool) -> string
 				let member = "value.f" + str(field)
 				parts = parts.append("static inline " + c + " array_get_" + name + "_field_" + str(field) + "(const S_Array *a, int64_t i) { " + c + "value = {0}; S_SoaColumn column = s_array_soa_field(a, " + str(field) + ", sizeof(" + member + ")); size_t index = s_soa_column_index(column, i); memcpy(&" + member + ", column.data + index * sizeof(" + member + "), sizeof(" + member + ")); return value; }\n")
 			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "value = {0}; if (!s_array_read_soa(a, managed_array_index(a, i), &value)) s_panic(\"index out of bounds\"); return value; }\n")
+		elif not layout.managed_elements
+			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { return *(" + c + "const *)s_array_trivial_at(a, i, sizeof(" + c + ")); }\n")
 		else
 			parts = parts.append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + c + "const *ptr = s_array_at(a, managed_array_index(a, i)); if (!ptr) s_panic(\"index out of bounds\"); return " + retain_value(table, element, "*ptr") + "; }\n")
 	return "".join(parts)
@@ -1010,9 +1012,11 @@ def array_set_statement(table: IR.TypeTable, type: i64, target: string, index: s
 	let layout = array_layout(table, type)
 	if layout.storage == CGenericArray()
 		if layout.element == IR.TYPE_BOOL
-			return "{ bool array_item = " + item + " != 0; s_array_set(&" + target + ", managed_array_index(" + target + ", signed_value(" + index + ")), &array_item); }\n"
+			return "{ bool array_item = " + item + " != 0; s_array_trivial_set(&" + target + ", signed_value(" + index + "), &array_item, sizeof array_item); }\n"
+		if not layout.managed_elements
+			return "s_array_trivial_set(&" + target + ", signed_value(" + index + "), &" + item + ", sizeof(" + c_type(layout.element, table) + "));\n"
 		return "s_array_set(&" + target + ", managed_array_index(" + target + ", signed_value(" + index + ")), &" + item + ");\n"
-	return "s_array_i64_set(&" + target + ", array_index(" + target + ", signed_value(" + index + ")), signed_value(" + item + "));\n"
+	return "s_array_i64_write_cell(&" + target + ", signed_value(" + index + "), signed_value(" + item + "));\n"
 
 def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[string], record: i64, path: Array[i64], kind: IR.FieldUpdateKind, key: i64, value: i64, takes: Array[i64]) -> string
 	var lines = Array[string]()
@@ -2091,7 +2095,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						let read = helper + "(" + names[!input] + ", signed_value(" + names[!subscript] + "))"
 						lines = lines.append(store_value(table, element, names[!dst], read, initialize))
 					else
-						lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_get_checked(" + names[!input] + ", array_index(" + names[!input] + ", signed_value(" + names[!subscript] + ")));\n")
+						lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_read_cell(" + names[!input] + ", signed_value(" + names[!subscript] + "));\n")
 			IR.ArrayAppendTake(dst, input, item, take_item)
 				if IR.is_soa(table, function.types[!input])
 					let type = function.types[!input]

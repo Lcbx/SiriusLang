@@ -47,8 +47,8 @@ def main():
         for flags in ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops']):
             run(compiler, *flags, DRIVERS / 'field_replace.sirius', c)
             code = c.read_text()
-            assert re.search(r's_array_i64_set\(&\w+\[\d+\]\.f', code), flags
-            assert re.search(r's_array_set\(&\w+\[\d+\]\.f', code), flags
+            assert re.search(r's_array_i64_write_cell\(&\w+\[\d+\]\.f', code), flags
+            assert re.search(r's_array_trivial_set\(&\w+\[\d+\]\.f', code), flags
             if not flags or flags == ['--reuse-slots']:
                 assert re.search(r's_array_set_item_take\(&\w+\[\d+\]\.f', code), flags
             compile_rewrite_c(cc, c, binary, audit)

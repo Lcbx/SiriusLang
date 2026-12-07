@@ -1135,22 +1135,6 @@ typedef struct {
     unsigned char *data;
 } S_SoaBuffer;
 #endif
-struct S_Array {
-    size_t refcount, length, capacity, size;
-    S_CopyElem copy;
-    S_DropElem drop;
-    void *data;
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    const S_SoaLayout *soa;
-#endif
-#ifdef SIRIUS_ARRAY_SITE_PROFILE
-    size_t profile_site;
-#endif
-#ifdef SIRIUS_ARC_AUDIT
-    S_ArcAuditScan audit_element;
-    bool audit_configured;
-#endif
-};
 /* Optional constructor-lineage attribution. The extra header word and
    diagnostic table are not part of ordinary builds. A clone inherits the
    source constructor site, even when it is produced in another function. */

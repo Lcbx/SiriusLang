@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef int64_t S_i64;
 typedef double S_f64;
@@ -250,6 +251,95 @@ S_Array *s_array_append(S_Array *owned, const void *item);
 S_Array *s_array_append_item_take(S_Array *owned, const void *item);
 void s_array_set(S_Array **owned, int64_t index, const void *item);
 void s_array_set_item_take(S_Array **owned, int64_t index, const void *item);
+
+/* Internal generated-C ABI. The trivial-cell fast paths need the same physical
+   layout as the runtime; keep the definition single-source. Other callers
+   should continue to use the ordinary collection API. */
+struct S_Array {
+    size_t refcount, length, capacity, size;
+    S_CopyElem copy;
+    S_DropElem drop;
+    void *data;
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    const S_SoaLayout *soa;
+#endif
+#ifdef SIRIUS_ARRAY_SITE_PROFILE
+    size_t profile_site;
+#endif
+#ifdef SIRIUS_ARC_AUDIT
+    S_ArcAuditScan audit_element;
+    bool audit_configured;
+#endif
+};
+
+/* Checked trivial cells, never an escaping borrowed span. Normalize a negative index
+   without signed overflow; check before detaching a shared receiver. The
+   compiler supplies an independent RHS of the exact storage type.
+   No ownership/profile work is skipped on the shared-buffer slow path. */
+static inline int64_t s_array_cell_index(size_t n, int64_t i) {
+    if (i < 0 && n <= INT64_MAX && i >= -(int64_t)n) i += (int64_t)n;
+    if (i < 0 || (uint64_t)i >= n) s_panic("index out of bounds");
+    return i;
+}
+static inline int64_t s_array_i64_read_cell(const S_Array_i64 *a, int64_t i) {
+    if (!a) s_panic("null array");
+    i = s_array_cell_index(a->length, i);
+#ifdef SIRIUS_ARRAY_CELL_SLOW
+    return s_array_i64_get_checked(a, i);
+#else
+    return a->data[i];
+#endif
+}
+static inline void s_array_i64_write_cell(S_Array_i64 **owned, int64_t i, int64_t value) {
+    S_Array_i64 *a = *owned;
+    if (!a) s_panic("null array");
+    i = s_array_cell_index(a->length, i);
+#ifndef SIRIUS_ARRAY_CELL_SLOW
+    if (a->refcount == 1) { a->data[i] = value; return; }
+#endif
+    s_array_i64_set(owned, i, value);
+}
+static inline void s_array_check_trivial(const S_Array *a, size_t width) {
+    if (a->size != width || a->copy || a->drop) s_panic("invalid trivial array storage");
+}
+/* The emitter loads the typed value immediately; the pointer cannot survive
+   a MIR instruction, let alone a mutation or a callback. */
+static inline const void *s_array_trivial_at(const S_Array *a, int64_t i, size_t width) {
+    if (!a) s_panic("index out of bounds");
+    i = s_array_cell_index(a->length, i);
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (a->soa) s_panic("SoA array has no addressable row");
+#endif
+    s_array_check_trivial(a, width);
+#ifdef SIRIUS_ARRAY_CELL_SLOW
+    return s_array_at(a, i);
+#else
+    return (const char *)a->data + (size_t)i * width;
+#endif
+}
+static inline void s_array_trivial_set(S_Array **owned, int64_t i, const void *value, size_t width) {
+    S_Array *a = *owned;
+    if (!a) s_panic("index out of bounds");
+    i = s_array_cell_index(a->length, i);
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    /* Legacy automatic SoA stores the packed column width in size, not
+       the padded C row width. Scatter through the existing runtime path. */
+    if (a->soa) {
+        if (a->soa->row_size != width || a->copy || a->drop) s_panic("invalid trivial array storage");
+        s_array_set(owned, i, value);
+        return;
+    }
+#endif
+    s_array_check_trivial(a, width);
+#ifndef SIRIUS_ARRAY_CELL_SLOW
+    if (a->refcount == 1) {
+        memcpy((char *)a->data + (size_t)i * width, value, width);
+        return;
+    }
+#endif
+    s_array_set(owned, i, value);
+}
+
 S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdrop,
                    S_CopyElem vcopy, S_DropElem vdrop, S_HashKey hash, S_EqualKey eq);
 S_Dict *s_dict_retain(S_Dict *d);
