@@ -21,7 +21,9 @@ binary64 evaluation and round-to-nearest. Use `-ffp-contract=off`; generated
 floating-point functions request no implicit contraction, but Clang
 `-ffp-contract=fast` can override source pragmas. Generic array cells of `double` need no
 managed-child callbacks. Both generated floating C and the runtime reject
-fast-math and non-binary64 evaluation.
+fast-math and non-binary64 evaluation. Explicit scalar FMA uses C11 `fma`
+from `<math.h>`; it performs a single rounding, regardless of hardware
+instruction selection.
 
 ## Numerical array arithmetic
 
@@ -39,7 +41,10 @@ rule for the unfused kernels and the emitter's straight-line expression DAGs.
 `s_array_f64_add`, `sub`, `mul`, `div` borrow ordinary trivial-cell `S_Array`
 buffers or scalar operands using the same broadcasting traversal. The separate
 `s_array_f64_neg` kernel preserves signed zero. Float division follows IEEE
-binary64, not the integer trap rules. Unfused floating kernels allocate a fresh
+binary64, not the integer trap rules. Intrinsic array helpers are now generated in C by the compiler, with one
+array/scalar pair per operand. They validate the entire broadcast shape
+before allocation or cell evaluation and directly call the scalar intrinsic.
+Unfused floating kernels allocate a fresh
 exact-length generic buffer with no child callbacks. Fused floating kernels
 use the internal `s_array_f64_data` read-only span and either `s_array_f64_make`
 for fresh storage or `s_array_f64_unique_data` for a transferred unique buffer.

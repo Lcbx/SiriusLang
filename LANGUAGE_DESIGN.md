@@ -23,7 +23,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 - Pure value semantics: no aliasing surprises, easy parallelism, and replays and undo that are almost free.
 - Array programming as a core feature: fusion, SIMD, and explicit column-oriented collections.
 - Predictable performance, with tooling that shows where it is lost.
-- Deterministic numerics: the same program gives the same results on every machine.
+- Predictable numerics: strict arithmetic by default, explicit contraction and defined transformations. Cross-platform bit-identical floating-point results are not a language guarantee.
 - A compiler small enough to understand and self-host, built on one typed MIR that serves native compilation and interpretation alike.
 
 **Non-goals**
@@ -261,7 +261,7 @@ def main() -> i64
 
 - **Escaping closures** (captures that are stored in a value or returned) are not part of v1. If added, they will be a separate, explicitly costed feature (D2).
 
-**Callback purity.** Callbacks to `map`, `filter`, `generate`, and similar may run in any order: sequentially, vectorized, fused, or in parallel. They must therefore be pure, and **every `Fn` is pure by definition** (proposed): a function is pure when it performs no I/O or FFI call and calls only pure functions. Purity is inferred transitively with no surface annotation; an impure function cannot be converted to `Fn`, and the error names the first impure call in the chain. Sequenced effects are written with loops, not callbacks. Local variables and local mutation are permitted; inputs, explicit context, and captured values are immutable. A parallel operation runs in parallel only when its captured values are flat as well (8.1). Panics are permitted; see 5.6 and 7.6 for how a failing element is reported.
+**Callback purity.** Callbacks to `map`, `filter`, `generate`, and similar may run in any order: sequentially, vectorized, fused, or in parallel. They must therefore be pure, and **every `Fn` is pure by definition** (proposed): a function is pure when it performs no observable I/O and calls only pure functions. All C externals are assumed pure by contract (§13.1). Purity of Sirius functions is inferred transitively with no surface annotation; an impure function cannot be converted to `Fn`, and the error names the first impure call in the chain. Sequenced effects are written with loops, not callbacks. Local variables and local mutation are permitted; inputs, explicit context, and captured values are immutable. A parallel operation runs in parallel only when its captured values are flat as well (8.1). Panics are permitted; see 5.6 and 7.6 for how a failing element is reported.
 
 ### 5.6 Errors and fatal failures
 
@@ -282,7 +282,7 @@ def main() -> i64
 - **Checked and saturating arithmetic** are named functions, not operators (proposed, D18): `checked_add(a, b) -> Optional[i64]`, `saturating_add(a, b) -> i64`, and likewise for `sub`, `mul`, and `neg`. Wrapping stays the operator default.
 - Signed `/` truncates toward zero and `%` has the dividend's sign. Both trap as listed in 5.6. `/` is type-directed (proposed, D7): truncating on integers and IEEE division on floats, which strict numeric typing makes unambiguous. Draft 0.1's float-valued `/` on integers is not adopted, and there is no `//`; `div_floor` and `rem_euclid` are library functions.
 - Bitwise `&`, `|`, `<<`, and `>>` operate on `i64`. They are distinct from `|` in type-union expressions and from elementwise `&`, `|`, `~` on boolean arrays.
-- Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded, bit-identical across execution modes (7.6). The scalar and rank-one array `f64` subset is implemented; see the [supported subset](docs/LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
+- Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded (7.6). The scalar and rank-one array `f64` subset is implemented; see the [supported subset](docs/LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
 - `Vec2`, `Vec3`, `Vec4`, `Mat4`, and similar small vector types are ordinary records, not special SIMD registers (7.3).
 
 ### 6.2 Structural records
@@ -483,18 +483,18 @@ Functions accept compatible scalars or arrays. Reductions initially operate over
 
 ### 7.6 Determinism
 
-- Reductions (`sum`, `dot`, and similar) are defined as a **fixed-shape tree over a virtual lane width**, independent of hardware. The same program gives the same bits on SSE2, AVX2, and NEON. The same tree defines the semantics of parallel reductions, replacing a sequential left-to-right order.
+- A **fixed-shape tree over a virtual lane width** remains a proposed reduction policy (D16) to make evaluation order explicit and independent of vectorization. Its purpose is predictable reductions, not a guarantee of matching floating-point bits on every platform.
 - **Virtual lane width (proposed, D16):** 8 elements for every element type. A tail shorter than 8 is padded with the operation's identity, which for addition is `-0.0`, so `sum([-0.0])` is `-0.0`. The empty sum is `+0.0`.
-- FMA contraction is explicit, not automatic.
+- FMA contraction is explicit, not automatic. `fma(a, b, c)` computes the product plus the addend with a single rounding to the operand floating type. Ordinary `a * b + c` rounds each operation separately. `fma` accepts matching floating scalars or arrays, with the usual broadcasting rules and no implicit numeric conversion.
 - `@fast` opts a function out of these guarantees (proposed, D17). It applies per function, lexically. It drops only the reassociation and FMA-contraction constraints, never traps or integer wrapping, and an inlined callee keeps its own mode.
-- `Dict` iteration order is unspecified, so computations, formatting, serialization and effects that depend on that order are outside the cross-implementation determinism guarantee. Use an explicit ordering or `OrderedDict` when order matters. `OrderedDict` preserves the insertion order of its input operations, not a canonical sorted order.
+- `Dict` iteration order is unspecified, so computations, formatting, serialization and effects that depend on that order are not reproducible by contract. Use an explicit ordering or `OrderedDict` when order matters. `OrderedDict` preserves the insertion order of its input operations, not a canonical sorted order.
 - Decimal literals must parse to correctly rounded values in every execution mode.
 - When several elements of a vectorized or parallel operation trap, the failure at the lowest element index is reported (proposed, D4). The choice is deterministic.
-- Result: lockstep netcode, replays, and reproducible tests are possible when programs use deterministic operations and do not depend on unspecified collection order.
+- Cross-platform bit-identical numerical results are not guaranteed, including results of mathematical C library functions. Strict arithmetic and explicit contraction still apply to Sirius operations. Applications needing bitwise reproducibility across targets must choose and validate appropriate implementations.
 
 ### 7.7 Execution independence
 
-Hardware selection, vector width and instruction selection do not alter the deterministic semantics above. See [CPU targeting](docs/LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
+Hardware selection, vector width and instruction selection must respect the defined arithmetic and transformation semantics above; platform-specific floating-point library results may differ. See [CPU targeting](docs/LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
 
 ## 8. Memory Model
 
@@ -595,7 +595,7 @@ export def process(data)
 - One module per source file, named from its path relative to a source root (`Math/Stats.sirius` is `Math.Stats`). Case-sensitive names must resolve unambiguously; optional `namespace` declarations are deferred.
 - `import Math.Stats alias Stats` provides qualified access. Declarations are private by default; `export` makes them public, and `export Alias.member alias Name` re-exports a public member under a chosen name (omitting `alias Name` keeps the original name). Namespace-wide re-exports are deferred. There are no wildcard imports and no runtime module objects.
 - Imports are initially acyclic and resolved independently of statement order. Structural records stay compatible across modules; generic specialization uses the defining declaration and canonical concrete types.
-- Module-level `let` bindings are evaluated at **compile time** and cause no runtime module initialization. Evaluation is pure by default (no I/O or FFI); effectful compile-time code requires an explicit per-package opt-in, and every compile-time result that reaches an exported signature or constant is part of the interface fingerprint (proposed, D28).
+- Module-level `let` bindings are evaluated at **compile time** and cause no runtime module initialization. Evaluation is pure by default (no I/O; arbitrary native C is not available to the interpreter); effectful compile-time code requires an explicit per-package opt-in, and every compile-time result that reaches an exported signature or constant is part of the interface fingerprint (proposed, D28).
 
 **Separate compilation.** Module interfaces preserve exported types, signatures, layouts, inferred conventions and generic definitions needed for specialization. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. Artifact formats and ABI details are implementation work; see [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
@@ -616,9 +616,52 @@ Native compilation and eventual interpretation must share the same typed MIR val
 
 The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
+### 13.1 C interop (D33)
+
+```sirius
+inline C """
+    #include <math.h>
+    static bool is_even(int64_t x) { return x % 2 == 0; }
+"""
+
+extern C def sqrt(x: f64) -> f64
+export extern C def is_even(x: i64) -> bool
+```
+
+`inline C` introduces module-level raw C source. `extern C def` declares a
+native function with explicit parameter and result types; the symbol has the
+same spelling in C. Normal Sirius visibility, qualified imports and call typing
+apply. Native code is a trusted extension, not inspected by Sirius. The initial
+boundary supports `i64`, `f64` and `bool` as C `int64_t`, `double` and `bool`.
+String conversions and their lifetime and NUL policy, opaque types, records and
+borrowed buffers require separate ABI decisions. There is no implicit ownership
+transfer or callback ABI in the initial boundary.
+
+**Purity contract.** Every external C function is assumed observationally pure,
+without annotations or an effect system for C. Results depend on explicit
+arguments and the fixed execution environment; temporary allocation and local
+mutation are allowed, but externally observable I/O, hidden state changes,
+retention or mutation of Sirius-owned memory, and changes to the caller's
+rounding mode or trap configuration are outside the contract. C math may set
+`errno` or floating-point status flags, but these must not be observable by
+Sirius code.
+Native code must not expose such effects through other externals. It must be
+safe to reorder independent calls and run them concurrently where the ordinary
+language permits. Violating the contract is outside Sirius's guarantees; the
+compiler does not verify C bodies, and no call count or effect order is promised.
+Purity does not imply totality, termination or absence of traps; speculative
+execution and duplication still require their own justification.
+
+Native C must obey the declared ABI and memory rules. Native source and Sirius
+runtime symbols share a C translation unit in the initial implementation;
+use non-conflicting names and do not alter generated-code or runtime contracts.
+Embedded C is native-only: an interpreter must reject a program containing
+these declarations or blocks until explicit support is designed. Numerical
+results need not match across C libraries or hardware platforms.
+
 ## 14. Open Decisions
 
-IDs (D1 to D33) are stable references. The deferred `OrderedDict` equality and API decisions are recorded in §6.5. Each entry is either **Open** or carries a **Proposed** resolution. A proposal is not accepted until explicitly promoted; until then it is a scheduling input, not settled design. Earlier design merge notes are available in the pre-removal repository revisions.
+IDs (D1 to D33) are stable references. The deferred `OrderedDict` equality and API decisions are recorded in §6.5. Entries distinguish **Open**, **Proposed**, and explicitly accepted portions. A proposal is not accepted until explicitly promoted; until then it is a scheduling input, not settled design. Earlier design merge notes are available in the pre-removal repository revisions.
 
 **Language semantics**
 
@@ -672,7 +715,7 @@ IDs (D1 to D33) are stable references. The deferred `OrderedDict` equality and A
 - **D30 Backends.** *Proposed ([backend requirements](docs/LANGUAGE_IMPLEMENTATION.md#134-c-backend-requirements)):* C only until M2 and M3; the interpreter is the fast-iteration backend; Cranelift and LLVM only on evidence.
 - **D31 Separate compilation.** *Proposed (11):* two-level fingerprints, with conventions and layouts in the interface hash. Open: the exact interface format.
 - **D32 Packages and build tooling.** Open: build system, dependency format, and how per-package lint settings and the compile-time effect opt-in are declared.
-- **D33 FFI.** *Proposed:* v1 covers scalars, `@layout(aos)` records, and borrowed `Array[scalar]` as a pointer and length, with no callbacks and no ownership transfer across the boundary. Open: everything beyond that.
+- **D33 FFI.** *Accepted initial contract (§13.1):* module-level `inline C`, scalar `extern C def`, all externals assumed pure, and native-only execution. Implemented for `i64`, `f64` and `bool`. No C effect annotations. Open: C strings, opaque types, `@layout(aos)` records, borrowed `Array[scalar]` pointer/length views, build/link directives, and anything beyond the scalar boundary.
 
 ## 15. Future Improvements
 

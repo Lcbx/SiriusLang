@@ -319,6 +319,7 @@ python tests/test_rewrite_array_fusion.py
 python tools/benchmark_array_fusion.py --cc clang --json .build/array-fusion.json
 # Same source and C, optional host-specific ISA:
 python tools/benchmark_array_fusion.py --cc clang --native --json .build/array-fusion-native.json
+python tools/benchmark_array_fusion.py --cc clang --cell f64 --fma --native --compare-reuse --json .build/fma.json
 ```
 
 The runner compares unfused auto-vectorized, fused scalar and fused

@@ -3,11 +3,11 @@ import emit_c alias Emit
 
 def entry(table: IR.TypeTable) -> IR.Module
 	let body = IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0)
-	return IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, [IR.TYPE_I64])], 0, table, "", 0)
+	return IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, [IR.TYPE_I64])], 0, table, "", 0)
 
 def typed_case(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64], expected: string) -> bool
 	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.verify_module(IR.Module([function], 0, table, "", 0)) == expected
+	return IR.verify_module(IR.plain_module([function], 0, table, "", 0)) == expected
 
 # The decoder checks exact IDs without building a second type array. The
 # static definition check must still reject undefined reads in dead code.
@@ -57,7 +57,7 @@ def decoded_types() -> bool
 	let main_types = [i, b]
 	let good_call = IR.owned_function("main", IR.plain_program(init.append(IR.Call(0, 1, [0, 0, 0, 1], IR.NoTransfer())).append(IR.Return(0)), 2, "", 0), [], i, main_types)
 	let bad_call = IR.owned_function("main", IR.plain_program(init.append(IR.Call(0, 1, [0, 0, 0, 0], IR.NoTransfer())).append(IR.Return(0)), 2, "", 0), [], i, main_types)
-	if IR.verify_module(IR.Module([good_call, helper], 0, table, "", 0)) != "" or IR.verify_module(IR.Module([bad_call, helper], 0, table, "", 0)) != mismatch
+	if IR.verify_module(IR.plain_module([good_call, helper], 0, table, "", 0)) != "" or IR.verify_module(IR.plain_module([bad_call, helper], 0, table, "", 0)) != mismatch
 		return false
 	# The admissibility proof comes from verify_types, not from slot uses.
 	var corrupt = record.table
@@ -140,7 +140,7 @@ def preparation_boundary() -> bool
 			return false
 	# Invalid raw bodies must still be rejected before ownership elaboration.
 	let bad = IR.owned_function("main", IR.plain_program([IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
-	let invalid = IR.Module([bad], 0, array.table, "", 7)
+	let invalid = IR.plain_module([bad], 0, array.table, "", 7)
 	return IR.prepare_emission(invalid, true, false, false).layout.error == IR.verify_module(invalid) and IR.verify_module(invalid) != ""
 
 def main() -> i64
@@ -223,50 +223,50 @@ def main() -> i64
 		return 24
 	# Explicit construction is type-checked at the IR boundary too.
 	let made = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, 0, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64, integer.id, IR.TYPE_I64])
-	if IR.verify_module(IR.Module([made], 0, integer.table, "", 0)) != ""
+	if IR.verify_module(IR.plain_module([made], 0, integer.table, "", 0)) != ""
 		return 25
 	let bad_dest = IR.owned_function("main", made.body, [], IR.TYPE_I64, [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_I64])
-	if IR.verify_module(IR.Module([bad_dest], 0, integer.table, "", 0)) != "main: optional constructor requires optional destination"
+	if IR.verify_module(IR.plain_module([bad_dest], 0, integer.table, "", 0)) != "main: optional constructor requires optional destination"
 		return 26
 	let bad_slot = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, -2, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, made.types)
-	if IR.verify_module(IR.Module([bad_slot], 0, integer.table, "", 0)) != "main: invalid optional payload slot"
+	if IR.verify_module(IR.plain_module([bad_slot], 0, integer.table, "", 0)) != "main: invalid optional payload slot"
 		return 27
 	let uninitialized = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, 2, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, made.types)
-	if IR.verify_module(IR.Module([uninitialized], 0, integer.table, "", 0)) != "main: undefined input slot"
+	if IR.verify_module(IR.plain_module([uninitialized], 0, integer.table, "", 0)) != "main: undefined input slot"
 		return 28
 	let bad_type = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "x"), IR.MakeOptional(1, 0, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_STRING, integer.id, IR.TYPE_I64])
-	if IR.verify_module(IR.Module([bad_type], 0, integer.table, "", 0)) != "main: slot type mismatch"
+	if IR.verify_module(IR.plain_module([bad_type], 0, integer.table, "", 0)) != "main: slot type mismatch"
 		return 29
 	let absent_constructor = IR.owned_function("main", IR.plain_program([IR.MakeOptional(0, -1, false), IR.OptionalDefault(1, 0, 3), IR.Constant(1, 9), IR.Return(1)], 2, "", 0), [], IR.TYPE_I64, [integer.id, IR.TYPE_I64])
-	if IR.verify_module(IR.Module([absent_constructor], 0, integer.table, "", 0)) != ""
+	if IR.verify_module(IR.plain_module([absent_constructor], 0, integer.table, "", 0)) != ""
 		return 30
 	# Typed join and dictionary cursor instructions reject incorrect layouts.
 	let strings = IR.intern_array(nested.table, IR.TYPE_STRING)
 	let join_code = IR.plain_program([IR.StringConstant(0, ","), IR.StringConstant(1, "a"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.StringJoin(3, 0, 2), IR.StringLength(4, 3), IR.Return(4)], 5, "", 0)
-	let joining = IR.Module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, strings.table, "", 0)
+	let joining = IR.plain_module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, strings.table, "", 0)
 	if IR.verify_module(joining) != "" or Emit.emit(joining).error != ""
 		return 31
 	let not_strings = IR.intern_array(strings.table, IR.TYPE_I64)
-	var join_bad = IR.Module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
+	var join_bad = IR.plain_module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
 	if IR.verify_module(join_bad) != "main: slot type mismatch"
 		return 32
 	let empty_bad = IR.plain_program([IR.StringConstant(0, ","), IR.MakeArray(2, [], IR.NoTransfer()), IR.StringJoin(3, 0, 2), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
-	join_bad = IR.Module([IR.owned_function("main", empty_bad, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
+	join_bad = IR.plain_module([IR.owned_function("main", empty_bad, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
 	if IR.verify_module(join_bad) != "main: join requires Array[string]"
 		return 33
 	let dict = IR.intern_dict(strings.table, IR.TYPE_STRING, IR.TYPE_I64)
 	let iter_code = IR.plain_program([IR.MakeDict(0), IR.Constant(1, -1), IR.DictNext(2, 0, 1), IR.DictKey(3, 0, 1), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
-	let iterating = IR.Module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
+	let iterating = IR.plain_module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
 	if IR.verify_module(iterating) != "" or Emit.emit(iterating).error != ""
 		return 34
-	let wrong_cursor = IR.Module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_STRING, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
+	let wrong_cursor = IR.plain_module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_STRING, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
 	if IR.verify_module(wrong_cursor) != "main: slot type mismatch"
 		return 35
-	let wrong_key = IR.Module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_I64, IR.TYPE_I64])], 0, dict.table, "", 0)
+	let wrong_key = IR.plain_module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_I64, IR.TYPE_I64])], 0, dict.table, "", 0)
 	if IR.verify_module(wrong_key) != "main: slot type mismatch"
 		return 36
 	let bad_iter_code = IR.plain_program([IR.Constant(0, 0), IR.Constant(1, -1), IR.DictNext(2, 0, 1), IR.DictKey(3, 0, 1), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
-	let bad_iter_source = IR.Module([IR.owned_function("main", bad_iter_code, [], IR.TYPE_I64, [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
+	let bad_iter_source = IR.plain_module([IR.owned_function("main", bad_iter_code, [], IR.TYPE_I64, [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
 	if IR.verify_module(bad_iter_source) != "main: invalid dictionary iteration"
 		return 37
 	# Optional[bool] was interned first: Optional[i64]'s ID differs from the
@@ -276,7 +276,7 @@ def main() -> i64
 	let main_body = IR.plain_program([IR.StringConstant(0, "a"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Call(3, 1, [2], IR.NoTransfer()), IR.OptionalDefault(4, 3, 6), IR.Constant(4, 9), IR.Output(4, IR.Integer(), false), IR.Constant(5, 0), IR.Return(5)], 6, "", 0)
 	let main_function = IR.owned_function("main", main_body, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, integer.id, integer.id, IR.TYPE_I64, IR.TYPE_I64])
 	let identity = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [integer.id], integer.id, [integer.id])
-	let module = IR.Module([main_function, identity], 0, nested.table, "", 0)
+	let module = IR.plain_module([main_function, identity], 0, nested.table, "", 0)
 	let args = arguments()
 	if len(args) == 2
 		let code = Emit.emit(module)

@@ -3,7 +3,7 @@ import ir alias IR
 # The logical descriptor and operand rules must not depend on the C layout.
 def checked(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> string
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.verify_module(IR.Module([f], 0, table, "", 0))
+	return IR.verify_module(IR.plain_module([f], 0, table, "", 0))
 
 def main() -> i64
 	let i = IR.TYPE_I64
@@ -65,7 +65,7 @@ def main() -> i64
 	let loan_prefix = prefix.append(IR.BorrowCopy(6, 3))
 	let valid_loan_body = IR.plain_program(loan_prefix.append(IR.ColumnRead(5, 6, 4, 0)).append(IR.ReturnTake(5, [2, 3])), len(loan_types), "", 0)
 	let valid_loan = IR.Function("main", valid_loan_body, [], i, loan_types, loans)
-	let loan_error = IR.verify_module(IR.Module([valid_loan], 0, soa.table, "", 0))
+	let loan_error = IR.verify_module(IR.plain_module([valid_loan], 0, soa.table, "", 0))
 	if loan_error != ""
 		print(loan_error)
 		return 17
@@ -74,7 +74,7 @@ def main() -> i64
 	for instruction in invalid_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ColumnRead(5, 6, 4, 0)).append(IR.ReturnTake(5, [2, 3])), len(loan_types), "", 0)
 		let f = IR.Function("main", body, [], i, loan_types, loans)
-		let failure = IR.verify_module(IR.Module([f], 0, soa.table, "", 0))
+		let failure = IR.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
 		var wanted = "main: mutation of borrowed slot"
 		if loan_case == 1
 			wanted = "main: borrow outlives stable owner or lexical lifetime"
@@ -114,7 +114,7 @@ def main() -> i64
 	let cleanup = [2, 3, 6, 7]
 	let positive_body = IR.plain_program(replace_loan.append(IR.ColumnRead(5, 8, 4, 0)).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
 	let positive = IR.Function("main", positive_body, [], i, replacement_loan_types, replacement_loans)
-	let positive_error = IR.verify_module(IR.Module([positive], 0, soa.table, "", 0))
+	let positive_error = IR.verify_module(IR.plain_module([positive], 0, soa.table, "", 0))
 	if positive_error != ""
 		print(positive_error)
 		return 23
@@ -122,7 +122,7 @@ def main() -> i64
 	for expected in ["main: mutation of borrowed slot", "main: borrow outlives stable owner or lexical lifetime"]
 		let body = IR.plain_program(replace_loan.append(IR.SetField(loan_target, 0, 6, false)).append(IR.ColumnRead(5, 8, 4, 0)).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
 		let invalid_loan = IR.Function("main", body, [], i, replacement_loan_types, replacement_loans)
-		let error = IR.verify_module(IR.Module([invalid_loan], 0, soa.table, "", 0))
+		let error = IR.verify_module(IR.plain_module([invalid_loan], 0, soa.table, "", 0))
 		if error != expected
 			print(error)
 			return 24

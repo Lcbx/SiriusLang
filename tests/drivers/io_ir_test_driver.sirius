@@ -3,7 +3,7 @@ import ir alias IR
 # Directly exercise the typed verifier, independent of source-level checks.
 def verify(body: IR.Program, types: Array[i64], table: IR.TypeTable) -> string
 	let main = IR.owned_function("main", body, [], IR.TYPE_I64, types)
-	return IR.verify_module(IR.Module([main], 0, table, "", 0))
+	return IR.verify_module(IR.plain_module([main], 0, table, "", 0))
 
 def main() -> i64
 	let optional = IR.intern_optional(IR.runtime_types(), IR.TYPE_STRING)

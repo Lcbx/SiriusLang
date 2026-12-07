@@ -3,7 +3,7 @@ import emit_c alias Emit
 
 def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.Module([f], 0, table, "", 0)
+	return IR.plain_module([f], 0, table, "", 0)
 
 def count(m: IR.Module, take: bool) -> i64
 	var n = 0
@@ -12,7 +12,7 @@ def count(m: IR.Module, take: bool) -> i64
 			IR.RewrapValue(dst, input, take_input)
 				if take_input == take
 					n += 1
-			IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake
+			IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake
 				let unused = 0
 	return n
 
@@ -45,17 +45,17 @@ def main() -> i64
 	let borrowed_prefix = prefix.append(IR.MakeRecord(7, h.id, [1], IR.NoTransfer())).append(IR.BorrowField(6, 7, 0))
 	let cleanup = [0, 1, 2, 4, 5, 7]
 	let borrowed = IR.Function("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6, true)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 7, -1])
-	if IR.verify_module(IR.Module([borrowed], 0, h.table, "", 0)) != "main: consume of borrowed slot"
+	if IR.verify_module(IR.plain_module([borrowed], 0, h.table, "", 0)) != "main: consume of borrowed slot"
 		return 7
 	let copy = IR.Function("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6, false)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, borrowed.borrows)
-	let copy_module = IR.Module([copy], 0, h.table, "", 0)
+	let copy_module = IR.plain_module([copy], 0, h.table, "", 0)
 	let copy_optimized = IR.drop_dead_values(copy_module)
 	if IR.verify_module(copy_optimized) != "" or count(copy_optimized, true) != 0
 		print(IR.verify_module(copy_optimized))
 		return 8
 	let live_code = prefix.append(IR.BorrowCopy(6, 1)).append(IR.RewrapValue(2, 1, true)).append(IR.ReadField(4, 6, 0, false)).append(IR.ReturnTake(3, cleanup))
 	let live = IR.Function("main", IR.plain_program(live_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 1, -1])
-	if IR.verify_module(IR.Module([live], 0, h.table, "", 0)) != "main: undefined input slot"
+	if IR.verify_module(IR.plain_module([live], 0, h.table, "", 0)) != "main: undefined input slot"
 		return 9
 	let emitted = Emit.emit(raw)
 	let reused = Emit.emit_reuse(raw)

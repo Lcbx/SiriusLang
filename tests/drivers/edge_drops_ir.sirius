@@ -13,7 +13,7 @@ def main() -> i64
 	let main_types = [i, t, t, i]
 	let main_code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "unused"), IR.StringConstant(2, "live"), IR.Call(3, 0, [1, 2, 0], IR.NoTransfer()), IR.Output(3, IR.Integer(), false), IR.Return(0)]
 	let entry = IR.owned_function("main", IR.plain_program(main_code, len(main_types), "", 0), [], i, main_types)
-	let raw = IR.Module([loop, entry], 1, IR.runtime_types(), "", 0)
+	let raw = IR.plain_module([loop, entry], 1, IR.runtime_types(), "", 0)
 	if IR.verify_module(raw) != ""
 		print(IR.verify_module(raw))
 		return 1

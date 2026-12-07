@@ -3,7 +3,7 @@ import ir alias IR
 # A taking read consumes only the receiver, even when the key is managed.
 def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.Module([f], 0, table, "", 0)
+	return IR.plain_module([f], 0, table, "", 0)
 
 def main() -> i64
 	let t = IR.TYPE_STRING
@@ -58,7 +58,7 @@ def main() -> i64
 	let bad_owner = loan_prefix.append(IR.ArrayRead(5, 2, 4, true)).append(IR.ArrayLength(4, 7)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
 	for code in [bad_borrow, bad_owner]
 		let f = IR.Function("main", IR.plain_program(code, len(types), "", 0), [], i, types, loans)
-		if IR.verify_module(IR.Module([f], 0, table, "", 0)) == ""
+		if IR.verify_module(IR.plain_module([f], 0, table, "", 0)) == ""
 			return 5
 	# Identity-loan canonicalization rewrites ordinary receivers and borrowed
 	# lookup keys, but leaves an explicit receiver transfer intact.
@@ -71,7 +71,7 @@ def main() -> i64
 	let expected: Array[IR.Instruction] = [IR.ArrayRead(5, 2, 4, false), IR.DictGet(6, 3, 0, true)]
 	let functions = [copy_function, key_function]
 	for n in 0..len(functions)
-		let canonical = IR.drop_dead_values(IR.Module([functions[!n]], 0, table, "", 0))
+		let canonical = IR.drop_dead_values(IR.plain_module([functions[!n]], 0, table, "", 0))
 		if IR.verify_module(canonical) != ""
 			return 10
 		if canonical.functions[!0].types[!7] != IR.NO_TYPE

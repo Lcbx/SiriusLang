@@ -27,7 +27,7 @@ def compact_test() -> i64
 	let code: Array[IR.Instruction] = [IR.Clear(2), IR.Constant(0, 0), IR.Branch(0, 5), IR.StringConstant(1, "live"), IR.Jump(5), IR.Clear(2), IR.Clear(2), IR.Clear(1), IR.Clear(1), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
 	let ranges = [IR.Lifetime(0, 11), IR.Lifetime(0, 11), IR.Lifetime(0, 11), IR.Lifetime(0, 11)]
 	let body = IR.Program(code, len(types), "", 42, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 11))
-	let module = IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+	let module = IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
 	let old = IR.verify_emission_layout(module, true, true)
 	if old.error != "" or not same_points(old.cleanups[!0].empty_clears, [0, 5, 6, 8])
 		print(old.error)
@@ -50,7 +50,7 @@ def compact_test() -> i64
 			return 23
 	let loop: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Clear(1), IR.Clear(1), IR.Branch(0, 6), IR.StringConstant(1, "loop"), IR.Jump(1), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
 	let loop_body = IR.plain_program(loop, 3, "", 0)
-	let loop_module = IR.Module([IR.owned_function("main", loop_body, [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
+	let loop_module = IR.plain_module([IR.owned_function("main", loop_body, [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
 	let result = IR.compact_emission_layout(loop_module, true)
 	if result.layout.error != ""
 		print(result.layout.error)
@@ -75,7 +75,7 @@ def compact_edges_test() -> i64
 	let code: Array[IR.Instruction] = [IR.Clear(2), IR.Nop(), IR.Constant(0, 0), IR.Branch(0, 10), IR.StringConstant(1, "live"), IR.Clear(1), IR.Nop(), IR.Jump(8), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2]), IR.Nop(), IR.Clear(2), IR.Jump(8)]
 	let ranges = [IR.Lifetime(0, 13), IR.Lifetime(0, 13), IR.Lifetime(0, 13), IR.Lifetime(0, 13)]
 	let body = IR.Program(code, len(types), "", 42, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 13))
-	let module = IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+	let module = IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
 	let expected: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Branch(0, 5), IR.StringConstant(1, "live"), IR.Clear(1), IR.Jump(5), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
 	for mode in 0..2
 		let result = IR.compact_emission_layout(module, mode == 1)
@@ -90,7 +90,7 @@ def compact_edges_test() -> i64
 				return 30
 	# A cycle containing only inert instructions must remain a cycle.
 	let cycle: Array[IR.Instruction] = [IR.Clear(1), IR.Constant(0, 0), IR.Branch(0, 5), IR.Nop(), IR.Jump(3), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
-	let cycle_module = IR.Module([IR.owned_function("main", IR.plain_program(cycle, 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
+	let cycle_module = IR.plain_module([IR.owned_function("main", IR.plain_program(cycle, 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
 	let result = IR.compact_emission_layout(cycle_module, true)
 	if result.layout.error != ""
 		print(result.layout.error)
@@ -121,7 +121,7 @@ def main() -> i64
 	let ranges = [IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(5, 6), IR.Lifetime(6, 8)]
 	let points = [0, 1, 2, 3, 4, 5, 6, 7]
 	let body = IR.Program(code, len(types), "", 17, IR.Lexical(ranges, points, 8))
-	let raw = IR.Module([IR.owned_function("main", body, [], i, types)], 0, IR.runtime_types(), "", 0)
+	let raw = IR.plain_module([IR.owned_function("main", body, [], i, types)], 0, IR.runtime_types(), "", 0)
 	let scoped = IR.drop_lexical_values(IR.elaborate_ownership(raw))
 	let error = IR.verify_module(scoped)
 	if error != ""

@@ -11,7 +11,7 @@ def same_intervals(left: Array[IR.SlotInterval], right: Array[IR.SlotInterval]) 
 # Test interval construction independently of the emitter's greedy assignment.
 def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> Array[IR.SlotInterval]
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	let m = IR.Module([f], 0, table, "", 0)
+	let m = IR.plain_module([f], 0, table, "", 0)
 	let verified = IR.verify_module_layout(m, true)
 	if verified.error != ""
 		print(verified.error)
@@ -24,7 +24,7 @@ def bounds(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) 
 
 def plan(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.CleanupPlan
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	let verified = IR.verify_module_layout(IR.Module([f], 0, table, "", 0), true)
+	let verified = IR.verify_module_layout(IR.plain_module([f], 0, table, "", 0), true)
 	if verified.error != ""
 		print(verified.error)
 		return IR.CleanupPlan([-1], [], [], [])
@@ -83,7 +83,7 @@ def main() -> i64
 	let types = [t, r, t, t, r, i]
 	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.MakeRecord(4, r, [0], IR.NoTransfer()), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
 	let f = IR.Function("main", IR.plain_program(loan, len(types), "", 0), [], i, types, [-1, -1, 1, 2, -1, -1])
-	let verified = IR.verify_module_layout(IR.Module([f], 0, record.table, "", 0), true)
+	let verified = IR.verify_module_layout(IR.plain_module([f], 0, record.table, "", 0), true)
 	if verified.error != ""
 		return 7
 	let l = verified.intervals[!0]
@@ -91,18 +91,18 @@ def main() -> i64
 		return 8
 	# Borrowed cells are never included in the return cleanup plan.
 	let borrowed_plan = verified.cleanups[!0]
-	let dense_plan = IR.verify_emission_layout(IR.Module([f], 0, record.table, "", 0), false, true)
+	let dense_plan = IR.verify_emission_layout(IR.plain_module([f], 0, record.table, "", 0), false, true)
 	if dense_plan.error != "" or len(dense_plan.intervals) != 0 or not one_return(dense_plan.cleanups[!0], [0, 4])
 		return 20
 	if not one_return(borrowed_plan, [0, 4]) or len(borrowed_plan.empty_clears) != 0
 		return 12
 	# The shared verification path must never return partial layout data.
 	let bad = IR.owned_function("bad", IR.plain_program([IR.Return(0)], 1, "", 0), [], i, [i])
-	let invalid = IR.Module([f, bad], 0, record.table, "", 0)
+	let invalid = IR.plain_module([f, bad], 0, record.table, "", 0)
 	let rejected = IR.verify_module_layout(invalid, true)
 	if rejected.error == "" or rejected.error != IR.verify_module(invalid) or len(rejected.intervals) != 0 or len(rejected.cleanups) != 0
 		return 9
-	let dense = IR.verify_module_layout(IR.Module([f], 0, record.table, "", 0), false)
+	let dense = IR.verify_module_layout(IR.plain_module([f], 0, record.table, "", 0), false)
 	if dense.error != "" or len(dense.intervals) != 0 or len(dense.cleanups) != 0
 		return 10
 	# Word-boundary slots, including the signed top bit of word zero.
@@ -140,7 +140,7 @@ def main() -> i64
 	let returned: Array[IR.Instruction] = [IR.StringConstant(0, "return"), IR.StringConstant(1, "other"), IR.ReturnTake(0, [0, 1])]
 	let helper = IR.owned_function("helper", IR.plain_program(returned, 2, "", 0), [], t, [t, t])
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], i, [i])
-	let exit_plan = IR.verify_module_layout(IR.Module([helper, entry], 1, table, "", 0), true)
+	let exit_plan = IR.verify_module_layout(IR.plain_module([helper, entry], 1, table, "", 0), true)
 	if exit_plan.error != "" or not one_return(exit_plan.cleanups[!0], [1])
 		return 18
 	# Slot 63 remains set on return, exercising the signed high bit.
@@ -197,7 +197,7 @@ def main() -> i64
 	# A shared CFG partition must cover both incoming edges of a loan use.
 	let cfg_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.Constant(6, 1), IR.Branch(6, 7), IR.Nop(), IR.MakeRecord(4, r, [0], IR.NoTransfer()), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
 	let cfg_function = IR.Function("main", IR.plain_program(cfg_code, 7, "", 0), [], i, types.append(b), [-1, -1, 1, 2, -1, -1, -1])
-	let cfg_module = IR.Module([cfg_function], 0, record.table, "", 0)
+	let cfg_module = IR.plain_module([cfg_function], 0, record.table, "", 0)
 	let cfg_dense = IR.verify_emission_layout(cfg_module, false, true)
 	let cfg_reused = IR.verify_emission_layout(cfg_module, true, true)
 	if cfg_dense.error != "" or cfg_reused.error != ""
@@ -215,14 +215,14 @@ def main() -> i64
 	let errors = ["main: path falls off program", "main: invalid jump target"]
 	for index in 0..len(invalid_codes)
 		let invalid_function = IR.owned_function("main", IR.plain_program(invalid_codes[!index], 2, "", 0), [], i, [i, b])
-		let invalid_module = IR.Module([invalid_function], 0, table, "", 0)
+		let invalid_module = IR.plain_module([invalid_function], 0, table, "", 0)
 		if IR.verify_module_layout(invalid_module, true).error != errors[!index] or IR.verify_module(invalid_module) != errors[!index] or IR.drop_dead_values(invalid_module).error != errors[!index]
 			return 34
 	# The entry row includes the parameter credit AND a possible loop-carried
 	# credit from the backedge to PC zero. Neither root has ordinary reads.
 	let entry_loop: Array[IR.Instruction] = [IR.Constant(1, 1), IR.Branch(1, 4), IR.StringConstant(2, "loop"), IR.Jump(0), IR.Constant(3, 0), IR.Return(3)]
 	let entry_helper = IR.owned_function("helper", IR.plain_program(entry_loop, 4, "", 0), [t], i, [t, b, t, i])
-	let entry_module = IR.Module([entry_helper, entry], 1, table, "", 0)
+	let entry_module = IR.plain_module([entry_helper, entry], 1, table, "", 0)
 	let loop_sparse = IR.verify_module_layout(entry_module, true)
 	let loop_full = IR.verify_emission_layout(entry_module, true, false)
 	if loop_sparse.error != "" or loop_full.error != "" or len(loop_full.cleanups) != 0

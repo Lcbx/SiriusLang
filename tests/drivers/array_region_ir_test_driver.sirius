@@ -4,7 +4,7 @@ import ir alias IR
 # coordinates remain valid, and malformed raw MIR is not hidden by outlining.
 def module(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64], lexical: IR.Lexical) -> IR.Module
 	let body = IR.Program(code, len(types), "", 0, lexical)
-	return IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
+	return IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
 
 def main() -> i64
 	let table = IR.runtime_types()

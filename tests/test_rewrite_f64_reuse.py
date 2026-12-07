@@ -122,28 +122,29 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         source, generated = root/'reuse.sirius', root/'reuse.c'
-        source.write_text(SOURCE, encoding='utf-8')
-        run_command([str(compiler), str(source), str(generated)], check=True, timeout=120)
-        text = generated.read_text(encoding='utf-8')
-        kernel = re.search(r'static inline S_Array \*(f\d+)\(S_Array \*p0, S_Array \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
-        assert kernel, 'missing emitted fused kernel'
-        assert 's_array_is_unique(p0) && p0 != p1' in text
-        assert 's_array_is_unique(p1)' not in text
-        generated.write_text(text[:text.index('int main(')] + PROBE.replace('KERNEL', kernel[1]), encoding='utf-8')
-        binary = executable_path(root/'probe')
-        env = dict(os.environ, SIRIUS_ARC_AUDIT_REPORT='1')
-        env.pop('SIRIUS_ARC_AUDIT_MIR_INTERVAL', None)
-        configurations = [audit, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',),
-                          audit + ('-DSIRIUS_LAZY_EMPTY_ARRAY_DATA',), audit + ('-O2', '-ffp-contract=off')]
-        if os.environ.get('SIRIUS_TEST_SANITIZERS'):
-            configurations.append(audit + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-        for flags in configurations:
-            compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
-            result = run_command([str(binary)], env=env, capture_output=True, timeout=30)
-            assert result.returncode == 0 and not result.stdout and b'Sirius ARC audit: clean exit' in result.stderr, (flags, result)
-            trap = run_command([str(binary), 'trap'], env=env, capture_output=True, timeout=30)
-            assert trap.returncode == 1 and b'array shape mismatch' in trap.stderr and b'input unchanged before shape trap' in trap.stderr, (flags, trap)
-    print('PASS f64 reuse: generic buffer identity, snapshots, singleton/empty, alias and shape guards, exact ARC')
+        for expression in ('a * 2.0 + b', 'fma(a, 2.0, b) + 0.0'):
+            source.write_text(SOURCE.replace('a * 2.0 + b', expression), encoding='utf-8')
+            run_command([str(compiler), str(source), str(generated)], check=True, timeout=120)
+            text = generated.read_text(encoding='utf-8')
+            kernel = re.search(r'static inline S_Array \*(f\d+)\(S_Array \*p0, S_Array \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
+            assert kernel, 'missing emitted fused kernel'
+            assert 's_array_is_unique(p0) && p0 != p1' in text
+            assert 's_array_is_unique(p1)' not in text
+            generated.write_text(text[:text.index('int main(')] + PROBE.replace('KERNEL', kernel[1]), encoding='utf-8')
+            binary = executable_path(root/'probe')
+            env = dict(os.environ, SIRIUS_ARC_AUDIT_REPORT='1')
+            env.pop('SIRIUS_ARC_AUDIT_MIR_INTERVAL', None)
+            configurations = [audit, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',),
+                              audit + ('-DSIRIUS_LAZY_EMPTY_ARRAY_DATA',), audit + ('-O2', '-ffp-contract=off')]
+            if os.environ.get('SIRIUS_TEST_SANITIZERS'):
+                configurations.append(audit + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
+            for flags in configurations:
+                compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
+                result = run_command([str(binary)], env=env, capture_output=True, timeout=30)
+                assert result.returncode == 0 and not result.stdout and b'Sirius ARC audit: clean exit' in result.stderr, (flags, result)
+                trap = run_command([str(binary), 'trap'], env=env, capture_output=True, timeout=30)
+                assert trap.returncode == 1 and b'array shape mismatch' in trap.stderr and b'input unchanged before shape trap' in trap.stderr, (flags, trap)
+    print('PASS f64 reuse: binary and explicit FMA DAG generic buffer identity, snapshots, singleton/empty, alias and shape guards, exact ARC')
 
 
 if __name__ == '__main__':

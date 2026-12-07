@@ -46,7 +46,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 	for declaration in parsed.constants
 		let target = name(parsed, declaration.token)
 		result.error_line = parsed.tokens[!declaration.token].line
-		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
+		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
 			return constant_error(result, "duplicate or reserved constant: " + target)
 		reserved = reserved.insert(target, true)
 		let token = parsed.tokens[!declaration.value_token]
@@ -352,7 +352,17 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
 		return append_projection(table, base, [name(parsed, node.token)])
 	if Parser.kind_is(node.kind, Parser.Call())
-		let target = functions.get(call_name(parsed, expression)) or -1
+		let called = call_name(parsed, expression)
+		let intrinsic = IR.intrinsic_named(called)
+		if intrinsic != IR.InvalidIntrinsic()
+			var argument_types = Array[i64]()
+			var argument = node.left
+			while argument >= 0
+				let rule = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
+				argument_types = argument_types.append(known_rule_type(table, rule, parameters))
+				argument = parsed.nodes[!argument].right
+			return ResultRule(IR.intrinsic_type(table, intrinsic, argument_types), -1, [])
+		let target = functions.get(called) or -1
 		if target >= 0
 			let signature = signatures[!target]
 			if signature.result != IR.NO_TYPE
@@ -451,7 +461,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# canonical descriptors. A bare label call is valid only when unambiguous.
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
-		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or target == "len" or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
@@ -504,7 +514,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				error = "duplicate record or enum: " + target
 			elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 				error = "record name conflicts with enum label: " + target
-			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!record.token].line)
@@ -542,7 +552,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			error = "function name conflicts with type: " + target
 		elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 			error = "function name conflicts with enum label: " + target
-		elif target == "i64" or target == "f64" or target == "len" or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		elif target == "i64" or target == "f64" or target == "len" or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			error = "reserved builtin function: " + target
 		var parameters = Array[i64]()
 		var parameter_id = 0
@@ -568,6 +578,17 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			result = resolved_result.type
 			if result == IR.NO_TYPE
 				error = "unknown type: " + name(parsed, function.result)
+		if function.foreign and error == ""
+			if target == "main"
+				error = "main cannot be external"
+			elif not IR.foreign_symbol(target)
+				error = "invalid or reserved external symbol: " + target
+			elif not IR.foreign_scalar(result)
+				error = "external return requires i64, f64 or bool"
+			else
+				for type in parameters
+					if not IR.foreign_scalar(type)
+						error = "external parameter requires i64, f64 or bool"
 		if target == "main" and (len(parameters) != 0 or result != IR.TYPE_I64)
 			error = "main must have signature main() -> i64"
 		if error != ""
@@ -1079,54 +1100,67 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				type = types[!node.left]
 			Parser.Call
 				let target = call_name(parsed, i)
-				reference = functions.get(target) or -1
-				let constructor = constructors.get(target) or Constructor(IR.NO_TYPE, [])
-				var parameters = Array[i64]()
-				if (bindings.get(target) or Binding(-1, false, -1)).node >= 0
-					error = "local value is not callable: " + target
-				elif constructor.type != IR.NO_TYPE
-					type = constructor.type
-					constructor_calls = constructor_calls.insert(i, constructor)
-					for field in constructor.parameters
-						parameters = parameters.append(field.type)
-				elif reference < 0 and (enum_labels.get(target) or IR.NO_TYPE) >= 0
-					type = enum_labels.get(target) or IR.NO_TYPE
-					reference = -IR.enum_index(type_table, type, name(parsed, node.token)) - 2
-				elif reference < 0
-					error = "unknown or ambiguous function/enum label: " + target
-				else
-					let signature = signatures[!reference]
-					type = signature.result
-					parameters = signature.parameters
-					if selected >= 0 and reference == selected
-						for position in 0..len(parameters)
-							let parameter = parsed.functions[!selected].parameters[!position]
-							if parsed.nodes[!parameter].right < 0
-								parameters[!position] = IR.NO_TYPE
-				if reference < -1
-					parameters = []
-				if error == ""
-					if node.right != len(parameters)
-						error = "argument count mismatch: " + target
+				let intrinsic = IR.intrinsic_named(target)
+				if intrinsic != IR.InvalidIntrinsic()
+					var argument_types = Array[i64]()
+					var argument = node.left
+					while argument >= 0
+						argument_types = argument_types.append(types[!parsed.nodes[!argument].left])
+						argument = parsed.nodes[!argument].right
+					type = IR.intrinsic_type(type_table, intrinsic, argument_types)
+					if type == IR.NO_TYPE
+						error = "invalid intrinsic argument types or count: " + target
 					else
-						var argument = node.left
-						var parameter = node.right
-						while argument >= 0
-							parameter -= 1
-							let item = parsed.nodes[!argument].left
-							if parameters[!parameter] != IR.NO_TYPE
-								let accepted = accept_value(parsed, type_table, item, types[!item], parameters[!parameter], conversions, "argument type mismatch: " + target)
-								conversions = accepted.conversions
-								if accepted.error != ""
-									error = accepted.error
-							if reference >= 0 and signatures[!reference].result_parameter == parameter
-								var base_type = types[!item]
+						resolved_nodes[!i] = Parser.Node(Parser.IntrinsicCall(), node.left, node.right, node.token, node.scope)
+				else
+					reference = functions.get(target) or -1
+					let constructor = constructors.get(target) or Constructor(IR.NO_TYPE, [])
+					var parameters = Array[i64]()
+					if (bindings.get(target) or Binding(-1, false, -1)).node >= 0
+						error = "local value is not callable: " + target
+					elif constructor.type != IR.NO_TYPE
+						type = constructor.type
+						constructor_calls = constructor_calls.insert(i, constructor)
+						for field in constructor.parameters
+							parameters = parameters.append(field.type)
+					elif reference < 0 and (enum_labels.get(target) or IR.NO_TYPE) >= 0
+						type = enum_labels.get(target) or IR.NO_TYPE
+						reference = -IR.enum_index(type_table, type, name(parsed, node.token)) - 2
+					elif reference < 0
+						error = "unknown or ambiguous function/enum label: " + target
+					else
+						let signature = signatures[!reference]
+						type = signature.result
+						parameters = signature.parameters
+						if selected >= 0 and reference == selected
+							for position in 0..len(parameters)
+								let parameter = parsed.functions[!selected].parameters[!position]
+								if parsed.nodes[!parameter].right < 0
+									parameters[!position] = IR.NO_TYPE
+					if reference < -1
+						parameters = []
+					if error == ""
+						if node.right != len(parameters)
+							error = "argument count mismatch: " + target
+						else
+							var argument = node.left
+							var parameter = node.right
+							while argument >= 0
+								parameter -= 1
+								let item = parsed.nodes[!argument].left
 								if parameters[!parameter] != IR.NO_TYPE
-									base_type = parameters[!parameter]
-								type = projected_result(type_table, base_type, signatures[!reference].result_path)
-								if type == IR.NO_TYPE
-									error = "invalid inferred result projection: " + target
-							argument = parsed.nodes[!argument].right
+									let accepted = accept_value(parsed, type_table, item, types[!item], parameters[!parameter], conversions, "argument type mismatch: " + target)
+									conversions = accepted.conversions
+									if accepted.error != ""
+										error = accepted.error
+								if reference >= 0 and signatures[!reference].result_parameter == parameter
+									var base_type = types[!item]
+									if parameters[!parameter] != IR.NO_TYPE
+										base_type = parameters[!parameter]
+									type = projected_result(type_table, base_type, signatures[!reference].result_path)
+									if type == IR.NO_TYPE
+										error = "invalid inferred result projection: " + target
+								argument = parsed.nodes[!argument].right
 			Parser.Return
 				type = signatures[!function_id].result
 				let accepted = accept_value(parsed, type_table, node.left, types[!node.left], type, conversions, "return type mismatch")
@@ -1287,6 +1321,8 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 							type = integer
 			Parser.FloatLiteral
 				type = IR.TYPE_F64
+			Parser.IntrinsicCall
+				error = "unexpected resolved intrinsic call"
 			Parser.NumericConvert
 				type = integer
 				if name_matches(parsed, node.token, "f64")

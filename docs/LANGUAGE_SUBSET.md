@@ -7,7 +7,7 @@ This reference describes the active native compiler, not the full [language desi
 | Area | Current compiler | Design target |
 | --- | --- | --- |
 | IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
-| Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; deterministic floating point (§6.1, §7.6) |
+| Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; strict floating-point operations (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64/f64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
@@ -15,12 +15,50 @@ This reference describes the active native compiler, not the full [language desi
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
 | Functions | Direct calls, bounded module specialization | Noncapturing first-class functions, pure functional callbacks with transitive effect checks, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
+| C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
 
 This table is a gap inventory, not a commitment to implement everything before
 self-compilation. `Any`, runtime reflection, general pointers and GPU execution
 are non-goals. Do not assume that old compiler artifact formats or every old
 language extension must be restored. Proposed features and open decisions in
 §14 are not settled guarantees.
+
+## Native C interop
+
+```sirius
+inline C """
+    #include <math.h>
+    static bool is_even(int64_t x) { return x % 2 == 0; }
+"""
+extern C def sqrt(x: f64) -> f64
+extern C def is_even(x: i64) -> bool
+
+def main() -> i64
+	print(sqrt(81.0))
+	print(is_even(-4))
+	return 0
+```
+
+`inline C """..."""` is raw source (no Sirius interpolation, escaping or
+indentation processing inside the delimiter). Blocks are emitted once per
+loaded source module, in dependency/source order, in the generated C file.
+`export extern C def` participates in ordinary module visibility. Every
+parameter and result must be annotated with `i64`, `f64` or `bool`. Native
+prototypes use `int64_t`, `double` and `bool`, respectively. The C compiler
+checks the declarations and the linker resolves the native symbols; provide
+headers and any additional link flags through the native build command.
+Native symbols must not conflict with generated/runtime identifiers; the
+`s_ffi_` prefix is reserved for generated adapters. C source is trusted and
+shares the translation unit, not an isolated sandbox.
+
+Every external is assumed pure; no effect annotation is supported. Internal
+scratch state is fine, but observable effects or hidden mutable state violate
+[D33](../LANGUAGE_DESIGN.md#131-c-interop-d33). Sirius checks signatures and
+MIR slots, not the C implementation. No general C strings, aggregate ABI,
+opaque handles, array views, callbacks or interpreter execution are implemented.
+Ordinary direct calls work; generic lifting and fusion of foreign scalar
+functions are not implemented. Existing built-in `fma` still supplies the
+fused array path pending that work. See `python tests/test_rewrite_ffi.py`.
 
 ## Source modules and specialization
 
@@ -186,9 +224,15 @@ override source pragmas).
 
 Arrays and SoA columns of `f64` use ordinary generic contiguous `double`
 cells; scalar element access, updates and elementwise arithmetic are supported.
-Strict floating-point addition, subtraction, multiplication and negation can fuse;
-in-place numerical buffer reuse remains integer-only. Floating module constants,
-floating dictionary keys, other numeric widths and explicit FMA are pending.
+`fma(a, b, c)` computes a single-rounding binary64 multiply-add; ordinary
+`a * b + c` remains two separate operations. Each argument must be `f64` or
+`Array[f64]`, with no implicit promotions. With all scalar arguments the
+result is scalar, otherwise it is an ordinary array. Typed signatures can
+infer this result; independently untyped operands may require a return
+annotation. Strict floating addition, subtraction, multiplication, negation
+and explicit FMA can fuse and use guarded buffer reuse. Floating module
+constants, floating dictionary keys, other numeric widths and deterministic
+reductions are pending. See [FMA validation](../benchmarks/numerics/fma.md).
 See [scalar validation](../benchmarks/numerics/f64-scalar.md).
 
 ## Enums, unions, matching and equality
@@ -457,13 +501,16 @@ Integer wrapping and division/remainder traps match scalar operations.
 `Array[f64]` accepts `+`, `-`, `*`, `/` and unary `-` with the same shape
 rules, using `f64` scalars and IEEE binary64 division (including zero divisors).
 Negation preserves signed zero; mixed integer/float operands and floating
-remainder are rejected. Float results are ordinary generic arrays.
+remainder are rejected. `fma` accepts three compatible operands; all array
+lengths must agree or be singleton (zero with singleton yields zero), and the
+whole shape is checked before computing cells. Float results are ordinary
+generic arrays.
 See [floating array kernels](../benchmarks/numerics/f64-array.md).
 Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused integer and floating operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
 expressions can fuse two or more integer wrapping or strict binary64 operations
-(`+`, `-`, `*`, unary `-`) into a single result, including direct column
+(`+`, `-`, `*`, unary `-`, plus explicit `fma` for floating values) into a single result, including direct column
 replacement in larger functions. Floating kernels preserve operation order,
 rounding and signed zeros; no implicit FMA or reassociation. See
 [floating fusion](../benchmarks/numerics/f64-fusion.md).

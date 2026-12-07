@@ -13,7 +13,7 @@ def main() -> i64
 	let reader = IR.Function("reader", IR.plain_program(code, 5, "", 0), [r], i, [r, r, t, t, i], [0, 0, 1, 2, -1])
 	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowCopy(2, 1), IR.Call(3, 2, [2], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
 	let entry = IR.Function("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, r, r, i], [-1, -1, 1, -1])
-	let raw = IR.Module([entry, callee, reader], 0, record.table, "", 0)
+	let raw = IR.plain_module([entry, callee, reader], 0, record.table, "", 0)
 	let error = IR.verify_module(raw)
 	if error != ""
 		print(error)
@@ -50,7 +50,7 @@ def main() -> i64
 				call = dst == 4 and target == 1 and len(args) == 2 and args[!0] == 2 and args[!1] == 2 and not IR.has_transfers(takes)
 			IR.BorrowCopy
 				return 5
-			IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
+			IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
 				let unused = 0
 	if not projection or not call
 		return 6
@@ -58,7 +58,7 @@ def main() -> i64
 	# The original root must not be transferred to the consuming parameter.
 	let repeated_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.Jump(4), IR.BorrowCopy(3, 1), IR.Jump(6), IR.BorrowCopy(1, 0), IR.Jump(2), IR.Call(2, 1, [0, 3], IR.NoTransfer()), IR.ReturnTake(2, [0])]
 	let repeated = IR.Function("main", IR.plain_program(repeated_code, 4, "", 0), [], i, [t, t, i, t], [-1, 0, -1, 1])
-	let repeated_result = IR.drop_dead_values(IR.Module([repeated, callee], 0, record.table, "", 0))
+	let repeated_result = IR.drop_dead_values(IR.plain_module([repeated, callee], 0, record.table, "", 0))
 	if IR.verify_module(repeated_result) != ""
 		return 7
 	if repeated_result.functions[!0].types[!1] != IR.NO_TYPE or repeated_result.functions[!0].types[!3] != IR.NO_TYPE
@@ -70,7 +70,7 @@ def main() -> i64
 				if IR.has_transfers(takes)
 					return 8
 				found = dst == 2 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 0
-			IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
+			IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
 				let unused = 0
 	if not found
 		return 9
@@ -78,7 +78,7 @@ def main() -> i64
 	# the implicit owner suffix must not count the eliminated alias twice.
 	let single_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.StringConstant(1, "world"), IR.BorrowCopy(2, 0), IR.Call(3, 1, [2, 1], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
 	let single = IR.Function("main", IR.plain_program(single_code, 4, "", 0), [], i, [t, t, t, i], [-1, -1, 0, -1])
-	let single_result = IR.drop_dead_values(IR.Module([single, callee], 0, record.table, "", 0))
+	let single_result = IR.drop_dead_values(IR.plain_module([single, callee], 0, record.table, "", 0))
 	if IR.verify_module(single_result) != ""
 		return 12
 	var taken = false
@@ -88,14 +88,14 @@ def main() -> i64
 				if not IR.has_transfers(takes)
 					return 13
 				taken = dst == 3 and target == 1 and len(args) == 2 and args[!0] == 0 and args[!1] == 1 and takes == IR.OperandOwnership.TransferPositions(IR.TransferPositions([0]))
-			IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
+			IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
 				let unused = 0
 	if not taken
 		return 14
 	# Reject invalid loans before propagation can erase their definitions.
 	let invalid_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.BorrowCopy(1, 0), IR.StringConstant(0, "new"), IR.StringLength(2, 1), IR.ReturnTake(2, [0])]
 	let invalid = IR.Function("main", IR.plain_program(invalid_code, 3, "", 0), [], i, [t, t, i], [-1, 0, -1])
-	if IR.drop_dead_values(IR.Module([invalid], 0, record.table, "", 0)).error == ""
+	if IR.drop_dead_values(IR.plain_module([invalid], 0, record.table, "", 0)).error == ""
 		return 10
 	# A fixed one-input instruction expands beyond three dependencies when
 	# its loan has four ancestors. The last root cannot be lost in a spill.
@@ -104,18 +104,18 @@ def main() -> i64
 	let chain_loans = [-1, 0, 1, 2, 3, -1]
 	let chain_code = chain.append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
 	let chain_function = IR.Function("main", IR.plain_program(chain_code, 6, "", 0), [], i, chain_types, chain_loans)
-	let chain_module = IR.Module([chain_function], 0, record.table, "", 0)
+	let chain_module = IR.plain_module([chain_function], 0, record.table, "", 0)
 	if IR.verify_module(chain_module) != "" or IR.verify_module(IR.drop_dead_values(chain_module)) != ""
 		return 15
 	var invalid_chain = chain_function
 	invalid_chain.body.instructions = chain.append(IR.Drop(0)).append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
-	if IR.verify_module(IR.Module([invalid_chain], 0, record.table, "", 0)) != "main: undefined input slot"
+	if IR.verify_module(IR.plain_module([invalid_chain], 0, record.table, "", 0)) != "main: undefined input slot"
 		return 16
 	# A variadic dependency list can also grow past its direct operands. The
 	# root is a direct operand AND the last implicit loan dependency.
 	let array = IR.intern_array(record.table, t)
 	let array_code = chain.append(IR.MakeArray(6, [4, 4, 0], IR.TransferPositions([2]))).append(IR.Constant(5, 0)).append(IR.ReturnTake(5, [0, 6]))
 	let array_function = IR.Function("main", IR.plain_program(array_code, 7, "", 0), [], i, chain_types.append(array.id), chain_loans.append(-1))
-	if IR.verify_module(IR.Module([array_function], 0, array.table, "", 0)) != "main: transfer source has implicit loan dependency"
+	if IR.verify_module(IR.plain_module([array_function], 0, array.table, "", 0)) != "main: transfer source has implicit loan dependency"
 		return 17
 	return 0

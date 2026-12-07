@@ -60,6 +60,7 @@ export enum TokenKind
 	UnclosedString
 	InvalidBracket
 	UnclosedBracket
+	NativeBlock
 
 export rec Token(kind: i64, start: i64, end: i64, line: i64, column: i64)
 
@@ -94,6 +95,8 @@ export def label(kind: i64) -> string
 		return "INVALID_BRACKET"
 	if kind == TokenKind.index(UnclosedBracket)
 		return "UNCLOSED_BRACKET"
+	if kind == TokenKind.index(NativeBlock)
+		return "NATIVE_BLOCK"
 	return "UNKNOWN"
 
 def byte(source: string, offset: i64) -> i64
@@ -259,6 +262,29 @@ export def tokenize(source: string) -> Array[Token]
 					pos = exponent + 1
 					while digit(byte(source, pos))
 						pos += 1
+		elif c == ASCII_DOUBLE_QUOTE and byte(source, pos + 1) == c and byte(source, pos + 2) == c
+			# Triple quotes delimit raw native source, not a Sirius expression.
+			let begin_line = line
+			let begin_column = column
+			pos += 3
+			column += 3
+			while pos < size and not (byte(source, pos) == c and byte(source, pos + 1) == c and byte(source, pos + 2) == c)
+				let raw = byte(source, pos)
+				if raw == ASCII_CR or raw == ASCII_LF
+					if raw == ASCII_CR and byte(source, pos + 1) == ASCII_LF
+						pos += 1
+					line += 1
+					column = 1
+				else
+					column += 1
+				pos += 1
+			if pos >= size
+				return tokens.append(Token(TokenKind.index(UnclosedString), start, start + 3, begin_line, begin_column))
+			pos += 3
+			column += 3
+			tokens = tokens.append(Token(TokenKind.index(NativeBlock), start, pos, begin_line, begin_column))
+			has_code = true
+			continue
 		elif c == ASCII_DOUBLE_QUOTE or c == ASCII_SINGLE_QUOTE # double quote, single quote
 			kind = TokenKind.index(String)
 			pos += 1

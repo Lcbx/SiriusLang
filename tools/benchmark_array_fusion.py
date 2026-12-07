@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure fused and unfused execution of identical numerical-array source/C."""
 import argparse
+from fractions import Fraction
 import json
 from pathlib import Path
 import platform
@@ -20,7 +21,7 @@ def signed(v):
     return ((v + 2**63) % 2**64) - 2**63
 
 
-def program(n, passes, singleton, region=None, cell='i64'):
+def program(n, passes, singleton, region=None, cell='i64', fma=False):
     three, one, two = ('3.0', '1.0', '2.0') if cell == 'f64' else ('3', '1', '2')
     b = f'[{two}]' if singleton else f'build({n}, 2)'
     value = 'f64(base + i)' if cell == 'f64' else 'base + i'
@@ -31,6 +32,8 @@ def program(n, passes, singleton, region=None, cell='i64'):
 \t\ta = a.append({value})
 \treturn a
 '''
+    expression = f'fma(a, {three}, b) - {one}' if fma else f'a * {three} + b - {one}'
+    column_expression = expression.replace('a,', 'a.mass,') if fma else expression.replace('a *', 'a.mass *')
     if region == 'soa':
         return f'''rec Particle(mass: {cell}, id: i64)
 {builder}def build_rows(n: i64) -> SoA[Particle]
@@ -43,14 +46,14 @@ def main() -> i64
 \tlet b = {b}
 \tlet snapshot = a
 \tfor pass in 0..{passes}
-\t\ta.mass = a.mass * {three} + b - {one}
+\t\ta.mass = {column_expression}
 \tprint(a.mass[!0])
 \tprint(a.mass[!-1])
 \tprint(snapshot.mass[!-1])
 \treturn 0
 '''
-    helper = '' if region == 'array' else f'def step(a: Array[{cell}], b: Array[{cell}]) -> Array[{cell}]\n\treturn a * {three} + b - {one}\n'
-    expression = f'a * {three} + b - {one}' if region == 'array' else 'step(a, b)'
+    helper = '' if region == 'array' else f'def step(a: Array[{cell}], b: Array[{cell}]) -> Array[{cell}]\n\treturn {expression}\n'
+    expression = expression if region == 'array' else 'step(a, b)'
     return f'''{builder}{helper}def main() -> i64
 \tvar a = build({n}, 1)
 \tlet b = {b}
@@ -64,12 +67,16 @@ def main() -> i64
 '''
 
 
-def expected(n, passes, singleton, cell='i64'):
+def expected(n, passes, singleton, cell='i64', fma=False):
     if cell == 'f64':
         first, last = 1.0, float(n)
+        def step(value, addend):
+            if fma:
+                return float(Fraction(value) * 3 + Fraction(addend)) - 1.0
+            return (value * 3.0 + addend) - 1.0
         for _ in range(passes):
-            first = (first * 3.0 + 2.0) - 1.0
-            last = (last * 3.0 + (2.0 if singleton else float(n+1))) - 1.0
+            first = step(first, 2.0)
+            last = step(last, 2.0 if singleton else float(n+1))
         return ''.join(format(x, '.17g')+'\n' for x in (first,last,float(n))).encode()
     first, last = 1, n
     for _ in range(passes):
@@ -82,6 +89,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--cc', default='clang')
     p.add_argument('--cell', choices=('i64','f64'), default='i64')
+    p.add_argument('--fma', action='store_true', help='use explicit fma followed by subtraction (f64 only)')
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
@@ -95,6 +103,10 @@ def main():
     args = p.parse_args()
     if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
         p.error('invalid dimensions')
+    if args.fma and args.cell != 'f64':
+        p.error('--fma requires --cell f64')
+    if args.fma and (args.previous_fused_compiler or args.baseline_compiler):
+        p.error('older compilers do not support explicit fma')
     cc = require_cc(args.cc)
     version = run([cc,'--version']).stdout.decode().splitlines()[0]
     clang = 'clang' in version.lower()
@@ -108,7 +120,7 @@ def main():
     if args.baseline_compiler and not args.region and args.cell == 'i64':
         p.error('--baseline-compiler requires --region')
     report = dict(schema=1, cc=version, platform=platform.platform(), native=args.native,
-                  size=args.size, passes=args.passes, repeats=args.repeats, region=args.region, cell=args.cell,
+                  size=args.size, passes=args.passes, repeats=args.repeats, region=args.region, cell=args.cell, fma=args.fma,
                   baseline_compiler_sha256=digest(args.baseline_compiler) if args.baseline_compiler else None,
                   previous_fused_compiler_sha256=digest(args.previous_fused_compiler) if args.previous_fused_compiler else None,
                   compare_reuse=args.compare_reuse,
@@ -119,11 +131,11 @@ def main():
         for singleton in (False, True):
             workload = 'singleton' if singleton else 'equal-length'
             source, generated = root/'workload.sirius', root/'workload.c'
-            source.write_text(program(args.size, args.passes, singleton, args.region, args.cell), encoding='utf-8')
+            source.write_text(program(args.size, args.passes, singleton, args.region, args.cell, args.fma), encoding='utf-8')
             run([compiler,source,generated])
             assert exclusion_counts(generated.read_text())['excluded_fused_kernels'] == 1
             assert scalar_reference(generated.read_text())[1] == (2 if args.region == 'soa' and args.cell == 'i64' else 1)
-            wanted = expected(args.size,args.passes,singleton,args.cell)
+            wanted = expected(args.size,args.passes,singleton,args.cell,args.fma)
             variants = []
             configurations = [('unfused-auto',generated,['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
                               ('fused-scalar',generated,disable),('fused-auto',generated,remarks)]

@@ -57,8 +57,11 @@ FUSION_KERNEL = re.compile(
 # Same verified reference envelope, with opaque generic array handles and
 # typed double cells, with an optional guarded ownership transfer.
 _FLOAT_EXPR = (r'(?:p\d+|s_f64_from_bits\((?:UINT64_C\(\d+\)|UINT64_C\(0\) - UINT64_C\(\d+\))\)'
-               r'|-k\d+|k\d+ [+*\-] k\d+)')
-_FLOAT_SHAPE = r'(?:s_array_length\(p\d+\)|n\d+|s_array_i64_broadcast_length\(n\d+, n\d+\))'
+               r'|-k\d+|k\d+ [+*\-] k\d+|fma\(k\d+, k\d+, k\d+\))')
+_FLOAT_DIM = r'(?:n\d+|1)'
+_FLOAT_PAIR = r's_array_i64_broadcast_length\(' + _FLOAT_DIM + r', ' + _FLOAT_DIM + r'\)'
+_FLOAT_SHAPE = (r'(?:s_array_length\(p\d+\)|n\d+|' + _FLOAT_PAIR
+                + r'|s_array_i64_broadcast_length\(' + _FLOAT_PAIR + r', ' + _FLOAT_DIM + r'\))')
 _FLOAT_LOAD = r'in\d+\[(?:i|n\d+ == 1 \? 0 : i)\]'
 _FLOAT_LOOP = (r'for \(size_t i = 0; i < n\d+; \+\+i\) \{\n'
                r'(?:double k\d+ = (?:' + _FLOAT_EXPR + '|' + _FLOAT_LOAD + r');\n)+'

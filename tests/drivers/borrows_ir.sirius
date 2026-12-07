@@ -9,7 +9,7 @@ def main() -> i64
 	let types = [r, t, i]
 	let reader = IR.owned_function("reader", IR.plain_program([IR.ReadField(1, 0, 0, false), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0), [r], i, types)
 	let entry = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "value"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Call(2, 1, [1], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [], i, [t, r, i])
-	let raw = IR.Module([entry, reader], 0, record.table, "", 0)
+	let raw = IR.plain_module([entry, reader], 0, record.table, "", 0)
 	let elaborated = IR.elaborate_ownership(raw)
 	let inferred = IR.infer_borrows(elaborated)
 	if IR.verify_module(inferred) != ""
@@ -32,13 +32,13 @@ def main() -> i64
 	let bad_types = [t, r, t, i]
 	let bad_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.SetField(1, 0, 0, false), IR.StringLength(3, 2), IR.ReturnTake(3, [0, 1])]
 	let invalid = IR.Function("main", IR.plain_program(bad_code, 4, "", 0), [], i, bad_types, [-1, -1, 1, -1])
-	if IR.verify_module(IR.Module([invalid], 0, record.table, "", 0)) == ""
+	if IR.verify_module(IR.plain_module([invalid], 0, record.table, "", 0)) == ""
 		return 6
 	# The owner must remain available, including after last-use rewriting.
 	var bad_life = invalid
 	let drop_owner: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Drop(1), IR.StringLength(3, 2), IR.ReturnTake(3, [0, 1])]
 	bad_life.body.instructions = drop_owner
-	if IR.verify_module(IR.Module([bad_life], 0, record.table, "", 0)) == ""
+	if IR.verify_module(IR.plain_module([bad_life], 0, record.table, "", 0)) == ""
 		return 7
 	# Explicit owned-return transfer of a loan is invalid.
 	var bad_return = borrowed
@@ -46,7 +46,7 @@ def main() -> i64
 	let return_code: Array[IR.Instruction] = [IR.BorrowField(1, 0, 0), IR.ReturnTake(1, [])]
 	bad_return.body.instructions = return_code
 	let independent = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
-	if IR.verify_module(IR.Module([independent, bad_return], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
+	if IR.verify_module(IR.plain_module([independent, bad_return], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
 		return 8
 	# The progressive rewrites must leave any caller-retained snapshots intact.
 	# Check both raw and elaborated bodies after borrow inference and last-use drops.

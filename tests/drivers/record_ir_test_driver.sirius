@@ -1,7 +1,7 @@
 import ir alias IR
 
 def program(instructions: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
-	return IR.Module([IR.owned_function("main", IR.plain_program(instructions, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(instructions, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
 
 def main() -> i64
 	let initial = IR.runtime_types()
@@ -75,7 +75,7 @@ def main() -> i64
 	let body = IR.plain_program([IR.StringConstant(0, "saved"), IR.Constant(1, 7), IR.MakeRecord(2, wide.id, [0, 1], IR.NoTransfer()), IR.CopyRecord(3, 2), IR.Call(4, 1, [3], IR.NoTransfer()), IR.StringConstant(0, "changed"), IR.ReadField(5, 4, 0, false), IR.StringLength(6, 5), IR.Return(6)], 7, "", 0)
 	let entry = IR.owned_function("main", body, [], integer, [string, integer, wide.id, wide.id, wide.id, string, integer])
 	let identity = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [wide.id], wide.id, [wide.id])
-	if IR.verify_module(IR.Module([entry, identity], 0, table, "", 0)) != ""
+	if IR.verify_module(IR.plain_module([entry, identity], 0, table, "", 0)) != ""
 		return 20
 	# An array-valued field is a managed value in the IR and generated C.
 	let integer_array = IR.find_array(table, IR.TYPE_I64)
@@ -119,7 +119,7 @@ def main() -> i64
 	if len(args) == 2 and args[!1] == "--trap"
 		let caller = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "owned"), IR.MakeRecord(1, small.id, [0], IR.NoTransfer()), IR.Call(2, 1, [1], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [], integer, [string, small.id, integer])
 		let callee = IR.owned_function("fail", IR.plain_program([IR.Constant(1, 1), IR.Constant(2, 0), IR.Divide(3, 1, 2), IR.Return(3)], 4, "", 0), [small.id], integer, [small.id, integer, integer, integer])
-		if IR.verify_module(IR.Module([caller, callee], 0, table, "", 0)) != ""
+		if IR.verify_module(IR.plain_module([caller, callee], 0, table, "", 0)) != ""
 			return 21
 		# The verifier alone does not execute MIR. Exercise a native failure
 		# after checking the trapping call graph.

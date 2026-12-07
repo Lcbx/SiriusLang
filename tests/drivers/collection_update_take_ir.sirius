@@ -2,7 +2,7 @@ import ir alias IR
 
 def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.Module([f], 0, table, "", 0)
+	return IR.plain_module([f], 0, table, "", 0)
 
 def main() -> i64
 	let t = IR.TYPE_STRING
@@ -32,7 +32,7 @@ def main() -> i64
 	for instruction in bad_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7])), len(types), "", 0)
 		let f = IR.Function("main", body, [], i, types, loans)
-		if IR.verify_module(IR.Module([f], 0, table, "", 0)) == ""
+		if IR.verify_module(IR.plain_module([f], 0, table, "", 0)) == ""
 			return 4
 	# A unique dead replacement is taken at position two; the index is read,
 	# the record remains initialized, and the next read may use it normally.

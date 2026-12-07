@@ -1,0 +1,18 @@
+import ir alias IR
+import emit_c alias Emit
+
+def entry(code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+
+def main() -> i64
+	let i = IR.TYPE_I64
+	let f = IR.TYPE_F64
+	let s = IR.TYPE_STRING
+	let good = entry([IR.Constant(0, 0), IR.ForeignCall(1, "abs64", [0]), IR.Return(1)], [i, i])
+	if IR.verify_module(good) != "" or Emit.emit(good).error != ""
+		return 1
+	let invalid = [entry([IR.Constant(0, 0), IR.ForeignCall(1, "bad-symbol", [0]), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "s_ffi_arg0", [0]), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [-1]), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [2]), IR.Return(1)], [i, i, f]), entry([IR.StringConstant(0, "x"), IR.ForeignCall(1, "foreign", [0]), IR.Return(1)], [s, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [0]), IR.Return(0)], [i, s])]
+	for module in invalid
+		if IR.verify_module(module) == ""
+			return 2
+	return 0

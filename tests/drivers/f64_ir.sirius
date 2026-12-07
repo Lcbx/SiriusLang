@@ -2,7 +2,7 @@ import ir alias IR
 import emit_c alias Emit
 
 def entry(code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
-	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
 
 def main() -> i64
 	let f = IR.TYPE_F64
@@ -35,4 +35,25 @@ def main() -> i64
 	let flags = IR.floating_types(nested.table)
 	if flags[!i] or not flags[!f] or not flags[!array.id] or not flags[!record.id] or not flags[!nested.id]
 		return 8
+	let fma_good = entry([IR.Constant(0, 4607182418800017408), IR.ElementwiseIntrinsic(1, IR.Fma(), [0, 0, 0]), IR.Constant(2, 0), IR.Return(2)], [f, f, i])
+	if IR.verify_module(fma_good) != "" or Emit.emit(fma_good).error != ""
+		return 9
+	let fma_bad = entry([IR.Constant(0, 0), IR.Constant(1, 0), IR.ElementwiseIntrinsic(2, IR.Fma(), [0, 0, 1]), IR.Return(1)], [f, i, f])
+	if IR.verify_module(fma_bad) == ""
+		return 10
+	let fma_missing = entry([IR.Constant(0, 0), IR.ElementwiseIntrinsic(1, IR.Fma(), [0, 0, -1]), IR.Constant(2, 0), IR.Return(2)], [f, f, i])
+	if IR.verify_module(fma_missing) == ""
+		return 11
+	let fma_wrong_result = entry([IR.Constant(0, 0), IR.ElementwiseIntrinsic(1, IR.Fma(), [0, 0, 0]), IR.Return(1)], [f, i])
+	if IR.verify_module(fma_wrong_result) == ""
+		return 12
+	let wrong_arity = entry([IR.Constant(0, 0), IR.ElementwiseIntrinsic(1, IR.Fma(), [0, 0]), IR.Constant(2, 0), IR.Return(2)], [f, f, i])
+	if IR.verify_module(wrong_arity) == ""
+		return 13
+	let unknown_intrinsic = entry([IR.Constant(0, 0), IR.ElementwiseIntrinsic(1, IR.InvalidIntrinsic(), [0, 0, 0]), IR.Constant(2, 0), IR.Return(2)], [f, f, i])
+	if IR.verify_module(unknown_intrinsic) == ""
+		return 14
+	let uninitialized = entry([IR.Constant(0, 0), IR.ElementwiseIntrinsic(1, IR.Fma(), [0, 2, 0]), IR.Constant(3, 0), IR.Return(3)], [f, f, f, i])
+	if IR.verify_module(uninitialized) == ""
+		return 15
 	return 0

@@ -2,7 +2,7 @@ import ir alias IR
 import emit_c alias Emit
 
 def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
-	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
 
 def main() -> i64
 	let f = IR.TYPE_F64

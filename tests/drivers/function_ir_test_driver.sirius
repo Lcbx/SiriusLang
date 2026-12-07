@@ -4,7 +4,7 @@ def function(name: string, instructions: Array[IR.Instruction], types: Array[i64
 	return IR.owned_function(name, IR.plain_program(instructions, len(types), "", 0), parameters, result, types)
 
 def check(main: IR.Function, helper: IR.Function, expected: string) -> bool
-	return IR.verify_module(IR.Module([main, helper], 0, IR.runtime_types(), "", 0)) == expected
+	return IR.verify_module(IR.plain_module([main, helper], 0, IR.runtime_types(), "", 0)) == expected
 
 def main() -> i64
 	let integer = IR.TYPE_I64
@@ -48,16 +48,16 @@ def main() -> i64
 	let five = function("helper", [IR.Nop(), IR.Return(0)], [integer, integer, integer, integer, integer], [integer, integer, integer, integer, integer], integer)
 	if not check(function("main", [IR.Constant(0, 1), IR.Call(1, 1, [0, 0, 0, 0, 2], IR.NoTransfer()), IR.Return(1)], [integer, integer, integer], [], integer), five, "main: undefined input slot")
 		return 17
-	if IR.verify_module(IR.Module([entry, helper], 2, IR.runtime_types(), "", 0)) != "invalid entry function"
+	if IR.verify_module(IR.plain_module([entry, helper], 2, IR.runtime_types(), "", 0)) != "invalid entry function"
 		return 18
-	if IR.verify_module(IR.Module([entry, helper], 1, IR.runtime_types(), "", 0)) != "invalid entry signature"
+	if IR.verify_module(IR.plain_module([entry, helper], 1, IR.runtime_types(), "", 0)) != "invalid entry signature"
 		return 19
 	let identity = function("identity", [IR.Nop(), IR.Return(0)], [text], [text], text)
 	let snapshot = function("main", [IR.StringConstant(0, "saved"), IR.Call(1, 1, [0], IR.NoTransfer()), IR.StringConstant(0, "changed"), IR.StringLength(2, 1), IR.Return(2)], [text, text, integer], [], integer)
-	if IR.verify_module(IR.Module([snapshot, identity], 0, IR.runtime_types(), "", 0)) != ""
+	if IR.verify_module(IR.plain_module([snapshot, identity], 0, IR.runtime_types(), "", 0)) != ""
 		return 20
 	let recursive = function("repeat", [IR.Nop(), IR.Nop(), IR.Constant(2, 0), IR.Compare(3, 1, 2, "=="), IR.Branch(3, 6), IR.Return(0), IR.Constant(2, 1), IR.Subtract(5, 1, 2), IR.StringConstant(4, "x"), IR.StringConcat(6, 0, 4), IR.Call(7, 1, [6, 5], IR.NoTransfer()), IR.Return(7)], [text, integer, integer, boolean, text, integer, text, text], [text, integer], text)
 	let repeated = function("main", [IR.StringConstant(0, "a"), IR.Constant(1, 5), IR.Call(2, 1, [0, 1], IR.NoTransfer()), IR.StringLength(3, 2), IR.Return(3)], [text, integer, text, integer], [], integer)
-	if IR.verify_module(IR.Module([repeated, recursive], 0, IR.runtime_types(), "", 0)) != ""
+	if IR.verify_module(IR.plain_module([repeated, recursive], 0, IR.runtime_types(), "", 0)) != ""
 		return 21
 	return 0

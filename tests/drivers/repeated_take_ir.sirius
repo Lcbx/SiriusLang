@@ -12,7 +12,7 @@ def main() -> i64
 	let code: Array[IR.Instruction] = [IR.Constant(1, 5), IR.MakeArray(0, [1], IR.NoTransfer()), IR.Call(2, 0, [0, 0], IR.NoTransfer()), IR.Output(2, IR.Integer(), false), IR.Constant(1, 6), IR.MakeArray(0, [1], IR.NoTransfer()), IR.Call(2, 0, [0, 0], IR.NoTransfer()), IR.Output(2, IR.Integer(), false), IR.Constant(1, 0), IR.ArrayRead(3, 0, 1, false), IR.Output(3, IR.Integer(), false), IR.Return(1)]
 	let types = [a, i, i, i]
 	let entry = IR.owned_function("main", IR.plain_program(code, 4, "", 0), [], i, types)
-	let raw = IR.Module([helper, entry], 1, array.table, "", 0)
+	let raw = IR.plain_module([helper, entry], 1, array.table, "", 0)
 	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
 	if IR.verify_module(optimized) != ""
 		print(IR.verify_module(optimized))
@@ -31,7 +31,7 @@ def main() -> i64
 	var first_code = code
 	first_code[!2] = IR.Call(2, 0, [0, 0], IR.TransferPositions([0]))
 	let first_entry = IR.owned_function("main", IR.plain_program(first_code, 4, "", 0), [], i, types)
-	let first = IR.Module([helper, first_entry], 1, array.table, "", 0)
+	let first = IR.plain_module([helper, first_entry], 1, array.table, "", 0)
 	let baseline = Emit.emit_conservative(raw)
 	let transferred = Emit.emit_conservative(optimized)
 	let reuse = Emit.emit_reuse(optimized)

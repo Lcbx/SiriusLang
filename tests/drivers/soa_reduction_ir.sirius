@@ -9,7 +9,7 @@ def check(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, w
 		borrows = borrows.append(-1)
 	let f = IR.Function("sum", IR.plain_program(code, len(types), "", 0), [types[!0]], IR.TYPE_I64, types, borrows)
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
-	let error = IR.verify_module(IR.Module([f, entry], 1, table, "", 0))
+	let error = IR.verify_module(IR.plain_module([f, entry], 1, table, "", 0))
 	if error != ""
 		print(error)
 		return false

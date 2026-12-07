@@ -27,7 +27,7 @@ def main() -> i64
 	# Both destination and source dead: transfer then drop only the destination.
 	code = code.append(IR.StringConstant(7, "unused")).append(IR.StringCopy(8, 7)).append(IR.Return(0))
 	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], i, types)
-	let raw = IR.Module([function], 0, optional.table, "", 0)
+	let raw = IR.plain_module([function], 0, optional.table, "", 0)
 	if IR.verify_module(raw) != ""
 		print(IR.verify_module(raw))
 		return 1
@@ -50,7 +50,7 @@ def main() -> i64
 		return 3
 	# The shared verification path must reject invalid inputs before liveness.
 	let bad = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.StringConstant(7, "busy"), IR.StringConstant(8, "occupied"), IR.DupInit(8, 7), IR.Return(0)], len(types), "", 0), [], i, types)
-	let bad_module = IR.Module([bad], 0, optional.table, "", 0)
+	let bad_module = IR.plain_module([bad], 0, optional.table, "", 0)
 	if IR.drop_dead_values(bad_module).error != "main: initialization requires empty destination" or Emit.emit_early_drops(bad_module).error == ""
 		return 4
 	let args = arguments()

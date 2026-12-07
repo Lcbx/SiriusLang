@@ -579,8 +579,9 @@ conversion checks the range before the C cast.
 C arithmetic uses `double` and a separate physical slot class; emitted native
 code checks binary64 evaluation and requests no contraction; pass
 `-ffp-contract=off` to both compilation units, since explicit unsafe flags
-can override the pragma. Integer-only kernel
-planning remains unchanged in scope. `IR.floating_types` computes a forward
+can override the pragma. The typed `ElementwiseIntrinsic` instruction with `Fma` metadata
+lowers to C11 `fma` with the same strict flags; ordinary multiply/add is
+never rewritten to FMA. `IR.floating_types` computes a forward
 fact over the verified acyclic descriptor table: a value containing a float
 may be non-reflexive. Array/dictionary content equality must not short-circuit
 on shared backing identity for those types. ARC classification is unchanged
@@ -680,7 +681,24 @@ Float kernels share the rank-one length and cell-loop selection with integer
 kernels. They use the existing generic trivial-cell `S_Array` ABI and
 exact-length storage allocator with `sizeof(double)`. Direct unary negation
 is not subtraction from zero; preserving negative zero matters. Float kernels
-perform each original operation separately without contraction or reassociation.
+perform each original operation separately without implicit contraction or reassociation.
+`IR.intrinsic_type` shares the homogeneous type/broadcast rule between
+semantic checking and MIR verification. Generated intrinsic array helpers take
+array-or-scalar pairs, fold the same binary shape rule over all array
+lengths before allocating, and call the scalar operation per cell. All inputs are
+borrowed and the result is fresh. Escape analysis reports it as a computed
+float array, not an alias of its inputs.
+
+Intrinsic calls use ordinary parser argument nodes and are classified during
+semantic checking. The MIR stores an intrinsic kind and an ordered slot list;
+arity and homogeneous cell type come from `IR.intrinsic_spec`. Verification
+checks all operands and result type before normal liveness/ownership analysis.
+The DAG stores ordered value-version lists for all operations; the shape fold
+walks distinct array operands, ignoring scalar operands. Scalar C calls and
+fused cell expressions share the emitter call builder. Standalone array
+intrinsics use a generated fresh-result traversal rather than operation-specific
+runtime code. The public `fma`
+name remains reserved pending a general library/intrinsic declaration model.
 The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
 can reuse a uniquely owned generic buffer under the same guards as integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
 and [floating array evidence](../benchmarks/numerics/f64-array.md).
@@ -706,7 +724,12 @@ loop handles singleton leaves. Each needed array node becomes one unsigned
 integer or typed `double` calculation per result element. Scalar arithmetic is
 computed outside the loop. Fresh results use an exact-size ordinary array allocation.
 Floating literal nodes are emitted from exact binary64 bits, and negation uses
-unary minus. `s_array_f64_data` obtains a read-only typed span of a live ordinary
+unary minus. Explicit FMA is a three-input node, with all dependencies
+retained and shape checks folded in operand order. It contributes one array
+operation to the existing two-operation fusion threshold. The same region
+outlining and reuse proofs apply; scalar FMA nodes remain outside the loop.
+A single standalone FMA uses the fresh-result runtime kernel. See
+[FMA evidence](../benchmarks/numerics/fma.md). `s_array_f64_data` obtains a read-only typed span of a live ordinary
 generic array; `s_array_f64_make` returns a fresh owned trivial array and its writable
 initialization span. `s_array_f64_unique_data` obtains a writable span only
 for a unique ordinary trivial-cell array. No span escapes the generated kernel. Floating kernels
@@ -878,9 +901,24 @@ The middle IR is the key structural decision. Parsing is a small fraction of the
 
 #### 13.3 MIR execution modes (design target)
 
-Typed MIR shares Sirius value semantics across native C11 output, unrestricted compile-time interpretation, saved-MIR runtime interpretation, and eventual mixed native and interpreted calls. Compile-time evaluation is pure by default; effects (I/O and FFI where the host supports them) require an explicit opt-in (proposed, D28), because effectful compile-time code can make builds non-deterministic and its results unfingerprintable. The syntax and staging of explicit compile-time execution are unresolved.
+Typed MIR shares Sirius value semantics across native C11 output, unrestricted compile-time interpretation, saved-MIR runtime interpretation, and eventual mixed native and interpreted calls. Compile-time evaluation is pure by default; effects (I/O where the host supports it) require an explicit opt-in (proposed, D28), because effectful compile-time code can make builds non-deterministic and its results unfingerprintable. Arbitrary native C is not an interpreter operation. The syntax and staging of explicit compile-time execution are unresolved.
 
 Portable library metadata must expose exported type and signature identities and generic MIR for downstream specialization; compiled specializations may be registered through a native hook. Sirius native/interpreter ABI compatibility does **not** imply C FFI layout compatibility. Artifact formats, call adapters, host/target distinctions and staging remain design work (D28–D33).
+
+The scalar native FFI boundary is implemented in the source frontend and typed
+MIR. The parser retains only raw token spans and a scalar presence flag;
+`Parser.native_blocks` materializes the slices at lowering, and `IR.Module`
+carries them through emission preparation. Source graph linking collects each module's
+blocks once in postorder. `extern C def` enters the ordinary signature table,
+then lowers to a typed scalar adapter with a `ForeignCall` and `Return`.
+The ordinary call ABI, liveness and ownership verification apply to the
+adapter; the foreign instruction accepts only valid scalar slots and a C
+identifier. The backend emits file-scope C prototypes and direct-call bridges
+before generated Sirius functions, converts word-storage `i64` to signed
+`int64_t` at the C boundary, and lets the C compiler/linker check the native ABI.
+No runtime callback dispatch or effect inference is added. Foreign calls remain
+fusion boundaries pending general pure-function lifting. The trusted purity
+contract is in the [design](../LANGUAGE_DESIGN.md#131-c-interop-d33).
 
 #### 13.4 C backend requirements
 

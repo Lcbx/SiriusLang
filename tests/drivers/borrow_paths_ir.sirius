@@ -16,7 +16,7 @@ def main() -> i64
 	# three-segment path whose intermediate values are unused.
 	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowField(4, 3, 0), IR.StringLength(5, 4), IR.ReturnTake(5, []), IR.BorrowField(1, 0, 0), IR.BorrowCopy(2, 1), IR.BorrowField(3, 2, 1), IR.Jump(1)]
 	let reader = IR.Function("reader", IR.plain_program(code, 6, "", 0), [q], i, [q, o, o, r, t, i], [0, 0, 1, 2, 3, -1])
-	let raw = IR.Module([entry, reader], 0, top.table, "", 0)
+	let raw = IR.plain_module([entry, reader], 0, top.table, "", 0)
 	if IR.verify_module(raw) != ""
 		print(IR.verify_module(raw))
 		return 1
@@ -38,29 +38,29 @@ def main() -> i64
 			IR.BorrowPath(dst, root, path)
 				if dst == 4 and root == 0 and len(path) == 3 and path[!0] == 0 and path[!1] == 1 and path[!2] == 0
 					found = true
-			IR.EnumConstant | IR.NumericConvert | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
+			IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake
 				let unused = 0
 	if not found
 		return 4
 	# Explicit path verifier must reject malformed paths and wrong owners.
 	let direct: Array[IR.Instruction] = [IR.BorrowPath(1, 0, [0, 1, 0]), IR.StringLength(2, 1), IR.ReturnTake(2, [])]
 	let direct_reader = IR.Function("direct", IR.plain_program(direct, 3, "", 0), [q], i, [q, t, i], [0, 0, -1])
-	let direct_module = IR.Module([entry, direct_reader], 0, top.table, "", 0)
+	let direct_module = IR.plain_module([entry, direct_reader], 0, top.table, "", 0)
 	if IR.verify_module(direct_module) != ""
 		return 5
 	for path in [Array[i64](), [0, 0, 0], [0, 2], [0, 1]]
 		var invalid = direct_reader
 		invalid.body.instructions[!0] = IR.BorrowPath(1, 0, path)
-		if IR.verify_module(IR.Module([entry, invalid], 0, top.table, "", 0)) == ""
+		if IR.verify_module(IR.plain_module([entry, invalid], 0, top.table, "", 0)) == ""
 			return 6
 	var wrong_owner = direct_reader
 	wrong_owner.borrows[!1] = -1
-	if IR.verify_module(IR.Module([entry, wrong_owner], 0, top.table, "", 0)) == ""
+	if IR.verify_module(IR.plain_module([entry, wrong_owner], 0, top.table, "", 0)) == ""
 		return 7
 	# A materialized intermediate that has a non-projection use survives.
 	let fan: Array[IR.Instruction] = [IR.BorrowField(1, 0, 0), IR.BorrowField(2, 1, 1), IR.BorrowField(3, 2, 0), IR.ReadField(4, 1, 0, false), IR.StringLength(5, 3), IR.Add(6, 4, 5), IR.ReturnTake(6, [])]
 	let fan_reader = IR.Function("fan", IR.plain_program(fan, 7, "", 0), [q], i, [q, o, r, t, i, i, i], [0, 0, 1, 2, -1, -1, -1])
-	let fan_result = IR.drop_dead_values(IR.Module([entry, fan_reader], 0, top.table, "", 0))
+	let fan_result = IR.drop_dead_values(IR.plain_module([entry, fan_reader], 0, top.table, "", 0))
 	if IR.verify_module(fan_result) != ""
 		return 8
 	let fan_f = fan_result.functions[!1]
@@ -70,7 +70,7 @@ def main() -> i64
 	# treating a borrowed path as a retained snapshot.
 	let mutation: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Constant(2, 0), IR.MakeRecord(3, o, [2, 1], IR.NoTransfer()), IR.BorrowPath(4, 3, [1, 0]), IR.SetField(3, 1, 1, false), IR.StringLength(5, 4), IR.ReturnTake(5, [0, 1, 3])]
 	let bad = IR.Function("main", IR.plain_program(mutation, 6, "", 0), [], i, [t, r, i, o, t, i], [-1, -1, -1, -1, 3, -1])
-	let bad_module = IR.Module([bad], 0, top.table, "", 0)
+	let bad_module = IR.plain_module([bad], 0, top.table, "", 0)
 	if IR.drop_dead_values(bad_module).error == ""
 		return 10
 	let rejected = IR.verify_module_layout(bad_module, true)

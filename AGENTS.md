@@ -29,7 +29,8 @@ pointers, capturing closures in v1, tracing GC or GPU target.
 Target arrays have static rank, dynamic shape and CoW buffers. Explicit
 `SoA[T]` is column-oriented; `Array[T]` is row-oriented. Preserve visible
 gather/scatter costs and do not implicitly convert between them. Fusion, SIMD and parallelism preserve semantics; numerics
-are deterministic by default. Inline values, scope-based drop, inferred
+are strict by default, without a cross-platform bitwise guarantee. C externals
+are trusted pure declarations, not an effect-system extension. Inline values, scope-based drop, inferred
 borrowed/consumed parameters and copy diagnostics are the memory target;
 current ARC and default array-of-struct storage are transitional. Explicit SoA
 uses inline aggregates of ordinary independently counted array columns, including

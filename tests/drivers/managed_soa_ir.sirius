@@ -4,7 +4,7 @@ import emit_c alias Emit
 # Explicit transfer forms that ordinary source lowering is not guaranteed
 # to produce. A borrowing scatter must discharge the consumed row credit.
 def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
-	return IR.Module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
 
 def main() -> i64
 	let t = IR.TYPE_STRING

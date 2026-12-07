@@ -9,7 +9,7 @@ def position(f: IR.Function, dst: i64, input: i64, field: i64, take: bool) -> i6
 	return -1
 
 def optimized(body: IR.Program, types: Array[i64], table: IR.TypeTable) -> IR.Module
-	let raw = IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
+	let raw = IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
 	return IR.drop_dead_values(IR.elaborate_ownership(raw))
 
 def valid(module: IR.Module) -> bool
@@ -56,7 +56,7 @@ def main() -> i64
 	var points = Array[i64]()
 	for pc in 0..end
 		points = points.append(pc)
-	let raw = IR.Module([IR.owned_function("main", IR.Program(code, len(types), "", 0, IR.Lexical(ranges, points, end)), [], i, types)], 0, record.table, "", 0)
+	let raw = IR.plain_module([IR.owned_function("main", IR.Program(code, len(types), "", 0, IR.Lexical(ranges, points, end)), [], i, types)], 0, record.table, "", 0)
 	let elaborated = IR.elaborate_ownership(raw)
 	let positive = IR.drop_dead_values(elaborated)
 	# The scheduling pass may consume its local pair, but not a retained
@@ -95,7 +95,7 @@ def main() -> i64
 	# even when the scalar read moves. No consuming extraction is permitted.
 	let loan_code = prefix.append(IR.BorrowField(7, 2, 0)).append(read).append(scalar).append(IR.Output(7, IR.Text(), false)).append(IR.ReturnTake(4, [0, 2, 3]))
 	let loan_f = IR.Function("main", IR.plain_program(loan_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, -1, 2])
-	let loan = IR.drop_dead_values(IR.Module([loan_f], 0, record.table, "", 0))
+	let loan = IR.drop_dead_values(IR.plain_module([loan_f], 0, record.table, "", 0))
 	if not valid(loan) or position(loan.functions[!0], 3, 2, 0, false) < 0 or position(loan.functions[!0], 3, 2, 0, true) >= 0
 		return 9
 	return 0

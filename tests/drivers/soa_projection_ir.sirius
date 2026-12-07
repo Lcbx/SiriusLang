@@ -4,7 +4,7 @@ import ir alias IR
 # including cases the source lowering rarely produces for temporary rows.
 def check(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	let module = IR.Module([f], 0, table, "", 0)
+	let module = IR.plain_module([f], 0, table, "", 0)
 	let error = IR.verify_module(module)
 	if error != ""
 		print(error)
