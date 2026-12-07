@@ -43,8 +43,8 @@ def main():
         build_runtime(cache.cc, profiled, '-DSIRIUS_OWNERSHIP_PROFILE')
         for path, expected, clones in [(generated, b'1\n1\n', 1), (direct, b'2\n1\n', 0)]:
             code = path.read_text()
-            assert 's_array_i64_append_take(receiver,' in code and 's_dict_insert(receiver,' in code
-            assert 's_array_i64_append_take(s_array_i64_retain(' not in code
+            assert 's_array_i64_append_cell(receiver,' in code and 's_dict_insert(receiver,' in code
+            assert 's_array_i64_append_cell(s_array_i64_retain(' not in code
             assert 's_dict_insert(s_dict_retain(' not in code
             compile_rewrite_c(cache.cc, path, program, audited)
             run([program], expected)

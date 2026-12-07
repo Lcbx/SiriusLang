@@ -61,6 +61,19 @@ actual result and owned parameter roots. Define
 ordinary MIR reference instead. See [integer fusion](../benchmarks/numerics/array-fusion.md)
 and [strict floating fusion](../benchmarks/numerics/f64-fusion.md).
 
+## Inline trivial append
+
+Generated C uses `s_array_i64_append_cell` and `s_array_trivial_append` for
+independent trivial RHS cells. A unique array with spare capacity can write the
+cell and advance its length without calling the out-of-line append runtime.
+The generic helper checks the descriptor width and absence of ownership
+callbacks; historical automatic SoA dispatches to the row scatter path.
+Shared/full buffers and managed elements retain the original operations.
+`SIRIUS_ARRAY_APPEND_SLOW` forces the original path; memory and site profiling
+also use that path to maintain the capacity/length ledgers. Compile both
+translation units with the same instrumentation flags. No new public runtime
+layout or source-level operation is required.
+
 ## Experimental SoA
 
 Explicit `SoA[Record]` is an inline aggregate of ordinary independently

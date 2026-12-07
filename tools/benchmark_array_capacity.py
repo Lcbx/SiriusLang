@@ -45,6 +45,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--cc', default='clang')
     p.add_argument('--compiler', type=Path)
+    p.add_argument('--baseline-compiler', type=Path, help='also measure preceding emitter on identical sources and current runtime')
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
@@ -60,21 +61,29 @@ def main():
                   repeats=a.repeats, compiler_sha256=digest(compiler),
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
                   runtime_header_sha256=digest(RUNTIME/'sirius_rewrite_runtime.h'), rows=[])
+    baseline = a.baseline_compiler.resolve() if a.baseline_compiler else None
+    if baseline:
+        report['baseline_compiler_sha256'] = digest(baseline)
     with tempfile.TemporaryDirectory(prefix='array-capacity-bench-') as td:
         root = Path(td)
         (root/'Std').mkdir()
         shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
         variants = []
-        for variant in ('append', 'reserved', 'intrinsic'):
+        plans = [(v, v, compiler, ()) for v in ('append', 'reserved', 'intrinsic')]
+        if baseline:
+            for v in ('append', 'reserved'):
+                plans += [(v+'-baseline', v, baseline, ()),
+                          (v+'-slow', v, compiler, ('-DSIRIUS_ARRAY_APPEND_SLOW',))]
+        for variant, workload, emitter, extra in plans:
             source, generated = root/'Main.sirius', root/(variant+'.c')
-            source.write_text(program(a.size, a.passes, variant))
-            run([compiler, '--compile-modules', root, 'Main', generated])
+            source.write_text(program(a.size, a.passes, workload))
+            run([emitter, '--compile-modules', root, 'Main', generated])
             binary, profile = executable_path(root/variant), executable_path(root/(variant+'-profile'))
-            common = [cc, *flags, '-I', RUNTIME, generated, RUNTIME_C, *link_flags(cc)]
+            common = [cc, *flags, *extra, '-I', RUNTIME, generated, RUNTIME_C, *link_flags(cc)]
             run([*common, '-o', binary])
             run([*common, *PROFILE, *MEMORY, '-o', profile])
             result = run([profile]); assert normalize_newlines(result.stdout) == b'0\n', result
-            row = dict(variant=variant, source_sha256=digest(source), generated_sha256=digest(generated),
+            row = dict(variant=variant, extra_flags=extra, source_sha256=digest(source), generated_sha256=digest(generated),
                        seconds=[], **checked_profile(result.stderr))
             report['rows'].append(row)
             variants.append((binary, row))
@@ -88,6 +97,12 @@ def main():
             print(row['variant'], f'{row["median_seconds"]*1000:.3f} ms',
                   'peak bytes', row['memory']['peak'], 'generic grows', row['ownership']['array_grow'],
                   'generic clones', row['ownership']['array_clone'], flush=True)
+        if baseline:
+            rows = {row['variant']: row for _, row in variants}
+            for v in ('append', 'reserved'):
+                for key in ('memory', 'ownership', 'peak_live_buffers'):
+                    assert rows[v][key] == rows[v+'-baseline'][key] == rows[v+'-slow'][key], (v, key)
+                assert rows[v]['generated_sha256'] == rows[v+'-slow']['generated_sha256']
     a.json.parent.mkdir(parents=True, exist_ok=True)
     a.json.write_text(json.dumps(report, indent=2)+'\n')
 

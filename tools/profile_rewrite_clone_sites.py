@@ -19,8 +19,10 @@ from rewrite_paths import RUNTIME, RUNTIME_C
 
 CALLS = (
     ('s_array_append', 'S_Array *', 'S_Array *a, const void *item', 'a, item'),
+    ('s_array_trivial_append', 'S_Array *', 'S_Array *a, const void *item, size_t width', 'a, item, width'),
     ('s_array_append_item_take', 'S_Array *', 'S_Array *a, const void *item', 'a, item'),
     ('s_array_set', 'void', 'S_Array **a, int64_t index, const void *item', 'a, index, item'),
+    ('s_array_trivial_set', 'void', 'S_Array **a, int64_t index, const void *item, size_t width', 'a, index, item, width'),
     ('s_array_set_item_take', 'void', 'S_Array **a, int64_t index, const void *item', 'a, index, item'),
 )
 
@@ -49,7 +51,7 @@ def instrument_runtime(runtime, count):
     # Fail explicitly if the runtime implementation changes, rather than
     # silently returning incomplete measurements from obsolete hooks.
     marker = 'static void s_array_unique(S_Array **owned) {'
-    hit = '    OWN(s_ownership.array_clone++; s_ownership.array_copied += a->length);'
+    hit = '    OWN(s_ownership.array_clone++);'
     init = 'void s_rewrite_init(int argc, char **argv) {'
     if any(runtime.count(m) != 1 for m in (marker, hit, init)):
         raise ValueError('generic-array clone profiling hooks no longer match the runtime')

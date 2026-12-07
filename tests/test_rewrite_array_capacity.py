@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Typed empty reservations: length, CoW, ARC, exact capacity and diagnostics."""
+import json
 import os
 import sys
 import tempfile
@@ -64,6 +65,7 @@ def main() -> i64
 	return 0
 '''
 EXPECTED = b'17\n0\ntrue\n-1\n13\n90\n0\n2.5\nfalse\na\nb\nbox\n90\n6\ntrue\n1\n0\n'
+SLOW = ('-DSIRIUS_ARRAY_APPEND_SLOW',)
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='1', SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 PROBE = r'''#include "sirius_rewrite_runtime.h"
 #include <assert.h>
@@ -76,15 +78,63 @@ int main(int argc, char **argv) {
     S_Array_i64 *original_a = a;
     void *data = b->data;
     for (int i = 0; i < 17; ++i) {
-        a = s_array_i64_append_take(a, i);
+        a = s_array_i64_append_cell(a, i);
         double x = i + .5;
-        b = s_array_append_item_take(b, &x);
+        b = s_array_trivial_append(b, &x, sizeof x);
     }
     assert(a == original_a && b->data == data && a->length == 17 && b->length == 17);
     assert(a->capacity == 17 && b->capacity == 17);
     assert(a->data[16] == 16 && *(const double *)s_array_at(b, 16) == 16.5);
     s_array_i64_release(a);
     s_array_release(b);
+    return 0;
+}
+'''
+
+
+APPEND_PROBE = r'''#include "sirius_rewrite_runtime.h"
+#include <assert.h>
+#include <math.h>
+static void copy_double(void *dst, const void *src) { memcpy(dst, src, sizeof(double)); }
+static void drop_double(void *item) { (void)item; }
+int main(int argc, char **argv) {
+    s_rewrite_init(argc, argv);
+    S_Array_i64 *a = s_array_i64_with_capacity(3);
+    S_Array *b = s_array_with_capacity(3, sizeof(double), NULL, NULL);
+    double x = -0.0;
+    if (argc > 1) {
+        if (!strcmp(argv[1], "width")) (void)s_array_trivial_append(b, &x, sizeof(bool));
+        if (!strcmp(argv[1], "managed")) {
+            S_Array *managed = s_array_with_capacity(3, sizeof x, copy_double, drop_double);
+            (void)s_array_trivial_append(managed, &x, sizeof x);
+        }
+        if (!strcmp(argv[1], "null")) (void)s_array_trivial_append(NULL, &x, sizeof x);
+        return 2;
+    }
+    S_Array_i64 *before_a = a;
+    S_Array *before_b = b;
+    void *data = b->data;
+    a = s_array_i64_append_cell(a, INT64_MIN);
+    b = s_array_trivial_append(b, &x, sizeof x);
+    assert(a == before_a && b == before_b && b->data == data);
+    assert(a->length == 1 && b->length == 1);
+    S_Array_i64 *old_a = s_array_i64_retain(a);
+    S_Array *old_b = s_array_retain(b);
+    x = 7.5;
+    a = s_array_i64_append_cell(a, 2);
+    b = s_array_trivial_append(b, &x, sizeof x);
+    assert(a != old_a && b != old_b && old_a->length == 1 && old_b->length == 1);
+    assert(old_a->data[0] == INT64_MIN && signbit(*(const double *)old_b->data));
+    for (int i = 2; i < 12; ++i) {
+        a = s_array_i64_append_cell(a, i + 1);
+        x = i + .5;
+        b = s_array_trivial_append(b, &x, sizeof x);
+    }
+    assert(a->length == 12 && b->length == 12 && a->data[11] == 12);
+    assert(*(const double *)s_array_at(b, 11) == 11.5);
+    assert(signbit(*(const double *)b->data));
+    s_array_i64_release(a); s_array_i64_release(old_a);
+    s_array_release(b); s_array_release(old_b);
     return 0;
 }
 '''
@@ -118,7 +168,9 @@ def main():
         for policy in POLICIES:
             text = emit(*policy)
             assert 's_array_i64_with_capacity(' in text and 's_array_with_capacity(' in text
+            assert 's_array_i64_append_cell(' in text and 's_array_trivial_append(' in text
             native(text, ARC_FLAGS)
+            native(text, ARC_FLAGS + SLOW)
         reuse = emit('--reuse-slots')
         loans = emit('--loan-audit', '--reuse-slots')
         slots = emit('--slot-audit')
@@ -138,6 +190,39 @@ def main():
         r = native(PROBE, MEMORY + PROFILE, b'')
         profile = checked_profile(r.stderr)
         assert profile['ownership']['i64_grow'] == profile['ownership']['array_grow'] == 0, profile
+        assert profile == checked_profile(native(PROBE, MEMORY + PROFILE + SLOW, b'').stderr)
+        probe_flags = ((), SLOW, ('-DSIRIUS_EMPTY_I64_SENTINEL', '-DSIRIUS_LAZY_EMPTY_ARRAY_DATA'))
+        if os.environ.get('SIRIUS_TEST_SANITIZERS'):
+            probe_flags += (('-fsanitize=address,undefined', '-fno-omit-frame-pointer'),)
+        for extra in probe_flags:
+            flags = ARC_FLAGS + extra
+            generated.write_text(APPEND_PROBE)
+            compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
+            env = dict(ENV, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='0', SIRIUS_ARC_AUDIT_MIR_INTERVAL='0')
+            r = run_command([binary], env=env, capture_output=True, timeout=30)
+            assert r.returncode == 0 and not r.stdout and b'clean exit' in r.stderr, r
+            for case, diagnostic in [('width', b'invalid trivial array storage'), ('managed', b'invalid trivial array storage'), ('null', b'null array')]:
+                r = run_command([binary, case], env=env, capture_output=True, timeout=30)
+                assert r.returncode == 1 and diagnostic in r.stderr, (case, r)
+        # Clone-site instrumentation must attribute shared-buffer slow-path
+        # calls to the inline helper's generated source line, not runtime site 0.
+        source.write_text('''def main() -> i64
+	var a = [1.0, 2.0]
+	let old = a
+	a = a.append(3.0)
+	let middle = a
+	a[!0] = 4.0
+	print(old[!0])
+	print(middle[!0])
+	print(a[!0])
+	return 0
+''')
+        emit()
+        report = run_command([sys.executable, ROOT/'tools/profile_rewrite_clone_sites.py', '--cc', cc, generated], capture_output=True, timeout=90)
+        assert report.returncode == 0, report
+        sites = json.loads(report.stdout)['sites']
+        for helper in ('s_array_trivial_append', 's_array_trivial_set'):
+            assert any(row['line'] > 0 and helper+'(' in row['code'] and row['clones'] == 1 for row in sites), sites
         for expr, error in (('Array[i64].with_capacity(-1)', b'negative array capacity'),
                             ('Array[string].with_capacity(-1)', b'negative array capacity'),
                             ('Array[i64].with_capacity(9223372036854775807)', b'array too large'),

@@ -344,6 +344,38 @@ static inline void s_array_trivial_set(S_Array **owned, int64_t i, const void *v
     s_array_set(owned, i, value);
 }
 
+/* Consuming append of an independent, compiler-typed trivial cell. Fast
+   only when no relocation, retain/drop, or CoW is required. Instrumented
+   capacity/site builds take the accounting-aware runtime path even for a
+   unique buffer. The original APIs remain available for arbitrary C callers. */
+static inline S_Array_i64 *s_array_i64_append_cell(S_Array_i64 *a, int64_t value) {
+#if !defined(SIRIUS_ARRAY_APPEND_SLOW) && !defined(SIRIUS_MEMORY_PROFILE) && !defined(SIRIUS_ARRAY_SITE_PROFILE)
+    if (a && a->refcount == 1 && a->length < a->capacity) {
+        a->data[a->length++] = value;
+        return a;
+    }
+#endif
+    return s_array_i64_append_take(a, value);
+}
+static inline S_Array *s_array_trivial_append(S_Array *a, const void *value, size_t width) {
+    if (!a) s_panic("null array");
+#ifdef SIRIUS_EXPERIMENTAL_SOA
+    if (a->soa) {
+        if (a->soa->row_size != width || a->copy || a->drop) s_panic("invalid trivial array storage");
+        return s_array_append(a, value);
+    }
+#endif
+    s_array_check_trivial(a, width);
+#if !defined(SIRIUS_ARRAY_APPEND_SLOW) && !defined(SIRIUS_MEMORY_PROFILE) && !defined(SIRIUS_ARRAY_SITE_PROFILE)
+    if (a->refcount == 1 && a->length < a->capacity) {
+        memcpy((char *)a->data + a->length * width, value, width);
+        a->length++;
+        return a;
+    }
+#endif
+    return s_array_append(a, value);
+}
+
 S_Dict *s_dict_new(size_t ksize, size_t vsize, S_CopyElem kcopy, S_DropElem kdrop,
                    S_CopyElem vcopy, S_DropElem vdrop, S_HashKey hash, S_EqualKey eq);
 S_Dict *s_dict_retain(S_Dict *d);

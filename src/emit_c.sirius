@@ -555,14 +555,17 @@ def soa_inline_definition(table: IR.TypeTable, type: i64) -> string
 		releases = releases.append(abi + "_release(value." + field + ");\n")
 		if integer
 			empty = empty.append("result." + field + " = s_array_i64_make(0, NULL);\n")
-			appends = appends.append("a." + field + " = s_array_i64_append_take(a." + field + ", signed_value(value." + field + "));\n")
+			appends = appends.append("a." + field + " = s_array_i64_append_cell(a." + field + ", signed_value(value." + field + "));\n")
 			reads = reads.append("out->" + field + " = (uint64_t)s_array_i64_get_checked(a." + field + ", i);\n")
 			writes = writes.append("s_array_i64_set(&a->" + field + ", i, signed_value(value." + field + "));\n")
 		else
 			let layout = array_layout(table, IR.find_array(table, fields[!j].type))
 			let column = "result." + field
 			empty = empty.append(column + " = s_array_new(" + array_item_abi(table, layout) + ");\n" + audit_array_registration(layout, column))
-			appends = appends.append("a." + field + " = s_array_append(a." + field + ", &value." + field + ");\n")
+			if layout.managed_elements
+				appends = appends.append("a." + field + " = s_array_append(a." + field + ", &value." + field + ");\n")
+			else
+				appends = appends.append("a." + field + " = s_array_trivial_append(a." + field + ", &value." + field + ", sizeof value." + field + ");\n")
 			let cell = "*(" + scalar + "const *)s_array_at(a." + field + ", i)"
 			reads = reads.append("out->" + field + " = " + retain_value(table, fields[!j].type, cell) + ";\n")
 			writes = writes.append("s_array_set(&a->" + field + ", i, &value." + field + ");\n")
@@ -1046,11 +1049,13 @@ def emit_field_update(table: IR.TypeTable, function: IR.Function, names: Array[s
 			if len(takes) != 0
 				lines = lines.append(target + " = s_array_append_item_take(receiver, &" + names[!value] + ");\n")
 			elif layout.element == IR.TYPE_BOOL
-				lines = lines.append("bool array_item = " + names[!value] + " != 0; " + target + " = s_array_append(receiver, &array_item);\n")
+				lines = lines.append("bool array_item = " + names[!value] + " != 0; " + target + " = s_array_trivial_append(receiver, &array_item, sizeof array_item);\n")
+			elif not layout.managed_elements
+				lines = lines.append(target + " = s_array_trivial_append(receiver, &" + names[!value] + ", sizeof(" + c_type(layout.element, table) + "));\n")
 			else
 				lines = lines.append(target + " = s_array_append(receiver, &" + names[!value] + ");\n")
 		else
-			lines = lines.append(target + " = s_array_i64_append_take(receiver, signed_value(" + names[!value] + "));\n")
+			lines = lines.append(target + " = s_array_i64_append_cell(receiver, signed_value(" + names[!value] + "));\n")
 	for position in takes
 		var take = value
 		if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert) and position == 1
@@ -2127,11 +2132,13 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					lines = lines.append("{ " + c_type(type, table) + "receiver = " + names[!input] + "; " + names[!input] + " = NULL;\n")
 					if array.storage == CGenericArray()
 						if array.element == IR.TYPE_BOOL
-							lines = lines.append("bool array_item = " + names[!item] + " != 0; " + store_named("store_managed_array", names[!dst], "s_array_append(receiver, &array_item)", initialize))
+							lines = lines.append("bool array_item = " + names[!item] + " != 0; " + store_named("store_managed_array", names[!dst], "s_array_trivial_append(receiver, &array_item, sizeof array_item)", initialize))
+						elif not array.managed_elements
+							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_trivial_append(receiver, &" + names[!item] + ", sizeof(" + c_type(array.element, table) + "))", initialize))
 						else
 							lines = lines.append(store_named("store_managed_array", names[!dst], "s_array_append(receiver, &" + names[!item] + ")", initialize))
 					else
-						lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_append_take(receiver, signed_value(" + names[!item] + "))", initialize))
+						lines = lines.append(store_named("store_array", names[!dst], "s_array_i64_append_cell(receiver, signed_value(" + names[!item] + "))", initialize))
 					lines = lines.append("}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.

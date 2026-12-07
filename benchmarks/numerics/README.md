@@ -6,7 +6,7 @@ vectorization, see [rank-one integer arithmetic](array-arithmetic.md) and
 [floating array arithmetic](f64-array.md), [strict floating fusion](f64-fusion.md)
 [ownership-aware floating reuse](f64-reuse.md), [explicit FMA](fma.md),
 [named scalar map validation](map.md), [ordinary checked-cell access](array-cells.md),
-and [typed result preallocation](array-capacity.md).
+[typed result preallocation](array-capacity.md), and [inline trivial append](array-append.md).
 
 For the current explicit `SoA[T]` collection and measured row/column tradeoffs,
 see [explicit SoA](soa-explicit.md) and [independent column storage](soa-independent.md). The following records the earlier automatic
