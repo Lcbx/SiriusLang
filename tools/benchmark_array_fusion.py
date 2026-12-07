@@ -20,21 +20,44 @@ def signed(v):
     return ((v + 2**63) % 2**64) - 2**63
 
 
-def program(n, passes, singleton):
+def program(n, passes, singleton, region=None):
     b = '[2]' if singleton else f'build({n}, 2)'
+    if region == 'soa':
+        return f'''rec Particle(mass: i64, id: i64)
+def build(n: i64, base: i64) -> Array[i64]
+\tvar a = Array[i64]()
+\tfor i in 0..n
+\t\ta = a.append(base + i)
+\treturn a
+def build_rows(n: i64) -> SoA[Particle]
+\tvar rows = SoA[Particle]()
+\tfor i in 0..n
+\t\trows = rows.append(Particle(i + 1, i))
+\treturn rows
+def main() -> i64
+\tvar a = build_rows({n})
+\tlet b = {b}
+\tlet snapshot = a
+\tfor pass in 0..{passes}
+\t\ta.mass = a.mass * 3 + b - 1
+\tprint(a.mass[!0])
+\tprint(a.mass[!-1])
+\tprint(snapshot.mass[!-1])
+\treturn 0
+'''
+    helper = '' if region == 'array' else 'def step(a: Array[i64], b: Array[i64]) -> Array[i64]\n\treturn a * 3 + b - 1\n'
+    expression = 'a * 3 + b - 1' if region == 'array' else 'step(a, b)'
     return f'''def build(n: i64, base: i64) -> Array[i64]
 \tvar a = Array[i64]()
 \tfor i in 0..n
 \t\ta = a.append(base + i)
 \treturn a
-def step(a: Array[i64], b: Array[i64]) -> Array[i64]
-\treturn a * 3 + b - 1
-def main() -> i64
+{helper}def main() -> i64
 \tvar a = build({n}, 1)
 \tlet b = {b}
 \tlet snapshot = a
 \tfor pass in 0..{passes}
-\t\ta = step(a, b)
+\t\ta = {expression}
 \tprint(a[!0])
 \tprint(a[!-1])
 \tprint(snapshot[!-1])
@@ -57,6 +80,9 @@ def main():
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
     p.add_argument('--native', action='store_true')
+    p.add_argument('--region', choices=('array', 'soa'), help='inline the expression in an array or SoA update loop')
+    p.add_argument('--compiler', type=Path, help='use an existing current compiler')
+    p.add_argument('--baseline-compiler', type=Path, help='optional preceding compiler without region outlining')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
     if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
@@ -68,9 +94,12 @@ def main():
     remarks = ['-Rpass=loop-vectorize'] if clang else ['-fopt-info-vec-optimized']
     isa = ['-march=native'] if args.native else []
     common = [cc,'-std=c11','-O2',*isa,'-I',RUNTIME]
-    compiler = BuildCache(cc).rewrite_compiler()
+    compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_compiler()
+    if args.baseline_compiler and not args.region:
+        p.error('--baseline-compiler requires --region')
     report = dict(schema=1, cc=version, platform=platform.platform(), native=args.native,
-                  size=args.size, passes=args.passes, repeats=args.repeats,
+                  size=args.size, passes=args.passes, repeats=args.repeats, region=args.region,
+                  baseline_compiler_sha256=digest(args.baseline_compiler) if args.baseline_compiler else None,
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),
                   runtime_header_sha256=digest(RUNTIME/'sirius_rewrite_runtime.h'), rows=[])
     with tempfile.TemporaryDirectory(prefix='array-fusion-') as td:
@@ -78,20 +107,26 @@ def main():
         for singleton in (False, True):
             workload = 'singleton' if singleton else 'equal-length'
             source, generated = root/'workload.sirius', root/'workload.c'
-            source.write_text(program(args.size, args.passes, singleton), encoding='utf-8')
+            source.write_text(program(args.size, args.passes, singleton, args.region), encoding='utf-8')
             run([compiler,source,generated])
             assert scalar_reference(generated.read_text())[1] == 1
             wanted = expected(args.size,args.passes,singleton)
             variants = []
-            for name, flags in (('unfused-auto',['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
-                                ('fused-scalar',disable),('fused-auto',remarks)):
+            configurations = [('unfused-auto',generated,['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
+                              ('fused-scalar',generated,disable),('fused-auto',generated,remarks)]
+            if args.baseline_compiler:
+                baseline = root/'baseline.c'
+                run([args.baseline_compiler.resolve(),source,baseline])
+                assert scalar_reference(baseline.read_text())[1] == 0
+                configurations.insert(0, ('previous-unoutlined',baseline,remarks))
+            for name, code, flags in configurations:
                 binary, profile = executable_path(root/name), executable_path(root/(name+'-profile'))
-                compiled = run([*common,*flags,generated,RUNTIME_C,*link_flags(cc),'-o',binary])
-                run([*common,*flags,*PROFILE,*MEMORY,generated,RUNTIME_C,*link_flags(cc),'-o',profile])
+                compiled = run([*common,*flags,code,RUNTIME_C,*link_flags(cc),'-o',binary])
+                run([*common,*flags,*PROFILE,*MEMORY,code,RUNTIME_C,*link_flags(cc),'-o',profile])
                 measured = run([profile])
                 assert normalize_newlines(measured.stdout) == wanted, measured.stdout
                 row = dict(workload=workload,variant=name,flags=flags+isa,source_sha256=digest(source),
-                           generated_sha256=digest(generated),vectorization_remarks=compiled.stderr.decode().replace(str(root)+'/', ''),
+                           generated_sha256=digest(code),vectorization_remarks=compiled.stderr.decode().replace(str(root)+'/', ''),
                            seconds=[],**checked_profile(measured.stderr))
                 variants.append((binary,row))
                 report['rows'].append(row)

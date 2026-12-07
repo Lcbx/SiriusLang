@@ -4031,11 +4031,215 @@ def drop_dead_values_checked(module: Module, check_types: bool) -> Module
 # at the raw MIR boundary, then recheck signatures, bodies and borrow maps at
 # their existing boundaries. The unchecked-type paths are private: callers
 # of individual passes still validate their own (possibly modified) table.
-export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, reuse: bool) -> PreparedEmission
+# Outline a verified, single-block numeric region as an ordinary MIR helper.
+# Original PCs and lexical points remain stable; only private temporaries vanish.
+rec RegionOutline(start: i64, output: i64, arguments: Array[i64], helper: Function)
+
+def no_region() -> RegionOutline
+	return RegionOutline(-1, -1, [], owned_function("", plain_program([], 0, "", 0), [], TYPE_I64, []))
+
+def numeric_region_op(instruction: Instruction) -> bool
+	let tag = Instruction.index(instruction)
+	return tag == Instruction.index(Constant) or tag == Instruction.index(Copy) or tag == Instruction.index(CopyArray) or tag == Instruction.index(Negate) or tag == Instruction.index(Add) or tag == Instruction.index(Subtract) or tag == Instruction.index(Multiply)
+
+def array_region_arithmetic(instruction: Instruction, types: Array[i64], array: i64) -> bool
+	let tag = Instruction.index(instruction)
+	if tag != Instruction.index(Negate) and tag != Instruction.index(Add) and tag != Instruction.index(Subtract) and tag != Instruction.index(Multiply)
+		return false
+	match instruction
+		Negate(dst, input)
+			return types[!dst] == array
+		(Add | Subtract | Multiply)(dst, left, right)
+			return types[!dst] == array
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ColumnProject | ColumnRead | ColumnSet | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Not | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringStarts | StringEnds | StringSlice | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake
+			return false
+
+# A bounded dependency-closed suffix of a numeric run. No intervening
+# independent operation, escaping intermediate, redefinition or input whose
+# lexical scope ends before the call. Count reads by operand occurrence.
+def plan_array_region(function: Function, flows: Array[Flow], writes: Array[i64], reads: Array[i64], first: i64, last: i64, array: i64) -> RegionOutline
+	let output = flows[!last].dst
+	var needed = [output]
+	var start = last
+	var operations = 0
+	var cursor = last + 1
+	while cursor > first
+		cursor -= 1
+		let flow = flows[!cursor]
+		if not contains_slot(needed, flow.dst)
+			continue
+		if flow.dst < len(function.parameters) or writes[!flow.dst] != 1
+			return no_region()
+		start = cursor
+		if array_region_arithmetic(function.body.instructions[!cursor], function.types, array)
+			operations += 1
+		for operand in 0..slot_count(flow.inputs)
+			let input = slot_at(flow.inputs, operand)
+			if not contains_slot(needed, input)
+				needed = needed.append(input)
+	if operations < 2
+		return no_region()
+	var defined = Array[i64]()
+	var arguments = Array[i64]()
+	for pc in start..last + 1
+		let flow = flows[!pc]
+		if flow.dst < 0
+			continue
+		if not contains_slot(needed, flow.dst) or contains_slot(defined, flow.dst)
+			return no_region()
+		for operand in 0..slot_count(flow.inputs)
+			let input = slot_at(flow.inputs, operand)
+			if not contains_slot(defined, input) and not contains_slot(arguments, input)
+				arguments = arguments.append(input)
+		defined = defined.append(flow.dst)
+	for slot in defined
+		if slot == output
+			continue
+		var count = 0
+		for pc in start..last + 1
+			let flow = flows[!pc]
+			for operand in 0..slot_count(flow.inputs)
+				if slot_at(flow.inputs, operand) == slot
+					count += 1
+		if count != reads[!slot]
+			return no_region()
+	let lexical = function.body.lexical
+	for slot in arguments
+		if contains_slot(defined, slot)
+			return no_region()
+		if len(lexical.points) != 0
+			for pc in start..last + 1
+				if not lexical_active(lexical.ranges[!slot], lexical.points[!pc])
+					return no_region()
+	var slots = Array[i64]()
+	for slot in function.types
+		slots = slots.append(-1)
+	var types = Array[i64]()
+	for slot in arguments
+		slots[!slot] = len(types)
+		types = types.append(function.types[!slot])
+	let parameters = types
+	var code = Array[Instruction]()
+	for pc in start..last + 1
+		let dst = flows[!pc].dst
+		if dst < 0
+			continue
+		slots[!dst] = len(types)
+		types = types.append(function.types[!dst])
+		code = code.append(remap_instruction(function.body.instructions[!pc], slots, [], 0))
+	code = code.append(Return(slots[!output]))
+	let helper = owned_function("array_region", plain_program(code, len(types), "", function.body.line), parameters, array, types)
+	return RegionOutline(start, output, arguments, helper)
+
+# Keep the existing whole-function planner in charge of pure numeric functions.
+def region_candidate(function: Function, array: i64) -> bool
+	if len(function.borrows) != 0
+		return false
+	var count = 0
+	for instruction in function.body.instructions
+		if array_region_arithmetic(instruction, function.types, array)
+			count += 1
+			if count == 2
+				break
+	if count < 2
+		return false
+	if function.result != array
+		return true
+	for instruction in function.body.instructions
+		let tag = Instruction.index(instruction)
+		if not numeric_region_op(instruction) and tag != Instruction.index(Nop) and tag != Instruction.index(Return)
+			return true
+	return false
+
+rec RegionFunction(function: Function, helpers: Array[Function])
+
+def outline_function_regions(function: Function, signatures: Array[CallSignature], table: TypeTable, array: i64, base: i64) -> RegionFunction
+	let decoded = decode_body(function.body, function.types, function.parameters, function.result, signatures, table, function.borrows)
+	let flows = decoded.flows
+	let blocks = block_boundaries(flows)
+	var reads = Array[i64]()
+	var writes = Array[i64]()
+	for type in function.types
+		reads = reads.append(0)
+		writes = writes.append(0)
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst >= 0
+			writes[!flow.dst] += 1
+		let mutation = mutation_slot(function.body.instructions[!pc])
+		if mutation >= 0
+			writes[!mutation] += 1
+		for operand in 0..slot_count(flow.inputs)
+			reads[!slot_at(flow.inputs, operand)] += 1
+	var result = function
+	var helpers = Array[Function]()
+	for block in 0..len(blocks.starts) - 1
+		let start = blocks.starts[!block]
+		let end = blocks.starts[!block + 1]
+		var cursor = end
+		while cursor > start
+			cursor -= 1
+			if not array_region_arithmetic(function.body.instructions[!cursor], function.types, array)
+				continue
+			var first = cursor
+			while first > start and cursor - first < 24
+				let previous = first - 1
+				let flow = flows[!previous]
+				let instruction = function.body.instructions[!previous]
+				if Instruction.index(instruction) == Instruction.index(Nop)
+					first = previous
+					continue
+				if flow.dst < 0 or not numeric_region_op(instruction)
+					break
+				let type = function.types[!flow.dst]
+				if type != array and type != TYPE_I64
+					break
+				first = previous
+			let region = plan_array_region(function, flows, writes, reads, first, cursor, array)
+			if region.start < 0
+				continue
+			for pc in region.start..cursor
+				result.body.instructions[!pc] = Nop()
+			result.body.instructions[!cursor] = Call(region.output, base + len(helpers), region.arguments, NoTransfer())
+			helpers = helpers.append(region.helper)
+			cursor = region.start
+	return RegionFunction(result, helpers)
+
+# Called after raw verification. Append helpers to preserve original IDs.
+def outline_array_regions(raw: Module) -> Module
+	let array = find_array(raw.type_table, TYPE_I64)
+	if array == NO_TYPE
+		return raw
+	var result = raw
+	let count = len(result.functions)
+	var signatures = Array[CallSignature]()
+	for id in 0..count
+		let function = result.functions[!id]
+		if not contains_slot(function.types, array) or not region_candidate(function, array)
+			continue
+		if len(signatures) == 0
+			signatures = call_signatures(result.functions)
+		let outlined = outline_function_regions(function, signatures, result.type_table, array, len(result.functions))
+		if len(outlined.helpers) == 0
+			continue
+		result.functions[!id] = outlined.function
+		for helper in outlined.helpers
+			result.functions = result.functions.append(helper)
+	return result
+
+export def prepare_emission_with_kernels(raw: Module, early_drops: bool, scope_drops: bool, reuse: bool, kernels: bool) -> PreparedEmission
 	let error = verify_module(raw)
 	if error != ""
 		return PreparedEmission(raw, VerifiedLayout([], [], error))
-	var module = elaborate_ownership(raw)
+	let original_count = len(raw.functions)
+	var input = raw
+	if kernels
+		input = outline_array_regions(input)
+		if len(input.functions) != original_count
+			let region_error = verify_module(input)
+			if region_error != ""
+				return PreparedEmission(input, VerifiedLayout([], [], "kernel outlining: " + region_error))
+	var module = elaborate_ownership(input)
 	if scope_drops
 		module = drop_lexical_values_checked(module, false)
 	if early_drops and module.error == ""
@@ -4054,6 +4258,9 @@ export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, r
 			phase = "scope drops: "
 		return PreparedEmission(module, VerifiedLayout([], [], phase + verified.error))
 	return prepared
+
+export def prepare_emission(raw: Module, early_drops: bool, scope_drops: bool, reuse: bool) -> PreparedEmission
+	return prepare_emission_with_kernels(raw, early_drops, scope_drops, reuse, false)
 
 # Audit-only facts decoded from the final verified logical body, not from
 # emitted C. They remain independent of physical slot assignment.

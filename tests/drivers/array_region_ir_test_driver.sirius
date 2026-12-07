@@ -1,0 +1,44 @@
+import ir alias IR
+
+# A region can move only private definitions. The original module and source
+# coordinates remain valid, and malformed raw MIR is not hidden by outlining.
+def module(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64], lexical: IR.Lexical) -> IR.Module
+	let body = IR.Program(code, len(types), "", 0, lexical)
+	return IR.Module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
+
+def main() -> i64
+	let table = IR.runtime_types()
+	let array = IR.find_array(table, IR.TYPE_I64)
+	let code: Array[IR.Instruction] = [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 2), IR.Multiply(3, 1, 2), IR.Add(4, 3, 2), IR.ArrayLength(5, 4), IR.Return(5)]
+	let types = [IR.TYPE_I64, array, IR.TYPE_I64, array, array, IR.TYPE_I64]
+	let blank = IR.Lexical([], [], 0)
+	let raw = module(table, code, types, blank)
+	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	if prepared.layout.error != "" or len(prepared.module.functions) != 2 or IR.verify_module(prepared.module) != ""
+		return 1
+	if len(raw.functions) != 1 or IR.Instruction.index(raw.functions[!0].body.instructions[!3]) != IR.Instruction.index(IR.Multiply)
+		return 2
+	if len(IR.prepare_emission(raw, false, false, false).module.functions) != 1
+		return 3
+	# The intermediate is observed after the candidate region.
+	let escaping: Array[IR.Instruction] = [code[!0], code[!1], code[!2], code[!3], code[!4], IR.ArrayLength(5, 3), IR.Return(5)]
+	let escaped = IR.prepare_emission_with_kernels(module(table, escaping, types, blank), false, false, false, true)
+	if escaped.layout.error != "" or len(escaped.module.functions) != 1
+		return 4
+	# A leaf ceases to be lexically live between the operations. Extending
+	# its read to the region exit would be invalid.
+	let ranges = [IR.Lifetime(0, 7), IR.Lifetime(1, 4), IR.Lifetime(2, 7), IR.Lifetime(3, 7), IR.Lifetime(4, 7), IR.Lifetime(5, 7)]
+	let limited = IR.prepare_emission_with_kernels(module(table, code, types, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6], 7)), false, false, false, true)
+	if limited.layout.error != "" or len(limited.module.functions) != 1
+		return 5
+	# A jump can bypass the first arithmetic definition. Do not outline
+	# across block boundaries or change the value version at the join.
+	let branch: Array[IR.Instruction] = [code[!0], code[!1], code[!2], IR.CopyArray(3, 1), IR.Constant(6, 1), IR.Branch(6, 7), code[!3], code[!4], code[!5], code[!6]]
+	let joined = IR.prepare_emission_with_kernels(module(table, branch, types.append(IR.TYPE_BOOL), blank), false, false, false, true)
+	if joined.layout.error != "" or len(joined.module.functions) != 1
+		return 6
+	let invalid = IR.prepare_emission_with_kernels(module(table, code, [IR.TYPE_I64, array, IR.TYPE_BOOL, array, array, IR.TYPE_I64], blank), false, false, false, true)
+	if invalid.layout.error == ""
+		return 7
+	print("PASS array region MIR boundaries")
+	return 0

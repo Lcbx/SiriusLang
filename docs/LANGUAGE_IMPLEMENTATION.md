@@ -6,7 +6,7 @@ The active compiler is self-hosted in Sirius and emits C11. Source and tests est
 
 `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler.
 
-Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general region-level fusion and interpretation are targets. Straight-line wrapping integer-array expression functions have bounded DAG fusion. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
+Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general cross-block fusion and interpretation are targets. Straight-line wrapping integer-array expressions have bounded DAG fusion, including verified single-block regions outlined into ordinary MIR helpers. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
 
 ## Current optimization overview
 
@@ -682,8 +682,32 @@ exit when root auditing is enabled. It does not expose a borrowed span or
 mutate an input. `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects the retained ordinary
 MIR emission for differential testing. Independent loan/physical-slot audits
 and `--escape-report` use that reference; audit tooling counts excluded fused
-kernels separately from excluded SoA sum kernels. This is not yet a MIR-level
-kernel operation or arbitrary region planner. See [fusion measurements](../benchmarks/numerics/array-fusion.md).
+kernels separately from excluded SoA sum kernels. See [fusion measurements](../benchmarks/numerics/array-fusion.md).
+
+**Verified region outlining:** after raw module verification and before ownership
+elaboration, `outline_array_regions` uses decoded operand facts and basic-block
+boundaries. A candidate is a contiguous dependency-closed suffix of a numeric
+run (at most 25 PCs, including inert Nops), ending in an array arithmetic
+operation with at least two contributing operations. Definitions must be
+single-write nonparameter slots, with no external reads of eliminated values.
+External leaf slots must be distinct from the definitions and lexically live
+throughout the region. All intervening non-Nop instructions must be numeric
+and contribute to the output; no effects, consuming instructions, other
+potentially trapping computations or control-flow edges are crossed. Array
+operations in the extracted region keep their original order. Original caller
+PCs, lexical points and function IDs are preserved: the helper is appended,
+private definitions become Nops and the last arithmetic PC becomes an ordinary
+`Call` with the original result slot and external leaves. The module is verified
+again if helpers were added. Ownership inference and cleanup then operate on
+ordinary caller and helper MIR, and the same expression-DAG emitter can select
+native fusion for the helper. No new runtime ABI or MIR instruction is required.
+The existing pure whole-function planner remains separate; already borrowed raw
+functions and multi-output, cross-block or escaping regions are not outlined.
+`--escape-report` disables outlining and native fusion so it describes original
+allocation sites. Independent loan and slot checks see the outlined caller and
+ordinary helper reference; native helper roots are checked directly by ARC.
+Outlining may delay input credit reclamation or add a call in the reference
+path. No in-place buffer reuse is attempted. See [region evidence](../benchmarks/numerics/array-regions.md).
 
 **Current emitted reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed parameter of an eligible array type, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Explicit SoA requires `ColumnRead` and permits managed sibling columns because none are read. The older row-read/projection pattern is accepted only for the historical primitive emission experiment. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 
@@ -783,7 +807,7 @@ The compiler-authoring subset needs only enough syntax, collections, strings, ty
 
 #### 13.6 Original target milestones
 
-These are capability goals, not an ordered build plan or current status. The native seed/cutover is complete on Linux; the reference interpreter, ranked arrays and fusion remain future work. See the [active backlog](TODO.md).
+These are capability goals, not an ordered build plan or current status. The native seed/cutover is complete on Linux; the reference interpreter, ranked arrays and more general fusion remain future work. See the [active backlog](TODO.md).
 
 1. **M0:** Lexer, parser, interpreter. The language is usable in a REPL.
 2. **M1:** Type checker, monomorphization, C emitter with refcounted CoW everywhere (no analysis).

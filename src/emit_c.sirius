@@ -2273,7 +2273,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		return Result("", "escape report describes heap literal allocation sites; use ordinary emission", 0)
 	if slot_audit and (not early_drops or reuse or loan_audit)
 		return Result("", "slot audit requires dense early-drop emission without loan instrumentation", 0)
-	var prepared = IR.prepare_emission(raw, early_drops, scope_drops, reuse)
+	var prepared = IR.prepare_emission_with_kernels(raw, early_drops, scope_drops, reuse, not escape_report)
 	if prepared.layout.error != ""
 		return Result("", prepared.layout.error, prepared.module.line)
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]

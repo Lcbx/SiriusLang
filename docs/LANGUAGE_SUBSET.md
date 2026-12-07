@@ -422,13 +422,15 @@ broadcasts to the other length, including zero. Other length mismatches
 trap before evaluating cells. Empty results perform no cell operations.
 Integer wrapping and division/remainder traps match scalar operations.
 Each kernel returns a fresh owned array, preserving input snapshots.
-For example, `rows.mass = rows.mass * 3 + [1]` computes two array results
-then replaces the column after checking its length. A straight-line function
-returning an integer array can fuse two or more wrapping operations (`+`, `-`,
-`*`, unary `-`) into a single result. To use this path with SoA today, pass
-projected columns to such a function; arbitrary expression regions inside
-larger functions are not yet fused. Division, remainder, observable effects
-and control flow retain ordinary evaluation. See [fusion](../benchmarks/numerics/array-fusion.md).
+For example, `rows.mass = rows.mass * 3 + offset` computes an array result
+then replaces the column after checking its length. Eligible straight-line
+expressions can fuse two or more wrapping operations (`+`, `-`, `*`, unary `-`)
+into a single result, including direct column replacement in larger functions.
+The optimizer requires a dependency-closed single-basic-block region with no
+escaping intermediate definitions. Division, remainder, observable effects
+and control-flow edges remain boundaries. Not all expressions are eligible;
+nonselected operations retain ordinary evaluation. See [fusion](../benchmarks/numerics/array-fusion.md)
+and [regions](../benchmarks/numerics/array-regions.md).
 Nested arrays and direct SoA arithmetic are not numeric operands. Use
 `Array[i64]()` for an empty arithmetic operand without an expected type.
 Result inference handles known integer literals and parameter-derived

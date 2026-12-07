@@ -174,17 +174,17 @@ def main():
                 assert result.returncode == 1 and message in result.stderr and normalize_newlines(result.stdout) == stdout, (case, result)
         for policy in POLICIES:
             text = emit(*policy)
-            assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': 5}, policy
-            assert scalar_reference(text)[1] == 5
+            assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': 7}, policy
+            assert scalar_reference(text)[1] == 7
             for flags in (audit, audit + reference):
                 build(text, flags)
                 execute(flags)
                 traps()
         text = emit('--reuse-slots')
-        assert check_slots(emit('--slot-audit'), text)['excluded_fused_kernels'] == 5
-        assert check_loans(text, emit('--loan-audit', '--reuse-slots'))['excluded_fused_kernels'] == 5
+        assert check_slots(emit('--slot-audit'), text)['excluded_fused_kernels'] == 7
+        assert check_loans(text, emit('--loan-audit', '--reuse-slots'))['excluded_fused_kernels'] == 7
         checked, stats = instrument(text)
-        assert stats['excluded_fused_kernels'] == 5
+        assert stats['excluded_fused_kernels'] == 7
         flags = audit + ('-I', str(Path(__file__).resolve().parents[1]/'tools'))
         build(checked, flags)
         execute(flags)
