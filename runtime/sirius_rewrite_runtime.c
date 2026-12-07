@@ -575,21 +575,34 @@ static S_Array_i64 *s_i64_empty(void) {
     return &s_empty_i64;
 }
 #endif
-S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
+static S_Array_i64 *s_array_i64_allocate(size_t length, size_t capacity, const int64_t *values) {
 #ifdef SIRIUS_EMPTY_I64_SENTINEL
-    if (!n) return s_i64_empty();
+    if (!capacity) return s_i64_empty();
 #endif
-    if (n > (SIZE_MAX - sizeof(S_Array_i64)) / sizeof(int64_t)) s_panic("array too large");
+    if (capacity > (SIZE_MAX - sizeof(S_Array_i64)) / sizeof(int64_t)) s_panic("array too large");
     OWN(s_ownership.alloc_calls++; s_ownership.i64_new++);
-    S_Array_i64 *a = malloc(sizeof(*a) + n * sizeof(int64_t));
+    S_Array_i64 *a = malloc(sizeof(*a) + capacity * sizeof(int64_t));
     if (!a) s_panic("out of memory");
     a->refcount = 1;
     s_arc_audit_new(a, offsetof(S_Array_i64, refcount));
-    a->length = a->capacity = n;
-    MEM_ALLOC(i64_array, sizeof(*a) + n * sizeof(int64_t));
-    MEM_CAP(i64_array, 0, 0, n * sizeof(int64_t), n * sizeof(int64_t));
-    if (n && values) memcpy(a->data, values, n * sizeof(int64_t));
+    a->length = length; a->capacity = capacity;
+    MEM_ALLOC(i64_array, sizeof(*a) + capacity * sizeof(int64_t));
+    MEM_CAP(i64_array, 0, 0, capacity * sizeof(int64_t), length * sizeof(int64_t));
+    if (length && values) memcpy(a->data, values, length * sizeof(int64_t));
     return a;
+}
+S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values) {
+    return s_array_i64_allocate(n, n, values);
+}
+/* Signed source capacity: validate before narrowing to size_t. */
+static size_t s_array_checked_capacity(int64_t capacity, size_t width, size_t overhead) {
+    if (capacity < 0) s_panic("negative array capacity");
+    if (!width || (uint64_t)capacity > (SIZE_MAX - overhead) / width) s_panic("array too large");
+    return (size_t)capacity;
+}
+S_Array_i64 *s_array_i64_with_capacity(int64_t capacity) {
+    size_t n = s_array_checked_capacity(capacity, sizeof(int64_t), sizeof(S_Array_i64));
+    return s_array_i64_allocate(0, n, NULL);
 }
 /* Shape validation precedes allocation and element evaluation. In particular,
    broadcasting length 1 against length 0 produces length 0. */
@@ -1211,7 +1224,7 @@ static void s_array_site_initial(S_Array *a) {
     size_t bytes = a->data ? (a->capacity ? n : a->size) : 0;
     if (a->length) s_mem_sub(&m->empty_births, 1);
     if (a->data) { s_mem_add(&m->allocs, 1); s_mem_add(&m->allocated, bytes); }
-    s_mem_add(&m->live, bytes); s_mem_add(&m->reserved, n); s_mem_add(&m->used, n);
+    s_mem_add(&m->live, bytes); s_mem_add(&m->reserved, n); s_mem_add(&m->used, a->length * a->size);
     s_array_site_observe(a);
 }
 static void s_array_site_destroy(S_Array *a) {
@@ -1316,18 +1329,25 @@ S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
 #endif
     return a;
 }
-static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_DropElem drop) {
+static S_Array *s_array_allocate_storage(size_t length, size_t capacity, size_t size, S_CopyElem copy, S_DropElem drop) {
     S_Array *a = s_array_new(size, copy, drop);
-    a->capacity = a->length = n;
+    a->capacity = capacity; a->length = length;
 #ifdef SIRIUS_LAZY_EMPTY_ARRAY_DATA
-    /* The typed header still carries callbacks; zero length needs no data. */
-    if (!n) return a;
+    /* The typed header still carries callbacks; zero capacity needs no data. */
+    if (!capacity) return a;
 #endif
-    a->data = s_alloc(n, size);
-    MEM_ALLOC(array_data, (n ? n : 1) * size);
-    MEM_CAP(array_data, 0, 0, n * size, n * size);
+    a->data = s_alloc(capacity, size);
+    MEM_ALLOC(array_data, (capacity ? capacity : 1) * size);
+    MEM_CAP(array_data, 0, 0, capacity * size, length * size);
     ARRAY_SITE(s_array_site_initial(a));
     return a;
+}
+static S_Array *s_array_make_storage(size_t n, size_t size, S_CopyElem copy, S_DropElem drop) {
+    return s_array_allocate_storage(n, n, size, copy, drop);
+}
+S_Array *s_array_with_capacity(int64_t capacity, size_t size, S_CopyElem copy, S_DropElem drop) {
+    size_t n = s_array_checked_capacity(capacity, size, 0);
+    return s_array_allocate_storage(0, n, size, copy, drop);
 }
 /* Float arrays use the ordinary generic, trivial-cell ABI. No separate
    reference count, callbacks or physical array representation is needed. */
@@ -1520,6 +1540,15 @@ S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout)
         for (size_t i = 0; i < n; ++i)
             memcpy(b->data + i * f.size, (const char *)rows + i * layout->row_size + f.offset, f.size);
     }
+    return a;
+}
+S_Array *s_array_soa_with_capacity(int64_t capacity, const S_SoaLayout *layout) {
+    if (!layout) s_panic("invalid SoA layout");
+    size_t n = s_array_checked_capacity(capacity, layout->row_size, 0);
+    S_Array *a = s_array_make_soa(0, NULL, layout);
+    S_SoaBuffer **columns = a->data;
+    for (size_t j = 0; n && j < layout->count; ++j)
+        columns[j] = s_soa_buffer_new(0, n, layout->fields[j].size);
     return a;
 }
 bool s_array_read_soa(const S_Array *a, int64_t i, void *out) {
@@ -1756,6 +1785,9 @@ void s_array_set_item_take(S_Array **owned, int64_t idx, const void *item) {
    nested callback activity cannot accidentally inherit the pending site. */
 S_Array *s_array_profile_new(size_t site, size_t size, S_CopyElem copy, S_DropElem drop) {
     s_array_site_select(site); return s_array_new(size, copy, drop);
+}
+S_Array *s_array_profile_with_capacity(size_t site, int64_t capacity, size_t size, S_CopyElem copy, S_DropElem drop) {
+    s_array_site_select(site); return s_array_with_capacity(capacity, size, copy, drop);
 }
 S_Array *s_array_profile_make(size_t site, size_t n, const void *values, size_t size, S_CopyElem copy, S_DropElem drop) {
     s_array_site_select(site); return s_array_make(n, values, size, copy, drop);

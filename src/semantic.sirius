@@ -305,7 +305,7 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 	if Parser.kind_is(node.kind, Parser.StringLiteral()) or Parser.kind_is(node.kind, Parser.StringPart()) or Parser.kind_is(node.kind, Parser.StringConvert()) or Parser.kind_is(node.kind, Parser.StringJoin())
 		return ResultRule(IR.TYPE_STRING, -1, [])
 	# Recognize homogeneous numeric literals and explicit empty numeric arrays.
-	if Parser.kind_is(node.kind, Parser.ArrayLiteral())
+	if Parser.kind_is(node.kind, Parser.ArrayLiteral()) or Parser.kind_is(node.kind, Parser.ArrayCapacity())
 		if name_matches(parsed, node.token, "Array") and name_matches(parsed, node.token + 3, "]")
 			if name_matches(parsed, node.token + 2, "i64")
 				return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
@@ -954,6 +954,12 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					let accepted = accept_value(parsed, type_table, pair.right, types[!pair.right], IR.dict_value(type_table, type), conversions, "dictionary insert type mismatch")
 					conversions = accepted.conversions
 					error = accepted.error
+			Parser.ArrayCapacity
+				let resolved = resolve_type(parsed, node.token, type_table, record_types)
+				type_table = resolved.table
+				type = resolved.type
+				if not IR.is_array(type_table, type) or IR.is_soa(type_table, type) or types[!node.left] != integer
+					error = "array capacity requires ordinary array type and i64 capacity"
 			Parser.ArrayLiteral
 				var element = integer
 				if name_matches(parsed, node.token, "Array") or name_matches(parsed, node.token, "SoA")

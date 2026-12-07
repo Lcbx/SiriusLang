@@ -20,7 +20,7 @@ from project_paths import executable_path
 from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C, SOURCE
 
 SITE_FLAGS = ('-DSIRIUS_ARRAY_SITE_PROFILE',)
-CALL = re.compile(r'\bs_array_(make_take|make|new)\(')
+CALL = re.compile(r'\bs_array_(make_take|make|new|with_capacity)\(')
 SIZE = re.compile(r'\bsizeof\(([^()]+)\)')
 HELPER = re.compile(r'^static inline S_Array \*\s*(\w+)\(')
 SITE_FIELDS = set('births clones copied_elements copied_bytes empty_births size_min size_max live peak allocated freed resize_in resize_out allocs resizes frees reserved used at_peak reserved_at_peak used_at_peak max_length max_capacity first_grows'.split())
@@ -32,7 +32,7 @@ def instrument(code):
     sites = [dict(id=0, function='runtime/unattributed', function_id=None, pc=None, element=None, constructor=None)]
     function = pc = helper = None
     output = []
-    annotated_sites = {(s.function, s.pc) for s in annotations if s.kind in ('array-managed', 'array-trivial')}
+    annotated_sites = {(s.function, s.pc) for s in annotations if s.kind in ('array-managed', 'array-trivial', 'array-reserved')}
     seen = set()
     for line in plain.splitlines(keepends=True):
         if m := BODY.fullmatch(line):

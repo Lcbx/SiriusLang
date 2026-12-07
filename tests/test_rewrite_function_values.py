@@ -141,7 +141,7 @@ def apply(f, x)
 def main() -> i64
 	let a = [1,2,3]
 	let b = F.map_same(a, O.twice)
-	let c = F.map_append(a, O.widen, Array[f64]())
+	let c = F.map_append(a, O.widen, Array[f64].with_capacity(len(a)))
 	print(a[!1])
 	print(b[!1])
 	print(c[!2])

@@ -23,7 +23,7 @@ from rewrite_paths import BENCHMARKS, SOURCE, RUNTIME_C, RUNTIME
 
 RETURN, BORROWED_CALL, OWNED_CALL, UPDATE = 1, 2, 4, 8
 KINDS = ('string-literal', 'string-computed', 'array-i64', 'array-i64-computed', 'array-f64-computed', 'array-managed',
-         'array-trivial', 'dictionary')
+         'array-trivial', 'array-i64-reserved', 'array-reserved', 'dictionary')
 FUNCTION = re.compile(r'/\* S_ESCAPE_FUNCTION (\d+) (.+) \*/\n')
 SITE = re.compile(r'/\* S_ESCAPE_SITE (\d+) (\d+) ([a-z0-9-]+) (-?\d+) (\d+) (true|false) \*/\n')
 BODY = re.compile(r'S_MIR_FUNCTION\((\d+)\)\n')
@@ -179,7 +179,7 @@ def summarize(sites, hits):
 
 def runtime_coverage(sites, hits, profile):
     mapping = {'string-literal': 'string', 'string-computed': 'string', 'array-i64': 'i64', 'array-i64-computed': 'i64',
-               'array-f64-computed': 'array', 'array-managed': 'array', 'array-trivial': 'array', 'dictionary': 'dict'}
+               'array-f64-computed': 'array', 'array-i64-reserved': 'i64', 'array-reserved': 'array', 'array-managed': 'array', 'array-trivial': 'array', 'dictionary': 'dict'}
     observed = Counter()
     for site, count in zip(sites, hits):
         observed[mapping[site.kind]] += count

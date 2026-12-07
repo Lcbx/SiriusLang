@@ -401,7 +401,7 @@ Type identity is structural across modules and execution modes (subject to the l
 
 - `Array[T]` is the core array type. It lives in the core rather than the library because layout, fusion, and SIMD need compiler cooperation. Numerical *operations* stay library-first: standard-library functions over arrays, with compiler intrinsics added only where profiling shows a kernel needs one.
 - **Rank is part of the type; sizes are dynamic.** `Array[f32, 2]` is a 2-D array of any shape, and `Array[T]` is shorthand for rank 1. This catches most broadcasting errors at compile time. Static sizes for small fixed shapes are open (section 14).
-- Arrays are reference-counted CoW buffers. Rank-1 arrays grow through `append` and `insert` on unique values.
+- Arrays are reference-counted CoW buffers. Rank-1 arrays grow through `append` and `insert` on unique values. `Array[T].with_capacity(n)` creates an empty ordinary array with room for at least `n` elements; `n` is a nonnegative `i64`. Reserved cells are not values, do not contribute to `len`, and cannot be indexed. Negative or unrepresentable reservations trap. Capacity is a storage hint, not part of value identity or a guarantee of preserved capacity across CoW detachment.
 - `xs[i]` is a projection that the compiler fuses with surrounding code.
 
 ```sirius

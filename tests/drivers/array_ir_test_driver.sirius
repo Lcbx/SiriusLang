@@ -115,5 +115,17 @@ def main() -> i64
 	let wrong_source = entry(initial, [IR.StringConstant(0, "hi"), IR.Constant(1, 0), IR.ArrayGet(2, 0, 1, false), IR.Return(1)], [IR.TYPE_STRING, IR.TYPE_I64, optional_i64])
 	if IR.verify_module(wrong_source) != "main: optional array read requires array"
 		return 31
+	let reserved = entry(text.table, [IR.Constant(0, 7), IR.MakeArrayCapacity(1, 0), IR.ArrayLength(2, 1), IR.Return(2)], [IR.TYPE_I64, text.id, IR.TYPE_I64])
+	if IR.verify_module(reserved) != "" or Emit.emit(reserved).error != ""
+		return 32
+	let wrong_capacity = entry(initial, [IR.Constant(0, 1), IR.MakeArrayCapacity(1, 0), IR.Return(2)], [IR.TYPE_BOOL, id, IR.TYPE_I64])
+	if IR.verify_module(wrong_capacity) != "main: slot type mismatch"
+		return 33
+	let missing_capacity = entry(initial, [IR.MakeArrayCapacity(1, 0), IR.Constant(2, 0), IR.Return(2)], [IR.TYPE_I64, id, IR.TYPE_I64])
+	if IR.verify_module(missing_capacity) == ""
+		return 34
+	let wrong_destination = entry(initial, [IR.Constant(0, 1), IR.MakeArrayCapacity(1, 0), IR.Return(0)], [IR.TYPE_I64, IR.TYPE_STRING])
+	if IR.verify_module(wrong_destination) != "main: invalid array capacity allocation"
+		return 35
 	print("PASS arrays IR")
 	return 0

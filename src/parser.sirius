@@ -103,6 +103,7 @@ export enum NodeKind
 	MapCall # A statically named scalar callback, not a runtime function value.
 	FunctionReference # Resolved ordinary name expression.
 	FunctionInvoke # Resolved call through a local function binding.
+	ArrayCapacity
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
@@ -478,12 +479,18 @@ def expression(p: State, minimum: i64) -> Parsed
 	elif (matches(next, "Array") or matches(next, "SoA") or matches(next, "Dict")) and next_matches(next, "[")
 		let dictionary = matches(next, "Dict")
 		next = annotation(next)
-		next = expect(next, "(")
-		var kind: NodeKind = ArrayLiteral()
-		if dictionary
-			let selected_kind: NodeKind = DictLiteral()
-			kind = selected_kind
-		result = node(expect(next, ")"), kind, -1, 0, token)
+		if matches(next, ".") and span_matches(next.source, next.tokens[!token], "Array")
+			next.index += 1
+			next = expect(next, "with_capacity")
+			let capacity = expression(expect(next, "("), PREC_OR)
+			result = node(expect(capacity.state, ")"), ArrayCapacity(), capacity.node, -1, token)
+		else
+			next = expect(next, "(")
+			var kind: NodeKind = ArrayLiteral()
+			if dictionary
+				let selected_kind: NodeKind = DictLiteral()
+				kind = selected_kind
+			result = node(expect(next, ")"), kind, -1, 0, token)
 	elif matches(next, "[")
 		next.index += 1
 		var arguments = -1

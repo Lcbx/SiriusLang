@@ -116,7 +116,7 @@ The comments preceding each generated function are `S_ESCAPE_FUNCTION id name`
 and `S_ESCAPE_SITE id pc kind extent flags cyclic`. Each explicit fresh
 primary allocation is classified as a literal/computed string, specialized
 i64 array, generic array with managed or trivial elements, or dictionary.
-Extent is literal string payload bytes or initial array element count; -1 is
+Dynamic reserved-array sites are classified by integer or generic ABI. Extent is literal string payload bytes or initial array element count; -1 is
 unknown/flexible (including computed strings and dictionaries). CoW clones,
 allocator-internal allocations and conditional/multi-object helpers such as
 `read_text` and `arguments` are not site-attributed. The analysis is
@@ -615,6 +615,8 @@ The active compiler interns logical descriptors in `IR.TypeTable`: kind, canonic
 | `S_Array *`, managed elements | Contiguous C values, including inline aggregates with managed children | Type-specialized copy/drop callbacks and matching ARC child scanner |
 | Inline struct, explicit `SoA[T]` | One ordinary array pointer per top-level field; length in each array | Existing array retain/release; no container reference count; ARC scans each column edge |
 | `S_Array *`, historical automatic SoA experiment | Table of compact primitive buffers, static target-C layout descriptor | Handle and independent column counts; no managed row children |
+
+`MakeArrayCapacity(dst, capacity)` verifies an ordinary array result and an initialized `i64` input. It uses the same canonical layout and managed element scanners as array literals. The integer and generic runtime allocators separate initialized length from reserved capacity; the historical automatic SoA layout reserves each primitive column independently. Overflow and negative capacity are checked before allocation. Managed copy/drop and audit visitors traverse only initialized cells. The byte and allocation-site profilers distinguish reserved bytes from live elements; capacity is not retained as an observable property when CoW clones a buffer. See [measurements](../benchmarks/numerics/array-capacity.md).
 
 Boolean slots are word-sized but generic boolean array cells are C `bool`; append/set materialize a boolean cell instead of passing a word's address. The native C compiler determines sizes and alignment. The typed verifier restricts consuming-item construction/update and consuming extraction to cases supported by the generic ABI. Explicit SoA descriptors have distinct canonical IDs, use the inline C record storage family, and reject nonidentity collection rewraps. Generated helpers select the ordinary array ABI per field. The historical automatic-layout experiment uses the generic handle and runtime layout dispatch. Ordinary Array retains its representation and calling convention. The legacy emission experiment still supports its existing rewrap helpers.
 

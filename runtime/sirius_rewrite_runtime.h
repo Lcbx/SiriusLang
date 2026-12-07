@@ -37,6 +37,7 @@ void s_string_register_literals(const S_String *pool, size_t count);
 #endif
 
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values);
+S_Array_i64 *s_array_i64_with_capacity(int64_t capacity);
 /* Shared rank-one shape rule (a scalar has length one). */
 size_t s_array_i64_broadcast_length(size_t a, size_t b);
 /* Borrow both inputs; NULL denotes a scalar operand. Return one owned array.
@@ -197,12 +198,14 @@ S_Array *s_array_f64_mul(const S_Array *left, double lhs, const S_Array *right, 
 S_Array *s_array_f64_div(const S_Array *left, double lhs, const S_Array *right, double rhs);
 S_Array *s_array_f64_neg(const S_Array *input);
 S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop);
+S_Array *s_array_with_capacity(int64_t capacity, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_make(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 /* Each initial element already owns its credit; callbacks remain active. */
 S_Array *s_array_make_take(size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 #ifdef SIRIUS_ARRAY_SITE_PROFILE
 void s_array_profile_init(size_t count);
 S_Array *s_array_profile_new(size_t site, size_t size, S_CopyElem copy, S_DropElem drop);
+S_Array *s_array_profile_with_capacity(size_t site, int64_t capacity, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_profile_make(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 S_Array *s_array_profile_make_take(size_t site, size_t n, const void *data, size_t size, S_CopyElem copy, S_DropElem drop);
 #endif
@@ -212,6 +215,7 @@ S_Array *s_array_profile_make_take(size_t site, size_t n, const void *data, size
 typedef struct { size_t offset, size; } S_SoaField;
 typedef struct { size_t row_size, count; const S_SoaField *fields; } S_SoaLayout;
 S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout);
+S_Array *s_array_soa_with_capacity(int64_t capacity, const S_SoaLayout *layout);
 /* Gather a trivial record into an independent C cell. No borrowed row exists. */
 bool s_array_read_soa(const S_Array *a, int64_t i, void *out);
 /* Compiler-validated column index and field width (not row offset).

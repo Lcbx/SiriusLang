@@ -92,7 +92,7 @@ unknown or multiply assigned values retain dynamic dispatch. This is not a
 source-level change of type. `Std.FunctionalCore.map_same(values, callback)`
 transforms a same-element-type array through ordinary local indexed updates;
 `map_append(values, callback, output)` appends results to a supplied typed
-array. Import the provisional module under an explicit module root. Neither
+array. Pass `Array[T].with_capacity(len(values))` for an exactly reserved empty output of a concrete result type. Import the provisional module under an explicit module root. Neither
 function requires the named `map` intrinsic. See
 `python tests/test_rewrite_function_values.py`.
 
@@ -526,10 +526,15 @@ C translation units. This flag only transposes eligible primitive records; an or
 `f64`, `bool`, `string`, a previously declared record, or another supported array
 type (for example, `Array[Array[Token]]`). Nonempty
 literals (`[1, 2]`), `Array[T]()` for explicitly typed empty arrays, annotations, function
-parameters and results, `len(array)`, `.append(value)`, checked `[!index]`
+parameters and results, `Array[T].with_capacity(n)` for typed empty reservations, `len(array)`, `.append(value)`, checked `[!index]`
 reads, `for item in array`, and mutable local indexed updates (`a[!i] = value`,
 `a[!i] += value`, etc.) work through the native backend. Negative indices count
 from the end for both checked `[!index]` and optional `[?index]` reads.
+`with_capacity` accepts a nonnegative `i64` expression evaluated once. Its
+result has length zero; append initializes cells, and unused capacity may be
+lost when detaching shared storage. Explicit `SoA[T]` is not supported by this
+constructor. No uninitialized element or writable span is exposed. See
+`python tests/test_rewrite_array_capacity.py`.
 Numerical operators `+`, `-`, `*`, `/`, `%` and unary `-` accept ordinary
 `Array[i64]`. Binary operations accept another integer array or an `i64`
 scalar in either order. Equal lengths are used directly; length one
