@@ -682,7 +682,7 @@ exact-length storage allocator with `sizeof(double)`. Direct unary negation
 is not subtraction from zero; preserving negative zero matters. Float kernels
 perform each original operation separately without contraction or reassociation.
 The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
-uses fresh results; buffer reuse remains restricted to integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
+can reuse a uniquely owned generic buffer under the same guards as integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
 and [floating array evidence](../benchmarks/numerics/f64-array.md).
 
 **Numerical expression-DAG fusion:** `IR.plan_array_fusion` maps
@@ -708,16 +708,16 @@ computed outside the loop. Fresh results use an exact-size ordinary array alloca
 Floating literal nodes are emitted from exact binary64 bits, and negation uses
 unary minus. `s_array_f64_data` obtains a read-only typed span of a live ordinary
 generic array; `s_array_f64_make` returns a fresh owned trivial array and its writable
-initialization span. Neither span escapes the generated kernel. Floating kernels
+initialization span. `s_array_f64_unique_data` obtains a writable span only
+for a unique ordinary trivial-cell array. No span escapes the generated kernel. Floating kernels
 preserve every arithmetic dependency and rounding boundary under strict native
 flags (`-ffp-contract=off`, no fast-math, binary64 evaluation). Floating-point
 exception flags and NaN payload/sign are not observable guarantees. Division
 remains outside the supported DAG operations. See [floating fusion evidence](../benchmarks/numerics/f64-fusion.md).
 
-**Ownership-aware integer result reuse:** the shared DAG planner also runs before
-borrow inference for integer kernels, preferring the first contributing array parameter
-to be owned. Floating kernels retain the ordinary inferred ABI and always allocate
-a fresh result. This seeds the existing ownership-convention fixed point, not a new
+**Ownership-aware numerical result reuse:** the shared DAG planner also runs before
+borrow inference for integer and floating kernels, preferring the first contributing
+array parameter to be owned. This seeds the existing ownership-convention fixed point, not a new
 calling convention. Last-use call transfers can then hand the kernel an
 existing credit; live inputs are retained as usual. A cheap candidate gate
 avoids allocating a plan for nonnumeric functions. After all shape checks,
@@ -732,9 +732,12 @@ its original root is cleared; other owned credits are released at exit.
 No capacity or logical length changes are needed. Unsuccessful checks use
 fresh allocation. `SIRIUS_ARRAY_FRESH_RESULT` forces fresh allocation without
 changing the inferred ABI. This preference can add retain/release work at
-shared call sites; eligible SoA self-transformations use the private column-region helper described below.
+shared call sites; eligible integer SoA self-transformations use the private
+column-region helper described below. Floating SoA self-transformations still
+retain their projected column and do not have a consuming wrapper.
 Allocation failures are not promised to occur at identical sites. See
-[reuse evidence](../benchmarks/numerics/array-reuse.md).
+[integer reuse evidence](../benchmarks/numerics/array-reuse.md) and
+[floating reuse evidence](../benchmarks/numerics/f64-reuse.md).
 
 The native fused branch registers the actual output cell and original owned
 parameter cells with the exact ARC auditor, checking the frames at entry,
@@ -771,8 +774,8 @@ ordinary helper reference; native helper roots are checked directly by ARC.
 The outliner selects the numerical type at each region endpoint in a single
 backward scan, so integer and floating regions can coexist in one function.
 Outlining may delay input credit reclamation or add a call in the reference
-path. Outlined integer helpers use the same guarded result reuse as whole-function
-kernels; floating helpers use fresh results. See [region evidence](../benchmarks/numerics/array-regions.md).
+path. Outlined integer and floating helpers use the same guarded result reuse as
+whole-function kernels. See [region evidence](../benchmarks/numerics/array-regions.md).
 
 **Consuming column regions:** before ownership elaboration, an eligible integer
 region may also absorb a private `ColumnProject` (and its private receiver

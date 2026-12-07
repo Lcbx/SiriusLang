@@ -181,8 +181,11 @@ typedef bool (*S_EqualKey)(const void *, const void *);
 /* Ordinary trivial-cell Array[f64] numerical kernels. Same shape and
    ownership contract as the integer kernels; division follows IEEE binary64. */
 /* Internal fused-kernel ABI: read span borrows its live input; make returns
-   a fresh owned trivial array and writable cells for initializing it. */
+   a fresh owned trivial array and writable cells for initializing it.
+   unique_data requires an owned unique ordinary trivial array. Both spans
+   remain valid only while their array storage remains live and unchanged in size. */
 const double *s_array_f64_data(const S_Array *a);
+double *s_array_f64_unique_data(S_Array *a);
 S_Array *s_array_f64_make(size_t n, double **cells);
 S_Array *s_array_f64_add(const S_Array *left, double lhs, const S_Array *right, double rhs);
 S_Array *s_array_f64_sub(const S_Array *left, double lhs, const S_Array *right, double rhs);

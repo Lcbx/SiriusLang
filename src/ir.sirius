@@ -3278,8 +3278,7 @@ export def plan_array_fusion(function: Function, table: TypeTable) -> KernelPlan
 # Prefer one owned parameter, not all inputs. Callers still retain when the
 # argument is live and ordinary last-use analysis decides whether to transfer.
 def preferred_kernel_input(function: Function, table: TypeTable) -> i64
-	# Floating kernels currently always produce a fresh result.
-	if not array_fusion_candidate(function, table) or array_element(table, function.result) != TYPE_I64
+	if not array_fusion_candidate(function, table)
 		return -1
 	let plan = plan_array_fusion(function, table)
 	if plan.result < 0

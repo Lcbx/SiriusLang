@@ -414,6 +414,9 @@ def named_primary(initial: State, token: i64) -> Parsed
 def expression(p: State, minimum: i64) -> Parsed
 	var next = p
 	let token = next.index
+	# Reject impossible builtin spellings before constructing comparison strings.
+	let head = current(next)
+	let width = head.end - head.start
 	var result = Parsed(next, -1)
 	if matches(next, "-") or matches(next, "not")
 		let logical = matches(next, "not")
@@ -471,11 +474,11 @@ def expression(p: State, minimum: i64) -> Parsed
 			if matches(next, "]")
 				next = fail(next, "expected array element after comma")
 		result = node(expect(next, "]"), ArrayLiteral(), arguments, count, token)
-	elif matches(next, "arguments") and next_matches(next, "(")
+	elif width == 9 and matches(next, "arguments") and next_matches(next, "(")
 		next.index += 1
 		next = expect(next, "(")
 		result = node(expect(next, ")"), Arguments(), -1, -1, token)
-	elif (matches(next, "read_text") or matches(next, "write_text")) and next_matches(next, "(")
+	elif (width == 9 or width == 10) and (matches(next, "read_text") or matches(next, "write_text")) and next_matches(next, "(")
 		let writing = matches(next, "write_text")
 		next.index += 1
 		next = expect(next, "(")
@@ -485,7 +488,7 @@ def expression(p: State, minimum: i64) -> Parsed
 			result = node(expect(value.state, ")"), WriteText(), path.node, value.node, token)
 		else
 			result = node(expect(path.state, ")"), ReadText(), path.node, -1, token)
-	elif (matches(next, "len") or matches(next, "str")) and next_matches(next, "(")
+	elif width == 3 and (matches(next, "len") or matches(next, "str")) and next_matches(next, "(")
 		var kind: NodeKind = Length()
 		if matches(next, "str")
 			let selected_kind: NodeKind = StringConvert()
@@ -494,7 +497,7 @@ def expression(p: State, minimum: i64) -> Parsed
 		next = expect(next, "(")
 		let value = expression(next, PREC_OR)
 		result = node(expect(value.state, ")"), kind, value.node, -1, token)
-	elif (matches(next, "f64") or matches(next, "i64")) and next_matches(next, "(")
+	elif width == 3 and (matches(next, "f64") or matches(next, "i64")) and next_matches(next, "(")
 		next.index += 1
 		let value = expression(expect(next, "("), PREC_OR)
 		result = node(expect(value.state, ")"), NumericConvert(), value.node, -1, token)

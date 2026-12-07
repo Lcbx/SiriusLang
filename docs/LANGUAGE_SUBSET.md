@@ -457,9 +457,9 @@ Integer wrapping and division/remainder traps match scalar operations.
 `Array[f64]` accepts `+`, `-`, `*`, `/` and unary `-` with the same shape
 rules, using `f64` scalars and IEEE binary64 division (including zero divisors).
 Negation preserves signed zero; mixed integer/float operands and floating
-remainder are rejected. Float results are fresh, exact-length generic arrays.
+remainder are rejected. Float results are ordinary generic arrays.
 See [floating array kernels](../benchmarks/numerics/f64-array.md).
-Each kernel returns an owned array, preserving input snapshots. Unfused operations and fused floating-point operations allocate a fresh result; fused integer operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
+Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused integer and floating operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
 expressions can fuse two or more integer wrapping or strict binary64 operations

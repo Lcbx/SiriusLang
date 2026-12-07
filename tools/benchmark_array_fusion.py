@@ -104,8 +104,6 @@ def main():
     common = [cc,'-std=c11','-O2',*isa,'-I',RUNTIME]
     if args.cell == 'f64':
         common.append('-ffp-contract=off')
-        if args.compare_reuse:
-            p.error('f64 fusion does not yet reuse buffers')
     compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_compiler()
     if args.baseline_compiler and not args.region and args.cell == 'i64':
         p.error('--baseline-compiler requires --region')

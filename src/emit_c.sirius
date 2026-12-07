@@ -1519,20 +1519,23 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 			lines = lines.append("const double *in" + str(slot) + " = s_array_f64_data(" + name + ");\n")
 		else
 			lines = lines.append("const S_Array_i64 *in" + str(slot) + " = " + name + ";\n")
-			if IR.borrow_owner(function.borrows, slot) < 0
-				candidates = candidates.append(slot)
+		if IR.borrow_owner(function.borrows, slot) < 0
+			candidates = candidates.append(slot)
 	if len(candidates) != 0
 		lines = lines.append("#ifndef SIRIUS_ARRAY_FRESH_RESULT\n")
 		for slot in candidates
 			let name = "p" + str(slot)
-			var condition = "!out && n" + str(slot) + " == n" + str(result) + " && " + name + "->refcount == 1"
+			var unique = name + "->refcount == 1"
+			if floating
+				unique = "s_array_is_unique(" + name + ")"
+			var condition = "!out && n" + str(slot) + " == n" + str(result) + " && " + unique
 			for other in 0..len(function.parameters)
 				if other != slot and function.parameters[!other] == array
 					condition += " && " + name + " != p" + str(other)
 			lines = lines.append("if (" + condition + ") { out = " + name + "; " + name + " = NULL; }\n")
 		lines = lines.append("#endif\n")
 	if floating
-		lines = lines.append("double *cells;\nout = s_array_f64_make(n" + str(result) + ", &cells);\n")
+		lines = lines.append("double *cells;\nif (out) cells = s_array_f64_unique_data(out);\nelse out = s_array_f64_make(n" + str(result) + ", &cells);\n")
 	else
 		lines = lines.append("if (!out) out = s_array_i64_make(n" + str(result) + ", NULL);\n")
 	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_check_frames();\n#endif\n")

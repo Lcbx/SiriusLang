@@ -3,7 +3,8 @@
 For the current ordinary array numerical operations and measured automatic
 vectorization, see [rank-one integer arithmetic](array-arithmetic.md) and
 [expression-DAG fusion](array-fusion.md). For binary64 see
-[floating array arithmetic](f64-array.md) and [strict floating fusion](f64-fusion.md).
+[floating array arithmetic](f64-array.md), [strict floating fusion](f64-fusion.md)
+and [ownership-aware floating reuse](f64-reuse.md).
 
 For the current explicit `SoA[T]` collection and measured row/column tradeoffs,
 see [explicit SoA](soa-explicit.md) and [independent column storage](soa-independent.md). The following records the earlier automatic

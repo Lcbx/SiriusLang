@@ -1,5 +1,9 @@
 # Strict binary64 expression-DAG fusion
 
+This report describes the fresh-result baseline. The subsequent [ordinary
+floating buffer reuse and allocation-budget investigation](f64-reuse.md)
+extends this implementation; its measurements are separate.
+
 ## Implementation
 
 Generalize the existing verified homogeneous integer DAG planner and bounded

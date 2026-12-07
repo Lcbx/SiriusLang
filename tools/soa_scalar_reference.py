@@ -55,7 +55,7 @@ FUSION_KERNEL = re.compile(
 
 
 # Same verified reference envelope, with opaque generic array handles and
-# fresh typed double cells. No integer storage assumptions or reuse path.
+# typed double cells, with an optional guarded ownership transfer.
 _FLOAT_EXPR = (r'(?:p\d+|s_f64_from_bits\((?:UINT64_C\(\d+\)|UINT64_C\(0\) - UINT64_C\(\d+\))\)'
                r'|-k\d+|k\d+ [+*\-] k\d+)')
 _FLOAT_SHAPE = r'(?:s_array_length\(p\d+\)|n\d+|s_array_i64_broadcast_length\(n\d+, n\d+\))'
@@ -72,7 +72,10 @@ FLOAT_FUSION_KERNEL = re.compile(
     r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_frame_enter\(&kernel_frame, kernel_roots, \d+\); s_arc_audit_check_frames\(\); \}\n#endif\n'
     r'(?:(?:size_t n\d+ = ' + _FLOAT_SHAPE + r'|double k\d+ = ' + _FLOAT_EXPR + r');\n)+'
     r'(?:const double \*in\d+ = s_array_f64_data\(p\d+\);\n)+'
-    r'double \*cells;\nout = s_array_f64_make\(n\d+, &cells\);\n'
+    r'(?:#ifndef SIRIUS_ARRAY_FRESH_RESULT\n'
+    r'(?:if \(!out && n\d+ == n\d+ && s_array_is_unique\(p\d+\)(?: && p\d+ != p\d+)*\) \{ out = p\d+; p\d+ = NULL; \}\n)+'
+    r'#endif\n)?'
+    r'double \*cells;\n(?:out = s_array_f64_make\(n\d+, &cells\);\n|if \(out\) cells = s_array_f64_unique_data\(out\);\nelse out = s_array_f64_make\(n\d+, &cells\);\n)'
     r'#ifdef SIRIUS_ARC_AUDIT\nif \(s_arc_audit_roots_enabled\(\)\) s_arc_audit_check_frames\(\);\n#endif\n'
     r'(?:' + _FLOAT_LOOP + r'|if \(n\d+ == n\d+(?: && n\d+ == n\d+)+\) \{\n'
     + _FLOAT_LOOP + r'\} else \{\n' + _FLOAT_LOOP + r'\}\n)'

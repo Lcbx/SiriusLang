@@ -1359,6 +1359,12 @@ const double *s_array_f64_data(const S_Array *a) {
 #endif
     return a->data;
 }
+/* Writable span only for a unique owned ordinary trivial-cell array. */
+double *s_array_f64_unique_data(S_Array *a) {
+    if (!s_array_is_unique(a)) s_panic("non-unique f64 array storage");
+    (void)s_array_f64_data(a);
+    return a->data;
+}
 S_Array *s_array_f64_make(size_t n, double **cells) {
     S_Array *out = s_array_make_storage(n, sizeof(double), NULL, NULL);
     *cells = out->data;
