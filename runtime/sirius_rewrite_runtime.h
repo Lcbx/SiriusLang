@@ -36,6 +36,8 @@ void s_string_register_literals(const S_String *pool, size_t count);
 #endif
 
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values);
+/* Shared rank-one shape rule (a scalar has length one). */
+size_t s_array_i64_broadcast_length(size_t a, size_t b);
 /* Borrow both inputs; NULL denotes a scalar operand. Return one owned array.
    At least one operand is an array; rank-one lengths must match or be one. */
 S_Array_i64 *s_array_i64_add(const S_Array_i64 *left, int64_t lhs, const S_Array_i64 *right, int64_t rhs);

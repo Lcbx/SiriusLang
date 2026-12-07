@@ -12,7 +12,7 @@ from pathlib import Path
 
 from benchmark_rewrite_frames import FUNCTION, MAIN, BORROW_DECL
 from instrument_rewrite_loans import ROOT, WRITE
-from soa_scalar_reference import scalar_reference
+from soa_scalar_reference import scalar_reference, exclusion_counts
 
 LABEL = re.compile(r'^S_MIR_LABEL\((\d+)\);\n', re.M)
 CELL = r'borrowed\d+'
@@ -49,11 +49,12 @@ def blocks(body):
 def check(plain, audited):
     if '#include "loan_probe.h"' in plain or '#include "loan_probe.h"' not in audited:
         raise ValueError('expected ordinary C followed by --loan-audit C')
-    plain, excluded = scalar_reference(plain)
+    exclusions = exclusion_counts(plain)
+    plain, _ = scalar_reference(plain)
     normal, reference = functions(plain), functions(audited)
     if len(normal) != len(reference):
         raise ValueError('function count differs')
-    stats = {'functions': len(normal), 'instructions': 0, 'borrowed_reads': 0, 'definitions': 0, 'tracked_owner_writes': 0, 'excluded_soa_kernels': excluded}
+    stats = {'functions': len(normal), 'instructions': 0, 'borrowed_reads': 0, 'definitions': 0, 'tracked_owner_writes': 0, **exclusions}
     for i, ((sig, body), (ref_sig, ref)) in enumerate(zip(normal, reference)):
         def fail(where, message):
             raise ValueError(f'f{i} {where}: {message}')

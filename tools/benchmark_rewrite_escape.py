@@ -243,8 +243,10 @@ def main():
                     raise RuntimeError('unexpected compiler diagnostic')
             code = annotated.read_text(encoding='utf-8')
             plain, _ = parse_report(code)
-            if plain.encode() != normalize_newlines(ordinary.read_bytes()):
-                raise ValueError(f'{case}: annotations changed ordinary C')
+            from soa_scalar_reference import scalar_reference
+            reference, _ = scalar_reference(ordinary.read_text(encoding='utf-8'))
+            if plain != reference:
+                raise ValueError(f'{case}: annotations changed ordinary MIR reference C')
             instrumented, sites = instrument(code)
             measured.write_text(instrumented, encoding='utf-8')
             compile_c(cc, measured, binary, runtime, extra_flags=('-O2',))

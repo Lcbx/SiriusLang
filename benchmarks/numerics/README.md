@@ -1,7 +1,8 @@
 # Numerical SoA experiments: contiguous column spans
 
 For the current ordinary array numerical operations and measured automatic
-vectorization, see [rank-one integer arithmetic](array-arithmetic.md).
+vectorization, see [rank-one integer arithmetic](array-arithmetic.md) and
+[expression-DAG fusion](array-fusion.md).
 
 For the current explicit `SoA[T]` collection and measured row/column tradeoffs,
 see [explicit SoA](soa-explicit.md) and [independent column storage](soa-independent.md). The following records the earlier automatic

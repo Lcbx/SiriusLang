@@ -461,7 +461,7 @@ let grid = generate((100, 100), fn(i, j) i*i + j*j)
 Callbacks follow the purity rules of 5.5. Results preserve the specified shape and ordering semantics regardless of execution order.
 
 - `where` evaluates its arguments eagerly. Elementwise conditionals retain ordinary conditional semantics.
-- Fusion, scheduling, buffer reuse, and parallel execution are optimizations, not observable semantics.
+- Fusion, scheduling, buffer reuse, and parallel execution are optimizations, not observable semantics. They must preserve the eager shape validation and observable trap ordering of the original operations, including intermediate shape mismatches.
 
 ### 7.5 Broadcasting and numerical operations
 

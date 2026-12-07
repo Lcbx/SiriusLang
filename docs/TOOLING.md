@@ -312,6 +312,23 @@ See [slot analysis cost](../benchmarks/frames/README.md#slot-analysis-cost).
 
 The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
 
+## Integer-array fusion
+
+```sh
+python tests/test_rewrite_array_fusion.py
+python tools/benchmark_array_fusion.py --cc clang --json .build/array-fusion.json
+# Same source and C, optional host-specific ISA:
+python tools/benchmark_array_fusion.py --cc clang --native --json .build/array-fusion-native.json
+```
+
+The runner compares unfused auto-vectorized, fused scalar and fused
+auto-vectorized builds of identical generated C. Define
+`SIRIUS_ARRAY_UNFUSED_REFERENCE` to select the unfused branch. ARC audits
+execute the fused branch by default, with exact root checks. Independent loan
+and physical-slot tools validate the retained labeled reference and report
+`excluded_fused_kernels`; `--escape-report` also emits the unfused reference
+so its allocation sites correspond to executed operations.
+
 ## Experimental SoA
 
 ```sh
@@ -323,7 +340,7 @@ python tools/benchmark_soa_kernels.py --cc clang --json .build/soa-kernels.json
 python tools/benchmark_soa_kernels.py --cc clang --native --json .build/soa-kernels-native.json
 ```
 
-Explicit `SoA[T]` does not require the compiler flag (only the native macro).
+Explicit `SoA[T]` requires neither the compiler flag nor the native macro.
 The historical automatic-layout option comes before static-literal, audit and ownership options.
 Use the normal module-compile options after it for linked source graphs.
 `--escape-report` cannot be combined with it. See the [runtime contract](../runtime/README.md#experimental-soa).

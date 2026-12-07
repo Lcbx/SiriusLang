@@ -595,8 +595,11 @@ static size_t s_i64_binary_length(const S_Array_i64 *a, const S_Array_i64 *b) {
     if (!a && !b) s_panic("array arithmetic requires an array");
     if (!a) return b->length;
     if (!b) return a->length;
-    if (a->length == b->length || b->length == 1) return a->length;
-    if (a->length == 1) return b->length;
+    return s_array_i64_broadcast_length(a->length, b->length);
+}
+size_t s_array_i64_broadcast_length(size_t a, size_t b) {
+    if (a == b || b == 1) return a;
+    if (a == 1) return b;
     s_panic("array shape mismatch");
 }
 static inline int64_t s_i64_bits(uint64_t bits) {

@@ -423,7 +423,12 @@ trap before evaluating cells. Empty results perform no cell operations.
 Integer wrapping and division/remainder traps match scalar operations.
 Each kernel returns a fresh owned array, preserving input snapshots.
 For example, `rows.mass = rows.mass * 3 + [1]` computes two array results
-then replaces the column after checking its length. There is no fusion yet.
+then replaces the column after checking its length. A straight-line function
+returning an integer array can fuse two or more wrapping operations (`+`, `-`,
+`*`, unary `-`) into a single result. To use this path with SoA today, pass
+projected columns to such a function; arbitrary expression regions inside
+larger functions are not yet fused. Division, remainder, observable effects
+and control flow retain ordinary evaluation. See [fusion](../benchmarks/numerics/array-fusion.md).
 Nested arrays and direct SoA arithmetic are not numeric operands. Use
 `Array[i64]()` for an empty arithmetic operand without an expected type.
 Result inference handles known integer literals and parameter-derived

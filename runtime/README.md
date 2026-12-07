@@ -21,7 +21,13 @@ and the element loops. No mutable aliases or input credits escape. The
 kernels use portable C11 unsigned wrapping and checked signed division;
 the compiler can auto-vectorize nontrapping loops. Each result participates
 in ordinary integer-array allocation and ARC accounting. No additional
-runtime flags are needed.
+runtime flags are needed. `s_array_i64_broadcast_length` is the shared shape
+rule for the unfused kernels and the emitter's straight-line expression DAGs.
+A fused function allocates its final buffer with `s_array_i64_make` and writes
+it using unsigned wrapping C11 expressions. Native ARC builds register the
+actual result and owned parameter roots. Define
+`SIRIUS_ARRAY_UNFUSED_REFERENCE` when compiling generated C to select the
+ordinary MIR reference instead. See [fusion](../benchmarks/numerics/array-fusion.md).
 
 ## Experimental SoA
 

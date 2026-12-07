@@ -1,12 +1,14 @@
-"""Select the explicit scalar reference branch for MIR-level audit tools."""
+"""Select explicit MIR reference branches for independent native audit tools."""
 import re
 
 from benchmark_rewrite_frames import FUNCTION, MAIN
 
 # Kernel bodies have no MIR labels or physical slots. These tools verify only
-# the emitted scalar reference, which is also the branch used by ARC builds.
+# the emitted reference. SoA reduction uses it for ARC builds; array fusion
+# independently registers its actual native roots in ARC builds.
 # Reject format drift instead of silently ignoring arbitrary native code.
 MARKER = re.compile(r"^/\* S_SOA_SUM_KERNEL \*/$", re.M)
+FUSION_MARKER = re.compile(r"^/\* S_ARRAY_FUSION_KERNEL \*/$", re.M)
 SUM_KERNEL = re.compile(
     r'^#if !defined\(SIRIUS_ARC_AUDIT\) && !defined\(SIRIUS_SOA_SCALAR_REFERENCE\)\n'
     r'/\* S_SOA_SUM_KERNEL \*/\n'
@@ -19,8 +21,44 @@ SUM_KERNEL = re.compile(
     r'return total;\n#else\n')
 
 
+# Constrain the new envelope to the generated expression grammar, not arbitrary
+# native statements. This is format validation, not a proof of the kernel DAG.
+_CELL_EXPR = (r'(?:p\d+|UINT64_C\(\d+\)|UINT64_C\(0\) - (?:UINT64_C\(\d+\)|k\d+)'
+              r'|k\d+ [+*\-] k\d+)')
+_SHAPE = r'(?:p\d+->length|n\d+|s_array_i64_broadcast_length\(n\d+, n\d+\))'
+_LOAD = r'\(uint64_t\)p\d+->data\[(?:i|n\d+ == 1 \? 0 : i)\]'
+_LOOP = (r'for \(size_t i = 0; i < n\d+; \+\+i\) \{\n'
+         r'(?:uint64_t k\d+ = (?:' + _CELL_EXPR + '|' + _LOAD + r');\n)+'
+         r'out->data\[i\] = signed_value\(k\d+\);\n\}\n')
+_ROOT = r'\{&(?:out|p\d+), 1, sizeof\((?:out|p\d+)\), scan_item_\d+\}'
+FUSION_KERNEL = re.compile(
+    r'^#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)\n'
+    r'/\* S_ARRAY_FUSION_KERNEL \*/\n'
+    r'S_Array_i64 \*out = NULL;\n'
+    r'#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame kernel_frame;\n'
+    r'const S_ArcAuditRootRange kernel_roots\[\] = \{' + _ROOT + r'(?:, ' + _ROOT + r')*\};\n'
+    r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_frame_enter\(&kernel_frame, kernel_roots, \d+\); s_arc_audit_check_frames\(\); \}\n#endif\n'
+    r'(?:(?:size_t n\d+ = ' + _SHAPE + r'|uint64_t k\d+ = ' + _CELL_EXPR + r');\n)+'
+    r'out = s_array_i64_make\(n\d+, NULL\);\n'
+    r'(?:' + _LOOP + r'|if \(n\d+ == n\d+(?: && n\d+ == n\d+)+\) \{\n'
+    + _LOOP + r'\} else \{\n' + _LOOP + r'\}\n)'
+    r'(?:(?:s_array_i64_release\(p\d+\);\np\d+ = NULL;|\(void\)p\d+;)\n)*'
+    r'#ifdef SIRIUS_ARC_AUDIT\n'
+    r'if \(s_arc_audit_roots_enabled\(\)\) \{ s_arc_audit_check_frames\(\); s_arc_audit_frame_leave\(&kernel_frame\); \}\n'
+    r'#endif\nreturn out;\n#else\n')
+
+
+def exclusion_counts(code):
+    return {'excluded_soa_kernels': len(MARKER.findall(code)),
+            'excluded_fused_kernels': len(FUSION_MARKER.findall(code))}
+
+
+def has_kernel(code):
+    return MARKER.search(code) or FUSION_MARKER.search(code)
+
+
 def scalar_reference(code):
-    if not MARKER.search(code):
+    if not has_kernel(code):
         return code, 0
     matches = list(FUNCTION.finditer(code))
     main = MAIN.search(code)
@@ -31,13 +69,13 @@ def scalar_reference(code):
         start = matches[i].end()
         end = matches[i + 1].start() if i + 1 < len(matches) else main.start()
         body = code[start:end]
-        if not MARKER.search(body):
+        if not has_kernel(body):
             continue
-        header = SUM_KERNEL.match(body)
-        if not header or not body.endswith('#endif\n}\n') or len(MARKER.findall(body)) != 1:
-            raise ValueError('unrecognized SoA sum kernel envelope')
+        header = SUM_KERNEL.match(body) or FUSION_KERNEL.match(body)
+        if not header or not body.endswith('#endif\n}\n') or sum(exclusion_counts(body).values()) != 1:
+            raise ValueError('unrecognized native kernel envelope')
         code = code[:start] + body[header.end():-len('#endif\n}\n')] + '}\n' + code[end:]
         count += 1
-    if MARKER.search(code):
-        raise ValueError('unrecognized SoA sum kernel location')
+    if has_kernel(code):
+        raise ValueError('unrecognized native kernel location')
     return code, count

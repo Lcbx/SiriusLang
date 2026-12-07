@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_rewrite_frames import BORROW_DECL, DECL, FUNCTION, MAIN, MIR_FUNCTION
 from check_rewrite_loan_operands import blocks, functions, LITERAL
-from soa_scalar_reference import scalar_reference
+from soa_scalar_reference import scalar_reference, exclusion_counts
 
 CELL = r'(?:borrowed\d+|(?:[vdsab]|[rou]\d+)\[\d+\])'
 TOKEN = re.compile(LITERAL.pattern + r'|(?P<cell>\b' + CELL + r'(?!\w))', re.S)
@@ -276,7 +276,8 @@ def check(reference, candidate):
         raise ValueError('expected dense --slot-audit C followed by ordinary reused C')
     if '#include "loan_probe.h"' in reference or '#include "loan_probe.h"' in candidate:
         raise ValueError('loan-instrumented C is not ordinary emission')
-    candidate, excluded = scalar_reference(candidate)
+    exclusions = exclusion_counts(candidate)
+    candidate, _ = scalar_reference(candidate)
     dense, reused = functions(reference), functions(candidate)
     # No layout changes are expected outside function definitions.
     if reference[:FUNCTION.search(reference).start()] != candidate[:FUNCTION.search(candidate).start()]:
@@ -287,7 +288,7 @@ def check(reference, candidate):
         raise ValueError('function count differs')
     stats = dict(functions=len(dense), instructions=0, logical_slots=0, mapped_slots=0,
                  physical_cells=0, occurrences=0, reads=0, basic_blocks=0, block_visits=0,
-                 excluded_soa_kernels=excluded)
+                 **exclusions)
     for i, ((sig, body), (new_sig, new_body)) in enumerate(zip(dense, reused)):
         def fail(where, message):
             raise ValueError(f'f{i} {where}: {message}')

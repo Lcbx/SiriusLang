@@ -6,7 +6,7 @@ The active compiler is self-hosted in Sirius and emits C11. Source and tests est
 
 `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler.
 
-Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, fusion and interpretation are targets. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
+Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Arrays use specialized i64 or generic AoS storage by default. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general region-level fusion and interpretation are targets. Straight-line wrapping integer-array expression functions have bounded DAG fusion. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
 
 ## Current optimization overview
 
@@ -648,12 +648,42 @@ subtraction from scalar zero. Inputs are borrowed and may alias; the output
 is fresh. Unsigned arithmetic plus bit-preserving conversion implements
 wrapping; signed division/remainder check both traps in element order.
 No per-cell ARC, bounds or shape checks are needed after shape validation.
-The ordinary ARC, loan and slot audit paths still execute these operations;
-there is no audit-only alternate kernel. Escape reports mark computed integer
-array allocations with dynamic extent (`array-i64-computed`) and no inherited
-input backing identities. This remains unfused; explicit kernel reuse,
-multidimensional broadcasting and floating point are future work. See
+Unfused operations are executed directly by the ARC, loan and slot audit paths.
+Escape reports mark computed integer array allocations with dynamic extent
+(`array-i64-computed`) and no inherited input backing identities. See
 [arithmetic evidence](../benchmarks/numerics/array-arithmetic.md).
+
+**Integer expression-DAG fusion:** `plan_array_fusion` in the C emitter maps
+verified logical slots to successive value versions and represents wrapping
+arithmetic as typed DAG nodes. The first implementation selects whole straight-line
+functions returning an ordinary `Array[i64]`, with only integer/array parameters,
+wrapping arithmetic, constants, ownership copies/moves/clears and one return.
+Untyped slot holes are ignored. It requires at least two contributing array
+operations and rejects dead array operations, division/remainder, calls,
+mutation and control flow. A 160-instruction limit bounds generated code and
+planning costs. Reassigning a local binding creates a new logical version;
+repeated uses of the same intermediate share its node.
+
+Shape validation is emitted in original node order using the shared rank-one
+broadcast rule. Scalar operations and equal-node shapes require no runtime
+shape check. A nonempty final shape implies every contributing array leaf has
+length one or the result length; an empty intermediate cannot produce a
+nonempty result. The equal-length loop uses direct contiguous loads; a second
+loop handles singleton leaves. Each needed array node becomes one unsigned
+scalar calculation per result element. Scalar arithmetic is computed outside
+the loop. The result uses one exact-size ordinary array allocation. There is
+no in-place buffer reuse; original owned parameter credits are held to exit,
+then released once. This can delay their reclamation compared with last-use
+MIR cleanup. Allocation failures are not promised to occur at identical sites.
+
+The native fused branch registers the actual output cell and original owned
+parameter cells with the exact ARC auditor, checking the frames at entry and
+exit when root auditing is enabled. It does not expose a borrowed span or
+mutate an input. `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects the retained ordinary
+MIR emission for differential testing. Independent loan/physical-slot audits
+and `--escape-report` use that reference; audit tooling counts excluded fused
+kernels separately from excluded SoA sum kernels. This is not yet a MIR-level
+kernel operation or arbitrary region planner. See [fusion measurements](../benchmarks/numerics/array-fusion.md).
 
 **Current emitted reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed parameter of an eligible array type, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Explicit SoA requires `ColumnRead` and permits managed sibling columns because none are read. The older row-read/projection pattern is accepted only for the historical primitive emission experiment. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 
