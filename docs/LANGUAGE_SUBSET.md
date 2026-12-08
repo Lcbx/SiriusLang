@@ -13,7 +13,7 @@ This reference describes the active native compiler, not the full [language desi
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
-| Functions | Direct calls, bounded module specialization, named noncapturing scalar `Fn` values, transitive purity checks, bounded callback specialization | Managed callback signatures, generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
+| Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing scalar `Fn` values, transitive purity checks, bounded callback specialization | Managed callback signatures, generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 | C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
 
@@ -95,14 +95,14 @@ transforms a same-element-type array through ordinary local indexed updates;
 array. Pass `Array[T].with_capacity(len(values))` for an exactly reserved empty output of a concrete result type. `Std.FunctionalCore.map(values, callback)` constructs and reserves its own result, without any special compiler treatment of the function name.
 
 ```sirius
-export def map(values, callback)
-	var result = Array[Fn.result_type(callback)].with_capacity(len(values))
+export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
 	for i in 0..len(values)
 		result = result.append(callback(values[!i]))
 	return result
 ```
 
-The provisional `Fn.result_type(name)` compile-time type query is supported
+The older provisional `Fn.result_type(name)` compile-time type query is retained for compatibility, but is no longer required by library `map`. It is supported
 as the direct element type in local ordinary-array constructors
 (`Array[Fn.result_type(name)]()` and `.with_capacity(n)`). The name must refer
 to an in-scope function-valued binding; its signature is inspected without
@@ -193,6 +193,26 @@ export def length(values)
 	return len(values)
 ```
 
+Named type parameters are also supported in linked functions:
+
+```sirius
+export def pair[T](first: T, second: T) -> Array[T]
+	return Array[T]().append(first).append(second)
+```
+
+Type variables are inferred from concrete arguments, including nested `Array`,
+`SoA`, `Dict`, `Optional` and scalar `Fn` patterns. Repeated variables must
+agree on canonical type identity. Type parameters may occur in local type
+annotations and existing typed constructors. They do not escape the defining
+function or become runtime values. Named generic functions require an explicit
+return annotation, and every named parameter must occur in an argument
+annotation. Omitted annotations are still allowed independently; unannotated
+structural access, e.g. `def tail_length(animal) -> f64`, works with distinct
+record layouts containing a suitable field. Explicit type arguments, generic
+function values, generic records and inference of empty untyped array arguments
+from other arguments are not implemented. See
+[`tests/test_rewrite_named_generics.py`](../tests/test_rewrite_named_generics.py).
+
 A result may be inferred from a returned parameter (including an imported or
 local forwarding call), an integer/string/Boolean literal, `len`, a comparison,
 string formatting or string predicates, integer operators, or an addition whose
@@ -233,7 +253,7 @@ managed values retain ARC and CoW semantics. See
 This is **not** general return type inference: arbitrary derived values and
 result-dependent recursive inference remain deferred, as do generic
 specialization in the two-argument single-file CLI, source-to-source re-exports,
-and some constructor/type forms. Even unused generic functions with omitted
+and some constructor/type forms. Forwarding through a named signature without an explicit return annotation is currently supported only when its result is representable by the older single-parameter projection rules. Even unused generic functions with omitted
 results must have a resolvable result rule, but their full bodies are not
 checked until instantiated; ordinary concrete functions continue
 to be checked eagerly. Modules must form an acyclic graph. See

@@ -900,18 +900,31 @@ instruction bound retains ordinary dispatch when exhausted. The original
 functions remain valid dynamic fallbacks. Managed signatures are not yet
 admitted to `Fn`, so dynamic calls require no new ownership convention.
 
-Generic return rules already describe parameter projections (record fields,
-indexed values and the `$result` of a function signature). A `$array` step
-now constructs an ordinary array descriptor when the rule is instantiated;
-constructed type IDs are interned in the caller's canonical table rather
-than embedded in a template. Forwarded rules concatenate their projection
-paths. `Array[Fn.result_type(callback)]()` and its capacity form use the
-same signature projection during concrete body checking. The query creates
-no expression node, runtime operation or invocation. Ordinary `Std.FunctionalCore.map`
-therefore lowers through the existing array-construction, append and callback
-instructions; no `ElementwiseCall` is needed. The query is initially limited
-to direct element types of local ordinary-array constructors; see the
-[validation](../benchmarks/numerics/callback-result.md).
+Named generic signatures carry a flat, prefix-ordered arena of type patterns.
+Fixed leaves are canonical type IDs; variable leaves are declaration-local
+indices, and aggregate nodes describe type applications. This is not a
+runtime descriptor extension. Matching a call's concrete arguments binds
+variables consistently and materializes the declared result in the canonical
+type table. A selected body gets concrete parameter bindings and a local type
+namespace for the same variables. The declaration signature remains unchanged
+throughout checking, including recursive calls; only the checked instance
+published to lowering carries its concrete signature. Both named and blind
+instances reuse the existing defining-module/argument-ID specialization cache.
+`Std.FunctionalCore.map` uses this path with `Array[R]` construction; no
+`ElementwiseCall` or callback-specific type query is needed.
+
+The older body-derived return rules still describe a parameter projection
+(record fields, indexed values, `$result` of a function signature and `$array`
+construction). A limited adapter exposes named results expressible in these
+existing rules to unannotated forwarding functions. Concrete named calls never
+rely on the adapter. The provisional `Array[Fn.result_type(callback)]()` and
+capacity form remain supported for existing source, without runtime type values.
+The next specialization redesign should replace the separate body-derived
+rule engine with dependency-driven concrete body checking, not expand the
+projection language. Preserve the canonical descriptor table, module-local
+resolution, ordinary checker and specialization cache. See
+[previous callback projection validation](../benchmarks/numerics/callback-result.md)
+and [named specialization assessment](generics.md).
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
 

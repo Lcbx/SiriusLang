@@ -10,9 +10,9 @@ export def map_append(values, callback, output)
 		result = result.append(callback(values[!i]))
 	return result
 
-# Ordinary generic construction from the callback signature; no sample cell.
-export def map(values, callback)
-	var result = Array[Fn.result_type(callback)].with_capacity(len(values))
+# Named parameters relate the input and result types at specialization.
+export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
 	for i in 0..len(values)
 		result = result.append(callback(values[!i]))
 	return result

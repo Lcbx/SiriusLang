@@ -129,7 +129,7 @@ export extern C def widen(x: i64) -> f64
             native(extra=('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
         # No concrete Fn query or explicit bool array in this graph. The
         # caller must materialize the missing Array[bool] descriptor from
-        # the imported parameter-dependent result rule, before body checking.
+        # the imported named signature (legacy forwarding adapter), before body checking.
         source.write_text("""import Std.FunctionalCore alias F
 
 def negative(x: i64) -> bool

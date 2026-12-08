@@ -351,6 +351,38 @@ def norm(p)
 ```
 
 `norm` works with any compatible record containing `x` and `y`.
+Unannotated ("blind") parameters impose no nominal type requirement. Each
+instantiated body is checked against the actual argument types and the
+operations it performs; unused fields do not need to agree across instances:
+
+```sirius
+rec Dog(barking: f64, tail_length: f64)
+rec Cat(laziness: f64, tail_length: f64)
+
+def tail_length(animal) -> f64
+	return animal.tail_length
+```
+
+Named type parameters express relationships between arguments and results,
+without replacing implicit structural specialization:
+
+```sirius
+def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(values[!i]))
+	return result
+```
+
+`T` and `R` are inferred by matching the argument types to the declared type
+patterns. Repeated occurrences of a named parameter must agree on one
+canonical type. Type parameters are local to the function, and may be used in
+its annotations and typed constructors. This is static specialization, not
+runtime type reflection. Named and omitted parameter annotations may coexist.
+Initially named parameters must be inferable from arguments and named generic
+functions require an explicit return annotation. General concrete-body return
+inference, explicitly supplied type arguments and generic record declarations
+are separate work.
 
 - Structural compatibility is checked at compile time. Functions specialize for concrete argument types; implementation-specific caching and layout specialization are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Constraints are named capabilities such as `Eq`, `Hash`, `Ord`, `Num`, and `Format`. They give early, readable errors and are satisfied **structurally**, by the existence of the required operations, with no `impl` declarations (provisional; section 14). `Format` means a type has `str` (section 9).
@@ -465,10 +497,10 @@ concrete `i64`, `f64` or `bool` signatures, and at least one rank-one ordinary
 array. Scalar and singleton broadcasting follow the arithmetic rules. The
 reference spelling is callback-first. The ordinary generic library
 `Std.FunctionalCore.map(values, callback)` accepts scalar `Fn` values and
-constructs its own typed result, including for empty inputs. The provisional
-compile-time query `Fn.result_type(callback)` is supported in local
-ordinary-array constructors; it inspects the signature, not the value of an
-invocation. Broader type-query syntax remains open under D26. Broadcasting
+constructs its own typed result, including for empty inputs, using named type
+parameters (`Array[T]`, `Fn[T, R]` and `Array[R]`). The provisional
+`Fn.result_type(callback)` query is no longer needed for library mapping.
+Broader type-query syntax remains open under D26. Broadcasting
 and fusion of library loops remain targets; the renamed intrinsic is retained
 as a reference, and `map` is an ordinary identifier.
 
@@ -719,7 +751,7 @@ IDs (D1 to D33) are stable references. The deferred `OrderedDict` equality and A
 **Syntax**
 
 - **D25 Multi-line lambda bodies.** *Proposed:* not supported. Use a nested `def`, which may be a scoped closure (5.5), and pass it by name. (`fn(x) x + 1` itself is settled.)
-- **D26 Generic syntax.** *Proposed:* parse `Name[a, b]` as a subscript with a comma list, and let name resolution decide between type application and indexing. `Fn[i64, i64]` and `Array[f32, 2]` already fit that shape. Angle brackets are rejected because of the collision with comparison. Open: the spelling of generic record types and value parameters.
+- **D26 Generic syntax.** *Accepted for functions:* `def name[T, R](...) -> ...`, with named type parameters inferred from argument types, alongside unannotated structural specialization (§6.4). *Proposed for other applications:* parse `Name[a, b]` as a subscript with a comma list, and let name resolution decide between type application and indexing. `Fn[i64, i64]` and `Array[f32, 2]` fit that shape. Angle brackets are rejected because of the collision with comparison. Open: explicit type arguments, generic record types, value parameters and broader compile-time type expressions.
 - **D27 Tab handling edge cases.** *Proposed (4):* blank and comment-only lines are ignored for indentation, leading spaces are an error, and continuation happens only inside brackets.
 - **D28 Compile-time execution.** *Proposed (11, 13):* pure by default, with effects behind an explicit per-package opt-in; imported operator overloads are visible only through the defining module's import, and ambiguity is a use-site error (6.5). Open: the syntax and staging of explicit compile-time execution.
 

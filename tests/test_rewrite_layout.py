@@ -35,7 +35,11 @@ def main() -> None:
             assert (ROOT / target).is_file(), (document, target)
         for target in re.findall(r'`(tests/(?:drivers/)?[\w.]+\.(?:py|sirius))`', text):
             assert (REWRITE / target).is_file(), (document, target)
-        for target in re.findall(r'\[[^]]+\]\(([^)]+)\)', text):
+        # Generic declaration syntax has brackets followed by parentheses;
+        # code spans and fenced examples are not Markdown links.
+        prose = re.sub(r'^```[^\n]*\n.*?^```[^\n]*$', '', text, flags=re.MULTILINE | re.DOTALL)
+        prose = re.sub(r'`[^`\n]+`', 'CODE', prose)
+        for target in re.findall(r'\[[^]]+\]\(([^)]+)\)', prose):
             if not target.startswith(('https:', 'http:', '#')):
                 assert (document.parent / target.split('#', 1)[0]).exists(), (document, target)
     print(f'PASS rewrite layout: {len(MODULES)} modules, {len(suites)} suites, drivers, benchmarks, documentation links')

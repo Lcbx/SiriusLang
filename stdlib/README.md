@@ -1,6 +1,6 @@
 # Standard library — porting references
 
-The provisional [`Std.FunctionalCore`](Std/FunctionalCore.sirius) module is native-tested and contains ordinary generic unary `map`, same-type mapping and mapping into a supplied output array. Its unary `map` reserves the result from the callback signature without invoking the callback. It requires the caller to include it in the explicit source root; no implicit library search path exists. These three historical modules are retained from the original compiler, under the intended `Std` namespace. They are not automatically imported, built or tested by the active compiler. All three failed when imported into a minimal current source-module graph (December 5, 2026).
+The provisional [`Std.FunctionalCore`](Std/FunctionalCore.sirius) module is native-tested and contains ordinary generic unary `map`, same-type mapping and mapping into a supplied output array. Its unary `map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]` reserves the result using ordinary named type parameters, without invoking the callback. It requires the caller to include it in the explicit source root; no implicit library search path exists. These three historical modules are retained from the original compiler, under the intended `Std` namespace. They are not automatically imported, built or tested by the active compiler. All three failed when imported into a minimal current source-module graph (December 5, 2026).
 
 | Module | Original role | Main porting dependencies |
 | --- | --- | --- |
