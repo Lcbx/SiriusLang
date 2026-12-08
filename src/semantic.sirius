@@ -19,7 +19,9 @@ export rec Conversion(type: i64, tag: i64)
 # References are local signature indices (including imported signatures).
 # The origin is a node offset within the caller, independent of MIR slots.
 export rec SpecializationRequest(caller: i64, origin: i64, target: i64, arguments: Array[i64], result: i64)
-export rec Checked(parsed: Parser.State, type_table: IR.TypeTable, signatures: Array[Signature], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], external_targets: Array[i64], declared_types: Dict[string, i64], declared_constructors: Dict[string, Constructor], requests: Array[SpecializationRequest], error: string, line: i64)
+# Successful checked arenas use absolute source IDs minus node_base.
+# Whole-module checks have base zero; selected checks retain only their body.
+export rec Checked(node_base: i64, parsed: Parser.State, type_table: IR.TypeTable, signatures: Array[Signature], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], external_targets: Array[i64], declared_types: Dict[string, i64], declared_constructors: Dict[string, Constructor], requests: Array[SpecializationRequest], error: string, line: i64)
 export rec Declarations(signatures: Array[Signature], external_targets: Array[i64], record_types: Dict[string, i64], constructors: Dict[string, Constructor], enum_labels: Dict[string, i64], functions: Dict[string, i64], parameter_types: Dict[i64, i64])
 export rec Preparation(table: IR.TypeTable, declarations: Declarations, error: string, line: i64)
 # Persistent results are keyed by global declaration and effective arguments.
@@ -915,12 +917,12 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		let function = parsed.functions[!selected]
 		let line = parsed.tokens[!function.token].line
 		if len(selected_types) != len(signature.parameters)
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument count mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+			return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument count mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 		for position in 0..len(signature.parameters)
 			let declared = signature.parameters[!position]
 			let actual = selected_types[!position]
 			if not IR.runtime_type(type_table, actual) or (declared != IR.NO_TYPE and not IR.compatible(type_table, actual, declared))
-				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 			var concrete = declared
 			if concrete == IR.NO_TYPE
 				concrete = actual
@@ -930,7 +932,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		if len(signature.patterns) != 0
 			let instance = instantiate_signature(type_table, signature.patterns, instance_parameters)
 			if not instance.valid
-				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 			type_table = instance.table
 			instance_result = instance.result
 			let variables = type_parameters(parsed, function, record_types)
@@ -939,7 +941,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		elif infer_selected
 			instance_result = IR.NO_TYPE
 		if instance_result == IR.NO_TYPE and not infer_selected
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "unresolved function result: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+			return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "unresolved function result: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 	# Seed expected types for expression trees that need context before their
 	# children are checked (notably arrays with mixed union alternatives).
 	var contexts = Dict[i64, i64]()
@@ -1015,9 +1017,9 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	var function_id = 0
 	var node_base = 0
 	var node_end = len(parsed.nodes)
-	# Result-only checks use a body-local window; successful facts can later
-	# be assembled into the ordinary full-module representation.
-	if result_only
+	# All selected checks use a body-local window; result-only checks can
+	# also transfer their successful facts into the full-module arena.
+	if selected >= 0
 		function_id = selected
 		node_base = parsed.functions[!selected].start
 		node_end = parsed.functions[!selected].end
@@ -1056,7 +1058,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 			elif not binding.mutable
 				assignment_error = "cannot assign to immutable binding: " + target
 			if assignment_error != ""
-				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], assignment_error, parsed.tokens[!assignment.token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], assignment_error, parsed.tokens[!assignment.token].line), initial_resolver, no_demand(), IR.NO_TYPE)
 			contexts = context_for(parsed, assignment.left, types[!binding.node - node_base], type_table, contexts)
 		let node = parsed.nodes[!i]
 		var reference = -1
@@ -1890,7 +1892,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				if node.right >= 0 and types[!node.right - node_base] != integer
 					error = "expected i64 operand"
 		if error != ""
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], error, parsed.tokens[!node.token].line), initial_resolver, demand, IR.NO_TYPE)
+			return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], error, parsed.tokens[!node.token].line), initial_resolver, demand, IR.NO_TYPE)
 		let method_id = collection_methods.get(i) or -1
 		if method_id >= 0
 			let method = parsed.nodes[!method_id]
@@ -1909,13 +1911,13 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	# Publish a concrete signature only with the checked body, for lowering.
 	if selected >= 0
 		if instance_result == IR.NO_TYPE
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "cannot infer function result; add -> annotation", parsed.tokens[!parsed.functions[!selected].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+			return ResolvedCheck(Checked(0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "cannot infer function result; add -> annotation", parsed.tokens[!parsed.functions[!selected].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
 		if not result_only
 			let template = signatures[!selected]
 			signatures[!selected] = Signature(template.name, instance_parameters, instance_result, [])
 	var resolved_parsed = parsed
 	resolved_parsed.nodes = resolved_nodes
-	return ResolvedCheck(Checked(resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver, no_demand(), instance_result)
+	return ResolvedCheck(Checked(node_base, resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver, no_demand(), instance_result)
 
 export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64) -> ResolvedCheck
 	var table = initial_table
@@ -1935,7 +1937,7 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 		if len(roots) != 0
 			let batch = resolve_jobs(table, resolver, roots, base)
 			if batch.error != ""
-				return ResolvedCheck(Checked(parsed, initial_table, declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), declarations.external_targets, declarations.record_types, declarations.constructors, [], batch.error, parsed.tokens[!parsed.functions[!batch.failed_target - base].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return ResolvedCheck(Checked(0, parsed, initial_table, declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), declarations.external_targets, declarations.record_types, declarations.constructors, [], batch.error, parsed.tokens[!parsed.functions[!batch.failed_target - base].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
 			table = batch.table
 			resolver = batch.resolver
 			bodies = batch.bodies
@@ -1963,11 +1965,11 @@ export def generic_signature(signature: Signature) -> bool
 export def check_module(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool) -> Checked
 	let prepared = prepare_declarations(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, needs_main)
 	if prepared.error != ""
-		return Checked(parsed, prepared.table, prepared.declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), prepared.declarations.external_targets, prepared.declarations.record_types, prepared.declarations.constructors, [], prepared.error, prepared.line)
+		return Checked(0, parsed, prepared.table, prepared.declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), prepared.declarations.external_targets, prepared.declarations.record_types, prepared.declarations.constructors, [], prepared.error, prepared.line)
 	return check_prepared(parsed, prepared.table, prepared.declarations, -1, [])
 
 export def check(parsed: Parser.State) -> Checked
 	if len(parsed.imports) != 0
 		let table = IR.runtime_types()
-		return Checked(parsed, table, [], [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), [], Dict[string, i64](), Dict[string, Constructor](), [], "source imports require module linking (not yet implemented)", parsed.tokens[!parsed.imports[!0].token].line)
+		return Checked(0, parsed, table, [], [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), [], Dict[string, i64](), Dict[string, Constructor](), [], "source imports require module linking (not yet implemented)", parsed.tokens[!parsed.imports[!0].token].line)
 	return check_module(prepare_constants(parsed, Dict[string, i64]()), IR.runtime_types(), [], Dict[string, i64](), Dict[string, Constructor](), Dict[string, i64](), true)

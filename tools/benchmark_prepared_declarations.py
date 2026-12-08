@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare generic instantiation or ordinary omitted-result resolution.
+"""Compare generic instantiation or ordinary annotated/inferred checking.
 
 Uses GNU time for independent child RSS measurements. Both compilers must
 support named generics. This is a compilation benchmark, not a native loop
@@ -22,9 +22,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def ordinary_fixture(root, count, forwarding=False, body_steps=0):
+def ordinary_fixture(root, count, forwarding=False, body_steps=0, annotated_results=False):
+    result = " -> i64" if annotated_results else ""
     if forwarding:
-        library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn '
+        library = ''.join(f'export def ordinary_{i}(x: i64){result}\n\treturn '
                           + (f'ordinary_{i+1}(x)' if i+1 < count else 'x') + '\n'
                           for i in range(count))
         (root / 'Library.sirius').write_text(library, encoding='utf-8')
@@ -32,9 +33,9 @@ def ordinary_fixture(root, count, forwarding=False, body_steps=0):
         return b'7\n'
     if body_steps:
         body = '\tvar value = x\n' + ''.join(f'\tvalue += {j}\n' for j in range(1, body_steps + 1))
-        library = ''.join(f'export def ordinary_{i}(x: i64)\n' + body + f'\treturn value + {i}\n' for i in range(count))
+        library = ''.join(f'export def ordinary_{i}(x: i64){result}\n' + body + f'\treturn value + {i}\n' for i in range(count))
     else:
-        library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn x + {i}\n' for i in range(count))
+        library = ''.join(f'export def ordinary_{i}(x: i64){result}\n\treturn x + {i}\n' for i in range(count))
     (root / 'Library.sirius').write_text(library, encoding='utf-8')
     source = 'import Library alias L\ndef main() -> i64\n\tvar total = 0\n'
     source += ''.join(f'\ttotal += L.ordinary_{i}(1)\n' for i in range(count))
@@ -43,14 +44,15 @@ def ordinary_fixture(root, count, forwarding=False, body_steps=0):
     return f'{count * (count + 1) // 2 + count * body_steps * (body_steps + 1) // 2}\n'.encode()
 
 
-def ordinary_modules_fixture(root, modules, count):
-    # Each module has private declarations and ordinary inferred results;
+def ordinary_modules_fixture(root, modules, count, annotated_results=False):
+    result = " -> i64" if annotated_results else ""
+    # Each module has private declarations and ordinary functions;
     # no late specialization requires retaining its prepared namespace.
     source = ''.join(f'import Library{m} alias L{m}\n' for m in range(modules))
     source += 'def main() -> i64\n\tvar total = 0\n'
     for m in range(modules):
         library = ''.join(f'rec Private{i}(value: i64)\n' for i in range(count))
-        library += ''.join(f'export def ordinary_{i}(x: i64)\n\treturn Private{i}(x).value + {i}\n'
+        library += ''.join(f'export def ordinary_{i}(x: i64){result}\n\treturn Private{i}(x).value + {i}\n'
                            for i in range(count))
         (root / f'Library{m}.sirius').write_text(library, encoding='utf-8')
         source += ''.join(f'\ttotal += L{m}.ordinary_{i}(1)\n' for i in range(count))
@@ -102,10 +104,12 @@ def main():
                    help='repeat calls without increasing the specialization count')
     p.add_argument('--infer-result', action='store_true', help='omit the blind template result annotation')
     p.add_argument('--ordinary-functions', type=int, default=0,
-                   help='instead benchmark this many ordinary inferred functions')
+                   help='instead benchmark this many ordinary functions')
     p.add_argument('--ordinary-modules', type=int, default=1,
                    help='spread ordinary functions (per module) across independent modules with private records')
     p.add_argument('--body-steps', type=int, default=0, help='extra arithmetic statements in each independent ordinary function')
+    p.add_argument('--annotated-results', action='store_true',
+                   help='explicit i64 results in the ordinary fixture (no result inference)')
     p.add_argument('--forwarding', action='store_true', help='make the ordinary functions a forward dependency chain')
     p.add_argument('--repeats', type=int, default=7)
     p.add_argument('--json', type=Path, required=True)
@@ -114,6 +118,8 @@ def main():
         p.error('invalid dimensions (128-specialization limit)')
     if a.ordinary_modules < 1 or (a.ordinary_modules != 1 and (not a.ordinary_functions or a.forwarding)):
         p.error('--ordinary-modules > 1 requires independent ordinary functions')
+    if a.annotated_results and not a.ordinary_functions:
+        p.error('--annotated-results requires --ordinary-functions')
     if a.forwarding and not a.ordinary_functions:
         p.error('--forwarding requires --ordinary-functions')
     if a.body_steps < 0 or (a.body_steps and (not a.ordinary_functions or a.ordinary_modules != 1 or a.forwarding)):
@@ -122,13 +128,13 @@ def main():
         p.error('supply both profiled compilers or neither')
     cc = require_cc(a.cc)
     compilers = [a.reference.resolve(), a.compiler.resolve()]
-    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, body_steps=a.body_steps, repeats=a.repeats, rows=[])
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, body_steps=a.body_steps, annotated_results=a.annotated_results, repeats=a.repeats, rows=[])
     with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
         root = Path(td)
         if a.ordinary_modules > 1:
-            expected = ordinary_modules_fixture(root, a.ordinary_modules, a.ordinary_functions)
+            expected = ordinary_modules_fixture(root, a.ordinary_modules, a.ordinary_functions, a.annotated_results)
         elif a.ordinary_functions:
-            expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding, a.body_steps)
+            expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding, a.body_steps, a.annotated_results)
         else:
             expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
         report['sources'] = {path.name: digest(path) for path in sorted(root.glob('*.sirius'))}

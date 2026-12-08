@@ -4,8 +4,7 @@ The compiler is independently self-hosted on Linux. See [design](LANGUAGE_DESIGN
 
 ## Current priority: specialization
 
-- [ ] Investigate the observed self-compilation slowdown after ordinary checked-fact reuse, including the no-inference path. Reproduce on matched hosts before attributing the cost.
-- [ ] Assess compact selected-body lowering for concrete generic instances before considering a persistent checked-instance cache. Preserve explicit recursion anchors, named type relationships and blind structural specialization.
+- [ ] Investigate any reproducible self-compilation slowdown after ordinary checked-fact reuse. An initial matched comparison did not reproduce it; use larger samples and stage attribution before modifying the shared checker.
 - [ ] Investigate repeated body-prefix retries, obsolete declaration locations and retained source-graph data only with evidence of a material cost. Avoid a second type checker or compile-time reflection as a workaround. See [specialization](docs/generics.md).
 
 ## Correctness and promotion gates

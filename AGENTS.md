@@ -15,6 +15,25 @@
   porting references, not competing specifications. See `examples/README.md` for
   examples verified with the current compiler and those awaiting porting.
 
+## Documentation and evidence
+
+- **Design:** `LANGUAGE_DESIGN.md` specifies intended semantics and open
+  decisions, not compiler status.
+- **Supported subset:** `docs/LANGUAGE_SUBSET.md` describes implemented
+  behavior and limitations, verified against source and tests.
+- **Implementation:** `docs/LANGUAGE_IMPLEMENTATION.md` and focused technical
+  references explain current mechanisms, invariants and tradeoffs.
+- **Backlog:** `TODO.md` lists remaining work and promotion gates, not a
+  chronological record of completed tasks.
+- **Benchmarks:** `benchmarks/` retains workloads and reproducible measurement
+  protocols; `tools/` contains the runners. Write machine-specific reports
+  under `.build/` by default. Keep durable conclusions and their limitations,
+  not stale timing tables; use Git history for historical evidence.
+- Keep the README introductory. Update the canonical document rather than
+  duplicating it elsewhere. Remove superseded descriptions and completed
+  backlog items; retain relevant correctness contracts and reasons for
+  rejected approaches.
+
 ## Language direction
 
 Sirius is statically typed, compiled-first and functional-first, with Python-like

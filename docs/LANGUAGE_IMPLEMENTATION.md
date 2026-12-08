@@ -897,8 +897,11 @@ and source origins; the reachable MIR worklist uses these requests after
 pruning to assign concrete function IDs.
 
 Omitted ordinary and generic results are inferred with the concrete checker,
-not a second symbolic rule engine. A result-only attempt uses function-local
-node, type, reference and parameter storage. An unresolved dependency suspends
+not a second symbolic rule engine. Both result-only attempts and concrete
+selected-body checks use function-local node, type, reference and parameter
+storage. `Checked.node_base` maps absolute source IDs to checked-array offsets
+without rebasing syntax operands, scopes, fact maps or specialization requests.
+The full-module checker uses base zero. An unresolved dependency suspends
 the attempt; an explicit depth-first worklist resolves it and retries only
 that body. Active signatures detect recursive inference cycles, while cached
 signatures avoid rechecking completed dependencies. There is no native checker
@@ -910,8 +913,10 @@ constructor/match facts and call requests to one module-local checked arena.
 The ordinary module check skips those completed bodies and fills the remaining
 body intervals, preserving source-order requests for lowering. This arena
 is temporary, not a persistent instance or type-table cache. Generic bodies
-are still checked again for lowering. Multiple missing dependencies may repeat
-a body prefix.
+are still checked again for lowering, but only within their selected node
+interval. The signature table and defining-module metadata remain shared or
+module-wide; this does not eliminate all module-size-dependent work. Multiple
+missing dependencies may repeat a body prefix.
 Named generic parameters replace the removed provisional callback-result query. See [specialization assessment](generics.md).
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.

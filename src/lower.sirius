@@ -209,28 +209,30 @@ def input_slot(id: i64, redirected: Dict[i64, i64]) -> i64
 # Expressions cannot reassign caller bindings. Use a binding directly for
 # single-use borrowing operands, but not for persistent iterable snapshots.
 def direct_container_owner(checked: Semantic.Checked, node: i64) -> i64
-	if node < 0 or not Parser.kind_is(checked.parsed.nodes[!node].kind, Parser.Variable())
+	let node_base = checked.node_base
+	if node < 0 or not Parser.kind_is(checked.parsed.nodes[!node - node_base].kind, Parser.Variable())
 		return -1
-	let type = checked.types[!node]
+	let type = checked.types[!node - node_base]
 	if not IR.is_array(checked.type_table, type) and not IR.is_dict(checked.type_table, type)
 		return -1
 	if (checked.conversions.get(node) or Semantic.Conversion(IR.NO_TYPE, -1)).type != IR.NO_TYPE
 		return -1
-	return checked.references[!node]
+	return checked.references[!node - node_base]
 
 # A whole plain self-assignment of one append/insert. Evaluate arguments
 # before consuming the binding. Nested and chained updates stay conservative.
 def direct_update_owner(checked: Semantic.Checked, id: i64) -> i64
-	let assignment = checked.parsed.nodes[!id]
+	let node_base = checked.node_base
+	let assignment = checked.parsed.nodes[!id - node_base]
 	if assignment.right < 0 or assignment.left != id - 1
 		return -1
-	let update = checked.parsed.nodes[!assignment.left]
+	let update = checked.parsed.nodes[!assignment.left - node_base]
 	if not Parser.kind_is(update.kind, Parser.ArrayAppend()) and not Parser.kind_is(update.kind, Parser.DictInsert())
 		return -1
 	if update.left != assignment.right
 		return -1
 	let owner = direct_container_owner(checked, update.left)
-	if owner < 0 or owner != checked.references[!id]
+	if owner < 0 or owner != checked.references[!id - node_base]
 		return -1
 	if (checked.conversions.get(assignment.left) or Semantic.Conversion(IR.NO_TYPE, -1)).type != IR.NO_TYPE
 		return -1
@@ -246,46 +248,47 @@ def no_conversion(checked: Semantic.Checked, id: i64) -> bool
 # and a final append/insert with no conversion are eligible. Arguments remain
 # normal owned expressions and run before the fused instruction.
 def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUpdatePattern
+	let node_base = checked.node_base
 	let none = FieldUpdatePattern(-1, [], [])
 	let nodes = checked.parsed.nodes
-	let assignment = nodes[!id]
+	let assignment = nodes[!id - node_base]
 	if assignment.right != id - 1 or not no_conversion(checked, assignment.right)
 		return none
-	let update = nodes[!assignment.right]
+	let update = nodes[!assignment.right - node_base]
 	if not Parser.kind_is(update.kind, Parser.ArrayAppend()) and not Parser.kind_is(update.kind, Parser.DictInsert())
 		return none
 	var rhs = update.left
 	var lhs = assignment.left
-	var field = checked.references[!id]
+	var field = checked.references[!id - node_base]
 	var reversed = Array[i64]()
 	var skipped = [id]
 	var writeback = id + 1
 	while true
-		let read = nodes[!rhs]
-		if not Parser.kind_is(read.kind, Parser.FieldRead()) or checked.references[!rhs] != field or not no_conversion(checked, rhs)
+		let read = nodes[!rhs - node_base]
+		if not Parser.kind_is(read.kind, Parser.FieldRead()) or checked.references[!rhs - node_base] != field or not no_conversion(checked, rhs)
 			return none
 		reversed = reversed.append(field)
 		skipped = skipped.append(rhs)
 		rhs = read.left
-		let target = nodes[!lhs]
+		let target = nodes[!lhs - node_base]
 		if Parser.kind_is(target.kind, Parser.FieldTarget())
 			break
 		if not Parser.kind_is(target.kind, Parser.FieldRead()) or writeback >= end or not no_conversion(checked, lhs)
 			return none
-		let back = nodes[!writeback]
-		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != target.left or back.right != lhs or checked.references[!writeback] != checked.references[!lhs]
+		let back = nodes[!writeback - node_base]
+		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != target.left or back.right != lhs or checked.references[!writeback - node_base] != checked.references[!lhs - node_base]
 			return none
 		skipped = skipped.append(lhs).append(writeback)
 		writeback += 1
-		field = checked.references[!lhs]
+		field = checked.references[!lhs - node_base]
 		lhs = target.left
-	let owner = checked.references[!lhs]
-	if not Parser.kind_is(nodes[!rhs].kind, Parser.Variable()) or checked.references[!rhs] != owner or not no_conversion(checked, rhs)
+	let owner = checked.references[!lhs - node_base]
+	if not Parser.kind_is(nodes[!rhs - node_base].kind, Parser.Variable()) or checked.references[!rhs - node_base] != owner or not no_conversion(checked, rhs)
 		return none
 	var path = Array[i64]()
 	for j in 0..len(reversed)
 		path = path.append(reversed[!len(reversed) - 1 - j])
-	if IR.field_path_type(checked.type_table, checked.types[!owner], path) != checked.types[!update.left]
+	if IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path) != checked.types[!update.left - node_base]
 		return none
 	return FieldUpdatePattern(owner, path, skipped.append(rhs))
 
@@ -293,10 +296,11 @@ def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUp
 # binding. Preserve earlier reads (including checked index reads and compound
 # assignments), but remove the reverse record writebacks and unused snapshots.
 def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldUpdatePattern
+	let node_base = checked.node_base
 	let none = FieldUpdatePattern(-1, [], [])
 	let nodes = checked.parsed.nodes
-	let assignment = nodes[!id]
-	let target = nodes[!assignment.left]
+	let assignment = nodes[!id - node_base]
+	let target = nodes[!assignment.left - node_base]
 	if not Parser.kind_is(target.kind, Parser.ArrayTarget()) or target.left < 0
 		return none
 	let leaf = target.left
@@ -305,27 +309,27 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 	var reversed = Array[i64]()
 	var reads = Array[i64]()
 	var skipped = Array[i64]()
-	while Parser.kind_is(nodes[!child].kind, Parser.FieldRead())
-		let read = nodes[!child]
+	while Parser.kind_is(nodes[!child - node_base].kind, Parser.FieldRead())
+		let read = nodes[!child - node_base]
 		if writeback >= end or not no_conversion(checked, child)
 			return none
-		let back = nodes[!writeback]
-		let field = checked.references[!child]
-		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != read.left or back.right != child or checked.references[!writeback] != field
+		let back = nodes[!writeback - node_base]
+		let field = checked.references[!child - node_base]
+		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != read.left or back.right != child or checked.references[!writeback - node_base] != field
 			return none
 		reversed = reversed.append(field)
 		reads = reads.append(child)
 		skipped = skipped.append(writeback)
 		writeback += 1
 		child = read.left
-	if len(reversed) == 0 or not Parser.kind_is(nodes[!child].kind, Parser.FieldTarget())
+	if len(reversed) == 0 or not Parser.kind_is(nodes[!child - node_base].kind, Parser.FieldTarget())
 		return none
-	let owner = checked.references[!child]
+	let owner = checked.references[!child - node_base]
 	var path = Array[i64]()
 	for j in 0..len(reversed)
 		path = path.append(reversed[!len(reversed) - 1 - j])
-	let type = IR.field_path_type(checked.type_table, checked.types[!owner], path)
-	if not IR.is_array(checked.type_table, type) or type != checked.types[!leaf]
+	let type = IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path)
+	if not IR.is_array(checked.type_table, type) or type != checked.types[!leaf - node_base]
 		return none
 	# Work from leaf to root. A read may be needed to obtain an old element
 	# before the RHS, so only erase a snapshot with no remaining syntax uses.
@@ -335,7 +339,7 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 		var used = false
 		for j in read + 1..id
 			if j != assignment.left and not IR.contains_slot(skipped, j)
-				let use = nodes[!j]
+				let use = nodes[!j - node_base]
 				if use.left == read or use.right == read
 					used = true
 					break
@@ -346,27 +350,30 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 # Fresh literals and record constructors have one syntactic parent. Their
 # owned credits need not survive construction of that parent or its binding.
 def fresh_container_or_record(checked: Semantic.Checked, id: i64) -> bool
-	let kind = checked.parsed.nodes[!id].kind
+	let node_base = checked.node_base
+	let kind = checked.parsed.nodes[!id - node_base].kind
 	return no_conversion(checked, id) and (Parser.kind_is(kind, Parser.ArrayLiteral()) or Parser.kind_is(kind, Parser.DictLiteral()) or (Parser.kind_is(kind, Parser.Call()) and (checked.constructor_calls.get(id) or Semantic.Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE))
 
 # String addition is a pure, byte-preserving operation. Expression children
 # have a single syntactic parent; never absorb a converted value or cross a
 # lexical scope. Logical/default expressions remain opaque leaves.
 def concat_child(checked: Semantic.Checked, id: i64, scope: i64) -> bool
-	let node = checked.parsed.nodes[!id]
-	return Parser.kind_is(node.kind, Parser.Add()) and checked.types[!id] == IR.TYPE_STRING and node.scope == scope and no_conversion(checked, id)
+	let node_base = checked.node_base
+	let node = checked.parsed.nodes[!id - node_base]
+	return Parser.kind_is(node.kind, Parser.Add()) and checked.types[!id - node_base] == IR.TYPE_STRING and node.scope == scope and no_conversion(checked, id)
 
 # Traverse the tree without recursive calls (long left-associated chains
 # are valid). Keep original left-to-right leaf order and reuse stack slots.
 def concat_parts(checked: Semantic.Checked, root: i64) -> Array[i64]
-	let scope = checked.parsed.nodes[!root].scope
+	let node_base = checked.node_base
+	let scope = checked.parsed.nodes[!root - node_base].scope
 	var pending = Array[i64]()
 	var depth = 0
 	var current = root
 	var parts = Array[i64]()
 	while true
 		if current == root or concat_child(checked, current, scope)
-			let node = checked.parsed.nodes[!current]
+			let node = checked.parsed.nodes[!current - node_base]
 			if depth == len(pending)
 				pending = pending.append(node.right)
 			else
@@ -384,12 +391,14 @@ def concat_parts(checked: Semantic.Checked, root: i64) -> Array[i64]
 # Resolve a column projection to the owner, not the synthetic receiver
 # node. Mutable root targets have no runtime value slot of their own.
 def column_owner(checked: Semantic.Checked, receiver: Parser.Node, direct_reads: Dict[i64, i64]) -> i64
+	let node_base = checked.node_base
 	let input = direct_reads.get(receiver.left) or receiver.left
-	if Parser.kind_is(checked.parsed.nodes[!input].kind, Parser.FieldTarget())
-		return checked.references[!input]
+	if Parser.kind_is(checked.parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
+		return checked.references[!input - node_base]
 	return input
 
 def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i64, slots: Array[i64], slot_count: i64) -> IR.Program
+	let node_base = checked.node_base
 	let parsed = checked.parsed
 	let source = parsed.source
 	let function = parsed.functions[!function_id]
@@ -408,8 +417,8 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 	var concat_children = Dict[i64, bool]()
 	var concat_roots = Dict[i64, bool]()
 	for i in function.start..function.end
-		let node = parsed.nodes[!i]
-		if Parser.kind_is(node.kind, Parser.Add()) and checked.types[!i] == IR.TYPE_STRING
+		let node = parsed.nodes[!i - node_base]
+		if Parser.kind_is(node.kind, Parser.Add()) and checked.types[!i - node_base] == IR.TYPE_STRING
 			if concat_child(checked, node.left, node.scope)
 				concat_children = concat_children.insert(node.left, true)
 				concat_roots = concat_roots.insert(i, true)
@@ -419,7 +428,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 		elif Parser.kind_is(node.kind, Parser.Assign())
 			let owner = direct_update_owner(checked, i)
 			if owner >= 0
-				direct_reads = direct_reads.insert(parsed.nodes[!node.left].left, owner)
+				direct_reads = direct_reads.insert(parsed.nodes[!node.left - node_base].left, owner)
 				direct_updates = direct_updates.insert(node.left, owner)
 		elif Parser.kind_is(node.kind, Parser.ArraySet())
 			let update = direct_field_replace(checked, i, function.end)
@@ -433,7 +442,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				field_updates = field_updates.insert(node.right, update)
 				for skip in update.skipped
 					skipped_fields = skipped_fields.insert(skip, true)
-		elif (Parser.kind_is(node.kind, Parser.Call()) or Parser.kind_is(node.kind, Parser.MapCall())) and checked.references[!i] >= 0 and (checked.constructor_calls.get(i) or Semantic.Constructor(IR.NO_TYPE, [])).type == IR.NO_TYPE
+		elif (Parser.kind_is(node.kind, Parser.Call()) or Parser.kind_is(node.kind, Parser.MapCall())) and checked.references[!i - node_base] >= 0 and (checked.constructor_calls.get(i) or Semantic.Constructor(IR.NO_TYPE, [])).type == IR.NO_TYPE
 			# Arguments are evaluated left to right, but expressions cannot
 			# reassign caller bindings. A bare, unconverted managed name can
 			# therefore be read at the call without creating an owned snapshot.
@@ -441,23 +450,23 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			# borrow or transfer its credit (including repeated arguments).
 			var argument = node.left
 			while argument >= 0
-				let item = parsed.nodes[!argument].left
-				if Parser.kind_is(parsed.nodes[!item].kind, Parser.Variable()) and no_conversion(checked, item) and IR.ownership_type(checked.type_table, checked.types[!item])
-					direct_reads = direct_reads.insert(item, checked.references[!item])
-				argument = parsed.nodes[!argument].right
+				let item = parsed.nodes[!argument - node_base].left
+				if Parser.kind_is(parsed.nodes[!item - node_base].kind, Parser.Variable()) and no_conversion(checked, item) and IR.ownership_type(checked.type_table, checked.types[!item - node_base])
+					direct_reads = direct_reads.insert(item, checked.references[!item - node_base])
+				argument = parsed.nodes[!argument - node_base].right
 		elif Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(node.kind, Parser.ArrayRead()) or Parser.kind_is(node.kind, Parser.ArrayGet()) or Parser.kind_is(node.kind, Parser.DictGet())
 			# Synthetic iterable Length follows a Zero, not its receiver.
 			if not Parser.kind_is(node.kind, Parser.Length()) or node.left == i - 1
 				var receiver = node.left
-				if Parser.kind_is(parsed.nodes[!receiver].kind, Parser.ColumnReceiver())
-					receiver = parsed.nodes[!receiver].left
+				if Parser.kind_is(parsed.nodes[!receiver - node_base].kind, Parser.ColumnReceiver())
+					receiver = parsed.nodes[!receiver - node_base].left
 				let owner = direct_container_owner(checked, receiver)
 				if owner >= 0
 					direct_reads = direct_reads.insert(receiver, owner)
 	var starts = Array[i64]()
 	for i in function.start..function.end
 		starts = starts.append(len(instructions))
-		let node = parsed.nodes[!i]
+		let node = parsed.nodes[!i - node_base]
 		if skipped_fields.get(i) or false
 			instructions = instructions.append(IR.Nop())
 			continue
@@ -465,64 +474,64 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.MatchCase
 				instructions = instructions.append(IR.Nop())
 			Parser.MatchGroup
-				let first = parsed.nodes[!node.left]
+				let first = parsed.nodes[!node.left - node_base]
 				if node.left == node.right
-					instructions = instructions.append(IR.TagTest(i, first.left, checked.references[!node.left]))
+					instructions = instructions.append(IR.TagTest(i, first.left, checked.references[!node.left - node_base]))
 				else
 					var tags = Array[i64]()
 					for case_id in node.left..node.right + 1
-						tags = tags.append(checked.references[!case_id])
+						tags = tags.append(checked.references[!case_id - node_base])
 					instructions = instructions.append(IR.TagAny(i, first.left, tags))
 			Parser.MatchBind
-				let group = parsed.nodes[!node.right]
-				let first = parsed.nodes[!group.left]
+				let group = parsed.nodes[!node.right - node_base]
+				let first = parsed.nodes[!group.left - node_base]
 				let fields = checked.match_fields.get(i) or Array[i64]()
 				if group.left == group.right
-					instructions = instructions.append(IR.UnionField(i, first.left, checked.references[!group.left], fields[!0], false))
+					instructions = instructions.append(IR.UnionField(i, first.left, checked.references[!group.left - node_base], fields[!0], false))
 				else
 					var tags = Array[i64]()
 					for case_id in group.left..group.right + 1
-						tags = tags.append(checked.references[!case_id])
+						tags = tags.append(checked.references[!case_id - node_base])
 					instructions = instructions.append(IR.UnionFields(i, first.left, tags, fields, false))
 			Parser.MatchFail
 				instructions = instructions.append(IR.Trap())
 			Parser.MatchEnd
 				instructions = instructions.append(IR.Nop())
 			Parser.UnionConstruct
-				instructions = instructions.append(IR.MakeUnion(i, input_slot(node.left, redirects), checked.references[!i], false))
+				instructions = instructions.append(IR.MakeUnion(i, input_slot(node.left, redirects), checked.references[!i - node_base], false))
 			Parser.EnumConstruct
-				instructions = instructions.append(IR.EnumConstant(i, checked.references[!i]))
+				instructions = instructions.append(IR.EnumConstant(i, checked.references[!i - node_base]))
 			Parser.EnumIndex
 				var target = IR.NO_TYPE
 				if node.left >= 0
-					target = checked.types[!node.left]
+					target = checked.types[!node.left - node_base]
 					let conversion = checked.conversions.get(node.left) or Semantic.Conversion(IR.NO_TYPE, -1)
 					if conversion.type != IR.NO_TYPE
 						target = conversion.type
-				elif checked.references[!i] >= 0
-					target = checked.types[!checked.references[!i]]
+				elif checked.references[!i - node_base] >= 0
+					target = checked.types[!checked.references[!i - node_base] - node_base]
 				if node.left >= 0
 					if IR.is_union(checked.type_table, target)
 						instructions = instructions.append(IR.UnionIndex(i, input_slot(node.left, redirects)))
 					else
 						instructions = instructions.append(IR.EnumIndex(i, node.left))
-				elif checked.references[!i] >= 0
+				elif checked.references[!i - node_base] >= 0
 					if IR.is_union(checked.type_table, target)
-						instructions = instructions.append(IR.UnionIndex(i, checked.references[!i]))
+						instructions = instructions.append(IR.UnionIndex(i, checked.references[!i - node_base]))
 					else
-						instructions = instructions.append(IR.EnumIndex(i, checked.references[!i]))
+						instructions = instructions.append(IR.EnumIndex(i, checked.references[!i - node_base]))
 				else
-					instructions = instructions.append(IR.Constant(i, -checked.references[!i] - 2))
+					instructions = instructions.append(IR.Constant(i, -checked.references[!i - node_base] - 2))
 			Parser.Zero
 				instructions = instructions.append(IR.Constant(i, 0))
 			Parser.ArrayIndex
-				let iterable = parsed.nodes[!node.right].left
-				if IR.is_dict(checked.type_table, checked.types[!iterable])
+				let iterable = parsed.nodes[!node.right - node_base].left
+				if IR.is_dict(checked.type_table, checked.types[!iterable - node_base])
 					instructions = instructions.append(IR.Constant(i, -1))
 				else
 					instructions = instructions.append(IR.Copy(i, node.left))
 			Parser.ArrayElement
-				if IR.is_dict(checked.type_table, checked.types[!node.left])
+				if IR.is_dict(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.DictKey(i, node.left, node.right))
 				else
 					instructions = instructions.append(IR.ArrayRead(i, node.left, node.right, false))
@@ -533,7 +542,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.DictGet
 				instructions = instructions.append(IR.DictGet(i, direct_reads.get(node.left) or node.left, node.right, false))
 			Parser.DictInsert
-				let pair = parsed.nodes[!node.right]
+				let pair = parsed.nodes[!node.right - node_base]
 				let owner = direct_updates.get(i) or -1
 				let field_update = field_updates.get(i) or FieldUpdatePattern(-1, [], [])
 				if field_update.owner >= 0
@@ -548,7 +557,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				var reversed = Array[i64]()
 				var argument = node.left
 				while argument >= 0
-					let input = parsed.nodes[!argument]
+					let input = parsed.nodes[!argument - node_base]
 					reversed = reversed.append(input.left)
 					argument = input.right
 				var inputs = Array[i64]()
@@ -557,13 +566,13 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				instructions = instructions.append(IR.MakeArray(i, inputs, IR.NoTransfer()))
 			Parser.ArrayRead | Parser.ArrayGet
 				var input = direct_reads.get(node.left) or node.left
-				if Parser.kind_is(parsed.nodes[!input].kind, Parser.ArrayTarget()) or Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
-					input = checked.references[!input]
-				let receiver = parsed.nodes[!node.left]
+				if Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.ArrayTarget()) or Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
+					input = checked.references[!input - node_base]
+				let receiver = parsed.nodes[!node.left - node_base]
 				if Parser.kind_is(receiver.kind, Parser.ColumnReceiver())
 					let owner = column_owner(checked, receiver, direct_reads)
-					instructions = instructions.append(IR.ColumnRead(i, owner, node.right, checked.references[!node.left]))
-				elif IR.is_dict(checked.type_table, checked.types[!input])
+					instructions = instructions.append(IR.ColumnRead(i, owner, node.right, checked.references[!node.left - node_base]))
+				elif IR.is_dict(checked.type_table, checked.types[!input - node_base])
 					if Parser.kind_is(node.kind, Parser.ArrayGet())
 						instructions = instructions.append(IR.DictGet(i, input, node.right, false))
 					else
@@ -584,61 +593,61 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.ArrayTarget
 				instructions = instructions.append(IR.Nop())
 			Parser.ArraySet
-				let target = parsed.nodes[!node.left]
+				let target = parsed.nodes[!node.left - node_base]
 				let index = target.right
 				let field_update = field_updates.get(i) or FieldUpdatePattern(-1, [], [])
-				if target.left >= 0 and Parser.kind_is(parsed.nodes[!target.left].kind, Parser.ColumnReceiver())
-					let receiver = parsed.nodes[!target.left]
+				if target.left >= 0 and Parser.kind_is(parsed.nodes[!target.left - node_base].kind, Parser.ColumnReceiver())
+					let receiver = parsed.nodes[!target.left - node_base]
 					let owner = column_owner(checked, receiver, direct_reads)
-					instructions = instructions.append(IR.ColumnSet(owner, index, checked.references[!target.left], input_slot(node.right, redirects)))
+					instructions = instructions.append(IR.ColumnSet(owner, index, checked.references[!target.left - node_base], input_slot(node.right, redirects)))
 				elif field_update.owner >= 0
 					instructions = instructions.append(IR.FieldUpdate(field_update.owner, field_update.path, IR.FieldReplace(), index, input_slot(node.right, redirects), IR.NoTransfer()))
 				else
 					var input = target.left
 					if input < 0
-						input = checked.references[!node.left]
-					elif Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
-						input = checked.references[!input]
+						input = checked.references[!node.left - node_base]
+					elif Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
+						input = checked.references[!input - node_base]
 					instructions = instructions.append(IR.ArraySet(input, index, input_slot(node.right, redirects), false))
 			Parser.ColumnReceiver
 				instructions = instructions.append(IR.Nop())
 			Parser.FieldRead
 				var input = node.left
-				if Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
-					input = checked.references[!input]
-				if IR.is_soa(checked.type_table, checked.types[!input])
-					instructions = instructions.append(IR.ColumnProject(i, input, checked.references[!i]))
+				if Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
+					input = checked.references[!input - node_base]
+				if IR.is_soa(checked.type_table, checked.types[!input - node_base])
+					instructions = instructions.append(IR.ColumnProject(i, input, checked.references[!i - node_base]))
 				else
-					instructions = instructions.append(IR.ReadField(i, input, checked.references[!i], false))
+					instructions = instructions.append(IR.ReadField(i, input, checked.references[!i - node_base], false))
 			Parser.FieldTarget
 				instructions = instructions.append(IR.Nop())
 			Parser.FieldAssign
-				instructions = instructions.append(IR.SetField(checked.references[!node.left], checked.references[!i], input_slot(node.right, redirects), false))
+				instructions = instructions.append(IR.SetField(checked.references[!node.left - node_base], checked.references[!i - node_base], input_slot(node.right, redirects), false))
 			Parser.ArrayFieldUpdate
-				if Parser.kind_is(parsed.nodes[!node.right].kind, Parser.ColumnReceiver())
+				if Parser.kind_is(parsed.nodes[!node.right - node_base].kind, Parser.ColumnReceiver())
 					instructions = instructions.append(IR.Nop())
 					continue
 				var input = node.left
-				if Parser.kind_is(parsed.nodes[!input].kind, Parser.FieldTarget())
-					input = checked.references[!input]
-				instructions = instructions.append(IR.SetField(input, checked.references[!i], input_slot(node.right, redirects), false))
+				if Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
+					input = checked.references[!input - node_base]
+				instructions = instructions.append(IR.SetField(input, checked.references[!i - node_base], input_slot(node.right, redirects), false))
 			Parser.Parameter | Parser.Argument
 				instructions = instructions.append(IR.Nop())
 			Parser.FunctionReference
-				var target = checked.references[!i]
+				var target = checked.references[!i - node_base]
 				if target < len(parsed.functions)
 					target += function_base
 				else
 					target = checked.external_targets[!target - len(parsed.functions)]
 				instructions = instructions.append(IR.FunctionRef(i, target))
 			Parser.Call | Parser.IntrinsicCall | Parser.MapCall | Parser.FunctionInvoke
-				if IR.is_enum(checked.type_table, checked.types[!i]) and checked.references[!i] < -1
-					instructions = instructions.append(IR.EnumConstant(i, -checked.references[!i] - 2))
+				if IR.is_enum(checked.type_table, checked.types[!i - node_base]) and checked.references[!i - node_base] < -1
+					instructions = instructions.append(IR.EnumConstant(i, -checked.references[!i - node_base] - 2))
 					continue
 				var reversed = Array[i64]()
 				var argument = node.left
 				while argument >= 0
-					let input = parsed.nodes[!argument]
+					let input = parsed.nodes[!argument - node_base]
 					reversed = reversed.append(input.left)
 					argument = input.right
 				var arguments = Array[i64]()
@@ -646,7 +655,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					let item = reversed[!len(reversed) - 1 - index]
 					arguments = arguments.append(direct_reads.get(item) or input_slot(item, redirects))
 				if Parser.kind_is(node.kind, Parser.FunctionInvoke())
-					var inputs = [checked.references[!i]]
+					var inputs = [checked.references[!i - node_base]]
 					for argument in arguments
 						inputs = inputs.append(argument)
 					instructions = instructions.append(IR.Invoke(i, inputs))
@@ -668,7 +677,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 						if arg < function.end and fresh_container_or_record(checked, arg)
 							instructions = instructions.append(IR.Drop(arg))
 				else
-					var target = checked.references[!i]
+					var target = checked.references[!i - node_base]
 					if target < len(parsed.functions)
 						target += function_base
 					else
@@ -698,7 +707,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.SliceBounds
 				instructions = instructions.append(IR.Nop())
 			Parser.StringSlice
-				let bounds = parsed.nodes[!node.right]
+				let bounds = parsed.nodes[!node.right - node_base]
 				instructions = instructions.append(IR.StringSlice(i, node.left, bounds.left, bounds.right))
 			Parser.StringStarts
 				instructions = instructions.append(IR.StringStarts(i, node.left, node.right))
@@ -717,14 +726,14 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					return IR.plain_program(instructions, 0, literal.error, token.line)
 				instructions = instructions.append(IR.StringConstant(i, literal.value))
 			Parser.Length
-				if IR.is_dict(checked.type_table, checked.types[!node.left])
+				if IR.is_dict(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.DictLength(i, direct_reads.get(node.left) or node.left))
-				elif IR.is_array(checked.type_table, checked.types[!node.left])
+				elif IR.is_array(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.ArrayLength(i, direct_reads.get(node.left) or node.left))
 				else
 					instructions = instructions.append(IR.StringLength(i, node.left))
 			Parser.StringConvert
-				let type = checked.types[!node.left]
+				let type = checked.types[!node.left - node_base]
 				if type == IR.TYPE_STRING
 					instructions = instructions.append(IR.StringCopy(i, node.left))
 				else
@@ -741,31 +750,31 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.One
 				instructions = instructions.append(IR.Constant(i, 1))
 			Parser.RangeCompare
-				let binding = parsed.nodes[!node.left]
-				if Parser.kind_is(binding.kind, Parser.ArrayIndex()) and IR.is_dict(checked.type_table, checked.types[!parsed.nodes[!node.right].left])
-					instructions = instructions.append(IR.DictNext(i, parsed.nodes[!node.right].left, node.left))
+				let binding = parsed.nodes[!node.left - node_base]
+				if Parser.kind_is(binding.kind, Parser.ArrayIndex()) and IR.is_dict(checked.type_table, checked.types[!parsed.nodes[!node.right - node_base].left - node_base])
+					instructions = instructions.append(IR.DictNext(i, parsed.nodes[!node.right - node_base].left, node.left))
 					continue
 				# Match the existing compiler: a bare upper-bound name uses
 				# its binding slot, while other expressions retain their value.
 				var upper = node.right
-				if Parser.kind_is(parsed.nodes[!upper].kind, Parser.Variable())
-					upper = checked.references[!upper]
+				if Parser.kind_is(parsed.nodes[!upper - node_base].kind, Parser.Variable())
+					upper = checked.references[!upper - node_base]
 				instructions = instructions.append(IR.Compare(i, node.left, upper, "<"))
 			Parser.RangeCondition
 				instructions = instructions.append(IR.Branch(node.left, node.right))
 			Parser.RangeStep
-				let binding = parsed.nodes[!node.left]
-				if Parser.kind_is(binding.kind, Parser.ArrayIndex()) and IR.is_dict(checked.type_table, checked.types[!parsed.nodes[!binding.right].left])
+				let binding = parsed.nodes[!node.left - node_base]
+				if Parser.kind_is(binding.kind, Parser.ArrayIndex()) and IR.is_dict(checked.type_table, checked.types[!parsed.nodes[!binding.right - node_base].left - node_base])
 					instructions = instructions.append(IR.Nop())
 				else
 					instructions = instructions.append(IR.Add(node.left, node.left, node.right))
 			Parser.AndStart | Parser.OrStart
-				if IR.is_optional(checked.type_table, checked.types[!node.left])
+				if IR.is_optional(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.OptionalDefault(i, node.left, node.right))
 				else
 					instructions = instructions.append(IR.ShortCircuit(i, node.left, node.right, Parser.kind_is(node.kind, Parser.OrStart())))
 			Parser.LogicalEnd
-				instructions = instructions.append(copy(node.left, input_slot(node.right, redirects), checked.types[!node.left], checked.type_table))
+				instructions = instructions.append(copy(node.left, input_slot(node.right, redirects), checked.types[!node.left - node_base], checked.type_table))
 			Parser.BooleanLiteral
 				let token = parsed.tokens[!node.token]
 				var value = 0
@@ -775,7 +784,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.Compare
 				let token = parsed.tokens[!node.token]
 				let op = source.slice(token.start, token.end)
-				let type = checked.types[!node.left]
+				let type = checked.types[!node.left - node_base]
 				if type == IR.TYPE_STRING
 					instructions = instructions.append(IR.StringCompare(i, node.left, node.right, op))
 				elif IR.structural_comparison_type(checked.type_table, type)
@@ -814,7 +823,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.Not
 				instructions = instructions.append(IR.Not(i, node.left))
 			Parser.Add
-				if checked.types[!i] == IR.TYPE_STRING
+				if checked.types[!i - node_base] == IR.TYPE_STRING
 					if concat_children.get(i) or false
 						instructions = instructions.append(IR.Nop())
 					elif concat_roots.get(i) or false
@@ -843,26 +852,26 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if (direct_reads.get(i) or -1) >= 0
 					instructions = instructions.append(IR.Nop())
 				else
-					instructions = instructions.append(copy(i, checked.references[!i], checked.types[!i], checked.type_table))
+					instructions = instructions.append(copy(i, checked.references[!i - node_base], checked.types[!i - node_base], checked.type_table))
 			Parser.Binding | Parser.MutableBinding
 				let input = input_slot(node.left, redirects)
 				# Move fresh container/record credits instead of keeping a dead alias.
 				if node.left == i - 1 and input == node.left and fresh_container_or_record(checked, node.left)
 					instructions = instructions.append(IR.Move(i, input))
 				else
-					instructions = instructions.append(copy(i, input, checked.types[!i], checked.type_table))
+					instructions = instructions.append(copy(i, input, checked.types[!i - node_base], checked.type_table))
 			Parser.Assign
 				if (direct_updates.get(node.left) or -1) >= 0
 					instructions = instructions.append(IR.Nop())
 				else
-					instructions = instructions.append(copy(checked.references[!i], input_slot(node.left, redirects), checked.types[!i], checked.type_table))
+					instructions = instructions.append(copy(checked.references[!i - node_base], input_slot(node.left, redirects), checked.types[!i - node_base], checked.type_table))
 			Parser.Print | Parser.Eprint
 				var type: IR.OutputType = IR.Integer()
-				if checked.types[!node.left] == IR.TYPE_BOOL
+				if checked.types[!node.left - node_base] == IR.TYPE_BOOL
 					type = IR.OutputType.Boolean(IR.Boolean())
-				elif checked.types[!node.left] == IR.TYPE_STRING
+				elif checked.types[!node.left - node_base] == IR.TYPE_STRING
 					type = IR.OutputType.Text(IR.Text())
-				elif checked.types[!node.left] == IR.TYPE_F64
+				elif checked.types[!node.left - node_base] == IR.TYPE_F64
 					type = IR.OutputType.Floating(IR.Floating())
 				instructions = instructions.append(IR.Output(node.left, type, Parser.kind_is(node.kind, Parser.Eprint())))
 			Parser.Return
@@ -885,7 +894,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 	var points = Array[i64]()
 	let size = function.end - function.start
 	for id in function.start..function.end
-		let node = parsed.nodes[!id]
+		let node = parsed.nodes[!id - node_base]
 		var start = id - function.start
 		if Parser.kind_is(node.kind, Parser.Parameter())
 			start = 0
@@ -909,6 +918,7 @@ def empty_template() -> IR.Function
 	return IR.owned_function("template", IR.plain_program([IR.Trap()], 0, "", 0), [], IR.TYPE_I64, [])
 
 def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> IR.Function
+	let node_base = checked.node_base
 	let signature = checked.signatures[!id]
 	let parsed = checked.parsed.functions[!id]
 	if parsed.foreign
@@ -925,7 +935,7 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 	var types = Array[i64]()
 	var slots = Array[i64]()
 	for node in parsed.start..parsed.end
-		let type = checked.types[!node]
+		let type = checked.types[!node - node_base]
 		if type == IR.NO_TYPE
 			slots = slots.append(-1)
 		else

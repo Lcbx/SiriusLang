@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_support import build_runtime, run_list
 from build_support import BuildCache, compiler_override, link_flags, register_compiler, require_cc
+from benchmark_prepared_declarations import ordinary_fixture, ordinary_modules_fixture
 from benchmark_rewrite_slot_promotion import pe_stack_reserve, windows_constrained_stack
 from project_paths import ROOT
 from rewrite_paths import ENTRY, MODULES, DRIVERS
@@ -207,6 +208,30 @@ def test_windows_stack_probe(root):
     print('PASS Windows stack probe tooling: PE reserve, linker flags, fixed point and overflow status')
 
 
+def test_annotated_benchmark(root):
+    inferred, annotated = root / 'inferred', root / 'annotated'
+    inferred.mkdir()
+    annotated.mkdir()
+    for fixture, kwargs, expected in (
+            (ordinary_fixture, dict(count=3), b'6\n'),
+            (ordinary_fixture, dict(count=3, forwarding=True), b'7\n'),
+            (ordinary_fixture, dict(count=3, body_steps=2), b'15\n'),
+            (ordinary_modules_fixture, dict(modules=2, count=3), b'12\n')):
+        for directory in (inferred, annotated):
+            for path in directory.glob('*.sirius'):
+                path.unlink()
+        assert fixture(inferred, **kwargs) == expected
+        assert fixture(annotated, **kwargs, annotated_results=True) == expected
+        assert sorted(p.name for p in inferred.iterdir()) == sorted(p.name for p in annotated.iterdir())
+        for path in inferred.iterdir():
+            original = path.read_text(encoding='utf-8')
+            variant = (annotated / path.name).read_text(encoding='utf-8')
+            assert variant.replace('(x: i64) -> i64\n', '(x: i64)\n') == original
+            if path.name != 'Main.sirius':
+                assert original != variant
+    print('PASS ordinary benchmark fixtures: annotated and inferred bodies agree')
+
+
 def main():
     for script, args in ((ROOT / 'tools/test_all.py', ['--list']),
                          (ROOT / 'tests/test_rewrite_layout.py', [])):
@@ -217,6 +242,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-tooling-') as td:
         root = Path(td)
         test_fresh_output(root)
+        test_annotated_benchmark(root)
         test_windows_stack_probe(root)
         test_goldens(root)
         test_selection(root, cc)

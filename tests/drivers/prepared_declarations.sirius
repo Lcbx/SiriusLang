@@ -35,6 +35,25 @@ def main() -> i64
 	let identity = Semantic.check_prepared(parsed, again.type_table, declarations, 2, [IR.TYPE_STRING])
 	if identity.error != "" or identity.signatures[!2].result != IR.TYPE_STRING
 		return 8
+	# A nonzero-base selected body retains only its own nodes and facts.
+	# References still carry absolute source IDs, not body-relative IDs.
+	let tail = parsed.functions[!1]
+	let size = tail.end - tail.start
+	if first.node_base != tail.start or first.node_base == 0 or len(first.types) != size or len(first.references) != size or len(first.parsed.nodes) != size
+		return 35
+	if second.node_base != tail.start or len(second.references) != size or len(second.parsed.nodes) != size or len(parsed.nodes) <= size
+		return 36
+	var saw_variable = false
+	for offset in 0..size
+		let node = first.parsed.nodes[!offset]
+		if node != parsed.nodes[!tail.start + offset]
+			return 37
+		if Parser.kind_is(node.kind, Parser.Variable())
+			saw_variable = true
+			if first.references[!offset] != tail.parameters[!0] or second.references[!offset] != tail.parameters[!0]
+				return 38
+	if not saw_variable
+		return 39
 	if declarations.signatures[!0].result != IR.NO_TYPE or declarations.signatures[!1].parameters[!0] != IR.NO_TYPE or declarations.signatures[!2].result != IR.NO_TYPE
 		return 9
 	if len(prepared.table.entries) >= len(identity.type_table.entries) or (declarations.record_types.get("Private") or IR.NO_TYPE) != private_type
@@ -47,6 +66,8 @@ def main() -> i64
 	if call_prepared.error != ""
 		return 11
 	let call_checked = Semantic.check_prepared(call_parsed, call_prepared.table, call_prepared.declarations, -1, [])
+	if call_checked.node_base != 0 or len(call_checked.types) != len(call_parsed.nodes) or len(call_checked.references) != len(call_parsed.nodes)
+		return 40
 	if call_checked.error != "" or len(call_checked.requests) != 2
 		return 12
 	let union_type = call_prepared.declarations.record_types.get("U") or IR.NO_TYPE

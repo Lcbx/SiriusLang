@@ -181,6 +181,30 @@ def main() -> i64
     print(U.display(true, "done"))
     return 0
 '''}, b'hello\nend\n0\ntrue\ndone\n0\n', 3),
+    # The selected body starts after another definition. All syntax links,
+    # conversions and lifetime points retain their defining-module coordinates.
+    ({'Main': '''rec Box(items: Array[string])
+rec N(value: i64)
+rec S(text: string)
+let U = N | S
+def prefix() -> i64
+    return 2
+def update(value, suffix: string) -> i64
+    var box = value
+    box.items = box.items.append("extra")
+    box.items[!0] = box.items[!0] + ":" + suffix
+    var total = 0
+    for item in box.items
+        print(item)
+        total += len(item)
+    let tag: U = N(total)
+    return total + U.index(tag) + prefix()
+def main() -> i64
+    let original = Box(["old"])
+    print(update(original, "new"))
+    print(original.items[!0])
+    return 0
+'''}, b'old:new\nextra\n14\nold\n', 3),
 ]
 
 INVALID = [
