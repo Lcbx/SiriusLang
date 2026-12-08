@@ -213,50 +213,38 @@ function values, generic records and inference of empty untyped array arguments
 from other arguments are not implemented. See
 [`tests/test_rewrite_named_generics.py`](../tests/test_rewrite_named_generics.py).
 
-A result may be inferred from a returned parameter (including an imported or
-local forwarding call), an integer/string/Boolean literal, `len`, a comparison,
-string formatting or string predicates, integer operators, or an addition whose
-left operand has an inferable result rule. Parameter-dependent results can also
-follow checked index reads (`values[!0]`, including dictionaries) and record
-fields (`box.items[!0].name`) across multiple levels. Inferred projection
-paths carry field **names**, not physical field offsets, and can be composed
-through local or imported forwarding calls. Local bindings can carry these
-rules across several declarations (`let item = box.items[!0]`;
-`return item.name`). An unannotated mutable initializer can also supply a
-type rule, because subsequent assignments preserve its type. Invocation of a
-local callback can project the result type from its concrete `Fn` signature;
-ordinary array constructors can form an array of this projected type, even
-when the descriptor does not yet exist. Inference follows source order and respects conditional,
-match-arm, and loop scopes, including shadowed names. For parameter-dependent results,
-the caller's concrete argument type determines the result type *before*
-checking the caller; every instantiated body is checked against that type.
-Invalid projected types are diagnosed rather than treated as unspecified
-results. Inference also works through forward local function declarations.
-Multiple return paths must agree for each instantiated type. Explicitly
-annotated local bindings (which can perform conversions),
-local aggregate literals without an inferable rule, and optional/unchecked
-index reads (`values[?0]`) still require an explicit `-> Type` in these
-cases. Cyclic inferred-result dependencies without an anchored
-rule are also rejected; annotate a return type to break the cycle. `main`
-still requires the explicit signature `main() -> i64`.
+For linked generic functions without a return annotation, the concrete checker
+infers the result from the first checked return expression. Later returns
+must be compatible with that type and receive its contextual typing. An
+untyped empty array in the first return still requires an annotation or a
+typed constructor. The result can depend on multiple independent argument
+types, local computation, checked or optional indexing, aggregate construction
+and calls to other templates. Generic bodies are checked in their defining
+module, including private helpers and types. Unused templates are parsed and
+their declarations validated, but their bodies need not be type-correct until
+instantiated. An inferred call is resolved even if its enclosing branch will
+subsequently be pruned from MIR.
 
-An instance is cached by defining function identity and canonical concrete
-argument types; recursive calls of the same signature reuse the instance.
-Template bodies are checked in their defining module's scope, including private
-helpers and types. The linker removes unused templates before IR verification
-and C emission. A conservative limit of 128 new instances per linked program
-rejects runaway polymorphic recursion. Generated C is deterministic, and
-managed values retain ARC and CoW semantics. See
+Concrete results are cached by defining declaration and canonical argument
+types. An unresolved recursive inference cycle requires an explicit return
+annotation; annotated calls can be used as recursion anchors. A temporary
+native-checker limit of 16 nested uncached result resolutions prevents stack
+exhaustion. The result cache and reachable MIR specialization worklist each
+have a 128-instance limit. The linker removes unused templates before IR
+verification and C emission. Generated C is deterministic, and managed
+values retain ARC and CoW semantics. See
 [`tests/test_rewrite_generics.py`](../tests/test_rewrite_generics.py) and
 [`tests/test_rewrite_inferred_generics.py`](../tests/test_rewrite_inferred_generics.py).
 
-This is **not** general return type inference: arbitrary derived values and
-result-dependent recursive inference remain deferred, as do generic
-specialization in the two-argument single-file CLI, source-to-source re-exports,
-and some constructor/type forms. Forwarding through a named signature without an explicit return annotation is currently supported only when its result is representable by the older single-parameter projection rules. Even unused generic functions with omitted
-results must have a resolvable result rule, but their full bodies are not
-checked until instantiated; ordinary concrete functions continue
-to be checked eagerly. Modules must form an acyclic graph. See
+Concrete (fully parameter-annotated) functions with omitted return annotations
+and the standalone semantic interface still use the older restricted symbolic
+return inference: literals, parameter/field/element projections, selected
+operators and forwarding rules. Such functions cannot yet forward arbitrary
+new concrete generic result expressions without an explicit return annotation.
+The provisional `Fn.result_type` query remains supported. `main` requires
+`main() -> i64`. Generic specialization in the two-argument single-file CLI,
+source-to-source re-exports and some constructor/type forms remain deferred.
+Modules must form an acyclic graph. See
 [`tests/test_rewrite_modules.py`](../tests/test_rewrite_modules.py),
 [`tests/test_rewrite_linked_modules.py`](../tests/test_rewrite_linked_modules.py),
 and [`tests/test_rewrite_imported_unions.py`](../tests/test_rewrite_imported_unions.py).

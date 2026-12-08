@@ -89,29 +89,50 @@ checking an instance whose result is needed by its caller. Avoid retaining
 entire module-sized checked arenas unnecessarily; measure memory as well as
 compilation time before choosing a cache policy.
 
-## Next slice: demand-driven concrete checking
+## Fourth slice: demand-driven generic result signatures
 
-1. Resolve the already-discovered concrete call requests during semantic
-   checking when a result type is needed. Use a declaration-ID/argument-type-ID
-   cache for concrete signatures and checked bodies. An explicit return type can
-   be registered before visiting the body and anchors ordinary recursion; an
-   unresolved inferred cycle is an error.
-2. For omitted return annotations, infer from checked return expressions in the
-   concrete body rather than a symbolic shadow checker. All returns must
-   agree, and contextual conversions must still have a valid target type.
-3. Lower from cached checked instances after dependency resolution; preserve
-   deterministic function ordering, ownership/ARC and bounded specialization.
-   Decide how to handle dependencies from unreachable code deliberately,
-   since the existing worklist sees MIR after pruning.
-4. Retire `ResultRule`, string projection paths, `legacy_pattern_rule` and the
-   callback-specific type-query parser once equivalent source coverage exists.
-   Do not add a general compile-time evaluator to solve this narrower problem.
+The linked checker registers template locations before checking ordinary
+bodies. An omitted generic result is resolved after effective argument types
+are known, using the same concrete body checker as the lowering worklist.
+Named and explicitly annotated results still resolve without visiting the
+callee body. Both imported and local calls use global declaration identities.
+The signature-only cache uses the specialization key and a distinct active
+marker; successful checks publish a canonical result and updated type table,
+while failures discard the tentative resolver and its partial requests.
 
-Validate against structural records with unequal layouts, named and mixed
-parameters, imported/private definitions, recursive and forwarding calls,
-managed aggregates, deterministic emitted C, both allocation budgets and the
-self-hosted bootstrap. Compare compiler time and memory before promoting any
-new scheduling or caching strategy.
+The first checked return supplies the concrete result context for subsequent
+returns. A cycle through unresolved signatures requires a return annotation,
+even if an earlier return in one body has already supplied a candidate type.
+Generic bodies with omitted results are checked lazily at instantiation rather
+than rejected during declaration preparation for lacking a symbolic rule.
+Calls encountered in checked but later-pruned code still need a result type.
+
+The result resolver is bounded to 128 distinct inferred signatures and 16
+nested uncached requests. The latter is a temporary native-stack guard:
+unbounded polymorphic recursion exhausted the large concrete-checker frames
+before reaching the worklist's instance limit. Explicit result annotations
+can break deep inference chains. The existing reachable MIR worklist retains
+its independent 128-instance limit.
+
+Only signatures are cached: reachable inferred instances are checked again
+for MIR lowering. This intentionally avoids retaining whole checked module
+arenas. Legacy projection inference still runs during declaration preparation
+for fully parameter-annotated functions with omitted results and for the
+standalone API; the named-signature adapter and provisional callback query
+remain. Direct linked generic calls no longer depend on their projected result.
+
+## Next slice: complete the migration
+
+- Resolve omitted results of fully parameter-annotated functions (including
+  function references) with the concrete checker and prepare signatures before
+  exporting them. Remove the symbolic shadow checker, projection rules and
+  compatibility adapter once this path has equivalent coverage.
+- Investigate compact checked-instance storage or an explicit suspended checker
+  worklist. Measure repeated checking, active stack usage and retained arenas
+  before replacing the signature-only cache or lifting the nesting guard.
+- Retire the provisional callback type query separately once coverage is
+  migrated to named signatures. Do not introduce general compile-time reflection
+  as a substitute for ordinary generic type checking.
 
 ## First-slice validation and compiler cost
 
@@ -215,3 +236,35 @@ under GCC. Both allocation budgets, independent generation-2 bootstrap,
 compiler-process ARC audit and specialization counts remain clean. Windows,
 interpreter execution and a GCC sanitizer build of the large semantic driver
 were not tested in this slice.
+
+## Concrete result resolver measurements
+
+Matched Clang 17 `-O0` compiler builds from the preceding and regenerated
+bootstraps. The declaration benchmark's `--infer-result` option omits the
+blind template's result annotation: 48 inferred and 48 named instances, with
+80 unused templates. Seven alternating measured runs after warm-up; generated
+C is byte-identical across versions, and both native results are checked.
+
+| Workload | Previous | Resolver | Peak RSS before / after |
+| --- | ---: | ---: | ---: |
+| 96 call sites | 0.04 s | 0.05 s | 5,032 / 5,184 KiB |
+| 768 call sites | 0.13 s | 0.14 s | 7,016 / 7,232 KiB |
+| Previous compiler source graph | 3.498 s | 3.436 s | 37,068 / 37,076 KiB |
+
+The self-compilation sample uses five alternating runs after warm-up and
+produces byte-identical C. The generic workloads show a small absolute cost
+consistent with checking inferred bodies twice; GNU time has 10 ms resolution,
+so the short-workload relative changes are not precise. The ordinary source
+comparison does not establish a meaningful speedup. Raw samples:
+[96 calls](../benchmarks/memory/result-resolver-sparse-clang17.json),
+[768 calls](../benchmarks/memory/result-resolver-dense-clang17.json), and
+[self-compilation](../benchmarks/memory/result-resolver-self-clang17.json).
+
+All 104 regression scripts pass, counting the corrected inferred-result test
+on rerun (a generated function name collided with reserved `f64`). The
+inference suite covers 30 ARC-audited valid and 22 invalid cases under Clang
+and GCC. The prepared-declaration driver passes Clang ASan/UBSan and exact ARC
+checkpoints; both unchanged allocation budgets, independent generation-2
+bootstrap and compiler-process ARC audit pass. The runaway inference test
+produces a depth diagnostic with a 4 MiB process stack. Windows, interpreter
+execution and GCC sanitizers for the large semantic driver were not tested.

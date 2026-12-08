@@ -199,13 +199,13 @@ INVALID = [
     ({'Lib': 'export def choose(x, flag: bool)\n    if flag\n        return x\n    return 4\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    print(L.choose("word", true))\n    return 0\n'}, 'return type mismatch'),
     ({'Lib': 'export def echo(x)\n    return x\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.echo("not i64")\n'}, 'return type mismatch'),
     ({'Lib': 'export def echo(x)\n    return x\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.echo(1, 2)\n'}, 'argument count mismatch'),
-    ({'Lib': 'export def impossible(x)\n    return missing\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return 0\n'}, 'cannot infer function result'),
+    ({'Lib': 'export def impossible(x)\n    return missing\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.impossible(1)\n'}, 'unknown name: missing'),
     ({'Main': 'def main()\n    return 0\n'}, 'main must have signature'),
     ({'Lib': 'export def index(x)\n    return x\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    print(L.index([1, "x"]))\n    return 0\n'}, 'array element type mismatch'),
-    ({'Lib': 'export def head(x)\n    return x[!0]\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    print(L.head(42))\n    return 0\n'}, 'invalid inferred result projection'),
-    ({'Lib': 'export def field(x)\n    return x.absent\n', 'Main': 'import Lib alias L\nrec Data(name: string)\ndef main() -> i64\n    print(L.field(Data("test")))\n    return 0\n'}, 'invalid inferred result projection'),
+    ({'Lib': 'export def head(x)\n    return x[!0]\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    print(L.head(42))\n    return 0\n'}, 'checked array read requires array and i64 index'),
+    ({'Lib': 'export def field(x)\n    return x.absent\n', 'Main': 'import Lib alias L\nrec Data(name: string)\ndef main() -> i64\n    print(L.field(Data("test")))\n    return 0\n'}, 'unknown record field: absent'),
     ({'Lib': 'export def head(x)\n    return x[!"wrong"]\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    print(L.head([1, 2]))\n    return 0\n'}, 'checked array read requires array and i64 index'),
-    ({'Lib': 'export def unsupported(x)\n    return x[?0]\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.unsupported([1])\n'}, 'cannot infer function result'),
+    ({'Lib': 'export def optional_head(x)\n    return x[?0]\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.optional_head([1])\n'}, 'return type mismatch'),
 ]
 
 
@@ -319,7 +319,7 @@ INVALID.extend([
     if true
         let item = values[!0]
     return item
-''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.escape([1])\n'}, 'cannot infer function result'),
+''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.escape([1])\n'}, 'unknown name: item'),
     ({'Lib': '''export def shadow(value, flag: bool)
     if flag
         let value = 3
@@ -330,11 +330,120 @@ INVALID.extend([
     let earlier = later
     let later = value
     return earlier
-''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.forward(2)\n'}, 'cannot infer function result'),
+''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.forward(2)\n'}, 'unknown name: later'),
     ({'Lib': '''export def wrong(value)
     let item = value[!0]
     return item
-''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.wrong(12)\n'}, 'invalid inferred result projection'),
+''', 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.wrong(12)\n'}, 'checked array read requires array and i64 index'),
+])
+
+
+# Demand-driven results are checked from concrete expressions, not from
+# a parameter projection. Unused bodies remain unchecked; used bodies get
+# their ordinary semantic diagnostics at instantiation.
+VALID.extend([
+    ({'Lib': 'export def unused(x)\n    return missing\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    return 0\n'}, b'', 1),
+    ({'Lib': """export def combine(a, b)
+    return a + b
+export def optional_head(values)
+    return values[?0]
+export def local(value)
+    let x: f64 = f64(value)
+    return [x, x + 1.0]
+export def choose(values, flag: bool)
+    if flag
+        return values
+    return []
+""", 'Main': """import Lib alias L
+def main() -> i64
+    print(L.combine(2, [1, 2])[!1])
+    print(L.combine([1, 2], 2)[!1])
+    print(L.optional_head(["ok"]) or "empty")
+    print(L.optional_head(Array[string]()) or "empty")
+    print(L.local(5)[!1])
+    print(len(L.choose(["a"], true)))
+    print(len(L.choose(["a"], false)))
+    return 0
+"""}, b'4\n4\nok\nempty\n6\n1\n0\n', 6),
+    ({'Lib': """export def make[K, V](key: K, value: V) -> Dict[K, V]
+    return Dict[K, V]().insert(key, value)
+""", 'Mid': """import Lib alias L
+export def forward(key, value)
+    return L.make(key, value)
+""", 'Main': """import Mid alias M
+def main() -> i64
+    let a = M.forward("key", 12)
+    let b = M.forward(7, "old")
+    var c = b
+    c = c.insert(7, "new")
+    print(a[!"key"])
+    print(b[!7])
+    print(c[!7])
+    return 0
+"""}, b'12\nold\nnew\n', 5),
+    ({'Lib': """rec Private(value: i64)
+export def infer(x, n: i64)
+    return anchor(x, n)
+def anchor(x, n: i64) -> i64
+    if n > 0
+        return infer(x, n - 1)
+    return Private(8).value
+""", 'Main': """import Lib alias L
+def main() -> i64
+    print(L.infer("x", 3))
+    return 0
+"""}, b'8\n', 3),
+    ({'A': 'export def same(x)\n    return x + x\n',
+      'B': 'export def same(x)\n    return [x]\n',
+      'Main': """import A alias X
+import B alias Y
+def main() -> i64
+    print(X.same(5))
+    print(Y.same(5)[!0])
+    print(X.same(7))
+    return 0
+"""}, b'10\n5\n14\n', 3),
+
+])
+INVALID.extend([
+    ({'Lib': """export def first(x)
+    return second(x)
+def second(x)
+    return first(x)
+""", 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.first(1)\n'}, 'recursive inference requires -> annotation'),
+    ({'Lib': """export def recurse(x, n: i64)
+    if n == 0
+        return x
+    return recurse(x, n - 1)
+""", 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.recurse(1, 2)\n'}, 'recursive inference requires -> annotation'),
+    ({'Lib': 'export def recurse(x)\n    return recurse([x])\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    return L.recurse(1)\n'}, 'generic result resolution depth limit exceeded'),
+    ({'Lib': 'export def unused(x)\n    return missing\n',
+      'Main': 'import Lib alias L\ndef main() -> i64\n    if false\n        return L.unused(1)\n    return 0\n'}, 'Lib.unused:2: unknown name: missing'),
+])
+
+
+# Depth is an implementation guard on recursive checking, not the number
+# of independent instances. An annotation breaks a deep inference chain.
+def inference_chain(count, anchor=None):
+    body = ''
+    for i in range(count):
+        target = f'f{i + 1}(x)' if i + 1 < count else 'x'
+        annotation = ' -> i64' if i == anchor else ''
+        body += f'def f{i}(x){annotation}\n    return {target}\n'
+    return body + 'def main() -> i64\n    print(f0(7))\n    return 0\n'
+
+
+VALID.extend([
+    ({'Main': inference_chain(16)}, b'7\n', 17),
+    ({'Main': inference_chain(24, anchor=12)}, b'7\n', 25),
+])
+INVALID.extend([
+    ({'Main': inference_chain(17)}, 'generic result resolution depth limit exceeded'),
+    ({'Main': ''.join(f'def instance_{i}(x)\n    return x\n' for i in range(129))
+      + 'def main() -> i64\n' + ''.join(f'    let x{i} = instance_{i}(1)\n' for i in range(129))
+      + '    return 0\n'}, 'generic result resolution limit exceeded'),
 ])
 
 

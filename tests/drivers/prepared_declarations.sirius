@@ -67,5 +67,28 @@ def main() -> i64
 	let bad_checked = Semantic.check(Parser.parse(bad_source))
 	if bad_checked.error == "" or len(bad_checked.requests) != 0
 		return 17
+	# Result IDs and active markers must be transactional. Check a caller
+	# that resolves two instances, then fails, and retry from its original
+	# resolver. Repeated calls and the later lowering check share the keys.
+	let demand_source = "def wrap(value)\n\treturn [value]\ndef relay(value)\n\treturn wrap(value)\ndef good() -> i64\n\tlet a = relay(true)\n\tlet b = relay(false)\n\treturn len(a) + len(b)\ndef bad() -> i64\n\tlet a = relay(7)\n\treturn missing\n"
+	let demand_parsed = Semantic.prepare_constants(Parser.parse(demand_source), Dict[string, i64]())
+	let demand = Semantic.prepare_declarations(demand_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false, true)
+	if demand.error != ""
+		return 18
+	let resolver = Semantic.register_results(Semantic.empty_resolver(), "Demand", demand_parsed, demand.declarations, 40)
+	let failed = Semantic.check_resolving(demand_parsed, demand.table, demand.declarations, 3, [], resolver, 40)
+	if failed.checked.error == "" or len(failed.resolver.results) != 0 or len(failed.checked.requests) != 0
+		return 19
+	let resolved = Semantic.check_resolving(demand_parsed, demand.table, demand.declarations, 2, [], resolver, 40)
+	if resolved.checked.error != "" or len(resolved.resolver.results) != 2 or len(resolved.checked.requests) != 2 or len(resolver.results) != 0
+		return 20
+	let type = resolved.checked.requests[!0].result
+	if IR.array_element(resolved.checked.type_table, type) != IR.TYPE_BOOL or resolved.checked.requests[!1].result != type
+		return 21
+	if (resolved.resolver.results.get(Semantic.specialization_key(40, [IR.TYPE_BOOL])) or IR.NO_TYPE) != type or (resolved.resolver.results.get(Semantic.specialization_key(41, [IR.TYPE_BOOL])) or IR.NO_TYPE) != type
+		return 22
+	let rechecked = Semantic.check_resolving(demand_parsed, resolved.checked.type_table, demand.declarations, 1, [IR.TYPE_BOOL], resolved.resolver, 40)
+	if rechecked.checked.error != "" or rechecked.checked.signatures[!1].result != type or len(rechecked.resolver.results) != 2
+		return 23
 	print("prepared declarations preserved")
 	return 0

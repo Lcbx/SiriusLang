@@ -22,7 +22,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def fixture(root, instances, unused, calls_per_instance=1):
+def fixture(root, instances, unused, calls_per_instance=1, infer_result=False):
     # These unused templates have nontrivial signatures but no emitted bodies.
     # Replay of a module's preparation scales with the whole declaration set.
     library = '''rec Private(offset: i64)
@@ -31,6 +31,8 @@ export def measure(animal) -> i64
 export def identity[T](value: T) -> T
 \treturn value
 '''
+    if infer_result:
+        library = library.replace('def measure(animal) -> i64', 'def measure(animal)')
     library += ''.join(f'def unused{i}[T](value: T) -> Array[T]\n\treturn Array[T]().append(value)\n' for i in range(unused))
     (root / 'Library.sirius').write_text(library, encoding='utf-8')
     source = 'import Library alias L\n'
@@ -59,6 +61,7 @@ def main():
     p.add_argument('--unused', type=int, default=80)
     p.add_argument('--calls-per-instance', type=int, default=1,
                    help='repeat calls without increasing the specialization count')
+    p.add_argument('--infer-result', action='store_true', help='omit the blind template result annotation')
     p.add_argument('--repeats', type=int, default=7)
     p.add_argument('--json', type=Path, required=True)
     a = p.parse_args()
@@ -66,10 +69,10 @@ def main():
         p.error('invalid dimensions (128-specialization limit)')
     cc = require_cc(a.cc)
     compilers = [a.reference.resolve(), a.compiler.resolve()]
-    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, repeats=a.repeats, rows=[])
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, repeats=a.repeats, rows=[])
     with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
         root = Path(td)
-        expected = fixture(root, a.instances, a.unused, a.calls_per_instance)
+        expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
         report['sources'] = {name: digest(root / name) for name in ('Main.sirius', 'Library.sirius')}
         for name, compiler in zip(('reference', 'prepared'), compilers):
             report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], peak_rss_kib=[]))

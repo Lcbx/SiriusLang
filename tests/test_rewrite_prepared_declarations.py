@@ -32,7 +32,7 @@ def main():
         with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
             result = run_command([binary], capture_output=True, timeout=120)
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'prepared declarations preserved\n', b''), result
-    print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, typed requests, ARC')
+    print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, typed requests, result cache rollback, ARC')
 
 
 if __name__ == '__main__':

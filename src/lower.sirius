@@ -969,7 +969,6 @@ export def lower(source: string) -> IR.Module
 # Module environments remain isolated. A template holds the defining module
 # and function ID; argument types come from the semantic call request, not
 # names in the consumer or physical MIR operand slots. A specialization is checked in that defining module.
-rec Environment(unit: Modules.Unit, declarations: Semantic.Declarations, base: i64)
 rec Pending(template: i64, arguments: Array[i64], result: i64)
 rec LinkedRequest(origin: i64, template: i64, arguments: Array[i64], result: i64)
 
@@ -993,12 +992,6 @@ def linked_requests(checked: Semantic.Checked, base: i64) -> Dict[i64, Array[Lin
 		result = result.insert(base + caller, calls)
 	return result
 
-def specialization_key(template: i64, arguments: Array[i64]) -> string
-	var key = str(template)
-	for type in arguments
-		key += ":" + str(type)
-	return key
-
 export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var functions = Array[IR.Function]()
 	var table = IR.runtime_types()
@@ -1008,10 +1001,8 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var public_constants = Dict[string, Array[ExportedConstant]]()
 	var public_types = Dict[string, Array[ExportedType]]()
 	var public_constructors = Dict[string, Array[ExportedConstructor]]()
-	var environments = Array[Environment]()
-	var template_modules = Dict[i64, i64]()
-	var template_locals = Dict[i64, i64]()
 	var dependencies = Dict[i64, Array[LinkedRequest]]()
+	var resolver = Semantic.empty_resolver()
 	var entry = -1
 	var native_blocks = Array[string]()
 	for unit in graph.units
@@ -1046,13 +1037,16 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 				imported_constants = imported_constants.insert(imported.alias + "." + member.name, member.value)
 		let prepared = Semantic.prepare_constants(unit.parsed, imported_constants)
 		let is_entry = unit.name == graph.units[!len(graph.units) - 1].name
-		let declaration = Semantic.prepare_module(prepared, table, external, types, constructors, enum_labels, is_entry)
+		let declaration = Semantic.prepare_declarations(prepared, table, external, types, constructors, enum_labels, is_entry, true)
 		if declaration.error != ""
 			return IR.plain_module(functions, -1, declaration.table, unit.name + ": " + declaration.error, declaration.line)
-		let checked = Semantic.check_prepared(prepared, declaration.table, declaration.declarations, -1, [])
+		let base = len(functions)
+		resolver = Semantic.register_results(resolver, unit.name, prepared, declaration.declarations, base)
+		let resolved = Semantic.check_resolving(prepared, declaration.table, declaration.declarations, -1, [], resolver, base)
+		let checked = resolved.checked
+		resolver = resolved.resolver
 		if checked.error != ""
 			return IR.plain_module(functions, -1, checked.type_table, unit.name + ": " + checked.error, checked.line)
-		let base = len(functions)
 		let requests = linked_requests(checked, base)
 		for caller in requests
 			dependencies = dependencies.insert(caller, requests[!caller])
@@ -1062,21 +1056,13 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 		table = lowered.type_table
 		for block in lowered.native_blocks
 			native_blocks = native_blocks.append(block)
-		let environment_id = len(environments)
-		var has_template = false
 		var public_functions = Array[Semantic.External]()
 		for id in 0..len(lowered.functions)
 			let function = lowered.functions[!id]
 			let signature = checked.signatures[!id]
-			if Semantic.generic_signature(signature)
-				has_template = true
-				template_modules = template_modules.insert(base + id, environment_id)
-				template_locals = template_locals.insert(base + id, id)
 			if unit.parsed.exports.get(signature.name) or false
 				public_functions = public_functions.append(Semantic.External(signature.name, signature, base + id))
 			functions = functions.append(IR.owned_function(unit.name + "." + function.name, function.body, function.parameters, function.result, function.types))
-		if has_template
-			environments = environments.append(Environment(Modules.Unit(unit.name, prepared), declaration.declarations, base))
 		exported = exported.insert(unit.name, public_functions)
 		var unit_types = Array[ExportedType]()
 		var unit_constructors = Array[ExportedConstructor]()
@@ -1122,26 +1108,27 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var instances = Dict[string, i64]()
 	var cursor = 0
 	var count = 0
-	let has_templates = len(template_modules) != 0
+	let has_templates = len(resolver.templates) != 0
 	while has_templates and cursor < len(functions)
 		let job = pending.get(cursor) or Pending(-1, [], IR.NO_TYPE)
 		var requests = dependencies.get(cursor) or Array[LinkedRequest]()
 		if job.template >= 0
-			let environment_id = template_modules.get(job.template) or -1
-			let local_id = template_locals.get(job.template) or -1
-			let environment = environments[!environment_id]
-			let checked = Semantic.check_prepared(environment.unit.parsed, table, environment.declarations, local_id, job.arguments)
+			let environment = resolver.environments[!resolver.templates[!job.template].environment]
+			let local_id = job.template - environment.base
+			let resolved = Semantic.check_resolving(environment.parsed, table, environment.declarations, local_id, job.arguments, resolver, environment.base)
+			let checked = resolved.checked
+			resolver = resolved.resolver
 			if checked.error != ""
-				return IR.plain_module(functions, -1, checked.type_table, environment.unit.name + ": " + checked.error, checked.line)
+				return IR.plain_module(functions, -1, checked.type_table, environment.module_name + ": " + checked.error, checked.line)
 			table = checked.type_table
 			if checked.signatures[!local_id].result != job.result
-				return IR.plain_module(functions, -1, table, "inconsistent generic result signature", environment.unit.parsed.tokens[!environment.unit.parsed.functions[!local_id].token].line)
+				return IR.plain_module(functions, -1, table, "inconsistent generic result signature", environment.parsed.tokens[!environment.parsed.functions[!local_id].token].line)
 			let discovered = linked_requests(checked, environment.base)
 			requests = discovered.get(job.template) or Array[LinkedRequest]()
 			let lowered = lower_definition(checked, local_id, environment.base)
 			if lowered.body.error != ""
-				return IR.plain_module(functions, -1, table, environment.unit.name + ": " + lowered.body.error, lowered.body.line)
-			functions[!cursor] = IR.owned_function(environment.unit.name + "." + lowered.name + "$" + str(cursor), lowered.body, lowered.parameters, lowered.result, lowered.types)
+				return IR.plain_module(functions, -1, table, environment.module_name + ": " + lowered.body.error, lowered.body.line)
+			functions[!cursor] = IR.owned_function(environment.module_name + "." + lowered.name + "$" + str(cursor), lowered.body, lowered.parameters, lowered.result, lowered.types)
 		if len(requests) == 0
 			cursor += 1
 			continue
@@ -1159,10 +1146,10 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 				IR.Call(dst, target, arguments, takes)
 					if target != request.template or len(arguments) != len(request.arguments)
 						return IR.plain_module(functions, -1, table, "inconsistent generic call request", function.body.line)
-					let key = specialization_key(request.template, request.arguments)
+					let key = Semantic.specialization_key(request.template, request.arguments)
 					var instance = instances.get(key) or -1
 					if instance < 0
-						if count >= 128
+						if count >= Semantic.SPECIALIZATION_LIMIT
 							return IR.plain_module(functions, -1, table, "generic specialization limit exceeded", function.body.line)
 						instance = len(functions)
 						instances = instances.insert(key, instance)
@@ -1183,7 +1170,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var remap = Array[i64]()
 	var compact = Array[IR.Function]()
 	for id in 0..len(functions)
-		if (template_modules.get(id) or -1) >= 0
+		if (resolver.templates.get(id) or Semantic.TemplateLocation(-1, false)).environment >= 0
 			remap = remap.append(-1)
 		else
 			remap = remap.append(len(compact))
