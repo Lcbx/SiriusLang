@@ -42,7 +42,7 @@ single-threaded like the existing diagnostic counters.
 - `benchmark_rewrite_array_sites.py`: attribute generic array payload growth and peak to constructor lineages.
 - `benchmark_rewrite_empty_arrays.py`: compare lazy generic payload and i64 sentinel independently.
 - `benchmark_rewrite_mir_lifetimes.py`, `profile_rewrite_heap_peak.py`, `profile_rewrite_clone_sites.py`, `profile_rewrite_emission.py`: isolate compiler lifetime, cloning and emission costs.
-- `benchmark_prepared_declarations.py`: compare semantic inference and specialization on matched compiler hosts. See [specialization](../../docs/generics.md).
+- `benchmark_prepared_declarations.py`: compare semantic inference, specialization and source-graph lifetimes on matched compiler hosts. For the latter, use `--ordinary-modules 32 --ordinary-functions 64` with both profiled hosts (`--profile-reference` and `--profile-compiler`), built with `SIRIUS_MEMORY_PROFILE` and `SIRIUS_OWNERSHIP_PROFILE`. Check generated C and native results; report peak requested bytes separately from RSS. See [specialization](../../docs/generics.md).
 - `profile_result_retries.py`: temporary worklist probe for repeated prefix/prepass visits and resumption. Run on a preserved fixture using the matching host/source revision, separately from timing or allocation profiling.
 - `benchmark_rewrite_flow_capacity.py`: historical generated-C experiment; requires revision-specific function and slot coordinates.
 

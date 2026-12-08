@@ -1,0 +1,36 @@
+import modules alias Modules
+import lower alias Lower
+import ir alias IR
+
+def report(raw: IR.Module) -> i64
+	if raw.error != ""
+		eprint(raw.error)
+		return 1
+	print(len(raw.functions))
+	return 0
+
+def unique(root: string) -> i64
+	let graph = Modules.load(root, "Main")
+	if graph.error != ""
+		return 2
+	return report(Lower.lower_units(graph.units))
+
+def shared(root: string) -> i64
+	let graph = Modules.load(root, "Main")
+	if graph.error != ""
+		return 2
+	let raw = Lower.lower_units(graph.units)
+	# Keeping the original graph live forces value semantics. No unit in
+	# this snapshot may be replaced by the linker's empty placeholder.
+	for unit in graph.units
+		if unit.name == "" or len(unit.parsed.nodes) == 0
+			return 3
+	return report(raw)
+
+def main() -> i64
+	let args = arguments()
+	if len(args) != 3
+		return 4
+	if args[!2] == "shared"
+		return shared(args[!1])
+	return unique(args[!1])

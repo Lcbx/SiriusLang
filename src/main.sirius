@@ -48,7 +48,7 @@ def main() -> i64
 		if graph.error != ""
 			eprint("ERROR " + graph.error)
 			return EXIT_COMPILE_ERROR
-		let raw = Lower.lower_graph(graph)
+		let raw = Lower.lower_units(graph.units)
 		let result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report, static_literals, soa)
 		if result.error != ""
 			eprint("ERROR " + str(result.line) + ": " + result.error)

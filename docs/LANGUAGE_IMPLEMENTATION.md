@@ -895,8 +895,15 @@ local array indexed by declaration ID for omitted result signatures and active
 resolution markers; that array is discarded with the environment after its
 concrete exports have been published. Generic results (including those demanded
 by the ordinary module) and results needed by retained template environments
-stay in the persistent signature cache. The source graph still owns parsed
-modules independently. Semantic call requests carry effective argument types
+stay in the persistent signature cache. The CLI passes the validated postorder
+unit array directly to `lower_units`, whose local indexed replacements release
+processed source units rather than holding a borrowed graph until linking ends.
+Ordinary modules can release their parsed payload before later modules are
+lowered; template environments retain the source needed for late specialization.
+If a caller retains a graph snapshot, CoW preserves its units. The loader still
+parses the complete graph before lowering, and retired location metadata remains.
+Matched self-compilation and multi-module profiles show lower peak requested
+heap, not a streaming loader or a bound on process RSS. Semantic call requests carry effective argument types
 and source origins; the reachable MIR worklist uses these requests after
 pruning to assign concrete function IDs.
 

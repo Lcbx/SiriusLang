@@ -1002,11 +1002,9 @@ def linked_requests(checked: Semantic.Checked, base: i64) -> Dict[i64, Array[Lin
 		result = result.insert(base + caller, calls)
 	return result
 
-export def lower_graph(graph: Modules.Graph) -> IR.Module
+export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 	var functions = Array[IR.Function]()
 	var table = IR.runtime_types()
-	if graph.error != ""
-		return IR.plain_module(functions, -1, table, graph.error, 0)
 	var exported = Dict[string, Array[Semantic.External]]()
 	var public_constants = Dict[string, Array[ExportedConstant]]()
 	var public_types = Dict[string, Array[ExportedType]]()
@@ -1015,7 +1013,14 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var resolver = Semantic.empty_resolver()
 	var entry = -1
 	var native_blocks = Array[string]()
-	for unit in graph.units
+	# Consume the graph backing array, not a borrowed graph record. Only
+	# retained template environments need parsed units after lowering.
+	var units = source_units
+	let last = len(units) - 1
+	let empty = Modules.Unit("", Parser.parse(""))
+	for index in 0..len(units)
+		let unit = units[!index]
+		units[!index] = empty
 		var external = Array[Semantic.External]()
 		for imported in unit.parsed.imports
 			let exposed = exported.get(imported.path) or Array[Semantic.External]()
@@ -1046,7 +1051,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 			for member in exposed
 				imported_constants = imported_constants.insert(imported.alias + "." + member.name, member.value)
 		let prepared = Semantic.prepare_constants(unit.parsed, imported_constants)
-		let is_entry = unit.name == graph.units[!len(graph.units) - 1].name
+		let is_entry = index == last
 		let declaration = Semantic.prepare_declarations(prepared, table, external, types, constructors, enum_labels, is_entry)
 		if declaration.error != ""
 			return IR.plain_module(functions, -1, declaration.table, unit.name + ": " + declaration.error, declaration.line)
