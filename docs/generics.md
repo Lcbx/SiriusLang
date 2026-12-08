@@ -62,12 +62,40 @@ descriptors are appended. Error snapshots and original declaration visibility
 are preserved. This change does not add another checker, change instance
 identity, or move discovery out of the MIR worklist yet.
 
+## Third slice: semantic call requests
+
+The concrete checker records each successful direct generic call as a
+`SpecializationRequest`: local caller and signature IDs, a source-node origin,
+ordered effective argument type IDs and the result type. Argument conversions
+are included. The selected instance's published signature never replaces the
+template identity while recursive calls are being checked. Error snapshots do
+not publish partial requests.
+
+The linker translates local/imported signature IDs to global template IDs and
+retains only the lightweight requests, not the checked syntax arenas. The
+existing worklist uses source origins carried through MIR pruning to schedule
+only reachable requests. It no longer reconstructs specialization keys from
+MIR operand slots or scans every instruction for calls. The result type is
+cached alongside the arguments and checked against the concrete body and
+other calls to the same instance. Instance identity, definition-order numbering,
+pruning behavior and the 128-instance limit remain unchanged.
+
+This moves dependency **discovery** into semantic checking, not the full
+resolution of inferred result types. The worklist still checks each requested
+body and lowers it before scheduling its further reachable dependencies.
+No `ResultRule` or projection syntax has been removed. The next step is a
+semantic resolver for concrete signatures, capable of pausing or recursively
+checking an instance whose result is needed by its caller. Avoid retaining
+entire module-sized checked arenas unnecessarily; measure memory as well as
+compilation time before choosing a cache policy.
+
 ## Next slice: demand-driven concrete checking
 
-1. Discover specialization dependencies when checking concrete calls. Use a
-   declaration-ID/argument-type-ID cache for concrete signatures and checked
-   bodies. An explicit return type can be registered before visiting the body
-   and anchors ordinary recursion; an unresolved inferred cycle is an error.
+1. Resolve the already-discovered concrete call requests during semantic
+   checking when a result type is needed. Use a declaration-ID/argument-type-ID
+   cache for concrete signatures and checked bodies. An explicit return type can
+   be registered before visiting the body and anchors ordinary recursion; an
+   unresolved inferred cycle is an error.
 2. For omitted return annotations, infer from checked return expressions in the
    concrete body rather than a symbolic shadow checker. All returns must
    agree, and contextual conversions must still have a valid target type.
@@ -156,3 +184,34 @@ compilation, which merits monitoring as semantic scheduling changes. It does
 not establish a general compiler speedup. Reproduce with `/usr/bin/time -f
 '%e %M' <compiler> --compile-modules <previous-src> main <output.c>`.
 Windows and interpreter execution were not tested.
+
+## Semantic request measurements
+
+Matched Clang 17 compiler builds compared against the prepared-declarations
+archive. The two-template benchmark uses 48 distinct record layouts and 80
+unused declarations, with 96 distinct specializations. Increasing
+`--calls-per-instance` from 1 to 8 produces 768 generic call sites without
+increasing the number of instances. Seven alternating measured runs after
+warm-up; both generated programs pass their native result checks.
+
+| Workload | Previous | Semantic requests | Peak RSS before / after |
+| --- | ---: | ---: | ---: |
+| 96 call sites | 0.04 s | 0.04 s | 5,084 / 5,076 KiB |
+| 768 call sites | 0.13 s | 0.13 s | 7,072 / 7,060 KiB |
+| Previous compiler source graph | 3.449 s | 3.461 s | 36,684 / 36,860 KiB |
+
+The self-compilation workload uses five alternating timed runs after one
+warm-up per compiler. All three workloads emit byte-identical C between
+variants. These samples do not demonstrate a speedup or a meaningful regression;
+request storage is not a measurable cost at these scales. See the raw samples:
+[96 calls](../benchmarks/memory/semantic-requests-sparse-clang17.json),
+[768 calls](../benchmarks/memory/semantic-requests-dense-clang17.json), and
+[self-compilation](../benchmarks/memory/semantic-requests-self-clang17.json).
+
+All 104 regression scripts passed with Clang. The expanded semantic driver
+passes ASan/UBSan and exact ARC checkpoints; the named-generic suite passes
+under both Clang and GCC sanitizers, and the ordinary generic suite passes
+under GCC. Both allocation budgets, independent generation-2 bootstrap,
+compiler-process ARC audit and specialization counts remain clean. Windows,
+interpreter execution and a GCC sanitizer build of the large semantic driver
+were not tested in this slice.

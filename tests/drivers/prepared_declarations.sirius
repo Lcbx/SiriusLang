@@ -39,5 +39,33 @@ def main() -> i64
 		return 9
 	if len(prepared.table.entries) >= len(identity.type_table.entries) or (declarations.record_types.get("Private") or IR.NO_TYPE) != private_type
 		return 10
+	# Inspect requests before MIR exists. Fixed union arguments are converted
+	# first, and a local function reference uses its template signature ID.
+	let call_source = "rec N(value: i64)\nrec S(text: string)\nlet U = N | S\ndef tag(ignored, value: U) -> i64\n\treturn U.index(value)\ndef recur(value, n: i64) -> i64\n\tif n > 0\n\t\treturn recur(value, n - 1)\n\treturn 0\ndef main() -> i64\n\tlet x = tag(\"ok\", N(1))\n\treturn recur(x, 2)\n"
+	let call_parsed = Semantic.prepare_constants(Parser.parse(call_source), Dict[string, i64]())
+	let call_prepared = Semantic.prepare_module(call_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), true)
+	if call_prepared.error != ""
+		return 11
+	let call_checked = Semantic.check_prepared(call_parsed, call_prepared.table, call_prepared.declarations, -1, [])
+	if call_checked.error != "" or len(call_checked.requests) != 2
+		return 12
+	let union_type = call_prepared.declarations.record_types.get("U") or IR.NO_TYPE
+	let first_call = call_checked.requests[!0]
+	let next_call = call_checked.requests[!1]
+	if first_call.caller != 2 or first_call.target != 0 or first_call.result != IR.TYPE_I64 or len(first_call.arguments) != 2 or first_call.arguments[!0] != IR.TYPE_STRING or first_call.arguments[!1] != union_type
+		return 13
+	if next_call.caller != 2 or next_call.target != 1 or next_call.result != IR.TYPE_I64 or next_call.origin <= first_call.origin or next_call.arguments[!0] != IR.TYPE_I64 or next_call.arguments[!1] != IR.TYPE_I64
+		return 14
+	let selected = Semantic.check_prepared(call_parsed, call_checked.type_table, call_prepared.declarations, 1, [IR.TYPE_STRING, IR.TYPE_I64])
+	if selected.error != "" or len(selected.requests) != 1
+		return 15
+	let recursive = selected.requests[!0]
+	if recursive.caller != 1 or recursive.target != 1 or recursive.arguments[!0] != IR.TYPE_STRING or recursive.result != IR.TYPE_I64
+		return 16
+	# Failed checks must not publish the earlier request as a valid dependency.
+	let bad_source = "def identity(value) -> i64\n\treturn 1\ndef main() -> i64\n\tlet x = identity(1)\n\treturn missing\n"
+	let bad_checked = Semantic.check(Parser.parse(bad_source))
+	if bad_checked.error == "" or len(bad_checked.requests) != 0
+		return 17
 	print("prepared declarations preserved")
 	return 0

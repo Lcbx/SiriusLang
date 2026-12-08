@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One immutable declaration environment serves multiple concrete body checks."""
+"""Prepared declarations and semantic call requests survive concrete body checks."""
 import os
 import shutil
 import sys
@@ -32,7 +32,7 @@ def main():
         with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
             result = run_command([binary], capture_output=True, timeout=120)
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'prepared declarations preserved\n', b''), result
-    print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, ARC')
+    print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, typed requests, ARC')
 
 
 if __name__ == '__main__':

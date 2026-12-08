@@ -40,6 +40,39 @@ def main() -> i64
     print(ordinary(5))
     return 0
 '''}, b'4\ntext\n10\n5\n8\n10\nagain\n10\n6\n', 6),
+    # Semantic requests use post-conversion argument types, not raw AST
+    # types. Two distinct payloads share the same fixed union parameter.
+    # The second nested call also has a contextual result conversion.
+    ({'Main': '''rec N(value: i64)
+rec S(text: string)
+let U = N | S
+def tag(ignored, value: U) -> i64
+    return U.index(value)
+def build(value) -> N
+    return N(value)
+def take(value: U) -> i64
+    return U.index(value)
+def main() -> i64
+    print(tag(4, N(1)))
+    print(tag(5, S("hello")))
+    print(take(build(7)))
+    return 0
+'''}, b'0\n1\n0\n', 4),
+    # Recursive requests refer to template declarations even when the
+    # concrete selected signature is published to the lowerer.
+    ({'Main': '''def even(value, n: i64) -> bool
+    if n == 0
+        return true
+    return odd(value, n - 1)
+def odd(value, n: i64) -> bool
+    if n == 0
+        return false
+    return even(value, n - 1)
+def main() -> i64
+    print(even("managed", 4))
+    print(odd("again", 5))
+    return 0
+'''}, b'true\ntrue\n', 3),
     # A template between ordinary definitions shifts some call IDs, but not
     # others. The recursive specialization also needs its own remapped ID.
     ({'Main': '''def before(x: i64) -> i64
