@@ -114,5 +114,33 @@ def main() -> i64
 	let walk_good = Semantic.check_resolving(walk_parsed, walk.table, walk.declarations, 4, [], walk_bad.resolver, 60)
 	if walk_good.checked.error != "" or len(walk_good.resolver.results) != 1 or walk_good.resolver.generic_count != 1 or len(walk_resolver.results) != 0
 		return 27
+	# Several ordinary roots share a transaction, including generic children.
+	# A later failing root must leave preexisting results and the type table
+	# untouched. On success a root resolved as a dependency is reused.
+	let batch_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn second()\ndef second()\n\treturn wrap([true])\ndef later()\n\treturn missing\ndef seed() -> i64\n\treturn len(wrap(1))\n"
+	let batch_parsed = Semantic.prepare_constants(Parser.parse(batch_source), Dict[string, i64]())
+	let batch = Semantic.prepare_declarations(batch_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let batch_resolver = Semantic.register_results(Semantic.empty_resolver(), "Batch", batch_parsed, batch.declarations, 80)
+	let seeded = Semantic.check_resolving(batch_parsed, batch.table, batch.declarations, 4, [], batch_resolver, 80)
+	if seeded.checked.error != "" or len(seeded.resolver.results) != 1 or seeded.resolver.generic_count != 1
+		return 28
+	let failed_batch = Semantic.check_resolving(batch_parsed, seeded.checked.type_table, batch.declarations, -1, [], seeded.resolver, 80)
+	if not failed_batch.checked.error.starts_with("Batch.later:8: unknown name: missing") or failed_batch.checked.line != 7 or len(failed_batch.resolver.results) != 1 or failed_batch.resolver.generic_count != 1 or len(failed_batch.checked.type_table.entries) != len(seeded.checked.type_table.entries)
+		return 29
+	if (failed_batch.resolver.results.get(Semantic.specialization_key(80, [IR.TYPE_I64])) or IR.NO_TYPE) != (seeded.resolver.results.get(Semantic.specialization_key(80, [IR.TYPE_I64])) or IR.NO_TYPE) or len(seeded.resolver.results) != 1
+		return 30
+	let good_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn second()\ndef second()\n\treturn wrap([true])\ndef third()\n\treturn first()\n"
+	let good_parsed = Semantic.prepare_constants(Parser.parse(good_source), Dict[string, i64]())
+	let good = Semantic.prepare_declarations(good_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let good_resolver = Semantic.register_results(Semantic.empty_resolver(), "Good", good_parsed, good.declarations, 90)
+	let good_batch = Semantic.check_resolving(good_parsed, good.table, good.declarations, -1, [], good_resolver, 90)
+	if good_batch.checked.error != "" or len(good_batch.resolver.results) != 4 or good_batch.resolver.generic_count != 1 or len(good_resolver.results) != 0
+		return 31
+	let nested = good_batch.checked.signatures[!1].result
+	if IR.array_element(good_batch.checked.type_table, IR.array_element(good_batch.checked.type_table, nested)) != IR.TYPE_BOOL or good_batch.checked.signatures[!2].result != nested or good_batch.checked.signatures[!3].result != nested
+		return 32
+	let repeat_batch = Semantic.check_resolving(good_parsed, good_batch.checked.type_table, good.declarations, -1, [], good_batch.resolver, 90)
+	if repeat_batch.checked.error != "" or len(repeat_batch.resolver.results) != 4 or repeat_batch.resolver.generic_count != 1 or len(repeat_batch.checked.type_table.entries) != len(good_batch.checked.type_table.entries)
+		return 33
 	print("prepared declarations preserved")
 	return 0

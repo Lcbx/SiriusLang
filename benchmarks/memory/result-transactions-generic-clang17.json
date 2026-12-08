@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cc": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+  "instances": 48,
+  "unused_templates": 0,
+  "calls_per_instance": 1,
+  "infer_result": true,
+  "ordinary_functions": 0,
+  "forwarding": false,
+  "repeats": 7,
+  "rows": [
+    {
+      "variant": "reference",
+      "compiler_sha256": "9535810b39497960ff60458c7d0ee4e07df532d4834cc6e44d3df5d94ef4dfe7",
+      "seconds": [
+        0.04,
+        0.04,
+        0.03,
+        0.05,
+        0.04,
+        0.03,
+        0.03
+      ],
+      "peak_rss_kib": [
+        5056,
+        5188,
+        5188,
+        5188,
+        5188,
+        5052,
+        5188
+      ],
+      "generated_sha256": "3879892605f552fd7931d7bffa0e3f2c7e7d51c30a61957b1fb6d87d804c9dde",
+      "median_seconds": 0.04,
+      "median_peak_rss_kib": 5188
+    },
+    {
+      "variant": "prepared",
+      "compiler_sha256": "852a7e3e39b4665fc298d605abcf4002f43c71c3059045e234b7f4bc58265252",
+      "seconds": [
+        0.04,
+        0.04,
+        0.03,
+        0.06,
+        0.04,
+        0.04,
+        0.04
+      ],
+      "peak_rss_kib": [
+        5188,
+        5064,
+        5192,
+        5124,
+        5188,
+        5128,
+        5128
+      ],
+      "generated_sha256": "3879892605f552fd7931d7bffa0e3f2c7e7d51c30a61957b1fb6d87d804c9dde",
+      "median_seconds": 0.04,
+      "median_peak_rss_kib": 5128
+    }
+  ],
+  "sources": {
+    "Main.sirius": "6c5046bef5e94d90f848dd7a0df50133a3f17ddb9241f2a8c682baa50b9fc754",
+    "Library.sirius": "e36f050f45729efe1443045c7a60496018902b04a32dab5c7f20ff33ec2592de"
+  },
+  "identical_generated_c": true
+}

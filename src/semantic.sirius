@@ -35,6 +35,7 @@ export let SPECIALIZATION_LIMIT = 128
 export rec ResultDemand(target: i64, arguments: Array[i64])
 export rec ResolvedCheck(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64)
 rec ResultResolution(table: IR.TypeTable, resolver: ResultResolver, result: i64, error: string, demand: ResultDemand)
+rec ResultBatch(table: IR.TypeTable, resolver: ResultResolver, error: string, failed_target: i64)
 rec ResultJob(demand: ResultDemand, key: string, line: i64)
 
 def no_demand() -> ResultDemand
@@ -723,54 +724,67 @@ def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, a
 	let demand = ResultDemand(target, arguments)
 	if deferred
 		return ResultResolution(table, resolver, IR.NO_TYPE, "pending result dependency", demand)
-	return resolve_uncached(table, resolver, demand, key)
+	let batch = resolve_jobs(table, resolver, [ResultJob(demand, key, 0)])
+	if batch.error != ""
+		return ResultResolution(table, resolver, IR.NO_TYPE, batch.error, no_demand())
+	return ResultResolution(batch.table, batch.resolver, batch.resolver.results[!key], "", no_demand())
 
 # The dependency worklist is depth first, preserving the old check order and
 # canonical type interning. Retry only the blocked body, not the whole module.
 # Active markers detect cycles; the instance budget bounds polymorphic growth.
 # No native checker recursion occurs between jobs. On failure discard the
 # entire transaction (including any signatures resolved earlier in this walk).
-def resolve_uncached(table: IR.TypeTable, resolver: ResultResolver, demand: ResultDemand, key: string) -> ResultResolution
+def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[ResultJob]) -> ResultBatch
 	var pending = resolver
 	var current = table
-	var jobs = [ResultJob(demand, key, 0)]
-	var depth = 1
-	while depth > 0
-		let job = jobs[!depth - 1]
-		let location = pending.locations[!job.demand.target]
-		let environment = pending.environments[!location.environment]
-		let local = job.demand.target - environment.base
-		if (pending.results.get(job.key) or IR.NO_TYPE) != RESOLVING_RESULT
-			pending.results = pending.results.insert(job.key, RESOLVING_RESULT)
-			if location.generic
-				pending.generic_count += 1
-		let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true)
-		let checked = attempt.checked
-		if attempt.demand.target >= 0
-			# Types used in the blocked argument list may have just been interned.
-			current = checked.type_table
-			jobs[!depth - 1] = ResultJob(job.demand, job.key, checked.line)
-			let child = ResultJob(attempt.demand, specialization_key(attempt.demand.target, attempt.demand.arguments), 0)
-			if depth == len(jobs)
-				jobs = jobs.append(child)
-			else
-				jobs[!depth] = child
-			depth += 1
+	# All ordinary roots share one transaction. Keep the original snapshot
+	# for rollback, not a fresh cache snapshot for every independent root.
+	# A root may already have been resolved as an earlier root's dependency.
+	var jobs = Array[ResultJob]()
+	for root in roots
+		if (pending.results.get(root.key) or IR.NO_TYPE) != IR.NO_TYPE
 			continue
-		if checked.error != ""
-			var error = environment.module_name + "." + checked.signatures[!local].name + ":" + str(checked.line) + ": " + checked.error
-			# Retain the contextual diagnostic of the former recursive resolver.
-			while depth > 1
-				depth -= 1
-				let parent = jobs[!depth - 1]
-				let owner = pending.environments[!pending.locations[!parent.demand.target].environment]
-				let signature = owner.declarations.signatures[!parent.demand.target - owner.base]
-				error = owner.module_name + "." + signature.name + ":" + str(parent.line) + ": " + error
-			return ResultResolution(table, resolver, IR.NO_TYPE, error, no_demand())
-		current = checked.type_table
-		pending.results = pending.results.insert(job.key, attempt.result)
-		depth -= 1
-	return ResultResolution(current, pending, pending.results[!key], "", no_demand())
+		if len(jobs) == 0
+			jobs = jobs.append(root)
+		else
+			jobs[!0] = root
+		var depth = 1
+		while depth > 0
+			let job = jobs[!depth - 1]
+			let location = pending.locations[!job.demand.target]
+			let environment = pending.environments[!location.environment]
+			let local = job.demand.target - environment.base
+			if (pending.results.get(job.key) or IR.NO_TYPE) != RESOLVING_RESULT
+				pending.results = pending.results.insert(job.key, RESOLVING_RESULT)
+				if location.generic
+					pending.generic_count += 1
+			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true)
+			let checked = attempt.checked
+			if attempt.demand.target >= 0
+				# Types used in the blocked argument list may have just been interned.
+				current = checked.type_table
+				jobs[!depth - 1] = ResultJob(job.demand, job.key, checked.line)
+				let child = ResultJob(attempt.demand, specialization_key(attempt.demand.target, attempt.demand.arguments), 0)
+				if depth == len(jobs)
+					jobs = jobs.append(child)
+				else
+					jobs[!depth] = child
+				depth += 1
+				continue
+			if checked.error != ""
+				var error = environment.module_name + "." + checked.signatures[!local].name + ":" + str(checked.line) + ": " + checked.error
+				# Retain the contextual diagnostic of the former recursive resolver.
+				while depth > 1
+					depth -= 1
+					let parent = jobs[!depth - 1]
+					let owner = pending.environments[!pending.locations[!parent.demand.target].environment]
+					let signature = owner.declarations.signatures[!parent.demand.target - owner.base]
+					error = owner.module_name + "." + signature.name + ":" + str(parent.line) + ": " + error
+				return ResultBatch(table, resolver, error, root.demand.target)
+			current = checked.type_table
+			pending.results = pending.results.insert(job.key, attempt.result)
+			depth -= 1
+	return ResultBatch(current, pending, "", -1)
 
 # Prepared declarations contain only stable type IDs and defining-module
 # namespaces. The caller supplies the current append-only type table, not a
@@ -1804,15 +1818,22 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 	# omitted results before checking the whole module, without instantiating
 	# unused templates. The original declaration environment stays immutable.
 	if selected < 0
+		var roots = Array[ResultJob]()
 		for id in 0..len(parsed.functions)
 			let signature = declarations.signatures[!id]
 			if signature.result == IR.NO_TYPE and not generic_signature(signature)
-				let resolved = request_result(table, resolver, base + id, signature.parameters, false)
-				if resolved.error != ""
-					return ResolvedCheck(Checked(parsed, initial_table, declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), declarations.external_targets, declarations.record_types, declarations.constructors, [], resolved.error, parsed.tokens[!parsed.functions[!id].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
-				table = resolved.table
-				resolver = resolved.resolver
-				concrete.signatures[!id] = Signature(signature.name, signature.parameters, resolved.result, signature.patterns)
+				let target = base + id
+				roots = roots.append(ResultJob(ResultDemand(target, signature.parameters), specialization_key(target, signature.parameters), 0))
+		if len(roots) != 0
+			let batch = resolve_jobs(table, resolver, roots)
+			if batch.error != ""
+				return ResolvedCheck(Checked(parsed, initial_table, declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), declarations.external_targets, declarations.record_types, declarations.constructors, [], batch.error, parsed.tokens[!parsed.functions[!batch.failed_target - base].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+			table = batch.table
+			resolver = batch.resolver
+			for root in roots
+				let id = root.demand.target - base
+				let signature = declarations.signatures[!id]
+				concrete.signatures[!id] = Signature(signature.name, signature.parameters, resolver.results[!root.key], signature.patterns)
 	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false)
 	if checked.checked.error != ""
 		return ResolvedCheck(checked.checked, initial_resolver, no_demand(), IR.NO_TYPE)

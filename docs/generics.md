@@ -167,6 +167,71 @@ result-cache updates. The 16-level native-stack guard has been removed; the
 128-instance generic budget continues to bound polymorphic recursion. Ordinary
 inferred chains of 512 functions and generic chains of 128 instances are covered.
 
+## Seventh slice: module-wide result transactions
+
+Previously each ordinary root called the dependency resolver separately. Its
+rollback snapshot retained the previous result dictionary, forcing a CoW clone
+on the first insertion for each root, even though a failed module check already
+rolled back all of those roots. `resolve_jobs` now accepts an ordered root list
+and shares one tentative resolver and type table across the entire ordinary
+result pass. Cached roots (including those resolved by an earlier dependency)
+are skipped. The depth-first stack is reused, and diagnostics still identify the
+failing root and the dependency path. Generic demands outside this pass use the
+same routine with a single root; the generic budget and active-cycle check are
+unchanged. A failed result pass or subsequent body check still publishes no new
+cache entries. No language semantics change.
+
+Matched Clang 17 `-O0 -DSIRIUS_OWNERSHIP_PROFILE -DS_DICT_PROFILE` builds
+produce byte-identical C on both independent-function workloads. These are
+compiler-process counters:
+
+| Functions | Dictionary entries copied, before → after | Allocation calls, before → after |
+| ---: | ---: | ---: |
+| 512 | 130,816 → 0 | 645,848 → 511,458 |
+| 1,024 | 523,776 → 0 | 1,552,795 → 1,021,861 |
+
+The one remaining clone in each fixture copies an empty dictionary. The result
+cache may still detach once per transaction when it has previously resolved
+entries, and this change does not eliminate per-demand transactions in ordinary
+body checks of explicitly typed functions. Raw counters:
+[512 ordinary](../benchmarks/memory/result-transactions-ordinary512-profile-clang17.json),
+[1,024 ordinary](../benchmarks/memory/result-transactions-ordinary1024-profile-clang17.json).
+Reproduce with the same compiler flags and `ordinary_fixture` procedure as the
+sixth-slice profile below.
+
+Seven alternating measurements of matched Clang 17 `-O0` compiler builds
+(GNU time, 10 ms resolution) verify identical generated C and native results:
+
+| Workload | Iterative | Batched |
+| --- | ---: | ---: |
+| 512 independent ordinary functions | 0.16 s | 0.15 s |
+| 1,024 independent ordinary functions | 0.33 s | 0.30 s |
+| 512-function forward chain | 0.09 s | 0.09 s |
+| 96 generic call sites (48 inferred signatures) | 0.04 s | 0.04 s |
+
+Raw timings: [512](../benchmarks/memory/result-transactions-ordinary512-clang17.json),
+[1,024](../benchmarks/memory/result-transactions-ordinary1024-clang17.json),
+[forward chain](../benchmarks/memory/result-transactions-forward512-clang17.json),
+[generic](../benchmarks/memory/result-transactions-generic-clang17.json).
+The improvement in ordinary compilation time is modest relative to allocation
+counts. This is not a claim that the rest of the compiler scales linearly.
+
+All 104 regression scripts passed with Clang. The prepared-declaration driver
+passes ASan/UBSan with exact ARC reconciliation, including rollback with a
+preexisting cache, a later failing ordinary root and generic children with
+newly interned descriptors; the successful batch and a repeated cached batch
+are tested too. The inferred-results suite passes all 39 valid and 28 invalid
+cases with both Clang and GCC native drivers. Both unchanged allocation
+budgets, the independent bootstrap fixed point and full compiler-process ARC
+audit pass. Windows, interpreter execution and GCC sanitizer validation of
+the large semantic driver were not tested.
+
+Five alternating self-compilation measurements using the preceding iterative
+compiler's own source graph give 3.809 s / 36.16 MiB for the baseline and
+3.643 s / 36.04 MiB for the batched compiler, with byte-identical C. This small
+sample indicates no general slowdown; it does not isolate a general compiler
+speedup attributable to batching. [Raw self-compilation samples](../benchmarks/memory/result-transactions-self-clang17.json).
+
 ## Next slice: checked-instance reuse
 
 - Result-only checks still retry body prefixes after unresolved dependencies and
