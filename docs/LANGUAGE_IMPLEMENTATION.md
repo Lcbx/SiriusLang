@@ -1,6 +1,6 @@
 # Sirius — Language Implementation
 
-The active compiler is self-hosted in Sirius and emits C11. Source and tests establish current behavior; [LANGUAGE_DESIGN.md](LANGUAGE_DESIGN.md) defines intended semantics. This document collects compiler algorithms, representation choices, ownership and optimization details. The [supported subset](docs/LANGUAGE_SUBSET.md) is the user-facing reference, [tooling](docs/TOOLING.md) covers commands, and [runtime contracts](runtime/README.md) specify the C ABI. [TODO.md](TODO.md) tracks pending work. Benchmark reports retain measured evidence and rejected experiments.
+The active compiler is self-hosted in Sirius and emits C11. Source and tests establish current behavior; [LANGUAGE_DESIGN.md](../LANGUAGE_DESIGN.md) defines intended semantics. This document collects compiler algorithms, representation choices, ownership and optimization details. The [supported subset](LANGUAGE_SUBSET.md) is the user-facing reference, [tooling](TOOLING.md) covers commands, and [runtime contracts](../runtime/README.md) specify the C ABI. [TODO.md](../TODO.md) tracks pending work. [Benchmark protocols](../benchmarks/README.md) describe how to obtain fresh evidence. See [specialization and result inference](generics.md) for the semantic pipeline.
 
 ## Architecture and status
 
@@ -10,12 +10,12 @@ Records, optionals and union payloads are inline values; ARC tracks managed back
 
 ## Current optimization overview
 
-- **Allocation and lifetime:** parser/semantic span comparisons avoid materialized token strings; packed octal escapes and merged fallthrough/label fragments reduce C-emission temporaries; direct signed-decimal formatting avoids `snprintf`. After the borrow-convention fixed point, each decoded flow row is released after rewriting its function, sharing one local empty row. Cross-function validation and transfer eligibility use body-free call signatures; ownership passes progressively replace function rows in an owned module, preserving caller snapshots through CoW. [MIR body lifetime measurements](../benchmarks/memory/mir-body-overlap.md). [String measurements](benchmarks/computed_strings/README.md), [MIR lifetime measurements](benchmarks/memory/mir-lifetimes.md).
-- **Physical slot reuse:** independent occupancy and loan checks support the opt-in allocator. Linux stack measurements favor reuse, but Windows validation remains outstanding; combined lexical cleanup is a separate policy. [Frame measurements](benchmarks/frames/README.md).
-- **Backing allocation:** static literal pooling uses an opt-in string ABI. Lazy generic-array payload allocation (`SIRIUS_LAZY_EMPTY_ARRAY_DATA`) retains typed headers and defers storage until first append; specialized i64 arrays already defer empty payloads. The immortal i64 empty-header sentinel (`SIRIUS_EMPTY_I64_SENTINEL`) is an independent comparison. Both runtime flags are off by default. [Empty-array experiments](benchmarks/memory/empty-arrays.md), [static literals](benchmarks/static_literals/README.md).
-- **Measurements:** opt-in byte profiling distinguishes requested live bytes, capacity, cumulative allocation/resize requests and allocator-independent object counts. Site attribution follows generic array constructor lineages through growth and CoW. [Memory reports](benchmarks/memory/README.md), [array site attribution](benchmarks/memory/array-sites.md).
+- **Allocation and lifetime:** parser/semantic span comparisons avoid materialized token strings; packed octal escapes and merged fallthrough/label fragments reduce C-emission temporaries; direct signed-decimal formatting avoids `snprintf`. After the borrow-convention fixed point, each decoded flow row is released after rewriting its function, sharing one local empty row. Cross-function validation and transfer eligibility use body-free call signatures; ownership passes progressively replace function rows in an owned module, preserving caller snapshots through CoW.
+- **Physical slot reuse:** independent occupancy and loan checks support the opt-in allocator. Linux stack measurements favor reuse, but Windows validation remains outstanding; combined lexical cleanup is a separate policy. [frames benchmark protocol](../benchmarks/frames/README.md).
+- **Backing allocation:** static literal pooling uses an opt-in string ABI. Lazy generic-array payload allocation (`SIRIUS_LAZY_EMPTY_ARRAY_DATA`) retains typed headers and defers storage until first append; specialized i64 arrays already defer empty payloads. The immortal i64 empty-header sentinel (`SIRIUS_EMPTY_I64_SENTINEL`) is an independent comparison. Both runtime flags are off by default.
+- **Measurements:** opt-in byte profiling distinguishes requested live bytes, capacity, cumulative allocation/resize requests and allocator-independent object counts. Site attribution follows generic array constructor lineages through growth and CoW.
 
-Historical measurements are not current performance guarantees. The detailed sections below document the current mechanisms and their limits; the final section records **proposed target implementation strategies**, not current behavior.
+The detailed sections below document the current mechanisms and their limits; the representation and backend section distinguishes implemented mechanisms from proposals.
 
 ## Native logical loan auditing (experimental)
 
@@ -26,7 +26,7 @@ exits; `emit_c.sirius` maps physical cell generations independently of the
 logical loan and scope IDs. The audit checks expected source projections and
 caller-origin snapshots against actual copied references, with no added
 ownership credits. Ordinary emission does not construct the plan or emit
-these checks. See [runtime contracts](runtime/README.md#experimental-mir-driven-loan-audit)
+these checks. See [runtime contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
 for dynamic checks, fault coverage and the remaining independence gaps.
 
 ## Independent physical occupancy checking (experimental)
@@ -64,7 +64,7 @@ cleanup choices, compares native text rather than interpreting arbitrary C,
 and does not validate helper internals or detect a common-mode emission bug.
 It checks ordinary frame occupancy, not heap identities or lexical lifetime
 semantics independently. Retain the runtime ARC and loan audits and MSan as
-complementary checks. See [tooling](docs/TOOLING.md#ordinary-emission-checks).
+complementary checks. See [tooling](TOOLING.md#ordinary-emission-checks).
 
 ## Static string literal pool (experimental)
 
@@ -83,10 +83,10 @@ Static storage requires the experimental descriptor ABI (`SIRIUS_STATIC_STRINGS`
 in both C translation units), not C extensions that initialize flexible-array
 members or alias incompatible struct types. An optional literal-pool register
 call precedes the entry function and makes the runtime audit ledger aware of
-immortal leaf identities. See [runtime contracts](runtime/README.md#experimental-static-string-abi).
+immortal leaf identities. See [runtime contracts](../runtime/README.md#experimental-static-string-abi).
 Static emission composes with the loan and dense slot audits. The escape
 report describes heap constructor sites, so it is deliberately not combined
-with static emission; the [static literal benchmark](benchmarks/static_literals/README.md)
+with static emission; the [static literal benchmark](../benchmarks/static_literals/README.md)
 measures heap site executions and reconciles the actual eliminated allocations
 against the pooled runtime profile instead. Allocation semantics of computed
 strings and collections are unchanged.
@@ -124,7 +124,7 @@ flow-insensitive, field-insensitive and intraprocedural; even flag-free sites
 are not proven safe for a region, and cyclic membership does not establish a
 loop bound. It trusts verified MIR effects and runtime contracts. No runtime
 or physical slot representation changes are made. Stripping the comments
-reproduces ordinary C in all ownership policies. See [measurements](benchmarks/escape/README.md).
+reproduces ordinary C in all ownership policies.
 
 ## Parser token comparisons
 
@@ -135,8 +135,7 @@ and lookahead comparisons use the same helper. Tokens remapped by interpolation
 continue to refer to source byte offsets. The parser materializes strings
 where it needs actual text (such as the operator value reused in expression
 parsing). This does not introduce a substring view, new language operation,
-long-lived token text cache or change to runtime string ownership. See
-[computed-string allocation measurements](benchmarks/computed_strings/README.md).
+long-lived token text cache or change to runtime string ownership.
 
 ## Typed C ownership helpers
 
@@ -215,13 +214,13 @@ move recursively; unique source collections transfer every stored credit
 and free the old storage without dropping moved entries. Shared sources
 copy their children before releasing the receiver credit. Both ownership modes
 transfer freshly converted values into the destination without a second retain.
-No partial-ownership state or aggregate wrapper count is needed. See [measurements](benchmarks/ownership/README.md#inline-aggregate-transfers-december-4).
+No partial-ownership state or aggregate wrapper count is needed.
 The transfer families share the same unique-operand and last-use eligibility
 checks, including transitive owner reads. Last-use and edge drops share an
 owned-slot mask; collecting fallthrough drops visits the existing inputs and
 then the destination without copying their operand array. Slot-list remapping,
 construction values and dictionary insertion emission also share helpers.
-The remaining explicit `Take` variants distinguish consuming receivers or branch-sensitive operations; per-operand transfer metadata is shared where applicable. See the [historical consolidation plan](docs/history/rewrite-plan.md#ownership-transfer-consolidation) for the earlier migration and its rationale.
+The remaining explicit `Take` variants distinguish consuming receivers or branch-sensitive operations; per-operand transfer metadata is shared where applicable.
 Managed parameter conventions are inferred across the linked call graph, starting
 recursive groups borrowed and propagating ownership demand to a fixed point.
 Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
@@ -246,7 +245,7 @@ loans only if they have no independent reads. The root is an owned slot or
 a borrowed parameter, and paths contain canonical record field indices.
 Owned snapshots remain boundaries; root mutations conservatively invalidate
 all paths. Final MIR verification independently validates the field types,
-ownership and lifetimes. See the [matched measurements](benchmarks/frames/README.md#canonical-field-loan-paths).
+ownership and lifetimes.
 Scalar projection scheduling moves a non-consuming scalar `ReadField` before
 an earlier owned managed field projection of the same stable record. A bounded
 basic-block scan rejects intervening writes, consumption, mutation, destination
@@ -254,14 +253,13 @@ reads and jumps. The source must be owned; existing loan-owner dependencies
 still constrain last-use transfer. The pass reuses decoded flows and block
 boundaries, moving only pure scalar reads (not calls or checks). Scalar lexical
 ranges can start earlier to cover the new instruction point; no managed
-lifetime is extended. See [measurements](benchmarks/ownership/README.md#scalar-projection-scheduling-december-4).
+lifetime is extended.
 Parser branch and scope fixups now use direct indexed `FieldReplace` updates
 instead of manually detaching and reinstalling their arrays. Interpolation
 reads the source through its current state, avoiding a long-lived loan of
 an earlier arena owner. Expression parsing records the constructor kind
 before advancing. Semantic resolution still updates a separate local arena
 and preserves the original parsed snapshot for specialization and errors.
-See the [matched measurements](benchmarks/ownership/README.md#direct-parser-fixups-and-short-source-loans).
 Name-based primary parsing commits unambiguous two-part qualified calls and
 three-part imported type-member calls before recursively parsing arguments,
 so the old arena is not retained for speculative fallback. Three-part field
@@ -269,9 +267,8 @@ chains and ambiguous built-in postfix method names retain the earlier
 fallback behavior, including successful imported-member precedence. Malformed
 committed calls report their specific syntax error instead of retrying an
 unsupported postfix method. Local-expression (256 blocks) and imported-member
-(128 blocks) parser regressions have zero CoW copies. See
-[local-call measurements](benchmarks/ownership/README.md#committed-qualified-primary-parsing)
-and [imported-member measurements](../benchmarks/memory/parser-imported-cow.md).
+(128 blocks) parser regressions check that these paths avoid CoW copies.
+
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Loan verification and last-use analysis use the same basic-block partition:
 borrow canonicalization preserves instruction positions and CFG edges. Final
@@ -316,16 +313,7 @@ Sparse reused layouts also omit unreferenced typed non-parameter slots
 possible cleanup roots and zero-initialization slots must have physical
 storage. The other modes retain their existing logical MIR and sparse
 emission policy.
-Combined modes remain experimental; see the
-[compaction measurements](benchmarks/ownership/README.md#compacting-redundant-clears-december-5).
-See the [lexical-drop measurements](benchmarks/ownership/README.md#experimental-lexical-scope-drops-december-3).
-See the [edge-drop study](benchmarks/ownership/README.md#experimental-edge-drops-december-3).
-See the [ownership measurements](benchmarks/ownership/README.md#experimental-backward-liveness-and-early-drops-december-3): focused dead-alias and
-peak-buffer reductions are substantial, but compiler time increased in the
-initial same-source comparison. The historical experiments preceded call
-transfers and the switch to default last-use optimization; the
-[last-use transfer study](benchmarks/ownership/README.md#experimental-last-use-transfers-december-3)
-measures subsequent retain/release reductions.
+Combined modes remain experimental; they require separate correctness and performance validation before promotion.
 
 ## IR, verification and testing
 
@@ -340,7 +328,7 @@ for contiguous tags, a guarded bit mask for a span of at most 63 positions,
 or a bounded complement for wide dense groups. Other groups keep equality
 chains. The bound also excludes out-of-range values before shifting; masks
 fit a positive Sirius `i64`. This does not change MIR, tag order or payload
-extraction. See the [matched measurements](benchmarks/ownership/README.md#grouped-tag-tests-december-5).
+extraction.
 C emission normally assigns one dense physical cell per typed, non-borrowed
 logical slot, grouped by scalar/pointer storage family or exact inline aggregate
 type. Source lowering omits untyped arena holes; eliminated loan slots and
@@ -374,7 +362,6 @@ and sparse emission plans survive verification. Boundary extrema are computed
 with packed-bitset sweeps and the first-fit search is grouped by compatible
 storage. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
 sizes but adds compilation time; see the
-[frame measurements](benchmarks/frames/README.md).
 `tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,
 multiple returns, joins, backedges, conditional clears and borrow dependencies,
 including sequential/overlapping borrowed projections and mixed C types.
@@ -395,22 +382,18 @@ Borrow canonicalization and scalar-field scheduling transfer decoded flow and
 instruction arrays through owned local values when possible. Final generic
 ID remapping in `lower_graph` validates all targets but only rewrites changed
 call instructions; unchanged bodies are shared. Retained snapshots still
-have ordinary CoW semantics. See [measurements](../benchmarks/memory/mir-flow-cow.md).
-The earlier specialization worklist likewise rewrites only generic call
+have ordinary CoW semantics.
+The specialization worklist likewise rewrites only generic call
 sites, committing a changed function after successful resolution. It skips
 work entirely when the module graph contains no templates; final call-ID
 validation still runs. Changed bodies may clone once to preserve the original
 error snapshot, rather than grow a replacement by appending all instructions.
 The two passes retain their distinct discovery and validation responsibilities.
-See [specialization measurements](../benchmarks/memory/mir-specialization-worklist.md).
 C emission completes module-wide type/helper, literal-pool and prototype
 prepasses before clearing any verified rows. The emitter retains a call
 signature table, then releases each emitted function and its cleanup and
 interval rows from its private prepared value. Caller snapshots remain
-valid under normal CoW. This reduces post-verification emission peak bytes,
-not the earlier compiler-wide peak. The final string join already occurs
-with the prepared module dropped; its peak is unchanged. See [phase
-measurements](../benchmarks/memory/mir-emission-lifetimes.md).
+valid under normal CoW. This targets post-verification emission overlap, not the earlier compiler-wide peak. The final string join occurs after dropping the prepared module.
 Loan stability uses the existing CFG partition: only block entries store
 predecessor lists, using the same inline/spill representation as decoded
 operand lists. Interior instructions have the implicit predecessor PC minus
@@ -418,14 +401,12 @@ one. The backwards proof still checks each visited instruction for owner
 writes, consumes, lexical activity and entry-path validity; it does not
 approximate a whole block by its endpoints. This reduces short-lived i64
 array allocations without changing the verifier boundary or ownership policy.
-See [measurements](../benchmarks/memory/mir-loan-predecessors.md).
 Cross-block proofs read their seeds directly from the read history, walk
 linear predecessors without queueing them, and reuse a stack of deferred
 join alternatives. A shared visited bitset prevents repeated instruction
 checks across seeds and loops. The stack stores pending alternatives, not
-the complete traversal history. See [measurements](../benchmarks/memory/mir-loan-walk.md).
-Local names
-are resolved through scoped dictionaries. Straight-line IR uses a linear
+the complete traversal history.
+Local names are resolved through scoped dictionaries. Straight-line IR uses a linear
 verification pass; control flow uses a worklist with initialization facts
 stored only at basic-block entries. Facts are bitsets with one `i64` word per
 64 slots; joins intersect definite facts and union tracked possible facts.
@@ -433,8 +414,8 @@ Within a block, transfers update a local state. After convergence, a forward
 replay verifies each instruction and derives the same sparse cleanup plan in
 instruction order. The retained fact matrix grows with block count times slot
 words rather than instruction count times slot words; CFG coordinates are
-still per instruction. See [initialization measurements](benchmarks/ownership/README.md#block-based-initialization-verification-december-5).
-Native frame and ownership benchmarks track changes during the rewrite.
+still per instruction.
+
 C output is assembled as fragments and joined once. Lowering removes unreachable
 block markers after exits and remaps jumps before verification. The existing
 checked representation and flat IR are not yet the full target HIR/MIR. A
@@ -446,10 +427,8 @@ storing the result, including when input and destination are the same slot.
 Control-flow verification removes consumed slots from definite availability,
 then adds the destination; any later use must have a new definition on every
 incoming path. The pass remaps branches, jumps, short-circuit and optional-default
-targets, and verifies both the raw and expanded programs. The earlier conservative
-elaboration preserved all 27 baseline counters in all 21 configurations. Direct
-source-level transfers now eliminate clones in all five unshared accumulation
-fixtures (see below). No aggregate wrapper reference counting is introduced. All six
+targets, and verifies both the raw and expanded programs. Conservative elaboration preserves the original copy semantics. Direct
+source-level transfers avoid unnecessary clones in unshared accumulation. No aggregate wrapper reference counting is introduced. All six
 typed copy instructions elaborate to `Clear` and `DupInit`, and `Move`
 expands to `Clear` and `MoveInit`. Strict `Drop` applies
 to strings, buffers and inline aggregates. A move consumes its source without
@@ -494,14 +473,11 @@ conversions of the receiver path, chained append/insert updates, nonself
 append/insert assignments and persistent iteration snapshots retain
 conservative lowering. Argument expressions run
 before the update, and other genuine or temporary aliases still trigger the
-runtime uniqueness check. All five unshared benchmark fixtures have zero
-clones and copied elements at all three sizes. The four plain-container cases
-also have zero receiver-buffer retains; aggregate field reads remain owned.
-Both shared cases retain their original clone/copied counts. The default pass
+runtime uniqueness check. Unshared accumulation should avoid receiver clones and unnecessary retains;
+aggregate field reads remain owned. Shared accumulation must preserve snapshots. The default pass
 adds general last-use moves, aggregate transfers and earlier drops, including
 managed indexed extraction from a dead receiver. Field-array replacement
 reuses this analysis to move a dead replacement credit at position two.
-See [matched measurements](benchmarks/ownership/README.md#checked-field-replacement-december-4).
 Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
 extra result slot or return-specific `Dup`. Before borrow inference all managed
 slots own their values; afterward the explicit borrow map excludes non-owning
@@ -540,7 +516,7 @@ need no entry writes. Unwritten storage is distinct from a written empty
 representation and is never read by the specialized emission. The MIR
 verifier and conservative emission keep their existing contracts.
 See `tests/test_rewrite_ownership_ir.py` and
-[ownership benchmarks](benchmarks/ownership/README.md).
+[ownership benchmarks](../benchmarks/ownership/README.md).
 Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.
 The flat expression arena stores a logical start before the right operand and
 a final copy after it; one conditional-copy IR instruction skips that operand.
@@ -555,12 +531,7 @@ It does not implement the removed compiler's artifact formats or CLI.
 checks invalid inputs and generated C against explicit expectations. Run the complete native suite with `python tools/test_all.py`.
 `python tools/benchmark_rewrite_compiler.py` measures a small supported program;
 its results do not represent full compiler performance.
-Use `--bindings 1000` to exercise many distinct local names. In a historical measurement of this
-workload (not rerun for the current snapshot), replacing linear name scans with dictionary lookup reduced median
-rewrite compilation time from 0.065 s to 0.057 s (five runs each). This includes
-the entire current compilation slice and process startup, not just lookup.
-After adding branches and verification, this workload measured 0.063 s with
-the linear verification path (0.274 s using the general CFG analysis).
+Use `--bindings 1000` to exercise many distinct local names. The benchmark includes process startup and is not a full-graph compiler measurement.
 
 
 ## Scalar binary64 implementation
@@ -586,11 +557,11 @@ fact over the verified acyclic descriptor table: a value containing a float
 may be non-reflexive. Array/dictionary content equality must not short-circuit
 on shared backing identity for those types. ARC classification is unchanged
 for floating cells; ordinary generic arrays and inline SoA columns use
-`sizeof(double)` with trivial cell callbacks. See [validation](../benchmarks/numerics/f64-scalar.md).
+`sizeof(double)` with trivial cell callbacks.
 
-## Target implementation strategies (not current behavior)
+## Representation and backend strategies
 
-These notes were moved from the design document. Decision IDs refer to [the open decisions](LANGUAGE_DESIGN.md#14-open-decisions). Proposed strategies remain proposals; they do not establish current features or accepted language semantics. Section numbers below retain their original design references. Where a reference points to a semantic rule, consult the design.
+These notes were moved from the design document. Decision IDs refer to [the open decisions](../LANGUAGE_DESIGN.md#14-open-decisions). This section describes both implemented mechanisms and explicitly labeled proposals; proposed strategies do not establish current features or accepted language semantics. Section numbers below retain their original design references. Where a reference points to a semantic rule, consult the design.
 
 ### 6.6 Layout
 
@@ -616,25 +587,25 @@ The active compiler interns logical descriptors in `IR.TypeTable`: kind, canonic
 | Inline struct, explicit `SoA[T]` | One ordinary array pointer per top-level field; length in each array | Existing array retain/release; no container reference count; ARC scans each column edge |
 | `S_Array *`, historical automatic SoA experiment | Table of compact primitive buffers, static target-C layout descriptor | Handle and independent column counts; no managed row children |
 
-`MakeArrayCapacity(dst, capacity)` verifies an ordinary array result and an initialized `i64` input. It uses the same canonical layout and managed element scanners as array literals. The integer and generic runtime allocators separate initialized length from reserved capacity; the historical automatic SoA layout reserves each primitive column independently. Overflow and negative capacity are checked before allocation. Managed copy/drop and audit visitors traverse only initialized cells. The byte and allocation-site profilers distinguish reserved bytes from live elements; capacity is not retained as an observable property when CoW clones a buffer. See [measurements](../benchmarks/numerics/array-capacity.md).
+`MakeArrayCapacity(dst, capacity)` verifies an ordinary array result and an initialized `i64` input. It uses the same canonical layout and managed element scanners as array literals. The integer and generic runtime allocators separate initialized length from reserved capacity; the historical automatic SoA layout reserves each primitive column independently. Overflow and negative capacity are checked before allocation. Managed copy/drop and audit visitors traverse only initialized cells. The byte and allocation-site profilers distinguish reserved bytes from live elements; capacity is not retained as an observable property when CoW clones a buffer.
 
 Boolean slots are word-sized but generic boolean array cells are C `bool`; append/set materialize a boolean cell instead of passing a word's address. The native C compiler determines sizes and alignment. The typed verifier restricts consuming-item construction/update and consuming extraction to cases supported by the generic ABI. Explicit SoA descriptors have distinct canonical IDs, use the inline C record storage family, and reject nonidentity collection rewraps. Generated helpers select the ordinary array ABI per field. The historical automatic-layout experiment uses the generic handle and runtime layout dispatch. Ordinary Array retains its representation and calling convention. The legacy emission experiment still supports its existing rewrap helpers.
 
-Ordinary checked reads and nonconsuming-item replacements of verified trivial cells now use inline C11 access helpers. The runtime and emitter share the existing physical `S_Array` definition in the internal runtime header, without changing its layout or exposing a language pointer. The helper normalizes negative indices, checks bounds and the generic cell width/copy/drop contract, and immediately loads the C value. A write accepts an independent typed slot, checks before any detachment, and copies directly to the uniquely owned buffer; a shared receiver takes the original runtime CoW path, including accounting. Boolean slots still materialize a real C `bool`. The historical automatic SoA layout takes its scatter path (its packed width is not the padded row width). Managed cells, consuming reads, optional reads and explicit SoA row/column helpers keep their existing contracts. There are no escaped interior pointers, new logical MIR instructions or hoisted checks. `SIRIUS_ARRAY_CELL_SLOW` forces the original access/update calls after validation for differential execution. See [checked-cell measurements](../benchmarks/numerics/array-cells.md).
+Ordinary checked reads and nonconsuming-item replacements of verified trivial cells now use inline C11 access helpers. The runtime and emitter share the existing physical `S_Array` definition in the internal runtime header, without changing its layout or exposing a language pointer. The helper normalizes negative indices, checks bounds and the generic cell width/copy/drop contract, and immediately loads the C value. A write accepts an independent typed slot, checks before any detachment, and copies directly to the uniquely owned buffer; a shared receiver takes the original runtime CoW path, including accounting. Boolean slots still materialize a real C `bool`. The historical automatic SoA layout takes its scatter path (its packed width is not the padded row width). Managed cells, consuming reads, optional reads and explicit SoA row/column helpers keep their existing contracts. There are no escaped interior pointers, new logical MIR instructions or hoisted checks. `SIRIUS_ARRAY_CELL_SLOW` forces the original access/update calls after validation for differential execution.
 
-Consuming appends of independently materialized trivial cells use `s_array_i64_append_cell` or `s_array_trivial_append`. After checking the generic layout, a unique buffer with spare capacity receives the cell directly, then increments its logical length. No allocation, reference-count change, or child callback occurs. Shared, full and historical automatic SoA buffers take the existing runtime path. The emitter also uses these helpers for fused record-field appends and eligible explicit SoA columns; managed elements retain the original copy/transfer paths. No bounds/ownership analysis or source semantics change. `SIRIUS_ARRAY_APPEND_SLOW` selects the original append path for differential execution; memory/site profiling also selects it so length changes update capacity/slack and site ledgers. Compile generated C and the runtime with matching instrumentation flags. See [append measurements](../benchmarks/numerics/array-append.md).
+Consuming appends of independently materialized trivial cells use `s_array_i64_append_cell` or `s_array_trivial_append`. After checking the generic layout, a unique buffer with spare capacity receives the cell directly, then increments its logical length. No allocation, reference-count change, or child callback occurs. Shared, full and historical automatic SoA buffers take the existing runtime path. The emitter also uses these helpers for fused record-field appends and eligible explicit SoA columns; managed elements retain the original copy/transfer paths. No bounds/ownership analysis or source semantics change. `SIRIUS_ARRAY_APPEND_SLOW` selects the original append path for differential execution; memory/site profiling also selects it so length changes update capacity/slack and site ledgers. Compile generated C and the runtime with matching instrumentation flags.
 
 The target separates these logical descriptors and operation capabilities from backend-specific layout descriptors (size, alignment, offsets, storage families, array rank/column layout and memory-management operations). A single logical type may have different physical representations, subject to explicit layout contracts. C currently determines actual sizes and alignment using C11 types; do not bake host sizes into semantic interning. Structural identity across modules and execution modes must not rely on process-local addresses or numeric IDs. Ordinary values carry no runtime type ID; no user-facing reflection or dynamic typing is exposed.
 
 ### 7.2 SoA representation
 
-**Current experiment:** explicit `SoA[T]` accepts nonempty records of supported acyclic runtime field types; ordinary `Array[T]` stays AoS. Each explicit SoA C value is an inline struct containing one ordinary array pointer per canonical field, using `S_Array_i64 *` for i64 and `S_Array *` for all other fields. Managed columns use ordinary type-specific copy/drop callbacks and child scanners. Record-valued columns use ordinary AoS cells; nested SoA fields use ordinary arrays of inline SoA values. The struct has no allocation or reference count of its own. Copying an owned value retains each column; moving or borrowing it does not. Ordinary array operations implement append, checked/optional row extraction, row replacement and direct column stores. All columns have equal length by construction and checked replacement; generated row helpers normalize/check the index against the first column and operate on every column. No borrowed row address is provided. Gathers produce owned row or cell values, retaining managed children. Scatter helpers borrow the row and copy each field using ordinary array operations; a consuming MIR scatter then releases the original row credit before clearing its slot. Consuming extraction gathers an owned row before releasing the receiver. Nested equality compares column contents directly without owning temporary gathered rows. Empty explicit collections create ordinary empty array headers; payload allocation follows ordinary array policies. ARC scans physical column edges in inline slots and in nested aggregate cells. Explicit SoA requires no special native runtime flag, but remains an experimental language feature. First-class projection is exposed as an owned ordinary array; whole-column replacement checks equal lengths and retains or transfers the incoming column. See [inline column measurements](../benchmarks/numerics/soa-inline.md).
+**Current implementation:** explicit `SoA[T]` accepts nonempty records of supported acyclic runtime field types; ordinary `Array[T]` stays AoS. Each explicit SoA C value is an inline struct containing one ordinary array pointer per canonical field, using `S_Array_i64 *` for i64 and `S_Array *` for all other fields. Managed columns use ordinary type-specific copy/drop callbacks and child scanners. Record-valued columns use ordinary AoS cells; nested SoA fields use ordinary arrays of inline SoA values. The struct has no allocation or reference count of its own. Copying an owned value retains each column; moving or borrowing it does not. Ordinary array operations implement append, checked/optional row extraction, row replacement and direct column stores. All columns have equal length by construction and checked replacement; generated row helpers normalize/check the index against the first column and operate on every column. No borrowed row address is provided. Gathers produce owned row or cell values, retaining managed children. Scatter helpers borrow the row and copy each field using ordinary array operations; a consuming MIR scatter then releases the original row credit before clearing its slot. Consuming extraction gathers an owned row before releasing the receiver. Nested equality compares column contents directly without owning temporary gathered rows. Empty explicit collections create ordinary empty array headers; payload allocation follows ordinary array policies. ARC scans physical column edges in inline slots and in nested aggregate cells. Explicit SoA requires no special native runtime flag, but remains an experimental language feature. First-class projection is exposed as an owned ordinary array; whole-column replacement checks equal lengths and retains or transfers the incoming column.
 
-The historical `--experimental-soa` flag remains a differential reference for automatic layout. It uses `S_Array` with a static `S_SoaLayout` and independently counted private buffers, requiring `SIRIUS_EXPERIMENTAL_SOA`. It remains primitive-only, and skips automatic transposition for ordinary array types used as explicit SoA columns, so their ABI is consistent with projection and replacement. Its extra container count, deferred empty columns and profiling counters are specific to that experiment; see [independent handle baseline](../benchmarks/numerics/soa-independent.md).
+The historical `--experimental-soa` flag remains a differential reference for automatic layout. It uses `S_Array` with a static `S_SoaLayout` and independently counted private buffers, requiring `SIRIUS_EXPERIMENTAL_SOA`. It remains primitive-only, and skips automatic transposition for ordinary array types used as explicit SoA columns, so their ABI is consistent with projection and replacement. Its extra container count, deferred empty columns and profiling counters are specific to that experiment; see [numerics benchmark protocol](../benchmarks/numerics/README.md).
 
-Explicit `rows.field[!i]` lowers to typed `IR.ColumnRead`, with the owner, index, canonical field index and cell destination verified. `rows.field[!i] = value` and compound assignments lower to `IR.ColumnSet(input, index, field, item)`. Both use the shared logical `IR.soa_field_type` lookup. The store mutates an owned receiver slot, borrows a cell RHS and never transfers an element credit. `IR.mutation_slot` is shared by verification, borrow analysis and escape reporting. The parser’s synthetic reverse column writeback lowers to a Nop (no column value exists); real nested record/array writebacks remain. C helpers pass the cell by value, normalize and check the index before CoW, then write one cell at its post-uniqueness address. No writable span escapes. The ordinary array setter checks the selected column’s uniqueness; other column pointers remain unchanged. Nested path snapshots can cause additional copies. Row-first indexing gathers the record; append and row replacement scatter its fields. No implicit conversion is supported. First-class column values lower to `IR.ColumnProject(dst, input, field)`, which verifies an ordinary canonical `Array[FieldType]` destination and produces one owned reference to the existing column. Canonical column array descriptors are interned before the SoA descriptor, including for inferred result paths. Optional indexing uses ordinary `ArrayGet` on a projected value. Standalone projection is not currently rewritten into a borrowed or consuming field extraction; enclosing temporary values follow ordinary ownership rules. Private same-column numerical transformations can use the consuming region described below. See [projection validation](../benchmarks/numerics/soa-projection.md).
+Explicit `rows.field[!i]` lowers to typed `IR.ColumnRead`, with the owner, index, canonical field index and cell destination verified. `rows.field[!i] = value` and compound assignments lower to `IR.ColumnSet(input, index, field, item)`. Both use the shared logical `IR.soa_field_type` lookup. The store mutates an owned receiver slot, borrows a cell RHS and never transfers an element credit. `IR.mutation_slot` is shared by verification, borrow analysis and escape reporting. The parser’s synthetic reverse column writeback lowers to a Nop (no column value exists); real nested record/array writebacks remain. C helpers pass the cell by value, normalize and check the index before CoW, then write one cell at its post-uniqueness address. No writable span escapes. The ordinary array setter checks the selected column’s uniqueness; other column pointers remain unchanged. Nested path snapshots can cause additional copies. Row-first indexing gathers the record; append and row replacement scatter its fields. No implicit conversion is supported. First-class column values lower to `IR.ColumnProject(dst, input, field)`, which verifies an ordinary canonical `Array[FieldType]` destination and produces one owned reference to the existing column. Canonical column array descriptors are interned before the SoA descriptor, including for inferred result paths. Optional indexing uses ordinary `ArrayGet` on a projected value. Standalone projection is not currently rewritten into a borrowed or consuming field extraction; enclosing temporary values follow ordinary ownership rules. Private same-column numerical transformations can use the consuming region described below.
 
-Whole-column assignment reuses `IR.SetField(record, index, input, take_input)` with `IR.set_field_type` resolving the required ordinary array descriptor for SoA receivers. Its existing mutation and transfer checks apply; emitted C compares the incoming length with the original receiver length before storing, including when replacing the first column. Both array ABIs use the normal field store helpers, with a retained RHS or a transferred owned credit. No payload copy is required. Record-only `field_path_type` remains unchanged, so append/insert path fusion cannot bypass the length check. Nested writeback retains the existing value semantics. See [replacement validation](../benchmarks/numerics/soa-replacement.md).
+Whole-column assignment reuses `IR.SetField(record, index, input, take_input)` with `IR.set_field_type` resolving the required ordinary array descriptor for SoA receivers. Its existing mutation and transfer checks apply; emitted C compares the incoming length with the original receiver length before storing, including when replacing the first column. Both array ABIs use the normal field store helpers, with a retained RHS or a transferred owned credit. No payload copy is required. Record-only `field_path_type` remains unchanged, so append/insert path fusion cannot bypass the length check. Nested writeback retains the existing value semantics.
 
 In the legacy emission mode only, for an adjacent checked `ArrayRead`/`ReadField` pair in one basic block, `IR.single_field_array_reads` counts logical writes and observable reads (including implicit loan-owner reads). If the nonparameter trivial row has one definition and one observable read, emission specializes its gather to a single column cell using the canonical field index and target-C width, retaining the original bounds check and MIR audit coordinates. `s_array_soa_field` returns a borrowed byte span and logical length; the generated helper normalizes the index, checks it, and loads the typed field via fixed-size `memcpy`. The temporary row is zero-filled except for the observed field; whole-row escape, another observation, or a CFG barrier falls back to the full gather. The span is an internal, read-only borrow scoped to the generated helper or the verified read-only reduction kernel described below: it must not survive mutation, growth, consumption or release of the owner. Independent allocations remove the packed-column offset alignment issue, but the ABI still exposes byte spans, not typed pointers. No span escapes into a Sirius value.
 
@@ -664,7 +635,7 @@ Start with portable C11 kernels over contiguous columns. Hoist checked span acqu
 
 Evaluate [SIMD Everywhere (SIMDe)](https://github.com/simd-everywhere/simde) as a portable intrinsic backend when auto-vectorization is insufficient, not as a required language/runtime dependency. GCC/Clang vector extensions are another candidate. Compile for a baseline ISA (SSE2 or NEON where appropriate) and consider multi-versioned hot loops and runtime dispatch only after target-specific measurements. SIMDe does not provide compiler fusion or ownership proofs. No SIMD register types or target-specific intrinsics are required at the Sirius source level. Preserve wrapping integers and observable traps; default floating-point order, rounding and contraction constraints still apply. In particular do not reassociate floating-point reductions or enable fast-math implicitly.
 
-The first numerical benchmark uses real grouped runtime spans in standalone C addition and modular dot-product kernels; it compares scalar AoS/SoA against C auto-vectorization with odd lengths and unaligned columns. See [kernel evidence](../benchmarks/numerics/README.md).
+The isolated numerical benchmark compares scalar and auto-vectorized AoS/SoA kernels with odd lengths and unaligned columns.
 
 **Rank-one numerical arithmetic kernels:** typed MIR reuses `Add`, `Subtract`,
 `Multiply`, `Divide`, `Remainder` and `Negate` for scalar and `Array[i64]`
@@ -712,10 +683,9 @@ allocation and fresh output. The partial result is registered as an owned
 root during callback execution for exact ARC reconciliation. A transitive
 MIR graph walk rejects Sirius I/O in callbacks (including recursive and
 nested calls), trusting foreign purity under D33. Arbitrary callbacks remain
-fusion boundaries because they may trap or diverge. See [map validation](../benchmarks/numerics/map.md).
+fusion boundaries because they may trap or diverge.
 The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
-can reuse a uniquely owned generic buffer under the same guards as integer kernels. See [integer arithmetic evidence](../benchmarks/numerics/array-arithmetic.md)
-and [floating array evidence](../benchmarks/numerics/f64-array.md).
+can reuse a uniquely owned generic buffer under the same guards as integer kernels.
 
 **Numerical expression-DAG fusion:** `IR.plan_array_fusion` maps
 verified logical slots to successive value versions and represents integer wrapping
@@ -742,15 +712,14 @@ unary minus. Explicit FMA is a three-input node, with all dependencies
 retained and shape checks folded in operand order. It contributes one array
 operation to the existing two-operation fusion threshold. The same region
 outlining and reuse proofs apply; scalar FMA nodes remain outside the loop.
-A single standalone FMA uses the fresh-result runtime kernel. See
-[FMA evidence](../benchmarks/numerics/fma.md). `s_array_f64_data` obtains a read-only typed span of a live ordinary
+A single standalone FMA uses the fresh-result runtime kernel.  `s_array_f64_data` obtains a read-only typed span of a live ordinary
 generic array; `s_array_f64_make` returns a fresh owned trivial array and its writable
 initialization span. `s_array_f64_unique_data` obtains a writable span only
 for a unique ordinary trivial-cell array. No span escapes the generated kernel. Floating kernels
 preserve every arithmetic dependency and rounding boundary under strict native
 flags (`-ffp-contract=off`, no fast-math, binary64 evaluation). Floating-point
 exception flags and NaN payload/sign are not observable guarantees. Division
-remains outside the supported DAG operations. See [floating fusion evidence](../benchmarks/numerics/f64-fusion.md).
+remains outside the supported DAG operations.
 
 **Ownership-aware numerical result reuse:** the shared DAG planner also runs before
 borrow inference for integer and floating kernels, preferring the first contributing
@@ -772,9 +741,7 @@ changing the inferred ABI. This preference can add retain/release work at
 shared call sites; eligible integer SoA self-transformations use the private
 column-region helper described below. Floating SoA self-transformations still
 retain their projected column and do not have a consuming wrapper.
-Allocation failures are not promised to occur at identical sites. See
-[integer reuse evidence](../benchmarks/numerics/array-reuse.md) and
-[floating reuse evidence](../benchmarks/numerics/f64-reuse.md).
+Allocation failures are not promised to occur at identical sites.
 
 The native fused branch registers the actual output cell and original owned
 parameter cells with the exact ARC auditor, checking the frames at entry,
@@ -784,7 +751,7 @@ input. Read aliases do not escape the kernel.
 `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects the retained ordinary
 MIR emission for differential testing. Independent loan/physical-slot audits
 and `--escape-report` use that reference; audit tooling counts excluded fused
-kernels separately from excluded SoA sum kernels. See [fusion measurements](../benchmarks/numerics/array-fusion.md).
+kernels separately from excluded SoA sum kernels.
 
 **Verified region outlining:** after raw module verification and before ownership
 elaboration, `outline_array_regions` uses decoded operand facts and basic-block
@@ -812,7 +779,7 @@ The outliner selects the numerical type at each region endpoint in a single
 backward scan, so integer and floating regions can coexist in one function.
 Outlining may delay input credit reclamation or add a call in the reference
 path. Outlined integer and floating helpers use the same guarded result reuse as
-whole-function kernels. See [region evidence](../benchmarks/numerics/array-regions.md).
+whole-function kernels.
 
 **Consuming column regions:** before ownership elaboration, an eligible integer
 region may also absorb a private `ColumnProject` (and its private receiver
@@ -838,11 +805,11 @@ protected by ordinary reference counts and the numeric kernel's alias guard.
 `SIRIUS_COLUMN_RETAIN_REFERENCE` selects ordinary projection/replacement while
 keeping numeric fusion; `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects both MIR
 references. Independent loan/slot tools report the column wrapper separately;
-exact ARC checks the native frames. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
+exact ARC checks the native frames.
 
 **Current emitted reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed parameter of an eligible array type, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Explicit SoA requires `ColumnRead` and permits managed sibling columns because none are read. The older row-read/projection pattern is accepted only for the historical primitive emission experiment. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 
-For explicit SoA, the native loop acquires the ordinary integer-array pointer once from the borrowed parameter and adds its typed `int64_t` cells as `uint64_t`. The legacy automatic-layout kernel instead acquires a byte span and uses fixed-size `memcpy`. Both walk the length with `size_t` and use unsigned modular addition. The actual SoA payload has at least one word per row, so its allocatable length fits the signed loop bound on supported 32/64-bit targets. Empty spans perform no load. No new logical MIR instruction or runtime ABI is introduced. This is not a general loop optimizer. The ordinary labeled body is retained as a scalar reference (`SIRIUS_SOA_SCALAR_REFERENCE`) and used for `SIRIUS_ARC_AUDIT`, `--loan-audit` and `--slot-audit`. Independent audit tooling explicitly excludes the kernel branch and reports the count; it verifies the scalar reference, not the native kernel's byte-span lifetime. Differential and sanitizer execution cover the native branch separately. See [emitted reduction measurements](../benchmarks/numerics/soa-reduction.md).
+For explicit SoA, the native loop acquires the ordinary integer-array pointer once from the borrowed parameter and adds its typed `int64_t` cells as `uint64_t`. The legacy automatic-layout kernel instead acquires a byte span and uses fixed-size `memcpy`. Both walk the length with `size_t` and use unsigned modular addition. The actual SoA payload has at least one word per row, so its allocatable length fits the signed loop bound on supported 32/64-bit targets. Empty spans perform no load. No new logical MIR instruction or runtime ABI is introduced. This is not a general loop optimizer. The ordinary labeled body is retained as a scalar reference (`SIRIUS_SOA_SCALAR_REFERENCE`) and used for `SIRIUS_ARC_AUDIT`, `--loan-audit` and `--slot-audit`. Independent audit tooling explicitly excludes the kernel branch and reports the count; it verifies the scalar reference, not the native kernel's byte-span lifetime. Differential and sanitizer execution cover the native branch separately.
 
 ### 8.1 Strategy: lenient, with optional strictness
 
@@ -955,7 +922,7 @@ A candidate library dictionary uses a key column, value column and `u32` index t
 
 The proposed D31 interface hash includes exported signatures, canonical descriptors, parameter conventions, layouts and compile-time results; a separate implementation hash covers private details. Portable source-free HIR packages (historically `.smirg`), generic MIR, and native registration hooks require a separate artifact and ABI design. Do not treat the removed compiler's package format as supported or required for compatibility.
 
-Longer-term implementation possibilities include more precise FBIP and ARC optimization, advanced fusion and SIMD, code deduplication, and alternate native backends or JIT only with supporting measurements. These are not scheduling priorities; see [TODO.md](TODO.md).
+Longer-term implementation possibilities include more precise FBIP and ARC optimization, advanced fusion and SIMD, code deduplication, and alternate native backends or JIT only with supporting measurements. These are not scheduling priorities; see [TODO.md](../TODO.md).
 
 ### Compiler and backend plan
 
@@ -1007,22 +974,10 @@ contract is in the [design](../LANGUAGE_DESIGN.md#131-c-interop-d33).
 | Diagnostics | Emit `#line` directives so C errors map back to source |
 | Windows users | Bundle `zig cc` or clang (Zig's C toolchain is optional elsewhere) |
 
-Proposed (D30): stay on C until M2 and M3 land. The MIR interpreter is the fast-iteration backend; consider Cranelift only if interpretation is too slow, and LLVM only if release benchmarks justify it.
+Proposed (D30): retain the C backend while array kernels and ownership analysis mature. The MIR interpreter is the fast-iteration backend; consider Cranelift only if interpretation is too slow, and LLVM only if release benchmarks justify it.
 
 #### 13.5 Bootstrap and self-hosting
 
-The active compiler is written in Sirius, with a committed generated C seed and an independently reproducible native fixed point. The original Python bootstrap and legacy compiler are historical, not build dependencies. Python remains build/test tooling. See [tooling](docs/TOOLING.md) for seed regeneration and validation.
+The active compiler is written in Sirius, with a committed generated C seed and an independently reproducible native fixed point. The original Python bootstrap and legacy compiler are historical, not build dependencies. Python remains build/test tooling. See [tooling](TOOLING.md) for seed regeneration and validation.
 
 The compiler-authoring subset needs only enough syntax, collections, strings, types, specialization and I/O to express the compiler. Do not make unrelated language features prerequisites for self-compilation. Compiler workloads favor arenas and handles; avoid introducing language features solely for compiler convenience.
-
-#### 13.6 Original target milestones
-
-These are capability goals, not an ordered build plan or current status. The native seed/cutover is complete on Linux; the reference interpreter, ranked arrays and more general fusion remain future work. See the [active backlog](TODO.md).
-
-1. **M0:** Lexer, parser, interpreter. The language is usable in a REPL.
-2. **M1:** Type checker, monomorphization, C emitter with refcounted CoW everywhere (no analysis).
-3. **M2:** Arrays, SoA layout, elementwise fusion, `-fwrapv` and determinism settings.
-4. **M3:** Uniqueness analysis, parameter conventions, the copy flag, `@inplace`, copy tracer.
-5. **M4:** Standard library (`Dict`, `Set`, `string`), handles, pools.
-6. **M5:** Benchmarks and dogfooding: n-body, a particle simulation, a small raycaster.
-7. **M6:** Self-hosting, with the generated C committed as the seed and the fixed-point check in place.

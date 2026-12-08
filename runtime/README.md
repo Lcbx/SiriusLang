@@ -58,8 +58,7 @@ original arithmetic dependency order under strict FP flags. Both reuse paths
 can be disabled with `SIRIUS_ARRAY_FRESH_RESULT`. Native ARC builds register the
 actual result and owned parameter roots. Define
 `SIRIUS_ARRAY_UNFUSED_REFERENCE` when compiling generated C to select the
-ordinary MIR reference instead. See [integer fusion](../benchmarks/numerics/array-fusion.md)
-and [strict floating fusion](../benchmarks/numerics/f64-fusion.md).
+ordinary MIR reference instead.
 
 ## Inline trivial append
 
@@ -89,7 +88,7 @@ counters include these allocations, copies and references, not `soa_*`.
 First-class projection retains the existing ordinary array buffer, without
 copying its payload; no extra runtime helper is needed. Whole-column
 replacement uses the ordinary store helpers after a generated equal-length
-check. Gathers retain managed children and consuming scatter releases the original row credit after the field copies. See [inline columns](../benchmarks/numerics/soa-inline.md).
+check. Gathers retain managed children and consuming scatter releases the original row credit after the field copies.
 
 ### Historical automatic-layout reference
 
@@ -137,10 +136,7 @@ object measurements. Constructor-lineage and escape-report tooling still
 only describe ordinary array payload sites.
 
 The narrow full-range modular i64 field-sum kernel retains a scalar reference
-for ARC/loan/slot audit builds in both representations. See [independent
-columns](../benchmarks/numerics/soa-independent.md), [grouped
-baseline](../benchmarks/memory/soa-grouped.md) and [emitted
-reduction](../benchmarks/numerics/soa-reduction.md).
+for ARC/loan/slot audit builds in both representations.
 
 ## Experimental static string ABI
 
@@ -148,7 +144,7 @@ reduction](../benchmarks/numerics/soa-reduction.md).
 headers and C byte literals, requiring `-DSIRIUS_STATIC_STRINGS` in both the
 emitted C and runtime translation units. Ordinary emission and the default
 flexible-array ABI remain available. This is an experimental ABI, not a
-language or ownership-policy change. See [measurements](../benchmarks/static_literals/README.md).
+language or ownership-policy change.
 
 In this ABI, a string header stores its reference count, byte length and
 `const char *data`. For heap strings the data immediately follows the header
@@ -228,7 +224,6 @@ storage or the growth policy for nonempty arrays.
 The heap ownership and memory profiles exclude the static header and no-op
 sentinel retains/releases. Counts of empty-buffer clones may fall without
 any reduction in copied elements. Both flags compose with either string ABI.
-See [matched measurements and tests](../benchmarks/memory/empty-arrays.md).
 
 ## Compiler I/O
 
@@ -444,7 +439,7 @@ initialization/cleanup. It detects a consistent wrong scalar allocation
 that produces incorrect output while passing exact ARC and MSan. Unlike the
 native loan checks it does not observe runtime object identities, and it
 trusts the dense reference, logical effects and helper contracts. See
-[compiler internals](../docs/COMPILER_INTERNALS.md#independent-physical-occupancy-checking-experimental).
+[language implementation](../docs/LANGUAGE_IMPLEMENTATION.md#independent-physical-occupancy-checking-experimental).
 
 ## Consuming collection operands
 
@@ -547,7 +542,7 @@ proof. Static strings and empty-array sentinels, stack, libc/OS allocations, ARC
 allocator overhead are excluded. Possible internal realloc overlap and
 actual copy volume are not measured. On panic, final live bytes can be
 nonzero; the profiler does not require unwinding. Use the existing ARC audit
-for ownership verification. See the [benchmark protocol and results](../benchmarks/memory/README.md).
+for ownership verification.
 
 ## Generic array site attribution
 
@@ -560,5 +555,4 @@ generic payload peak composition, fresh/resize requests, occupancy, initial
 empty births, first grows, maximum extents and logical CoW copy volume.
 The added header word and statistics table are instrumentation, not a change
 to production ABI. This measures payloads, not whole-heap memory or elapsed
-time, and is not an independent allocator trace. See
-[site measurements](../benchmarks/memory/array-sites.md).
+time, and is not an independent allocator trace.

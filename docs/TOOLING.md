@@ -110,7 +110,7 @@ in the individual suites.
 
 ## Alternate ownership modes
 
-The default compiler enables inferred borrowing and last-use transfers. For differential checks use `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` or `--combined-reuse` before the single-file input and output arguments, or their `--compile-modules-*` counterparts for linked modules. `--early-drops` is an alias for the default. The two combined modes run lexical cleanup before the default ownership passes, then remove verified-empty clears before final layout; the latter also enables physical slot reuse. They remain experimental. See [compiler internals](COMPILER_INTERNALS.md) for the exact pass selection and constraints.
+The default compiler enables inferred borrowing and last-use transfers. For differential checks use `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` or `--combined-reuse` before the single-file input and output arguments, or their `--compile-modules-*` counterparts for linked modules. `--early-drops` is an alias for the default. The two combined modes run lexical cleanup before the default ownership passes, then remove verified-empty clears before final layout; the latter also enables physical slot reuse. They remain experimental. See [language implementation](LANGUAGE_IMPLEMENTATION.md) for the exact pass selection and constraints.
 
 ## MIR-driven borrowed-reference auditing
 
@@ -176,7 +176,7 @@ checks scalar, borrowed and owning cells, actual ordinary zero initialization,
 owner overwrite, consumes and cleanup, including loops and joins. It is
 independent of the reused interval/mapping calculation but trusts the dense
 reference, decoded MIR effects and helper contracts. See
-[implementation notes](COMPILER_INTERNALS.md#independent-physical-occupancy-checking-experimental).
+[implementation notes](LANGUAGE_IMPLEMENTATION.md#independent-physical-occupancy-checking-experimental).
 
 For backing allocation investigation, generate ordinary C with an opt-in
 escape report (comments only). It can precede any ownership policy, but is a
@@ -193,8 +193,8 @@ The benchmark checks annotation-stripped C against ordinary output, counts
 actual site executions in temporary instrumented C, checks two deterministic
 runs against runtime ARC/CoW counters and the expected native output, and
 records per-site flags and peak live buffer count. It measures neither heap
-bytes nor region savings. See [backing allocation measurements](../benchmarks/escape/README.md)
-and [analysis contract](COMPILER_INTERNALS.md#backing-allocation-report-experimental).
+bytes nor region savings. See [escape benchmark protocol](../benchmarks/escape/README.md)
+and [analysis contract](LANGUAGE_IMPLEMENTATION.md#backing-allocation-report-experimental).
 
 To try static immutable string literals (independent of ownership policy), put
 `--static-literals` first (after `--experimental-soa` if used), before an optional loan or slot audit prefix:
@@ -214,7 +214,7 @@ ordinary non-pooled C with the descriptor ABI to measure its cost alone. Do not
 combine `--escape-report` and `--static-literals`: the former describes heap
 allocation sites. The benchmark independently checks the actual eliminated
 literal allocations and residual counters, using ordinary uninstrumented
-binaries for timed translations. See [static literal measurements](../benchmarks/static_literals/README.md).
+binaries for timed translations. See [static literals benchmark protocol](../benchmarks/static_literals/README.md).
 
 For computed-string optimization measurements, compare two Sirius compiler
 source graphs while translating one unchanged input graph:
@@ -227,7 +227,7 @@ The runner classifies counted heap allocation sites by emitted string operation,
 checks the same workload output and reconciles literal elimination with an
 actual pooled runtime profile. It times separate uninstrumented heap and pooled
 hosts. It does not measure string payload bytes or promise region lifetime
-properties. See [measurements](../benchmarks/computed_strings/README.md).
+properties. See [computed strings benchmark protocol](../benchmarks/computed_strings/README.md).
 
 For initialization validation without ARC audit's managed-frame zeroing, use
 Clang with MemorySanitizer on Linux x86-64. The test compiles both ordinary C
@@ -290,7 +290,7 @@ The memory runner records requested live backing bytes, cumulative fresh and
 reallocation requests, category composition at the global peak and logical
 capacity. It checks outputs, compares two independent process runs and
 reconciles allocation events with the ownership profile. It does not time the
-instrumented code or measure RSS; see [byte measurements](../benchmarks/memory/README.md).
+instrumented code or measure RSS; see [memory benchmark protocol](../benchmarks/memory/README.md).
 
 The promotion runner builds each host at `-O0` and `-O2` (select with
 `--optimization`), checks both requested output layouts byte for byte, and
@@ -300,7 +300,7 @@ records stack-write extent and compiler frame reports; repeat
 4096). For Windows use a native compiler executable and the available C
 compiler(s), without Linux stack-limit flags; the runner uses the project
 linker stack reservation and omits the pthread watermark. Windows execution
-has not yet been validated. See the [promotion assessment](../benchmarks/frames/README.md#slot-reuse-promotion-assessment).
+has not yet been validated. See the [promotion gate](../TODO.md#correctness-and-promotion-gates).
 
 To compare analysis changes rather than host layouts, build old and new
 compilers with matching native flags and run
@@ -310,9 +310,9 @@ The runner alternates host/policy order, supports selecting modes/repetitions,
 and optionally records process peak RSS with `--gnu-time /usr/bin/time`.
 See [slot analysis cost](../benchmarks/frames/README.md#slot-analysis-cost).
 
-The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame protocols, raw counters and historical comparisons are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
+The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame measurement protocols are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
 
-## Integer-array fusion
+## Array fusion and reuse
 
 ```sh
 python tests/test_rewrite_array_fusion.py
@@ -330,7 +330,7 @@ and physical-slot tools validate the retained labeled reference and report
 `excluded_fused_kernels`; `--escape-report` also emits the unfused reference
 so its allocation sites correspond to executed operations.
 
-## Experimental SoA
+## SoA benchmarks
 
 ```sh
 .build/sirius --experimental-soa input.sirius .build/soa.c

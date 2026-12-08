@@ -56,11 +56,11 @@ The second command compiles the compiler's own source graph. The single-file CLI
 | Memory | Inline aggregates, reference-counted strings and collection buffers, inferred borrowing and consuming parameters, last-use transfers |
 | Execution | Native C11 generation, self-hosting and typed MIR verification |
 
-Rank-one `Array[i64]` arithmetic supports `+`, `-`, `*`, `/`, `%`, unary `-`, scalar and singleton broadcasting. Rank-one `Array[f64]` supports the same broadcasting with `+`, `-`, `*`, `/` and unary `-` (no `%`), with strict binary64 semantics. `fma(a, b, c)` is explicitly single-rounding, including array/scalar broadcasting. Named scalar `map_intrinsic(f, a, ...)` also supports mixed numeric/boolean signatures and scalar C externals with the same rank-one broadcasting; it currently produces a fresh result. SoA column projections use the same operations. Bounded straight-line integer and floating-array expressions can fuse into one result loop, including eligible single-basic-block regions in larger functions. When an owned, unique, full-length input is nonaliased, fused execution can reuse its backing buffer instead of allocating a result; eligible integer self-transformations of SoA columns also support consuming writeback.
+Rank-one numerical arrays support scalar and singleton broadcasting, bounded expression fusion and guarded buffer reuse. Explicit `SoA[Record]` has independently counted columns and zero-copy projections; ordinary `Array` remains row-oriented. `Dict` is unordered; `OrderedDict` is not implemented.
 
-Noncapturing named functions are first-class values for concrete scalar signatures (`Fn[i64, i64]`, for example). Known callback identities specialize to direct calls, with runtime dispatch as a fallback. The provisional ordinary Sirius module [`Std.FunctionalCore`](stdlib/Std/FunctionalCore.sirius) provides ordinary generic `map(values, callback)`, `map_same` and `map_append`. `map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]` constructs its own typed result, including for empty inputs. Named parameters are inferred from argument types; unannotated structural specialization remains available. Ordinary and generic functions with omitted results now infer from the same concrete body checker, with signature caching and recursive-cycle diagnostics. The former built-in `map` is renamed `map_intrinsic` as a broadcasting/performance reference; `map` is no longer reserved. Checked reads and unique-buffer writes of ordinary trivial cells now use general inline helpers, substantially reducing per-cell overhead without dropping checks. `Array[T].with_capacity(n)` reserves storage for an empty typed ordinary array, including managed elements, without exposing uninitialized cells. Appending a trivial cell into a unique ordinary buffer with spare capacity now uses a checked inline path; growth and CoW keep their original runtime path.
+Linked modules support named generics and blind structural specialization. Named noncapturing scalar `Fn` values enable ordinary generic `map` in [`Std.FunctionalCore`](stdlib/Std/FunctionalCore.sirius); `map_intrinsic` remains a broadcasting reference. The library uses an explicit source root.
 
-Important gaps: defined floating reduction order, fusion and reuse across mapped callbacks, C strings and aggregate FFI, floating division fusion, consuming floating SoA column wrappers, managed callback signatures, generic function references and general generics, multidimensional broadcasting and general cross-block kernel planning, complete Unicode semantics, library-based dictionaries, and the MIR interpreter. `Dict` is an unordered mapping with content equality; iteration currently follows hash slots and has no ordering guarantee. A distinct `OrderedDict` is deferred and not implemented. Explicit `SoA[Record]` supports independently counted ordinary columns, including managed and composite field types, with `rows.field[!i]` for cell reads and writes on mutable roots, and visible row gather/scatter operations. Standalone `rows.field` returns a zero-copy ordinary array value with independent CoW. Whole-column assignment shares or transfers a matching array after checking equal lengths. Shared column writes detach only the selected column; row operations still touch all columns. Record-valued columns remain ordinary arrays; nested SoA must be explicit. Explicit SoA uses inline ordinary array columns and needs no special runtime flag; ordinary `Array` remains row-oriented. The historical automatic-layout experiment still requires `-DSIRIUS_EXPERIMENTAL_SOA`. See [runtime details](runtime/README.md#experimental-soa). See [implemented language subset](docs/LANGUAGE_SUBSET.md) for syntax, precise restrictions and divergences from the design.
+Important gaps include MIR interpretation, multidimensional arrays, managed callback signatures, general generics and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
 
 ## Repository map
 
@@ -71,12 +71,12 @@ Important gaps: defined floating reduction order, fusion and reuse across mapped
 | [`runtime/`](runtime/) | C11 runtime and ABI shared by the compiler and emitted programs |
 | [`tests/`](tests/) | Native execution, invalid-program, ownership and bootstrap regression suites; Sirius drivers in `tests/drivers/` |
 | [`tools/`](tools/) | Python build, test, bootstrap and profiling utilities |
-| [`benchmarks/`](benchmarks/) | Lexer, frame-size and ownership workloads and measurements |
+| [`benchmarks/`](benchmarks) | Workloads and [benchmark protocols](benchmarks/README.md) |
 | [`examples/`](examples/) | Six verified examples plus older programs awaiting porting; see the [example index](examples/README.md) |
-| [`stdlib/`](stdlib/) | Historical `Std` modules awaiting porting; **not a supported library** |
-| [`docs/`](docs/) | Implementation references and historical documentation |
+| [`stdlib/`](stdlib/) | Provisional `Std.FunctionalCore` and historical modules awaiting porting |
+| [`docs/`](docs/) | Current implementation and tooling references |
 
-Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius` → C11. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [compiler internals](docs/COMPILER_INTERNALS.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.
+Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius` → C11. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.
 
 ## Development and verification
 
@@ -94,7 +94,7 @@ python tools/test_all.py --audit-compiler
 python tools/generate_bootstrap.py --audit-compiler --check
 ```
 
-Auditing checks reference credits and leaks on normal process exit. Optional sampled ownership-graph scans reconcile ARC credits with actual heap edges and owning physical frame roots at function or prepared MIR instruction boundaries. An opt-in `--loan-audit` emission mode additionally checks logical borrowed-reference provenance, physical slot generations, lexical exits and direct-call origin tokens. A separate `--slot-audit` dense reference and static checker verify logical occupancy and ordered operands in ordinary reused C without using the allocator’s intervals. `--escape-report` adds reporting-only backing-allocation exposure and cycle metadata for [site measurements](benchmarks/escape/README.md). The experimental `--static-literals` emission mode pools immutable literal strings using a separate opt-in ABI; see [allocation and timing measurements](benchmarks/static_literals/README.md). For compiler overrides, audit intervals, alternate ownership modes and benchmarks, see [build, test and audit tooling](docs/TOOLING.md) and [runtime contracts](runtime/README.md).
+Auditing checks reference credits and leaks on normal process exit. Optional sampled ownership-graph scans reconcile ARC credits with actual heap edges and owning physical frame roots at function or prepared MIR instruction boundaries. An opt-in `--loan-audit` emission mode additionally checks logical borrowed-reference provenance, physical slot generations, lexical exits and direct-call origin tokens. A separate `--slot-audit` dense reference and static checker verify logical occupancy and ordered operands in ordinary reused C without using the allocator’s intervals. `--escape-report` adds reporting-only backing-allocation exposure and cycle metadata for [escape benchmark protocol](benchmarks/escape/README.md). The experimental `--static-literals` emission mode pools immutable literal strings using a separate opt-in ABI; see [static literals benchmark protocol](benchmarks/static_literals/README.md). For compiler overrides, audit intervals, alternate ownership modes and benchmarks, see [build, test and audit tooling](docs/TOOLING.md) and [runtime contracts](runtime/README.md).
 
 ## Documentation
 
@@ -105,8 +105,9 @@ Auditing checks reference credits and leaks on normal process exit. Optional sam
 | [Language implementation](docs/LANGUAGE_IMPLEMENTATION.md) | Typed IR, ownership passes, borrowing, verification, physical layouts and implementation proposals |
 | [Build, test and audit tooling](docs/TOOLING.md) | CLI, compiler selection, bootstrap, auditing and profiling |
 | [Runtime contracts](runtime/README.md) | C ABI, ownership transfers and audit instrumentation |
-| [TODO.md](TODO.md) | Development priorities and evidence for remaining work |
+| [TODO.md](TODO.md) | Active development priorities |
 | [AGENTS.md](AGENTS.md) | Contributor and implementation directives |
-| Historical documentation (pre-removal revisions) | Original compiler feature inventory and reuse notes; not current specifications |
+| [Specialization](docs/generics.md) | Concrete body checking, result inference and module lifetimes |
+| [Benchmarks](benchmarks/README.md) | Reproducible measurement procedures |
 
 The design document is authoritative for intended semantics. The implementation and tests establish current behavior. Historical compiler documentation, examples and library sources should be used selectively as porting references, not as evidence of implemented features.

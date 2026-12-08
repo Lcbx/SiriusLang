@@ -292,8 +292,7 @@ infer this result; independently untyped operands may require a return
 annotation. Strict floating addition, subtraction, multiplication, negation
 and explicit FMA can fuse and use guarded buffer reuse. Floating module
 constants, floating dictionary keys, other numeric widths and deterministic
-reductions are pending. See [FMA validation](../benchmarks/numerics/fma.md).
-See [scalar validation](../benchmarks/numerics/f64-scalar.md).
+reductions are pending.
 
 ## Enums, unions, matching and equality
 
@@ -570,26 +569,23 @@ remainder are rejected. `fma` accepts three compatible operands; all array
 lengths must agree or be singleton (zero with singleton yields zero), and the
 whole shape is checked before computing cells. Float results are ordinary
 generic arrays.
-See [floating array kernels](../benchmarks/numerics/f64-array.md).
-Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused integer and floating operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check. See [column kernel reuse](../benchmarks/numerics/soa-kernel-reuse.md).
+Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused integer and floating operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check.
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
 expressions can fuse two or more integer wrapping or strict binary64 operations
 (`+`, `-`, `*`, unary `-`, plus explicit `fma` for floating values) into a single result, including direct column
 replacement in larger functions. Floating kernels preserve operation order,
-rounding and signed zeros; no implicit FMA or reassociation. See
-[floating fusion](../benchmarks/numerics/f64-fusion.md).
+rounding and signed zeros; no implicit FMA or reassociation.
+
 The optimizer requires a dependency-closed single-basic-block region with no
 escaping intermediate definitions. Division, remainder, observable effects
 and control-flow edges remain boundaries. Not all expressions are eligible;
-nonselected operations retain ordinary evaluation. See [fusion](../benchmarks/numerics/array-fusion.md)
-and [regions](../benchmarks/numerics/array-regions.md), and [buffer reuse](../benchmarks/numerics/array-reuse.md).
+nonselected operations retain ordinary evaluation.
 Nested arrays and direct SoA arithmetic are not numeric operands. Use
 `Array[i64]()` or `Array[f64]()` for an empty arithmetic operand without an expected type.
 Result inference handles homogeneous numeric literals and parameter-derived
 arrays; a generic result depending on two independent untyped operands
-can still require an explicit return annotation. See
-[arithmetic kernels](../benchmarks/numerics/array-arithmetic.md).
+can still require an explicit return annotation.
 
 An empty literal `[]` takes its element type from an expected array type in an
 annotated binding, reassignment to a mutable array binding, typed return,
