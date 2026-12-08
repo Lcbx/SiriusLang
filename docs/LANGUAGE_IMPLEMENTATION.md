@@ -909,7 +909,10 @@ The full-module checker uses base zero. An unresolved dependency suspends
 the attempt; an explicit depth-first worklist resolves it and retries only
 that body. Repeated suspensions can resume from one transaction-local body
 checkpoint, retaining lexical and semantic prefix facts but not a type-table
-or resolver snapshot. The first suspension and nested jobs while a checkpoint
+or resolver snapshot. The two mutable i64 prefix arrays (types and references)
+are held separately from the borrowed continuation and transferred to the
+checker through ordinary inferred ownership; the worklist releases its old
+credits before resuming. The first suspension and nested jobs while a checkpoint
 is occupied replay normally. Active signatures detect recursive inference cycles, while cached
 signatures avoid rechecking completed dependencies. There is no native checker
 nesting limit. The inferred generic and reachable MIR budgets remain independent

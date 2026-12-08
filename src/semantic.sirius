@@ -145,7 +145,8 @@ rec Binding(node: i64, mutable: bool, depth: i64)
 # A retry can resume at the blocked node, whose prefix has completed. These
 # are body-local facts and lexical/context state, never a type-table or
 # resolver snapshot. The dependency transaction supplies the grown table.
-rec BodyContinuation(nodes: Array[Parser.Node], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_coverage: Dict[i64, Array[bool]], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], requests: Array[SpecializationRequest], contexts: Dict[i64, i64], collection_methods: Dict[i64, i64], checked_column_receivers: Dict[i64, bool], assignment_contexts: Dict[i64, i64], bindings: Dict[string, Binding], scopes: Array[Dict[string, Binding]], depth: i64, instance_result: i64)
+# Type/reference prefixes travel separately as owned checker arguments.
+rec BodyContinuation(nodes: Array[Parser.Node], constructor_calls: Dict[i64, Constructor], match_coverage: Dict[i64, Array[bool]], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], requests: Array[SpecializationRequest], contexts: Dict[i64, i64], collection_methods: Dict[i64, i64], checked_column_receivers: Dict[i64, bool], assignment_contexts: Dict[i64, i64], bindings: Dict[string, Binding], scopes: Array[Dict[string, Binding]], depth: i64, instance_result: i64)
 rec BodyAttempt(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64, continuation: Array[BodyContinuation])
 
 def finished_body(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64) -> BodyAttempt
@@ -822,6 +823,8 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 	# A root may already have been resolved as an earlier root's dependency.
 	var jobs = Array[ResultJob]()
 	var suspended = Array[BodyContinuation]()
+	var suspended_references = Array[i64]()
+	var suspended_types = Array[i64]()
 	var suspended_depth = 0
 	for root in roots
 		if cached_result(pending, root.demand.target, root.key) != IR.NO_TYPE
@@ -841,18 +844,30 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 				if location.generic
 					pending.generic_count += 1
 			var resume = Array[BodyContinuation]()
+			var resume_references = Array[i64]()
+			var resume_types = Array[i64]()
 			if suspended_depth == depth
 				resume = suspended
 				suspended = []
+				# Swap out the prefix buffers before calling the checker. A borrowed
+				# continuation must not retain them across their next append.
+				let empty_references = resume_references
+				let empty_types = resume_types
+				resume_references = suspended_references
+				resume_types = suspended_types
+				suspended_references = empty_references
+				suspended_types = empty_types
 				suspended_depth = 0
 			# Save only after a repeated suspension, and only one active body.
-			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true, empty, resume, suspended_depth == 0 and job.line >= 0)
+			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true, empty, resume, resume_references, resume_types, suspended_depth == 0 and job.line >= 0)
 			let checked = attempt.checked
 			if attempt.demand.target >= 0
 				# Types used in the blocked argument list may have just been interned.
 				current = checked.type_table
 				if len(attempt.continuation) != 0
 					suspended = attempt.continuation
+					suspended_references = checked.references
+					suspended_types = checked.types
 					suspended_depth = depth
 				jobs[!depth - 1] = ResultJob(job.demand, job.key, checked.line)
 				let child = ResultJob(attempt.demand, result_key(pending, attempt.demand.target, attempt.demand.arguments), -1)
@@ -900,7 +915,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 # Prepared declarations contain only stable type IDs and defining-module
 # namespaces. The caller supplies the current append-only type table, not a
 # saved table snapshot from before other modules or instances were checked.
-def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool, cached_bodies: BodyFacts, resume: Array[BodyContinuation], allow_suspend: bool) -> BodyAttempt
+def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool, cached_bodies: BodyFacts, resume: Array[BodyContinuation], resume_references: Array[i64], resume_types: Array[i64], allow_suspend: bool) -> BodyAttempt
 	var resolver = initial_resolver
 	var demand = no_demand()
 	var type_table = initial_table
@@ -917,8 +932,8 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	var match_coverage = Dict[i64, Array[bool]]()
 	var match_fields = Dict[i64, Array[i64]]()
 	var conversions = Dict[i64, Conversion]()
-	var references = Array[i64]()
-	var types = Array[i64]()
+	var references = resume_references
+	var types = resume_types
 	var requests = Array[SpecializationRequest]()
 	let reuse = len(cached_bodies.ready) != 0
 	if reuse
@@ -1059,8 +1074,6 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	if len(resume) != 0
 		let saved = resume[!0]
 		resolved_nodes = saved.nodes
-		references = saved.references
-		types = saved.types
 		constructor_calls = saved.constructor_calls
 		match_coverage = saved.match_coverage
 		match_fields = saved.match_fields
@@ -1946,7 +1959,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				# Only call/map/function-reference nodes can suspend. They have
 				# not appended a type/reference or changed lexical bindings;
 				# argument conversion updates are idempotent on the retry.
-				let saved = BodyContinuation(resolved_nodes, references, types, constructor_calls, match_coverage, match_fields, conversions, requests, contexts, collection_methods, checked_column_receivers, assignment_contexts, bindings, scopes, depth, instance_result)
+				let saved = BodyContinuation(resolved_nodes, constructor_calls, match_coverage, match_fields, conversions, requests, contexts, collection_methods, checked_column_receivers, assignment_contexts, bindings, scopes, depth, instance_result)
 				return BodyAttempt(failed, initial_resolver, demand, IR.NO_TYPE, [saved])
 			return finished_body(failed, initial_resolver, demand, IR.NO_TYPE)
 		let method_id = collection_methods.get(i) or -1
@@ -2004,7 +2017,7 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 				let id = root.demand.target - base
 				let signature = declarations.signatures[!id]
 				concrete.signatures[!id] = Signature(signature.name, signature.parameters, cached_result(resolver, root.demand.target, root.key), signature.patterns)
-	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false, bodies, [], false)
+	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false, bodies, [], [], [], false)
 	if checked.checked.error != ""
 		return ResolvedCheck(checked.checked, initial_resolver, no_demand(), IR.NO_TYPE)
 	return ResolvedCheck(checked.checked, checked.resolver, checked.demand, checked.result)

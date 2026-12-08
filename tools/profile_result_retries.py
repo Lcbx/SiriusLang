@@ -25,10 +25,12 @@ def instrument_semantic(source):
         raise ValueError('result worklist probe sites no longer match')
     call = calls[0]
     if ', resume, ' in call:
+        prefix_length = ('len(resume_references)' if ', resume, resume_references, ' in call
+                         else 'len(resume[!0].references)')
         prefix = ('\t\t\tvar trace_prefix = 0\n'
                   '\t\t\tvar trace_resumed = 0\n'
                   '\t\t\tif len(resume) != 0\n'
-                  '\t\t\t\ttrace_prefix = len(resume[!0].references)\n'
+                  f'\t\t\t\ttrace_prefix = {prefix_length}\n'
                   '\t\t\t\ttrace_resumed = 1\n')
     elif call.rstrip().endswith(', true, empty)'):
         prefix = '\t\t\tlet trace_prefix = 0\n\t\t\tlet trace_resumed = 0\n'
