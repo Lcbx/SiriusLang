@@ -875,7 +875,11 @@ variables consistently and materializes the declared result in the canonical
 type table. A selected body gets concrete parameter bindings and a local type
 namespace for the same variables. The declaration signature remains unchanged
 throughout checking, including recursive calls; only the checked instance
-published to lowering carries its concrete signature. Both named and blind
+published to lowering carries its concrete signature, stored as a single entry
+with `Checked.signature_base` preserving its defining-module index. The
+full-module signature array is not cloned per selected instance. Result-only
+and failed checks retain the declaration table without publishing an instance.
+Both named and blind
 instances reuse the existing defining-module/argument-ID specialization cache.
 `Std.FunctionalCore.map` uses this path with `Array[R]` construction; no
 `ElementwiseCall` or callback-specific type query is needed.
@@ -914,8 +918,9 @@ The ordinary module check skips those completed bodies and fills the remaining
 body intervals, preserving source-order requests for lowering. This arena
 is temporary, not a persistent instance or type-table cache. Generic bodies
 are still checked again for lowering, but only within their selected node
-interval. The signature table and defining-module metadata remain shared or
-module-wide; this does not eliminate all module-size-dependent work. Multiple
+interval. The selected concrete signature is also body-local. The declaration
+table and defining-module metadata remain module-wide during checking; this
+does not eliminate all module-size-dependent work. Multiple
 missing dependencies may repeat a body prefix.
 Named generic parameters replace the removed provisional callback-result query. See [specialization assessment](generics.md).
 

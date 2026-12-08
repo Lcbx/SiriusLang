@@ -919,7 +919,7 @@ def empty_template() -> IR.Function
 
 def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> IR.Function
 	let node_base = checked.node_base
-	let signature = checked.signatures[!id]
+	let signature = Semantic.checked_signature(checked, id)
 	let parsed = checked.parsed.functions[!id]
 	if parsed.foreign
 		var arguments = Array[i64]()
@@ -1132,7 +1132,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 			if checked.error != ""
 				return IR.plain_module(functions, -1, checked.type_table, environment.module_name + ": " + checked.error, checked.line)
 			table = checked.type_table
-			if checked.signatures[!local_id].result != job.result
+			if Semantic.checked_signature(checked, local_id).result != job.result
 				return IR.plain_module(functions, -1, table, "inconsistent generic result signature", environment.parsed.tokens[!environment.parsed.functions[!local_id].token].line)
 			let discovered = linked_requests(checked, environment.base)
 			requests = discovered.get(job.template) or Array[LinkedRequest]()

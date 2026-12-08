@@ -16,29 +16,31 @@ def main() -> i64
 		return 2
 	let dog = IR.intern_record(prepared.table, [IR.RecordField("barking", IR.TYPE_F64), IR.RecordField("tail_length", IR.TYPE_F64)])
 	let boxed = Semantic.check_prepared(parsed, dog.table, declarations, 0, [dog.id])
-	if boxed.error != "" or boxed.signatures[!0].parameters[!0] != dog.id
+	if boxed.error != "" or Semantic.checked_signature(boxed, 0).parameters[!0] != dog.id
 		return 3
-	let result = boxed.signatures[!0].result
+	let result = Semantic.checked_signature(boxed, 0).result
 	if IR.array_element(boxed.type_table, result) != dog.id
 		return 4
 	let cat = IR.intern_record(boxed.type_table, [IR.RecordField("laziness", IR.TYPE_F64), IR.RecordField("tail_length", IR.TYPE_F64)])
 	let first = Semantic.check_prepared(parsed, cat.table, declarations, 1, [dog.id])
 	let second = Semantic.check_prepared(parsed, first.type_table, declarations, 1, [cat.id])
-	if first.error != "" or second.error != "" or first.signatures[!1].parameters[!0] != dog.id or second.signatures[!1].parameters[!0] != cat.id
+	if first.error != "" or second.error != "" or Semantic.checked_signature(first, 1).parameters[!0] != dog.id or Semantic.checked_signature(second, 1).parameters[!0] != cat.id
 		return 5
 	let bad = Semantic.check_prepared(parsed, second.type_table, declarations, 1, [private_type])
-	if not bad.error.starts_with("unknown record field")
+	if not bad.error.starts_with("unknown record field") or bad.signature_base != 0 or len(bad.signatures) != len(declarations.signatures)
 		return 6
 	let again = Semantic.check_prepared(parsed, bad.type_table, declarations, 0, [cat.id])
-	if again.error != "" or IR.array_element(again.type_table, again.signatures[!0].result) != cat.id or IR.array_element(again.type_table, result) != dog.id
+	if again.error != "" or IR.array_element(again.type_table, Semantic.checked_signature(again, 0).result) != cat.id or IR.array_element(again.type_table, result) != dog.id
 		return 7
 	let identity = Semantic.check_prepared(parsed, again.type_table, declarations, 2, [IR.TYPE_STRING])
-	if identity.error != "" or identity.signatures[!2].result != IR.TYPE_STRING
+	if identity.error != "" or Semantic.checked_signature(identity, 2).result != IR.TYPE_STRING
 		return 8
 	# A nonzero-base selected body retains only its own nodes and facts.
 	# References still carry absolute source IDs, not body-relative IDs.
 	let tail = parsed.functions[!1]
 	let size = tail.end - tail.start
+	if first.signature_base != 1 or second.signature_base != 1 or len(first.signatures) != 1 or len(second.signatures) != 1 or len(boxed.signatures) != 1 or boxed.signature_base != 0
+		return 41
 	if first.node_base != tail.start or first.node_base == 0 or len(first.types) != size or len(first.references) != size or len(first.parsed.nodes) != size
 		return 35
 	if second.node_base != tail.start or len(second.references) != size or len(second.parsed.nodes) != size or len(parsed.nodes) <= size
@@ -66,6 +68,8 @@ def main() -> i64
 	if call_prepared.error != ""
 		return 11
 	let call_checked = Semantic.check_prepared(call_parsed, call_prepared.table, call_prepared.declarations, -1, [])
+	if call_checked.signature_base != 0 or len(call_checked.signatures) != len(call_prepared.declarations.signatures)
+		return 42
 	if call_checked.node_base != 0 or len(call_checked.types) != len(call_parsed.nodes) or len(call_checked.references) != len(call_parsed.nodes)
 		return 40
 	if call_checked.error != "" or len(call_checked.requests) != 2
@@ -78,7 +82,7 @@ def main() -> i64
 	if next_call.caller != 2 or next_call.target != 1 or next_call.result != IR.TYPE_I64 or next_call.origin <= first_call.origin or next_call.arguments[!0] != IR.TYPE_I64 or next_call.arguments[!1] != IR.TYPE_I64
 		return 14
 	let selected = Semantic.check_prepared(call_parsed, call_checked.type_table, call_prepared.declarations, 1, [IR.TYPE_STRING, IR.TYPE_I64])
-	if selected.error != "" or len(selected.requests) != 1
+	if selected.error != "" or len(selected.requests) != 1 or selected.signature_base != 1 or len(selected.signatures) != 1
 		return 15
 	let recursive = selected.requests[!0]
 	if recursive.caller != 1 or recursive.target != 1 or recursive.arguments[!0] != IR.TYPE_STRING or recursive.result != IR.TYPE_I64
@@ -109,7 +113,7 @@ def main() -> i64
 	if (resolved.resolver.results.get(Semantic.specialization_key(40, [IR.TYPE_BOOL])) or IR.NO_TYPE) != type or (resolved.resolver.results.get(Semantic.specialization_key(41, [IR.TYPE_BOOL])) or IR.NO_TYPE) != type
 		return 22
 	let rechecked = Semantic.check_resolving(demand_parsed, resolved.checked.type_table, demand.declarations, 1, [IR.TYPE_BOOL], resolved.resolver, 40)
-	if rechecked.checked.error != "" or rechecked.checked.signatures[!1].result != type or len(rechecked.resolver.results) != 2
+	if rechecked.checked.error != "" or Semantic.checked_signature(rechecked.checked, 1).result != type or len(rechecked.resolver.results) != 2
 		return 23
 	# A successful ordinary result must not escape a failed module check.
 	# The generic-instance budget counts only inferred generic signatures.
