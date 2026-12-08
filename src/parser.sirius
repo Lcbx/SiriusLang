@@ -404,16 +404,16 @@ def named_primary(initial: State, token: i64) -> Parsed
 		# Keep its name out of the expression arena: no first-class Fn is needed.
 		var callback = -1
 		var callback_qualifier = -1
-		if next.tokens[!token].end - next.tokens[!token].start == 3 and span_matches(next.source, next.tokens[!token], "map")
+		if next.tokens[!token].end - next.tokens[!token].start == 13 and span_matches(next.source, next.tokens[!token], "map_intrinsic")
 			if current(next).kind != Lex.TokenKind.index(Lex.Name)
-				return Parsed(fail(next, "map requires a named scalar callback"), -1)
+				return Parsed(fail(next, "map_intrinsic requires a named scalar callback"), -1)
 			callback = next.index
 			next.index += 1
 			if matches(next, ".")
 				callback_qualifier = callback
 				next.index += 1
 				if current(next).kind != Lex.TokenKind.index(Lex.Name)
-					return Parsed(fail(next, "map requires a named scalar callback"), -1)
+					return Parsed(fail(next, "map_intrinsic requires a named scalar callback"), -1)
 				callback = next.index
 				next.index += 1
 			next = expect(next, ",")
@@ -712,6 +712,12 @@ def annotation(p: State) -> State
 	var result = p
 	if matches(result, "Fn")
 		result.index += 1
+		if matches(result, ".")
+			result.index += 1
+			result = expect(result, "result_type")
+			result = expect(result, "(")
+			result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "function binding")
+			return expect(result, ")")
 		result = expect(result, "[")
 		result = annotation(result)
 		while result.error == "" and matches(result, ",")

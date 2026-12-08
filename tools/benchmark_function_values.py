@@ -40,7 +40,7 @@ def main():
         shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
         expected = f'{1+2*a.passes}\n{a.size+2*a.passes}\n{a.size}\n'.encode()
         variants = []
-        for name, expr in [('intrinsic', 'map(step, values)'), ('library', 'F.map_same(values, step)')]:
+        for name, expr in [('intrinsic', 'map_intrinsic(step, values)'), ('library', 'F.map_same(values, step)')]:
             source, generated = root/'Main.sirius', root/(name+'.c')
             source.write_text(('import Std.FunctionalCore alias F\n' if name == 'library' else '') + f'''def step(x: f64) -> f64
 	return x + 2.0

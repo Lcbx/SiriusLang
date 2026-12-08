@@ -47,11 +47,11 @@ def recurse(x: i64) -> i64
 	return 1 + recurse(x - 1)
 
 def local_alloc(x: i64) -> i64
-	let values = map(twice, [x, x + 1])
+	let values = map_intrinsic(twice, [x, x + 1])
 	return values[!1]
 
 def roots(x: Array[f64])
-	return map(sqrt, x)
+	return map_intrinsic(sqrt, x)
 
 def mark(x: i64) -> i64
 	print(x)
@@ -63,38 +63,38 @@ def dangerous(x: i64, y: i64) -> i64
 BODY = '''def main() -> i64
 	var a = [-7, 0, 5]
 	let saved = a
-	a = map(twice, a)
+	a = map_intrinsic(twice, a)
 	print(a[!0])
 	print(saved[!0])
 	print(a[!2])
-	let c = map(choose, [false, true, true], a, [-1])
+	let c = map_intrinsic(choose, [false, true, true], a, [-1])
 	print(c[!0])
 	print(c[!1])
 	print(c[!2])
-	let flags = map(invert, map(negative, saved))
+	let flags = map_intrinsic(invert, map_intrinsic(negative, saved))
 	print(flags[!0])
 	print(flags[!1])
 	print(flags[!2])
 	let r = roots([4.0, 9.0, 16.0])
 	print(r[!0])
 	print(r[!2])
-	let q = map(blend, saved, [0.5], [true, false, true], 2.0)
+	let q = map_intrinsic(blend, saved, [0.5], [true, false, true], 2.0)
 	print(q[!0])
 	print(q[!1])
 	print(q[!2])
-	let f = map(flip, [(-9223372036854775807 - 1), 4])
+	let f = map_intrinsic(flip, [(-9223372036854775807 - 1), 4])
 	print(f[!0])
 	print(f[!1])
-	let recursed = map(recurse, [1, 3])
+	let recursed = map_intrinsic(recurse, [1, 3])
 	print(recursed[!1])
-	let nested = map(local_alloc, [3, 5])
+	let nested = map_intrinsic(local_alloc, [3, 5])
 	print(nested[!0])
 	print(nested[!1])
-	let empty = map(dangerous, Array[i64](), 0)
+	let empty = map_intrinsic(dangerous, Array[i64](), 0)
 	print(len(empty))
-	print(len(map(blend, [0], Array[f64](), true, 0.0)))
-	print(len(map(invert, Array[bool]())))
-	let ordered = map(choose, [true], mark(11), mark(12))
+	print(len(map_intrinsic(blend, [0], Array[f64](), true, 0.0)))
+	print(len(map_intrinsic(invert, Array[bool]())))
+	let ordered = map_intrinsic(choose, [true], mark(11), mark(12))
 	print(ordered[!0])
 	return 0
 '''
@@ -145,38 +145,38 @@ def main():
         # Sirius names must resolve by the ordinary module visibility rules.
         (root/'Native.sirius').write_text(NATIVE + 'extern C def hidden(x: i64) -> i64\n')
         (root/'Other.sirius').write_text('import Native alias N\ndef identity(x)\n\treturn x\nexport def root(x: f64) -> f64\n\treturn N.sqrt(x)\n')
-        (root/'Main.sirius').write_text('import Other alias O\nimport Native alias N\ndef main() -> i64\n\tlet a = map(O.root, [9.0, 16.0])\n\tlet b = map(N.blend, [-2], a, true, 1.0)\n\tprint(b[!0])\n\tprint(b[!1])\n\treturn 0\n')
+        (root/'Main.sirius').write_text('import Other alias O\nimport Native alias N\ndef main() -> i64\n\tlet a = map_intrinsic(O.root, [9.0, 16.0])\n\tlet b = map_intrinsic(N.blend, [-2], a, true, 1.0)\n\tprint(b[!0])\n\tprint(b[!1])\n\treturn 0\n')
         result = compile_source('--compile-modules', root, 'Main')
         assert result.returncode == 0, result
         native(b'1\n2\n')
-        (root/'Main.sirius').write_text('import Native alias N\ndef main() -> i64\n\tlet a = map(N.hidden, [1])\n\treturn 0\n')
+        (root/'Main.sirius').write_text('import Native alias N\ndef main() -> i64\n\tlet a = map_intrinsic(N.hidden, [1])\n\treturn 0\n')
         result = compile_source('--compile-modules', root, 'Main')
         assert result.returncode == 1 and b'visible named scalar function' in result.stderr, result
         # Invalid maps, including hidden effects in reachable recursive callees.
         prefix = NATIVE + FUNCTIONS
         invalid = [
-            ('map(missing, [1])', b'visible named scalar function'),
-            ('map(twice, 1)', b'requires at least one array'),
-            ('map(twice, [1.0])', b'scalar argument type mismatch'),
-            ('map(twice, [[1]])', b'scalar argument type mismatch'),
-            ('map(twice, [1], [2])', b'argument count mismatch'),
-            ('map(twice,)', b'argument count mismatch'),
-            ('map(twice(1), [1])', b'expected'),
-            ('map(mark, [1])', b'map callback must be pure'),
-            ('map(roots, [1.0])', b'concrete scalar callback'),
+            ('map_intrinsic(missing, [1])', b'visible named scalar function'),
+            ('map_intrinsic(twice, 1)', b'requires at least one array'),
+            ('map_intrinsic(twice, [1.0])', b'scalar argument type mismatch'),
+            ('map_intrinsic(twice, [[1]])', b'scalar argument type mismatch'),
+            ('map_intrinsic(twice, [1], [2])', b'argument count mismatch'),
+            ('map_intrinsic(twice,)', b'argument count mismatch'),
+            ('map_intrinsic(twice(1), [1])', b'expected'),
+            ('map_intrinsic(mark, [1])', b'map callback must be pure'),
+            ('map_intrinsic(roots, [1.0])', b'concrete scalar callback'),
         ]
         for expression, error in invalid:
             source.write_text(prefix + 'def main() -> i64\n\tlet a = ' + expression + '\n\treturn 0\n')
             result = compile_source(source)
             assert result.returncode == 1 and error in result.stderr and not generated.exists(), (expression, result)
-        source.write_text(prefix + 'def effect(x: i64) -> i64\n\tif x == 0\n\t\treturn mark(x)\n\treturn indirect(x - 1)\ndef indirect(x: i64) -> i64\n\treturn effect(x)\ndef main() -> i64\n\tlet a = map(indirect, Array[i64]())\n\treturn 0\n')
+        source.write_text(prefix + 'def effect(x: i64) -> i64\n\tif x == 0\n\t\treturn mark(x)\n\treturn indirect(x - 1)\ndef indirect(x: i64) -> i64\n\treturn effect(x)\ndef main() -> i64\n\tlet a = map_intrinsic(indirect, Array[i64]())\n\treturn 0\n')
         result = compile_source(source)
         assert result.returncode == 1 and b'map callback must be pure: mark' in result.stderr, result
         # Shape checks must precede callback traps. Empty maps above do not
         # evaluate the integer division callback even with a zero divisor.
-        for expr, error in [('map(dangerous, [1,2], [0,0,0])', b'array shape mismatch'),
-                            ('map(dangerous, [1,2], 0)', b'division by zero'),
-                            ('map(dangerous, Array[i64](), [0,0])', b'array shape mismatch')]:
+        for expr, error in [('map_intrinsic(dangerous, [1,2], [0,0,0])', b'array shape mismatch'),
+                            ('map_intrinsic(dangerous, [1,2], 0)', b'division by zero'),
+                            ('map_intrinsic(dangerous, Array[i64](), [0,0])', b'array shape mismatch')]:
             source.write_text(prefix + 'def main() -> i64\n\tlet a = ' + expr + '\n\treturn len(a)\n')
             assert compile_source(source).returncode == 0
             compile_c(cc, generated, binary, cache.runtime())

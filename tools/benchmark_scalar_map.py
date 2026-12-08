@@ -58,7 +58,7 @@ def main():
     static double multiply_add(double a, double b, double c) { return fma(a, b, c); }
 """
 extern C def multiply_add(a: f64, b: f64, c: f64) -> f64
-''' + base.replace('fma(a, 3.0, b)', 'map(multiply_add, a, 3.0, b)')
+''' + base.replace('fma(a, 3.0, b)', 'map_intrinsic(multiply_add, a, 3.0, b)')
                 source.write_text(text)
                 run([compiler, source, generated])
                 binary, profile = executable_path(root/name), executable_path(root/(name+'-profile'))

@@ -5,6 +5,7 @@ import lexer alias Lex
 # A result_parameter >= 0 identifies the argument supplying an inferred
 # result. result_path is a series of record fields or indexed lookups; the
 # empty string denotes [!index]; "$result" denotes a function result.
+# "$array" constructs an ordinary array of the projected type.
 # Neither spelling is a valid record field name.
 # Resolve the path against concrete argument types at each call site, before
 # checking an instantiated body. Annotations keep result_parameter == -1.
@@ -47,7 +48,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 	for declaration in parsed.constants
 		let target = name(parsed, declaration.token)
 		result.error_line = parsed.tokens[!declaration.token].line
-		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 3 and target == "map") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
+		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
 			return constant_error(result, "duplicate or reserved constant: " + target)
 		reserved = reserved.insert(target, true)
 		let token = parsed.tokens[!declaration.value_token]
@@ -243,41 +244,92 @@ def context_for(parsed: Parser.State, expression: i64, expected: i64, table: IR.
 # Unknown/invalid operations are rejected when the concrete call is checked.
 rec ResultRule(type: i64, parameter: i64, path: Array[string])
 
+# One projection step is shared by read-only inference and materialization.
+def projection_step(table: IR.TypeTable, current: i64, step: string) -> i64
+	if step == "$result"
+		if not IR.is_function(table, current)
+			return IR.NO_TYPE
+		return table.entries[!current].payload
+	if step == "$array"
+		return IR.find_array(table, current)
+	if step == ""
+		if IR.is_array(table, current)
+			return IR.array_element(table, current)
+		if IR.is_dict(table, current)
+			return IR.dict_value(table, current)
+		return IR.NO_TYPE
+	let column = IR.is_soa(table, current)
+	var base = current
+	if column
+		base = IR.array_element(table, current)
+	let index = IR.field_index(table, base, step)
+	if index < 0
+		return IR.NO_TYPE
+	let field = table.entries[!base].fields[!index].type
+	if column
+		return IR.find_array(table, field)
+	return field
+
 def projected_result(table: IR.TypeTable, type: i64, path: Array[string]) -> i64
 	var current = type
 	for step in path
-		if step == "$result"
-			if not IR.is_function(table, current)
-				return IR.NO_TYPE
-			current = table.entries[!current].payload
-		elif step == ""
-			if IR.is_array(table, current)
-				current = IR.array_element(table, current)
-			elif IR.is_dict(table, current)
-				current = IR.dict_value(table, current)
-			else
-				return IR.NO_TYPE
-		else
-			let column = IR.is_soa(table, current)
-			if column
-				current = IR.array_element(table, current)
-			let index = IR.field_index(table, current, step)
-			if index < 0
-				return IR.NO_TYPE
-			current = table.entries[!current].fields[!index].type
-			if column
-				current = IR.find_array(table, current)
+		current = projection_step(table, current, step)
+		if current == IR.NO_TYPE
+			return current
 	return current
 
+# Construct descriptors only when a result rule is instantiated. The rule
+# itself contains no caller-specific type IDs for constructed types.
+def materialize_projection(table: IR.TypeTable, type: i64, path: Array[string]) -> IR.InternedType
+	var result = table
+	var current = type
+	for step in path
+		if step == "$array"
+			let array = IR.intern_array(result, current)
+			result = array.table
+			current = array.id
+		else
+			current = projection_step(result, current, step)
+		if current == IR.NO_TYPE
+			break
+	return IR.InternedType(result, current)
+
 def append_projection(table: IR.TypeTable, rule: ResultRule, path: Array[string]) -> ResultRule
-	if rule.parameter >= 0
+	if rule.parameter >= 0 or rule.type != IR.NO_TYPE
 		var combined = rule.path
 		for step in path
 			combined = combined.append(step)
-		return ResultRule(IR.NO_TYPE, rule.parameter, combined)
-	if rule.type != IR.NO_TYPE
-		return ResultRule(projected_result(table, rule.type, path), -1, [])
+		if rule.parameter >= 0
+			return ResultRule(IR.NO_TYPE, rule.parameter, combined)
+		let concrete = projected_result(table, rule.type, combined)
+		if concrete != IR.NO_TYPE
+			return ResultRule(concrete, -1, [])
+		# An array descriptor may not yet exist. Defer construction to the
+		# signature resolver instead of requiring a dummy array literal.
+		for step in combined
+			if step == "$array"
+				return ResultRule(rule.type, -1, combined)
 	return ResultRule(IR.NO_TYPE, -1, [])
+
+# The initial type query is intentionally restricted to the element type of
+# a local ordinary-array constructor. Parser.annotation has verified its
+# syntax; normal type resolution still rejects it in nonlocal annotations.
+def callback_array_token(parsed: Parser.State, token: i64) -> i64
+	if token < 0 or token + 8 >= len(parsed.tokens)
+		return -1
+	if name_matches(parsed, token, "Array") and name_matches(parsed, token + 1, "[") and name_matches(parsed, token + 2, "Fn") and name_matches(parsed, token + 3, ".") and name_matches(parsed, token + 4, "result_type") and name_matches(parsed, token + 5, "(") and name_matches(parsed, token + 7, ")") and name_matches(parsed, token + 8, "]")
+		return token + 6
+	return -1
+
+def resolve_array_constructor(parsed: Parser.State, token: i64, table: IR.TypeTable, records: Dict[string, i64], bindings: Dict[string, Binding], types: Array[i64]) -> ResolvedType
+	let callback = callback_array_token(parsed, token)
+	if callback < 0
+		return resolve_type(parsed, token, table, records)
+	let binding = bindings.get(name(parsed, callback)) or Binding(-1, false, -1)
+	if binding.node < 0 or not IR.is_function(table, types[!binding.node])
+		return ResolvedType(table, IR.NO_TYPE, token)
+	let array = IR.intern_array(table, table.entries[!types[!binding.node]].payload)
+	return ResolvedType(array.table, array.id, token + 9)
 
 def constant_rule(parsed: Parser.State, target: string) -> ResultRule
 	let value = parsed.constant_values.get(target) else return ResultRule(IR.NO_TYPE, -1, [])
@@ -286,7 +338,7 @@ def constant_rule(parsed: Parser.State, target: string) -> ResultRule
 def known_rule_type(table: IR.TypeTable, rule: ResultRule, parameters: Array[i64]) -> i64
 	if rule.parameter >= 0 and rule.parameter < len(parameters)
 		return projected_result(table, parameters[!rule.parameter], rule.path)
-	return rule.type
+	return projected_result(table, rule.type, rule.path)
 
 def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, locals: Dict[string, ResultRule], parameters: Array[i64]) -> ResultRule
 	if expression < 0
@@ -306,6 +358,10 @@ def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array
 		return ResultRule(IR.TYPE_STRING, -1, [])
 	# Recognize homogeneous numeric literals and explicit empty numeric arrays.
 	if Parser.kind_is(node.kind, Parser.ArrayLiteral()) or Parser.kind_is(node.kind, Parser.ArrayCapacity())
+		let callback = callback_array_token(parsed, node.token)
+		if callback >= 0
+			let rule = locals.get(name(parsed, callback)) or ResultRule(IR.NO_TYPE, -1, [])
+			return append_projection(table, rule, ["$result", "$array"])
 		if name_matches(parsed, node.token, "Array") and name_matches(parsed, node.token + 3, "]")
 			if name_matches(parsed, node.token + 2, "i64")
 				return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
@@ -487,7 +543,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	# canonical descriptors. A bare label call is valid only when unambiguous.
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
-		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 3 and target == "map") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
@@ -540,7 +596,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				error = "duplicate record or enum: " + target
 			elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 				error = "record name conflicts with enum label: " + target
-			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (len(target) == 2 and target == "Fn") or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or (len(target) == 3 and target == "map") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (len(target) == 2 and target == "Fn") or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
 				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!record.token].line)
@@ -578,7 +634,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			error = "function name conflicts with type: " + target
 		elif (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE
 			error = "function name conflicts with enum label: " + target
-		elif (len(target) == 2 and target == "Fn") or target == "i64" or target == "f64" or target == "len" or (len(target) == 3 and target == "map") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		elif (len(target) == 2 and target == "Fn") or target == "i64" or target == "f64" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 			error = "reserved builtin function: " + target
 		var parameters = Array[i64]()
 		var parameter_id = 0
@@ -651,9 +707,15 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			if rule.type != IR.NO_TYPE or rule.parameter >= 0
 				var result = rule.type
 				if rule.parameter >= 0 and signatures[!fid].parameters[!rule.parameter] != IR.NO_TYPE
-					result = projected_result(type_table, signatures[!fid].parameters[!rule.parameter], rule.path)
-					if result == IR.NO_TYPE
-						return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "invalid inferred result projection", parsed.tokens[!function.token].line)
+					let projected = materialize_projection(type_table, signatures[!fid].parameters[!rule.parameter], rule.path)
+					type_table = projected.table
+					result = projected.id
+				elif rule.parameter < 0 and len(rule.path) != 0
+					let projected = materialize_projection(type_table, rule.type, rule.path)
+					type_table = projected.table
+					result = projected.id
+				if result == IR.NO_TYPE and (rule.parameter < 0 or signatures[!fid].parameters[!rule.parameter] != IR.NO_TYPE)
+					return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "invalid inferred result projection", parsed.tokens[!function.token].line)
 				signatures[!fid] = Signature(signatures[!fid].name, signatures[!fid].parameters, result, rule.parameter, rule.path)
 				progress = true
 		if not progress
@@ -669,7 +731,9 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 		if signature.result_parameter >= 0
 			let pos = signature.result_parameter
 			if pos < len(signature.parameters) and signature.parameters[!pos] != IR.NO_TYPE
-				signatures[!selected] = Signature(signature.name, signature.parameters, projected_result(type_table, signature.parameters[!pos], signature.result_path), pos, signature.result_path)
+				let projected = materialize_projection(type_table, signature.parameters[!pos], signature.result_path)
+				type_table = projected.table
+				signatures[!selected] = Signature(signature.name, signature.parameters, projected.id, pos, signature.result_path)
 	# Seed expected types for expression trees that need context before their
 	# children are checked (notably arrays with mixed union alternatives).
 	var contexts = Dict[i64, i64]()
@@ -955,7 +1019,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.ArrayCapacity
-				let resolved = resolve_type(parsed, node.token, type_table, record_types)
+				let resolved = resolve_array_constructor(parsed, node.token, type_table, record_types, bindings, types)
 				type_table = resolved.table
 				type = resolved.type
 				if not IR.is_array(type_table, type) or IR.is_soa(type_table, type) or types[!node.left] != integer
@@ -963,7 +1027,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			Parser.ArrayLiteral
 				var element = integer
 				if name_matches(parsed, node.token, "Array") or name_matches(parsed, node.token, "SoA")
-					let resolved = resolve_type(parsed, node.token, type_table, record_types)
+					let resolved = resolve_array_constructor(parsed, node.token, type_table, record_types, bindings, types)
 					type_table = resolved.table
 					type = resolved.type
 					element = IR.array_element(type_table, type)
@@ -1140,13 +1204,13 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				let target = call_name(parsed, i)
 				reference = functions.get(target) or -1
 				if (bindings.get(target) or Binding(-1, false, -1)).node >= 0 or reference < 0
-					error = "map requires a visible named scalar function: " + target
+					error = "map_intrinsic requires a visible named scalar function: " + target
 				else
 					let signature = signatures[!reference]
 					if generic_signature(signature) or not IR.foreign_scalar(signature.result)
-						error = "map requires a concrete scalar callback: " + target
+						error = "map_intrinsic requires a concrete scalar callback: " + target
 					elif node.right != len(signature.parameters) or node.right == 0
-						error = "map argument count mismatch: " + target
+						error = "map_intrinsic argument count mismatch: " + target
 					else
 						var argument = node.left
 						var position = node.right
@@ -1161,7 +1225,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 								has_array = true
 							argument = parsed.nodes[!argument].right
 						if not has_array and error == ""
-							error = "map requires at least one array"
+							error = "map_intrinsic requires at least one array"
 						if error == ""
 							type = IR.find_array(type_table, signature.result)
 			Parser.Call
@@ -1233,7 +1297,9 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 									var base_type = types[!item]
 									if parameters[!parameter] != IR.NO_TYPE
 										base_type = parameters[!parameter]
-									type = projected_result(type_table, base_type, signatures[!reference].result_path)
+									let projected = materialize_projection(type_table, base_type, signatures[!reference].result_path)
+									type_table = projected.table
+									type = projected.id
 									if type == IR.NO_TYPE
 										error = "invalid inferred result projection: " + target
 								argument = parsed.nodes[!argument].right

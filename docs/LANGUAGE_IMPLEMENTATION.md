@@ -704,7 +704,7 @@ walks distinct array operands, ignoring scalar operands. Scalar C calls and
 fused cell expressions share the emitter call builder. Standalone array
 intrinsics use a generated fresh-result traversal rather than operation-specific
 runtime code. The public `fma`
-name remains reserved pending migration to the library. Named scalar `map`
+name remains reserved pending migration to the library. Named scalar `map_intrinsic` (formerly `map`)
 uses typed `ElementwiseCall` with a resolved function ID and ordered slots.
 The same array traversal generator handles mixed scalar signatures, with
 one helper per callback, direct scalar calls, shape validation before
@@ -900,6 +900,19 @@ instruction bound retains ordinary dispatch when exhausted. The original
 functions remain valid dynamic fallbacks. Managed signatures are not yet
 admitted to `Fn`, so dynamic calls require no new ownership convention.
 
+Generic return rules already describe parameter projections (record fields,
+indexed values and the `$result` of a function signature). A `$array` step
+now constructs an ordinary array descriptor when the rule is instantiated;
+constructed type IDs are interned in the caller's canonical table rather
+than embedded in a template. Forwarded rules concatenate their projection
+paths. `Array[Fn.result_type(callback)]()` and its capacity form use the
+same signature projection during concrete body checking. The query creates
+no expression node, runtime operation or invocation. Ordinary `Std.FunctionalCore.map`
+therefore lowers through the existing array-construction, append and callback
+instructions; no `ElementwiseCall` is needed. The query is initially limited
+to direct element types of local ordinary-array constructors; see the
+[validation](../benchmarks/numerics/callback-result.md).
+
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
 
 The array optimization target fuses expressions such as `a * b + c` into a single loop with no temporary arrays. Elementwise conditionals may lower to masked selects. `map`, `filter`, `reduce` and any adopted comprehension fuse across inlined calls. `reshape` may share storage; transpose initially copies. The eight virtual lanes proposed in D16 are intended to hide FMA latency while preserving the same reduction tree on different hardware. These transformations must preserve the design's shape, ordering, trap and numeric semantics.
@@ -947,7 +960,7 @@ adapter; the foreign instruction accepts only valid scalar slots and a C
 identifier. The backend emits file-scope C prototypes and direct-call bridges
 before generated Sirius functions, converts word-storage `i64` to signed
 `int64_t` at the C boundary, and lets the C compiler/linker check the native ABI.
-No runtime callback dispatch or effect inference is added. Named scalar foreign functions can be lifted by `map`; mapped callbacks remain
+No runtime callback dispatch or effect inference is added. Named scalar foreign functions can be lifted by `map_intrinsic` or ordinary library `map`; mapped callbacks remain
 fusion boundaries pending trap-preserving optimization. The trusted purity
 contract is in the [design](../LANGUAGE_DESIGN.md#131-c-interop-d33).
 

@@ -459,15 +459,18 @@ let positive = filter(values, fn(x) x > 0)
 let grid = generate((100, 100), fn(i, j) i*i + j*j)
 ```
 
-The initial implemented subset uses `map(f, a, b, ...)` with a statically
+The reference intrinsic uses `map_intrinsic(f, a, b, ...)` with a statically
 resolved named scalar function (including imported functions and C externals),
 concrete `i64`, `f64` or `bool` signatures, and at least one rank-one ordinary
 array. Scalar and singleton broadcasting follow the arithmetic rules. The
-initial spelling is callback-first. Ordinary generic library loops can now
-accept scalar `Fn` values; the provisional `Std.FunctionalCore` demonstrates
-array-first same-type mapping and mapping into a caller-provided typed array.
-Efficient general construction, broadcasting and fusion of library loops remain
-targets; the named intrinsic is retained as a reference.
+reference spelling is callback-first. The ordinary generic library
+`Std.FunctionalCore.map(values, callback)` accepts scalar `Fn` values and
+constructs its own typed result, including for empty inputs. The provisional
+compile-time query `Fn.result_type(callback)` is supported in local
+ordinary-array constructors; it inspects the signature, not the value of an
+invocation. Broader type-query syntax remains open under D26. Broadcasting
+and fusion of library loops remain targets; the renamed intrinsic is retained
+as a reference, and `map` is an ordinary identifier.
 
 Callbacks follow the purity rules of 5.5. Results preserve the specified shape and ordering semantics regardless of execution order.
 

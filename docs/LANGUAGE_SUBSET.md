@@ -56,12 +56,12 @@ scratch state is fine, but observable effects or hidden mutable state violate
 [D33](../LANGUAGE_DESIGN.md#131-c-interop-d33). Sirius checks signatures and
 MIR slots, not the C implementation. No general C strings, aggregate ABI,
 opaque handles, array views, callbacks or interpreter execution are implemented.
-Ordinary direct calls and named scalar `map` work. Existing built-in `fma`
+Ordinary direct calls and named scalar `map_intrinsic` work. Existing built-in `fma`
 still supplies the fused array path. See `python tests/test_rewrite_ffi.py`.
 
 ## Named scalar maps
 
-`map(f, a, b, ...)` applies a statically resolved named function (including
+`map_intrinsic(f, a, b, ...)` applies a statically resolved named function (including
 `Alias.f` or a scalar C external) to rank-one arrays and scalar arguments.
 The concrete callback parameters and result must be `i64`, `f64` or `bool`;
 argument cell types must match, without implicit conversions. At least one
@@ -70,7 +70,7 @@ ordinary arithmetic shape rule; all shape checks precede callback execution.
 The output is a fresh ordinary array of the result type. Empty results do
 not invoke the callback. Sirius I/O is rejected transitively; C purity is
 trusted. Evaluation is in ascending element order. This intrinsic still accepts only named callbacks, not local `Fn` values.
-Map fusion and intrinsic map buffer reuse remain unimplemented. The initial `map` name is reserved. See
+Map fusion and intrinsic map buffer reuse remain unimplemented. The previous intrinsic name `map` is now an ordinary identifier; the reference implementation is reserved as `map_intrinsic`. See
 `python tests/test_rewrite_map.py`.
 
 ## Noncapturing function values
@@ -92,8 +92,30 @@ unknown or multiply assigned values retain dynamic dispatch. This is not a
 source-level change of type. `Std.FunctionalCore.map_same(values, callback)`
 transforms a same-element-type array through ordinary local indexed updates;
 `map_append(values, callback, output)` appends results to a supplied typed
-array. Pass `Array[T].with_capacity(len(values))` for an exactly reserved empty output of a concrete result type. Import the provisional module under an explicit module root. Neither
-function requires the named `map` intrinsic. See
+array. Pass `Array[T].with_capacity(len(values))` for an exactly reserved empty output of a concrete result type. `Std.FunctionalCore.map(values, callback)` constructs and reserves its own result, without any special compiler treatment of the function name.
+
+```sirius
+export def map(values, callback)
+	var result = Array[Fn.result_type(callback)].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(values[!i]))
+	return result
+```
+
+The provisional `Fn.result_type(name)` compile-time type query is supported
+as the direct element type in local ordinary-array constructors
+(`Array[Fn.result_type(name)]()` and `.with_capacity(n)`). The name must refer
+to an in-scope function-valued binding; its signature is inspected without
+invoking or evaluating the callback. Inferred function results can construct
+an array of the projected type, including through generic forwarding and
+imports. This is not a runtime type value, arbitrary expression query,
+or general dependent annotation facility. Callback signatures remain scalar.
+The existing return inference only follows supported expression rules: for
+example, a wrapper calling `F.map(values, named_function)` may still require
+an explicit return annotation, while forwarding a callback parameter works.
+Import the provisional module under an explicit source root. Its unary `map`
+uses normal sequential traversal and does not yet implement N-ary broadcasting
+or fusion. See `python tests/test_rewrite_callback_result.py` and
 `python tests/test_rewrite_function_values.py`.
 
 ## Source modules and specialization
@@ -182,7 +204,9 @@ through local or imported forwarding calls. Local bindings can carry these
 rules across several declarations (`let item = box.items[!0]`;
 `return item.name`). An unannotated mutable initializer can also supply a
 type rule, because subsequent assignments preserve its type. Invocation of a
-local callback can project the result type from its concrete `Fn` signature. Inference follows source order and respects conditional,
+local callback can project the result type from its concrete `Fn` signature;
+ordinary array constructors can form an array of this projected type, even
+when the descriptor does not yet exist. Inference follows source order and respects conditional,
 match-arm, and loop scopes, including shadowed names. For parameter-dependent results,
 the caller's concrete argument type determines the result type *before*
 checking the caller; every instantiated body is checked against that type.

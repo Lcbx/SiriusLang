@@ -9,7 +9,6 @@ import argparse
 import json
 from pathlib import Path
 import platform
-import shutil
 import statistics
 import tempfile
 from time import perf_counter
@@ -31,7 +30,7 @@ def program(case, size, passes, intrinsic=False):
 	return x + 2.0
 '''
         typ, initial = 'f64', 'f64(i + 1)'
-        transform = '\t\tvalues = ' + ('map(step, values)' if intrinsic else 'F.map_same(values, step)') + '\n'
+        transform = '\t\tvalues = ' + ('map_intrinsic(step, values)' if intrinsic else 'F.map_same(values, step)') + '\n'
         test = f'values[!i] != f64(i + 1 + {2*passes}) or saved[!i] != f64(i + 1)'
     elif case == 'i64-loop':
         prefix, typ, initial = '', 'i64', 'i + 1'
@@ -92,7 +91,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='array-cells-') as td:
         root = Path(td)
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        # Use the common library subset so the older baseline compiler accepts it.
+        (root/'Std/FunctionalCore.sirius').write_text((ROOT/'stdlib/Std/FunctionalCore.sirius').read_text().split('# Ordinary generic construction', 1)[0])
         for case in a.cases:
             variants = []
             plans = [('baseline', baseline, ()), ('current', current, ()), ('slow-cells', current, (SLOW,))]
