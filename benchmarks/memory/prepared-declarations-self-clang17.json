@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "repeats": 5,
+  "source_archive": "sirius-named-generics.zip",
+  "rows": [
+    {
+      "variant": "reference",
+      "compiler_sha256": "b1fb5cc900291124943fe4f4c2034e5f0199670fc0f7de540c5841af71977746",
+      "seconds": [
+        3.3490583180000613,
+        3.3032205819999945,
+        3.1545522329997766,
+        3.4771487930001967,
+        3.3056068070000038
+      ],
+      "peak_rss_kib": [
+        37444,
+        37440,
+        37528,
+        37428,
+        37696
+      ],
+      "generated_sha256": "59f93f7977ce4a2572004c0050c5e9f5bcc12a83526884a82aca33dfa2dd9e93",
+      "median_seconds": 3.3056068070000038,
+      "median_peak_rss_kib": 37444
+    },
+    {
+      "variant": "prepared",
+      "compiler_sha256": "373d92c74d1dbd9e29dca2970e3ad6e9e0bce699ea1e9f3b0dc7b8ebb1cadd9e",
+      "seconds": [
+        3.4836759029999484,
+        3.3976057380000384,
+        3.537808081000094,
+        3.4426651080002557,
+        3.40388925499974
+      ],
+      "peak_rss_kib": [
+        37900,
+        37964,
+        37708,
+        37956,
+        37832
+      ],
+      "generated_sha256": "59f93f7977ce4a2572004c0050c5e9f5bcc12a83526884a82aca33dfa2dd9e93",
+      "median_seconds": 3.4426651080002557,
+      "median_peak_rss_kib": 37900
+    }
+  ],
+  "identical_generated_c": true
+}

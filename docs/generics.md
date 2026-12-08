@@ -44,21 +44,38 @@ variables; generic function references, explicit type argument calls, generic
 records, contextual inference of an empty argument from other arguments and
 managed `Fn` signatures are deferred.
 
+## Second slice: reuse prepared module declarations
+
+`prepare_module` collects records, enum/union labels, constructors, resolved
+function signatures, import targets, parameter types and legacy result rules.
+`check_prepared` consumes that immutable declaration environment and a current
+canonical type table. It checks ordinary bodies or a selected specialization;
+only the selected body's concrete bindings and published signature differ.
+
+Previously the MIR worklist called `check_specialization`, which replayed
+module-wide declaration preparation for every instance. It now stores a
+`Declarations` value once per module containing templates. Modules without
+such templates need no retained semantic environment. The cached environment
+contains type IDs, not a historic `TypeTable` or checked syntax arena; the
+current table is passed explicitly to every check. IDs remain stable as new
+descriptors are appended. Error snapshots and original declaration visibility
+are preserved. This change does not add another checker, change instance
+identity, or move discovery out of the MIR worklist yet.
+
 ## Next slice: demand-driven concrete checking
 
-1. Separate module declaration/type preparation from checking an individual
-   concrete function body. Retain the defining-module environment; do not
-   copy the whole syntax arena for each dependency.
-2. Discover specialization dependencies when checking concrete calls. Use a
+1. Discover specialization dependencies when checking concrete calls. Use a
    declaration-ID/argument-type-ID cache for concrete signatures and checked
    bodies. An explicit return type can be registered before visiting the body
    and anchors ordinary recursion; an unresolved inferred cycle is an error.
-3. For omitted return annotations, infer from checked return expressions in the
+2. For omitted return annotations, infer from checked return expressions in the
    concrete body rather than a symbolic shadow checker. All returns must
    agree, and contextual conversions must still have a valid target type.
-4. Lower from cached checked instances after dependency resolution; preserve
+3. Lower from cached checked instances after dependency resolution; preserve
    deterministic function ordering, ownership/ARC and bounded specialization.
-5. Retire `ResultRule`, string projection paths, `legacy_pattern_rule` and the
+   Decide how to handle dependencies from unreachable code deliberately,
+   since the existing worklist sees MIR after pruning.
+4. Retire `ResultRule`, string projection paths, `legacy_pattern_rule` and the
    callback-specific type-query parser once equivalent source coverage exists.
    Do not add a general compile-time evaluator to solve this narrower problem.
 
@@ -68,7 +85,7 @@ managed aggregates, deterministic emitted C, both allocation budgets and the
 self-hosted bootstrap. Compare compiler time and memory before promoting any
 new scheduling or caching strategy.
 
-## Validation and compiler cost
+## First-slice validation and compiler cost
 
 The complete 103-script regression inventory passes (the Markdown link
 checker was corrected and rerun after it interpreted the generic declaration
@@ -95,3 +112,47 @@ performance improvement. The compiler source graph contains no new named
 function declarations; this is a check of overhead on existing code, not a
 benchmark of large named-generic programs. Windows and interpreter execution
 were not tested.
+
+## Declaration-reuse measurements
+
+The synthetic benchmark in `tools/benchmark_prepared_declarations.py` passes
+48 distinct record layouts through one named identity and one blind structural
+function, yielding 96 instances (below the existing limit of 128). It checks
+native results and output determinism for both compilers. Both variants emit
+byte-identical C. Seven alternating measured runs after a warm-up, Linux,
+Clang 17 compiler builds, with GNU time's 10 ms resolution:
+
+| Module declaration workload | Previous | Prepared declarations | Peak RSS before / after |
+| --- | ---: | ---: | ---: |
+| Two templates | 0.04 s | 0.04 s | 5,072 / 5,072 KiB |
+| Two used + 80 unused templates | 0.21 s | 0.05 s | 5,148 / 5,020 KiB |
+
+Raw samples: [small module](../benchmarks/memory/prepared-declarations-small-clang17.json)
+and [declaration-heavy module](../benchmarks/memory/prepared-declarations-clang17.json).
+The second workload intentionally amplifies repeated preparation, not ordinary
+body checking. The ~4x reduction is specific to this workload. RSS differences
+are small and are not evidence of a general memory improvement. To reproduce,
+build the preceding archive and current compiler with the same C compiler, then
+run the benchmark with `--reference` and `--compiler` executable paths and
+`--json` an output path. Use `--unused 0` for the small module.
+
+All 103 preceding regression scripts pass, plus the new prepared-declaration
+regression. The latter checks a retained declaration snapshot with later type
+IDs, private constructors, different concrete layouts, a failed body check and
+subsequent successful instances. Clang ASan/UBSan and exact ARC checkpoints
+pass; GCC passes the same driver with exact ARC checks but without sanitizers.
+GCC's sanitizer build of that large generated semantic driver was killed by the
+environment; this is not a successful GCC sanitizer validation of that driver.
+The named-generic tests pass with Clang and GCC sanitizers. The independent
+bootstrap fixed point is at generation 2, the compiler-process ARC audit passes,
+and parser-state and semantic-arena allocation budgets are unchanged.
+
+Five alternating timed runs on the preceding compiler's own source graph
+(after one warm-up per compiler) give 3.306 s / 37,444 KiB peak RSS before and
+3.443 s / 37,900 KiB after. Generated C is byte-identical to the preceding
+bootstrap. See [raw samples](../benchmarks/memory/prepared-declarations-self-clang17.json).
+This sample suggests a possible 4.1% time and 1.2% RSS regression on ordinary
+compilation, which merits monitoring as semantic scheduling changes. It does
+not establish a general compiler speedup. Reproduce with `/usr/bin/time -f
+'%e %M' <compiler> --compile-modules <previous-src> main <output.c>`.
+Windows and interpreter execution were not tested.

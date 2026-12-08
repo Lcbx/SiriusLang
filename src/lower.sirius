@@ -969,7 +969,7 @@ export def lower(source: string) -> IR.Module
 # Module environments remain isolated. A template holds the defining module
 # and function ID; argument types come from checked call operand slots, not
 # names in the consumer. A specialization is checked in that defining module.
-rec Environment(unit: Modules.Unit, external: Array[Semantic.External], types: Dict[string, i64], constructors: Dict[string, Semantic.Constructor], enum_labels: Dict[string, i64], base: i64)
+rec Environment(unit: Modules.Unit, declarations: Semantic.Declarations, base: i64)
 rec Pending(template: i64, arguments: Array[i64])
 
 def specialization_key(template: i64, arguments: Array[i64]) -> string
@@ -1024,7 +1024,10 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 				imported_constants = imported_constants.insert(imported.alias + "." + member.name, member.value)
 		let prepared = Semantic.prepare_constants(unit.parsed, imported_constants)
 		let is_entry = unit.name == graph.units[!len(graph.units) - 1].name
-		let checked = Semantic.check_module(prepared, table, external, types, constructors, enum_labels, is_entry)
+		let declaration = Semantic.prepare_module(prepared, table, external, types, constructors, enum_labels, is_entry)
+		if declaration.error != ""
+			return IR.plain_module(functions, -1, declaration.table, unit.name + ": " + declaration.error, declaration.line)
+		let checked = Semantic.check_prepared(prepared, declaration.table, declaration.declarations, -1, [])
 		if checked.error != ""
 			return IR.plain_module(functions, -1, checked.type_table, unit.name + ": " + checked.error, checked.line)
 		let base = len(functions)
@@ -1034,17 +1037,21 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 		table = lowered.type_table
 		for block in lowered.native_blocks
 			native_blocks = native_blocks.append(block)
-		environments = environments.append(Environment(Modules.Unit(unit.name, prepared), external, types, constructors, enum_labels, base))
+		let environment_id = len(environments)
+		var has_template = false
 		var public_functions = Array[Semantic.External]()
 		for id in 0..len(lowered.functions)
 			let function = lowered.functions[!id]
 			let signature = checked.signatures[!id]
 			if Semantic.generic_signature(signature)
-				template_modules = template_modules.insert(base + id, len(environments) - 1)
+				has_template = true
+				template_modules = template_modules.insert(base + id, environment_id)
 				template_locals = template_locals.insert(base + id, id)
 			if unit.parsed.exports.get(signature.name) or false
 				public_functions = public_functions.append(Semantic.External(signature.name, signature, base + id))
 			functions = functions.append(IR.owned_function(unit.name + "." + function.name, function.body, function.parameters, function.result, function.types))
+		if has_template
+			environments = environments.append(Environment(Modules.Unit(unit.name, prepared), declaration.declarations, base))
 		exported = exported.insert(unit.name, public_functions)
 		var unit_types = Array[ExportedType]()
 		var unit_constructors = Array[ExportedConstructor]()
@@ -1099,7 +1106,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 			let environment_id = template_modules.get(job.template) or -1
 			let local_id = template_locals.get(job.template) or -1
 			let environment = environments[!environment_id]
-			let checked = Semantic.check_specialization(environment.unit.parsed, table, environment.external, environment.types, environment.constructors, environment.enum_labels, local_id, job.arguments)
+			let checked = Semantic.check_prepared(environment.unit.parsed, table, environment.declarations, local_id, job.arguments)
 			if checked.error != ""
 				return IR.plain_module(functions, -1, checked.type_table, environment.unit.name + ": " + checked.error, checked.line)
 			table = checked.type_table

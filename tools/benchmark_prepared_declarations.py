@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Compare repeated generic instantiation with and without declaration replay.
+
+Uses GNU time for independent child RSS measurements. Both compilers must
+support named generics. This is a compilation benchmark, not a native loop
+benchmark; native execution is checked once per generated variant.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import tempfile
+
+from build_support import require_cc, link_flags
+from project_paths import ROOT, executable_path, normalize_newlines
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fixture(root, instances, unused):
+    # These unused templates have nontrivial signatures but no emitted bodies.
+    # Replay of a module's preparation scales with the whole declaration set.
+    library = '''rec Private(offset: i64)
+export def measure(animal) -> i64
+\treturn animal.value + Private(1).offset
+export def identity[T](value: T) -> T
+\treturn value
+'''
+    library += ''.join(f'def unused{i}[T](value: T) -> Array[T]\n\treturn Array[T]().append(value)\n' for i in range(unused))
+    (root / 'Library.sirius').write_text(library, encoding='utf-8')
+    source = 'import Library alias L\n'
+    source += ''.join(f'rec Animal{i}(value: i64, extra{i}: i64)\n' for i in range(instances))
+    source += 'def main() -> i64\n\tvar total = 0\n'
+    source += ''.join(f'\ttotal += L.measure(L.identity(Animal{i}({i}, 0)))\n' for i in range(instances))
+    source += '\tprint(total)\n\treturn 0\n'
+    (root / 'Main.sirius').write_text(source, encoding='utf-8')
+    return f'{instances * (instances + 1) // 2}\n'.encode()
+
+
+def checked_run(command):
+    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=180)
+    if result.returncode:
+        raise RuntimeError((command, result.returncode, result.stdout, result.stderr))
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--reference', type=Path, required=True)
+    p.add_argument('--compiler', type=Path, required=True)
+    p.add_argument('--cc', default='clang')
+    p.add_argument('--instances', type=int, default=48, help='two specializations per record type')
+    p.add_argument('--unused', type=int, default=80)
+    p.add_argument('--repeats', type=int, default=7)
+    p.add_argument('--json', type=Path, required=True)
+    a = p.parse_args()
+    if not 1 <= a.instances <= 64 or a.unused < 0 or a.repeats < 1:
+        p.error('invalid dimensions (128-specialization limit)')
+    cc = require_cc(a.cc)
+    compilers = [a.reference.resolve(), a.compiler.resolve()]
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, repeats=a.repeats, rows=[])
+    with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
+        root = Path(td)
+        expected = fixture(root, a.instances, a.unused)
+        report['sources'] = {name: digest(root / name) for name in ('Main.sirius', 'Library.sirius')}
+        for name, compiler in zip(('reference', 'prepared'), compilers):
+            report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], peak_rss_kib=[]))
+        for i in range(a.repeats + 1):
+            for index in ((0, 1) if i % 2 == 0 else (1, 0)):
+                row = report['rows'][index]
+                generated = root / (row['variant'] + '.c')
+                generated.unlink(missing_ok=True)
+                timing = root / 'timing.txt'
+                checked_run(['/usr/bin/time', '-f', '%e %M', '-o', timing, compilers[index], '--compile-modules', root, 'Main', generated])
+                sha = digest(generated)
+                assert row.get('generated_sha256', sha) == sha, 'nondeterministic output'
+                row['generated_sha256'] = sha
+                if i:
+                    seconds, rss = timing.read_text().split()
+                    row['seconds'].append(float(seconds))
+                    row['peak_rss_kib'].append(int(rss))
+        for row in report['rows']:
+            generated = root / (row['variant'] + '.c')
+            binary = executable_path(root / row['variant'])
+            runtime = ROOT / 'runtime'
+            checked_run([cc, '-std=c11', '-O0', '-I', runtime, generated, runtime / 'sirius_rewrite_runtime.c', *link_flags(cc), '-o', binary])
+            assert normalize_newlines(checked_run([binary]).stdout) == expected
+            row['median_seconds'] = statistics.median(row['seconds'])
+            row['median_peak_rss_kib'] = statistics.median(row['peak_rss_kib'])
+            print(row['variant'], row['median_seconds'], row['median_peak_rss_kib'])
+        report['identical_generated_c'] = report['rows'][0]['generated_sha256'] == report['rows'][1]['generated_sha256']
+    a.json.parent.mkdir(parents=True, exist_ok=True)
+    a.json.write_text(json.dumps(report, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

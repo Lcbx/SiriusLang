@@ -24,6 +24,8 @@ export rec External(name: string, signature: Signature, function_id: i64)
 export rec Constructor(type: i64, parameters: Array[IR.RecordField])
 export rec Conversion(type: i64, tag: i64)
 export rec Checked(parsed: Parser.State, type_table: IR.TypeTable, signatures: Array[Signature], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], external_targets: Array[i64], declared_types: Dict[string, i64], declared_constructors: Dict[string, Constructor], error: string, line: i64)
+export rec Declarations(signatures: Array[Signature], external_targets: Array[i64], record_types: Dict[string, i64], constructors: Dict[string, Constructor], enum_labels: Dict[string, i64], functions: Dict[string, i64], parameter_types: Dict[i64, i64])
+export rec Preparation(table: IR.TypeTable, declarations: Declarations, error: string, line: i64)
 rec Binding(node: i64, mutable: bool, depth: i64)
 
 def name(parsed: Parser.State, token_id: i64) -> string
@@ -722,26 +724,17 @@ def inferred_result(parsed: Parser.State, function: Parser.Function, signatures:
 # Concrete compilation checks only non-generic bodies. A selected specialization
 # checks one function under its concrete parameter types, retaining the same
 # source-local type/constructor visibility and external signature environment.
-def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool, selected: i64, selected_types: Array[i64]) -> Checked
-	# Keep the original arena for semantic reads; update a separate local
-	# array so nested field writeback cannot create an extra CoW alias.
-	var resolved_nodes = parsed.nodes
+export def prepare_module(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool) -> Preparation
 	var type_table = IR.intern_optional(initial_table, IR.TYPE_STRING).table
 	var record_types = imported_types
 	var constructors = imported_constructors
 	var enum_labels = imported_enum_labels
-	var constructor_calls = Dict[i64, Constructor]()
-	var match_coverage = Dict[i64, Array[bool]]()
-	var match_fields = Dict[i64, Array[i64]]()
-	var conversions = Dict[i64, Conversion]()
-	var references = Array[i64]()
-	var types = Array[i64]()
 	var signatures = Array[Signature]()
 	var external_targets = Array[i64]()
 	var functions = Dict[string, i64]()
 	var parameter_types = Dict[i64, i64]()
 	if parsed.error != ""
-		return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, parsed.error, parsed.error_line)
+		return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), parsed.error, parsed.error_line)
 	# Pre-intern complete builtin array annotations before record declarations,
 	# preserving stable IDs for existing programs. Record-dependent arrays are
 	# resolved after the referenced record has been declared.
@@ -761,21 +754,21 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
 		if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
-			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
+			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
 			labels = labels.append(name(parsed, label))
 		let interned = IR.intern_enum(type_table, labels)
 		if interned.id == IR.NO_TYPE
-			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "enum requires two distinct labels", parsed.tokens[!enumeration.token].line)
+			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "enum requires two distinct labels", parsed.tokens[!enumeration.token].line)
 		type_table = interned.table
 		record_types = record_types.insert(target, interned.id)
 		for i in 0..len(labels)
 			let label = labels[!i]
 			if label == "index" or label == "main"
-				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "reserved enum label: " + label, parsed.tokens[!enumeration.labels[!i]].line)
+				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "reserved enum label: " + label, parsed.tokens[!enumeration.labels[!i]].line)
 			if (constructors.get(label) or Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE
-				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "enum label conflicts with record: " + label, parsed.tokens[!enumeration.labels[!i]].line)
+				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "enum label conflicts with record: " + label, parsed.tokens[!enumeration.labels[!i]].line)
 			let previous = enum_labels.get(label) or IR.NO_TYPE
 			if previous != IR.NO_TYPE
 				enum_labels = enum_labels.insert(label, -2) # ambiguous
@@ -791,17 +784,17 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			union_cursor += 1
 			let target = name(parsed, alias.token)
 			if (record_types.get(target) or IR.NO_TYPE) != IR.NO_TYPE or (constructors.get(target) or Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE or (enum_labels.get(target) or IR.NO_TYPE) != IR.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "Dict"
-				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "duplicate or reserved union: " + target, parsed.tokens[!alias.token].line)
+				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "duplicate or reserved union: " + target, parsed.tokens[!alias.token].line)
 			var variants = Array[IR.RecordField]()
 			for label in alias.labels
 				let alternative = name(parsed, label)
 				let variant = constructors.get(alternative) or Constructor(IR.NO_TYPE, [])
 				if variant.type == IR.NO_TYPE
-					return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "union alternative must be a record: " + alternative, parsed.tokens[!label].line)
+					return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "union alternative must be a record: " + alternative, parsed.tokens[!label].line)
 				variants = variants.append(IR.RecordField(alternative, variant.type))
 			let interned = IR.intern_union(type_table, variants)
 			if interned.id == IR.NO_TYPE
-				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "union requires two distinct record alternatives", parsed.tokens[!alias.token].line)
+				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "union requires two distinct record alternatives", parsed.tokens[!alias.token].line)
 			type_table = interned.table
 			record_types = record_types.insert(target, interned.id)
 		else
@@ -816,7 +809,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (len(target) == 2 and target == "Fn") or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or IR.intrinsic_named(target) != IR.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
-				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!record.token].line)
+				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), error, parsed.tokens[!record.token].line)
 			var fields = Array[IR.RecordField]()
 			var names = Dict[string, bool]()
 			for field in record.fields
@@ -829,7 +822,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 				elif not IR.runtime_type(type_table, type)
 					error = "unsupported record field type"
 				if error != ""
-					return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!field.token].line)
+					return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), error, parsed.tokens[!field.token].line)
 				names = names.insert(field_name, true)
 				fields = fields.append(IR.RecordField(field_name, type))
 			let interned = IR.intern_record(type_table, fields)
@@ -882,7 +875,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					type_table = part.table
 					patterns = part.nodes
 			if error != ""
-				return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!function.token].line)
+				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), error, parsed.tokens[!function.token].line)
 		var pattern_cursor = 0
 		for parameter in function.parameters
 			let token = parsed.nodes[!parameter].right
@@ -924,7 +917,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 		if target == "main" and (len(parameters) != 0 or result != IR.TYPE_I64)
 			error = "main must have signature main() -> i64"
 		if error != ""
-			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, error, parsed.tokens[!function.token].line)
+			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), error, parsed.tokens[!function.token].line)
 		functions = functions.insert(target, len(signatures))
 		if named and result == IR.NO_TYPE
 			let rule = legacy_pattern_rule(patterns, pattern_cursor, len(parameters))
@@ -932,7 +925,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 		else
 			signatures = signatures.append(Signature(target, parameters, result, -1, [], patterns))
 	if needs_main and (functions.get("main") or -1) < 0
-		return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "missing main function", 1)
+		return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "missing main function", 1)
 	for item in external
 		functions = functions.insert(item.name, len(signatures))
 		signatures = signatures.append(item.signature)
@@ -968,7 +961,7 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 					type_table = projected.table
 					result = projected.id
 				if result == IR.NO_TYPE and (rule.parameter < 0 or signatures[!fid].parameters[!rule.parameter] != IR.NO_TYPE)
-					return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "invalid inferred result projection", parsed.tokens[!function.token].line)
+					return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "invalid inferred result projection", parsed.tokens[!function.token].line)
 				signatures[!fid] = Signature(signatures[!fid].name, signatures[!fid].parameters, result, rule.parameter, rule.path, signatures[!fid].patterns)
 				progress = true
 		if not progress
@@ -976,7 +969,29 @@ def check_module_inner(parsed: Parser.State, initial_table: IR.TypeTable, extern
 	for fid in 0..len(parsed.functions)
 		let function = parsed.functions[!fid]
 		if function.result < 0 and signatures[!fid].result == IR.NO_TYPE and signatures[!fid].result_parameter < 0
-			return Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, "cannot infer function result; add -> annotation", parsed.tokens[!function.token].line)
+			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "cannot infer function result; add -> annotation", parsed.tokens[!function.token].line)
+	return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "", 0)
+
+# Prepared declarations contain only stable type IDs and defining-module
+# namespaces. The caller supplies the current append-only type table, not a
+# saved table snapshot from before other modules or instances were checked.
+export def check_prepared(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64]) -> Checked
+	var type_table = initial_table
+	var signatures = declarations.signatures
+	let external_targets = declarations.external_targets
+	let record_types = declarations.record_types
+	let constructors = declarations.constructors
+	let enum_labels = declarations.enum_labels
+	let functions = declarations.functions
+	var parameter_types = declarations.parameter_types
+	# Keep the original arena for semantic reads; update a separate local array.
+	var resolved_nodes = parsed.nodes
+	var constructor_calls = Dict[i64, Constructor]()
+	var match_coverage = Dict[i64, Array[bool]]()
+	var match_fields = Dict[i64, Array[i64]]()
+	var conversions = Dict[i64, Conversion]()
+	var references = Array[i64]()
+	var types = Array[i64]()
 	# The signature table above remains the template environment throughout
 	# body checking. Only the selected body's parameter bindings, return
 	# context and local type namespace become concrete. Recursive calls use
@@ -1913,11 +1928,11 @@ export def generic_signature(signature: Signature) -> bool
 			return true
 	return false
 
-export def check_specialization(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], function_id: i64, arguments: Array[i64]) -> Checked
-	return check_module_inner(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, false, function_id, arguments)
-
 export def check_module(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool) -> Checked
-	return check_module_inner(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, needs_main, -1, [])
+	let prepared = prepare_module(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, needs_main)
+	if prepared.error != ""
+		return Checked(parsed, prepared.table, prepared.declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), prepared.declarations.external_targets, prepared.declarations.record_types, prepared.declarations.constructors, prepared.error, prepared.line)
+	return check_prepared(parsed, prepared.table, prepared.declarations, -1, [])
 
 export def check(parsed: Parser.State) -> Checked
 	if len(parsed.imports) != 0

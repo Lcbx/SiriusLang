@@ -913,6 +913,14 @@ instances reuse the existing defining-module/argument-ID specialization cache.
 `Std.FunctionalCore.map` uses this path with `Array[R]` construction; no
 `ElementwiseCall` or callback-specific type query is needed.
 
+Module declaration preparation is separate from checking concrete bodies.
+The linker retains one immutable declaration environment for each module with
+generic templates, and reuses it with the current append-only type table for
+every selected instance. The environment contains no previous table or checked
+arena. Ordinary modules do not retain this environment after lowering. The
+MIR specialization worklist still discovers dependencies and performs ID
+remapping; call-result inference is unchanged.
+
 The older body-derived return rules still describe a parameter projection
 (record fields, indexed values, `$result` of a function signature and `$array`
 construction). A limited adapter exposes named results expressible in these
