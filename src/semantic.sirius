@@ -22,11 +22,13 @@ export rec SpecializationRequest(caller: i64, origin: i64, target: i64, argument
 export rec Checked(parsed: Parser.State, type_table: IR.TypeTable, signatures: Array[Signature], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], external_targets: Array[i64], declared_types: Dict[string, i64], declared_constructors: Dict[string, Constructor], requests: Array[SpecializationRequest], error: string, line: i64)
 export rec Declarations(signatures: Array[Signature], external_targets: Array[i64], record_types: Dict[string, i64], constructors: Dict[string, Constructor], enum_labels: Dict[string, i64], functions: Dict[string, i64], parameter_types: Dict[i64, i64])
 export rec Preparation(table: IR.TypeTable, declarations: Declarations, error: string, line: i64)
-# Demand-driven results are keyed by global declaration and effective arguments.
+# Persistent results are keyed by global declaration and effective arguments.
+# An ordinary-only module needs its results only until its concrete exports
+# are published; it uses a declaration-indexed scratch array instead.
 # A negative active marker is distinct from a concrete canonical type ID.
 export rec ResultEnvironment(module_name: string, parsed: Parser.State, declarations: Declarations, base: i64)
 export rec DeclarationLocation(environment: i64, generic: bool)
-export rec ResultResolver(environments: Array[Optional[ResultEnvironment]], locations: Dict[i64, DeclarationLocation], results: Dict[string, i64], generic_count: i64)
+export rec ResultResolver(environments: Array[Optional[ResultEnvironment]], locations: Dict[i64, DeclarationLocation], results: Dict[string, i64], local_base: i64, local_results: Array[i64], generic_count: i64)
 let RESOLVING_RESULT = -2
 export let SPECIALIZATION_LIMIT = 128
 # A blocked body check supplies the concrete dependency instead of entering
@@ -42,24 +44,36 @@ def no_demand() -> ResultDemand
 	return ResultDemand(-1, [])
 
 export def empty_resolver() -> ResultResolver
-	return ResultResolver([], Dict[i64, DeclarationLocation](), Dict[string, i64](), 0)
+	return ResultResolver([], Dict[i64, DeclarationLocation](), Dict[string, i64](), -1, [], 0)
 
 export def register_results(resolver: ResultResolver, module_name: string, parsed: Parser.State, declarations: Declarations, base: i64) -> ResultResolver
 	var result = resolver
 	let environment = len(result.environments)
 	var needed = false
+	var has_templates = false
 	for local in 0..len(parsed.functions)
 		let generic = generic_signature(declarations.signatures[!local])
+		if generic
+			has_templates = true
 		if generic or parsed.functions[!local].result < 0
 			result.locations = result.locations.insert(base + local, DeclarationLocation(environment, generic))
 			needed = true
 	if needed
 		result.environments = result.environments.append(ResultEnvironment?(ResultEnvironment(module_name, parsed, declarations, base)))
+		# The linker completes each module before registering the next one.
+		# A caller holding an unfinished ordinary module can still register
+		# another environment; use the persistent cache for that case.
+		if not has_templates and result.local_base < 0
+			var scratch = Array[i64].with_capacity(len(parsed.functions))
+			for local in 0..len(parsed.functions)
+				scratch = scratch.append(IR.NO_TYPE)
+			result.local_base = base
+			result.local_results = scratch
 	return result
 
 # Only the just-completed ordinary module can be retired. Generic templates
 # still need their defining namespace for later demands and MIR lowering.
-# Keep slot indices and scalar cache entries stable for existing locations.
+# Keep slot indices and persistent results stable for existing locations.
 export def release_completed_environment(resolver: ResultResolver, base: i64) -> ResultResolver
 	let last = len(resolver.environments) - 1
 	if last < 0
@@ -72,6 +86,9 @@ export def release_completed_environment(resolver: ResultResolver, base: i64) ->
 			return resolver
 	var result = resolver
 	result.environments[!last] = ResultEnvironment?()
+	if result.local_base == base
+		result.local_base = -1
+		result.local_results = Array[i64]()
 	return result
 
 export def specialization_key(template: i64, arguments: Array[i64]) -> string
@@ -79,6 +96,35 @@ export def specialization_key(template: i64, arguments: Array[i64]) -> string
 	for type in arguments
 		key += ":" + str(type)
 	return key
+
+# Ordinary parameters are concrete, so their result cannot vary by call-site
+# arguments. A job in this scratch range does not even need a string key.
+def local_result_index(resolver: ResultResolver, target: i64) -> i64
+	if resolver.local_base >= 0 and target >= resolver.local_base
+		let index = target - resolver.local_base
+		if index < len(resolver.local_results)
+			return index
+	return -1
+
+def result_key(resolver: ResultResolver, target: i64, arguments: Array[i64]) -> string
+	if local_result_index(resolver, target) >= 0
+		return ""
+	return specialization_key(target, arguments)
+
+def cached_result(resolver: ResultResolver, target: i64, key: string) -> i64
+	let index = local_result_index(resolver, target)
+	if index >= 0
+		return resolver.local_results[!index]
+	return resolver.results.get(key) or IR.NO_TYPE
+
+def cache_result(resolver: ResultResolver, target: i64, key: string, value: i64) -> ResultResolver
+	let index = local_result_index(resolver, target)
+	var result = resolver
+	if index >= 0
+		result.local_results[!index] = value
+	else
+		result.results = result.results.insert(key, value)
+	return result
 
 rec Binding(node: i64, mutable: bool, depth: i64)
 
@@ -707,8 +753,8 @@ def concrete_result(table: IR.TypeTable, resolver: ResultResolver, signature: Si
 # Cache lookup is shared by ordinary checks and result-only attempts. The
 # latter never recurse: a missing signature suspends the attempt at its call.
 def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, arguments: Array[i64], deferred: bool) -> ResultResolution
-	let key = specialization_key(target, arguments)
-	let cached = resolver.results.get(key) or IR.NO_TYPE
+	let key = result_key(resolver, target, arguments)
+	let cached = cached_result(resolver, target, key)
 	if cached == RESOLVING_RESULT
 		return ResultResolution(table, resolver, IR.NO_TYPE, "cannot infer function result: recursive inference requires -> annotation", no_demand())
 	if cached != IR.NO_TYPE
@@ -725,7 +771,7 @@ def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, a
 	let batch = resolve_jobs(table, resolver, [ResultJob(demand, key, 0)])
 	if batch.error != ""
 		return ResultResolution(table, resolver, IR.NO_TYPE, batch.error, no_demand())
-	return ResultResolution(batch.table, batch.resolver, batch.resolver.results[!key], "", no_demand())
+	return ResultResolution(batch.table, batch.resolver, cached_result(batch.resolver, target, key), "", no_demand())
 
 # The dependency worklist is depth first, preserving the old check order and
 # canonical type interning. Retry only the blocked body, not the whole module.
@@ -740,7 +786,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 	# A root may already have been resolved as an earlier root's dependency.
 	var jobs = Array[ResultJob]()
 	for root in roots
-		if (pending.results.get(root.key) or IR.NO_TYPE) != IR.NO_TYPE
+		if cached_result(pending, root.demand.target, root.key) != IR.NO_TYPE
 			continue
 		if len(jobs) == 0
 			jobs = jobs.append(root)
@@ -752,8 +798,8 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 			let location = pending.locations[!job.demand.target]
 			let environment = pending.environments[!location.environment]!
 			let local = job.demand.target - environment.base
-			if (pending.results.get(job.key) or IR.NO_TYPE) != RESOLVING_RESULT
-				pending.results = pending.results.insert(job.key, RESOLVING_RESULT)
+			if cached_result(pending, job.demand.target, job.key) != RESOLVING_RESULT
+				pending = cache_result(pending, job.demand.target, job.key, RESOLVING_RESULT)
 				if location.generic
 					pending.generic_count += 1
 			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true)
@@ -762,7 +808,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 				# Types used in the blocked argument list may have just been interned.
 				current = checked.type_table
 				jobs[!depth - 1] = ResultJob(job.demand, job.key, checked.line)
-				let child = ResultJob(attempt.demand, specialization_key(attempt.demand.target, attempt.demand.arguments), 0)
+				let child = ResultJob(attempt.demand, result_key(pending, attempt.demand.target, attempt.demand.arguments), 0)
 				if depth == len(jobs)
 					jobs = jobs.append(child)
 				else
@@ -780,7 +826,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 					error = owner.module_name + "." + signature.name + ":" + str(parent.line) + ": " + error
 				return ResultBatch(table, resolver, error, root.demand.target)
 			current = checked.type_table
-			pending.results = pending.results.insert(job.key, attempt.result)
+			pending = cache_result(pending, job.demand.target, job.key, attempt.result)
 			depth -= 1
 	return ResultBatch(current, pending, "", -1)
 
@@ -1821,7 +1867,7 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 			let signature = declarations.signatures[!id]
 			if signature.result == IR.NO_TYPE and not generic_signature(signature)
 				let target = base + id
-				roots = roots.append(ResultJob(ResultDemand(target, signature.parameters), specialization_key(target, signature.parameters), 0))
+				roots = roots.append(ResultJob(ResultDemand(target, signature.parameters), result_key(resolver, target, signature.parameters), 0))
 		if len(roots) != 0
 			let batch = resolve_jobs(table, resolver, roots)
 			if batch.error != ""
@@ -1831,7 +1877,7 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 			for root in roots
 				let id = root.demand.target - base
 				let signature = declarations.signatures[!id]
-				concrete.signatures[!id] = Signature(signature.name, signature.parameters, resolver.results[!root.key], signature.patterns)
+				concrete.signatures[!id] = Signature(signature.name, signature.parameters, cached_result(resolver, root.demand.target, root.key), signature.patterns)
 	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false)
 	if checked.checked.error != ""
 		return ResolvedCheck(checked.checked, initial_resolver, no_demand(), IR.NO_TYPE)

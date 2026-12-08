@@ -4250,32 +4250,39 @@ visit(*(S_Dict *const *)cell, context);
 typedef struct {
 S_Array *f0;
 uint64_t f1;
-S_Dict *f2;
-S_Dict *f3;
+uint64_t f2;
+S_Array_i64 *f3;
+S_Dict *f4;
+S_Dict *f5;
 } R267;
 static inline R267 retain_R267(R267 value) {
 s_array_retain(value.f0);
-s_dict_retain(value.f2);
-s_dict_retain(value.f3);
+s_array_i64_retain(value.f3);
+s_dict_retain(value.f4);
+s_dict_retain(value.f5);
 return value; }
 static inline void release_R267(R267 value) { (void)value;
 s_array_release(value.f0);
-s_dict_release(value.f2);
-s_dict_release(value.f3);
+s_array_i64_release(value.f3);
+s_dict_release(value.f4);
+s_dict_release(value.f5);
 }
 static inline void store_R267(R267 *dst, R267 value) { release_R267(*dst); *dst = value; }
 static inline bool equal_R267(R267 a, R267 b) {
 if (!equal_A265(a.f0, b.f0)) return false;
 if (!(a.f1 == b.f1)) return false;
-if (!equal_D266(a.f2, b.f2)) return false;
-if (!equal_D9(a.f3, b.f3)) return false;
+if (!(a.f2 == b.f2)) return false;
+if (!equal_A5(a.f3, b.f3)) return false;
+if (!equal_D266(a.f4, b.f4)) return false;
+if (!equal_D9(a.f5, b.f5)) return false;
 return true; }
 #ifdef SIRIUS_ARC_AUDIT
 static inline void scan_item_267(const void *cell, S_ArcAuditVisit visit, void *context) {
 const R267 *value = cell;
 scan_item_265(&value->f0, visit, context);
-scan_item_266(&value->f2, visit, context);
-scan_item_9(&value->f3, visit, context);
+scan_item_5(&value->f3, visit, context);
+scan_item_266(&value->f4, visit, context);
+scan_item_9(&value->f5, visit, context);
 }
 #endif
 typedef struct {
@@ -6106,168 +6113,172 @@ static inline R267 f212(void);
 static inline R267 f213(R267 p0, S_String *p1, R240 p2, R260 p3, uint64_t p4);
 static inline R267 f214(R267 p0, uint64_t p1);
 static inline S_String *f215(uint64_t p0, S_Array_i64 *p1);
-static inline S_String *f216(R240 p0, uint64_t p1);
-static inline bool f217(R240 p0, uint64_t p1, S_String *p2);
-static inline R240 f218(R240 p0, S_String *p1);
-static inline R240 f219(R240 p0, S_Dict *p1);
+static inline uint64_t f216(R267 p0, uint64_t p1);
+static inline S_String *f217(R267 p0, uint64_t p1, S_Array_i64 *p2);
+static inline uint64_t f218(R267 p0, uint64_t p1, S_String *p2);
+static inline R267 f219(R267 p0, uint64_t p1, S_String *p2, uint64_t p3);
 static inline S_String *f220(R240 p0, uint64_t p1);
-static inline S_String *f221(R240 p0, uint64_t p1, uint64_t p2);
-static inline bool f222(R240 p0, S_String *p1, S_String *p2);
-static inline S_String *f223(R240 p0, uint64_t p1);
-static inline R274 f224(R240 p0, uint64_t p1, R23 p2, S_Dict *p3);
-static inline R275 f225(R240 p0, R226 p1, S_Dict *p2);
-static inline R276 f226(R240 p0, uint64_t p1, R23 p2, S_Dict *p3, S_Dict *p4, S_Array *p5);
-static inline R277 f227(R23 p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Dict *p4);
-static inline R24 f228(R23 p0, S_Array *p1, uint64_t p2, S_Dict *p3);
-static inline R278 f229(R23 p0, S_Array *p1, S_Array_i64 *p2);
-static inline R279 f230(R240 p0, R23 p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Dict *p5, S_String *p6);
-static inline S_Dict *f231(R240 p0, uint64_t p1, uint64_t p2, R23 p3, S_Dict *p4);
-static inline bool f232(R240 p0, S_String *p1);
-static inline R261 f233(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6);
-static inline uint64_t f234(uint64_t p0, uint64_t p1, S_Array_i64 *p2, uint64_t p3);
-static inline R270 f235(R23 p0, R267 p1, R249 p2, uint64_t p3, bool p4);
-static inline R270 f236(R23 p0, R267 p1, uint64_t p2, S_Array_i64 *p3, bool p4);
-static inline R271 f237(R23 p0, R267 p1, S_Array *p2);
-static inline R269 f238(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6, bool p7);
-static inline R269 f239(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6);
-static inline R259 f240(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4);
-static inline bool f241(R249 p0);
-static inline R259 f242(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6);
-static inline R259 f243(R240 p0);
-static inline bool f244(S_String *p0);
-static inline S_String *f245(S_String *p0, S_String *p1);
-static inline S_String *f246(R310 p0, S_String *p1, S_String *p2);
-static inline S_String *f247(R310 p0, S_String *p1, S_String *p2, S_String *p3);
-static inline S_String *f248(R240 p0, uint64_t p1);
-static inline R310 f249(R310 p0, S_String *p1, S_String *p2);
-static inline R310 f250(S_String *p0, S_String *p1);
-static inline uint64_t f251(S_Array_i64 *p0, S_Array_i64 *p1);
-static inline S_Array_i64 *f252(S_Array_i64 *p0);
-static inline S_Array_i64 *f253(S_Array_i64 *p0, S_Array_i64 *p1);
-static inline uint64_t f254(S_String *p0, uint64_t p1, uint64_t p2);
-static inline R313 f255(S_String *p0, uint64_t p1, uint64_t p2, bool p3);
-static inline U81 f256(uint64_t p0, uint64_t p1, uint64_t p2, R23 p3);
-static inline uint64_t f257(uint64_t p0, S_Dict *p1);
-static inline uint64_t f258(R259 p0, uint64_t p1);
-static inline uint64_t f259(R259 p0, uint64_t p1);
-static inline bool f260(R259 p0, uint64_t p1);
-static inline R316 f261(R259 p0, uint64_t p1, uint64_t p2);
-static inline R316 f262(R259 p0, uint64_t p1, uint64_t p2);
-static inline bool f263(R259 p0, uint64_t p1);
-static inline bool f264(R259 p0, uint64_t p1, uint64_t p2);
-static inline S_Array_i64 *f265(R259 p0, uint64_t p1);
-static inline uint64_t f266(R259 p0, R224 p1, S_Dict *p2);
-static inline R86 f267(R259 p0, uint64_t p1, uint64_t p2, S_Array_i64 *p3, uint64_t p4);
-static inline R87 f268(void);
-static inline R87 f269(R259 p0, uint64_t p1, uint64_t p2);
-static inline R89 f270(R259 p0, uint64_t p1);
-static inline R89 f271(S_String *p0);
-static inline S_Dict *f272(R259 p0, uint64_t p1);
-static inline R89 f273(R310 p0);
-static inline R340 f274(U81 p0, R87 p1, R23 p2);
-static inline bool f275(U81 p0);
-static inline uint64_t f276(U81 p0);
-static inline S_Array *f277(S_Array *p0);
-static inline R341 f278(R87 p0, S_Array *p1, R23 p2, uint64_t p3);
-static inline uint64_t f279(uint64_t p0);
-static inline R348 f280(R23 p0, uint64_t p1);
-static inline uint64_t f281(R23 p0, uint64_t p1);
-static inline bool f282(R23 p0, uint64_t p1, bool p2);
-static inline S_String *f283(R23 p0, uint64_t p1);
-static inline S_String *f284(R23 p0, uint64_t p1, S_String *p2);
-static inline bool f285(R23 p0, uint64_t p1);
-static inline S_String *f286(R23 p0, uint64_t p1, S_String *p2);
-static inline S_String *f287(R23 p0, uint64_t p1, S_String *p2);
+static inline bool f221(R240 p0, uint64_t p1, S_String *p2);
+static inline R240 f222(R240 p0, S_String *p1);
+static inline R240 f223(R240 p0, S_Dict *p1);
+static inline S_String *f224(R240 p0, uint64_t p1);
+static inline S_String *f225(R240 p0, uint64_t p1, uint64_t p2);
+static inline bool f226(R240 p0, S_String *p1, S_String *p2);
+static inline S_String *f227(R240 p0, uint64_t p1);
+static inline R274 f228(R240 p0, uint64_t p1, R23 p2, S_Dict *p3);
+static inline R275 f229(R240 p0, R226 p1, S_Dict *p2);
+static inline R276 f230(R240 p0, uint64_t p1, R23 p2, S_Dict *p3, S_Dict *p4, S_Array *p5);
+static inline R277 f231(R23 p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Dict *p4);
+static inline R24 f232(R23 p0, S_Array *p1, uint64_t p2, S_Dict *p3);
+static inline R278 f233(R23 p0, S_Array *p1, S_Array_i64 *p2);
+static inline R279 f234(R240 p0, R23 p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Dict *p5, S_String *p6);
+static inline S_Dict *f235(R240 p0, uint64_t p1, uint64_t p2, R23 p3, S_Dict *p4);
+static inline bool f236(R240 p0, S_String *p1);
+static inline R261 f237(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6);
+static inline uint64_t f238(uint64_t p0, uint64_t p1, S_Array_i64 *p2, uint64_t p3);
+static inline R270 f239(R23 p0, R267 p1, R249 p2, uint64_t p3, bool p4);
+static inline R270 f240(R23 p0, R267 p1, uint64_t p2, S_Array_i64 *p3, bool p4);
+static inline R271 f241(R23 p0, R267 p1, S_Array *p2);
+static inline R269 f242(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6, bool p7);
+static inline R269 f243(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6);
+static inline R259 f244(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4);
+static inline bool f245(R249 p0);
+static inline R259 f246(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6);
+static inline R259 f247(R240 p0);
+static inline bool f248(S_String *p0);
+static inline S_String *f249(S_String *p0, S_String *p1);
+static inline S_String *f250(R310 p0, S_String *p1, S_String *p2);
+static inline S_String *f251(R310 p0, S_String *p1, S_String *p2, S_String *p3);
+static inline S_String *f252(R240 p0, uint64_t p1);
+static inline R310 f253(R310 p0, S_String *p1, S_String *p2);
+static inline R310 f254(S_String *p0, S_String *p1);
+static inline uint64_t f255(S_Array_i64 *p0, S_Array_i64 *p1);
+static inline S_Array_i64 *f256(S_Array_i64 *p0);
+static inline S_Array_i64 *f257(S_Array_i64 *p0, S_Array_i64 *p1);
+static inline uint64_t f258(S_String *p0, uint64_t p1, uint64_t p2);
+static inline R313 f259(S_String *p0, uint64_t p1, uint64_t p2, bool p3);
+static inline U81 f260(uint64_t p0, uint64_t p1, uint64_t p2, R23 p3);
+static inline uint64_t f261(uint64_t p0, S_Dict *p1);
+static inline uint64_t f262(R259 p0, uint64_t p1);
+static inline uint64_t f263(R259 p0, uint64_t p1);
+static inline bool f264(R259 p0, uint64_t p1);
+static inline R316 f265(R259 p0, uint64_t p1, uint64_t p2);
+static inline R316 f266(R259 p0, uint64_t p1, uint64_t p2);
+static inline bool f267(R259 p0, uint64_t p1);
+static inline bool f268(R259 p0, uint64_t p1, uint64_t p2);
+static inline S_Array_i64 *f269(R259 p0, uint64_t p1);
+static inline uint64_t f270(R259 p0, R224 p1, S_Dict *p2);
+static inline R86 f271(R259 p0, uint64_t p1, uint64_t p2, S_Array_i64 *p3, uint64_t p4);
+static inline R87 f272(void);
+static inline R87 f273(R259 p0, uint64_t p1, uint64_t p2);
+static inline R89 f274(R259 p0, uint64_t p1);
+static inline R89 f275(S_String *p0);
+static inline S_Dict *f276(R259 p0, uint64_t p1);
+static inline R89 f277(R310 p0);
+static inline R340 f278(U81 p0, R87 p1, R23 p2);
+static inline bool f279(U81 p0);
+static inline uint64_t f280(U81 p0);
+static inline S_Array *f281(S_Array *p0);
+static inline R341 f282(R87 p0, S_Array *p1, R23 p2, uint64_t p3);
+static inline uint64_t f283(uint64_t p0);
+static inline R348 f284(R23 p0, uint64_t p1);
+static inline uint64_t f285(R23 p0, uint64_t p1);
+static inline bool f286(R23 p0, uint64_t p1, bool p2);
+static inline S_String *f287(R23 p0, uint64_t p1);
 static inline S_String *f288(R23 p0, uint64_t p1, S_String *p2);
-static inline S_String *f289(S_String *p0, U42 p1, bool p2);
-static inline S_String *f290(void);
-static inline S_String *f291(S_String *p0, S_String *p1);
-static inline S_String *f292(uint64_t p0);
-static inline S_String *f293(uint64_t p0, R23 p1);
-static inline uint64_t f294(R23 p0, uint64_t p1);
-static inline S_String *f295(R23 p0, uint64_t p1);
-static inline uint64_t f296(R87 p0, R23 p1, uint64_t p2, uint64_t p3);
-static inline bool f297(R87 p0, uint64_t p1, S_Array *p2, bool p3);
-static inline R349 f298(R87 p0, R23 p1, S_Array *p2, bool p3, R99 p4, bool p5);
-static inline S_String *f299(R23 p0, S_Array_i64 *p1);
-static inline S_String *f300(R23 p0, uint64_t p1);
-static inline S_String *f301(S_String *p0, S_String *p1, S_String *p2, bool p3);
-static inline S_String *f302(R23 p0, uint64_t p1, S_String *p2, S_String *p3, bool p4);
-static inline S_String *f303(R23 p0, S_Array *p1, S_String *p2);
+static inline bool f289(R23 p0, uint64_t p1);
+static inline S_String *f290(R23 p0, uint64_t p1, S_String *p2);
+static inline S_String *f291(R23 p0, uint64_t p1, S_String *p2);
+static inline S_String *f292(R23 p0, uint64_t p1, S_String *p2);
+static inline S_String *f293(S_String *p0, U42 p1, bool p2);
+static inline S_String *f294(void);
+static inline S_String *f295(S_String *p0, S_String *p1);
+static inline S_String *f296(uint64_t p0);
+static inline S_String *f297(uint64_t p0, R23 p1);
+static inline uint64_t f298(R23 p0, uint64_t p1);
+static inline S_String *f299(R23 p0, uint64_t p1);
+static inline uint64_t f300(R87 p0, R23 p1, uint64_t p2, uint64_t p3);
+static inline bool f301(R87 p0, uint64_t p1, S_Array *p2, bool p3);
+static inline R349 f302(R87 p0, R23 p1, S_Array *p2, bool p3, R99 p4, bool p5);
+static inline S_String *f303(R23 p0, S_Array_i64 *p1);
 static inline S_String *f304(R23 p0, uint64_t p1);
-static inline S_String *f305(R23 p0, uint64_t p1);
-static inline S_String *f306(R23 p0, uint64_t p1);
-static inline S_String *f307(R23 p0, uint64_t p1, S_String *p2, S_String *p3);
-static inline S_String *f308(R23 p0, uint64_t p1, bool p2, S_Array *p3);
+static inline S_String *f305(S_String *p0, S_String *p1, S_String *p2, bool p3);
+static inline S_String *f306(R23 p0, uint64_t p1, S_String *p2, S_String *p3, bool p4);
+static inline S_String *f307(R23 p0, S_Array *p1, S_String *p2);
+static inline S_String *f308(R23 p0, uint64_t p1);
 static inline S_String *f309(R23 p0, uint64_t p1);
-static inline S_String *f310(R87 p0, R23 p1, R349 p2, bool p3);
-static inline S_String *f311(R23 p0, uint64_t p1, S_String *p2);
-static inline S_String *f312(R23 p0, uint64_t p1);
-static inline S_String *f313(R348 p0, S_String *p1);
-static inline S_String *f314(R23 p0, uint64_t p1, uint64_t p2, S_String *p3);
-static inline S_String *f315(R23 p0, bool p1, S_Array *p2);
-static inline S_String *f316(R348 p0);
-static inline S_String *f317(R23 p0, R348 p1);
-static inline S_String *f318(R23 p0, bool p1);
-static inline S_String *f319(R23 p0);
-static inline S_String *f320(uint64_t p0, uint64_t p1);
-static inline S_String *f321(R23 p0, uint64_t p1, uint64_t p2, S_String *p3, S_String *p4);
-static inline S_Array *f322(R23 p0, uint64_t p1, uint64_t p2, S_Array *p3);
-static inline S_String *f323(R23 p0, uint64_t p1, uint64_t p2, bool p3);
-static inline S_String *f324(R89 p0, bool p1);
-static inline S_String *f325(uint64_t p0, S_Array *p1);
-static inline S_String *f326(R87 p0, uint64_t p1, R23 p2);
-static inline S_String *f327(R23 p0, uint64_t p1, S_String *p2, uint64_t p3, S_String *p4, uint64_t p5, S_String *p6, bool p7);
-static inline S_Array *f328(R23 p0, S_Array_i64 *p1, S_Array *p2, S_Array_i64 *p3, S_Array_i64 *p4);
-static inline S_String *f329(S_Array_i64 *p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Array_i64 *p4);
-static inline S_String *f330(R23 p0, uint64_t p1, S_String *p2, S_String *p3, S_String *p4, bool p5);
-static inline S_String *f331(R23 p0, R87 p1, S_Array *p2, uint64_t p3, S_Array_i64 *p4, uint64_t p5, uint64_t p6, uint64_t p7, S_Array_i64 *p8);
-static inline S_String *f332(R23 p0, S_Array_i64 *p1, S_Array *p2, uint64_t p3, uint64_t p4, uint64_t p5, bool p6, bool p7);
-static inline S_String *f333(S_String *p0, S_Array_i64 *p1);
-static inline S_String *f334(uint64_t p0);
-static inline S_String *f335(R351 p0, uint64_t p1);
-static inline S_String *f336(R87 p0, uint64_t p1);
-static inline R351 f337(R87 p0, S_Array *p1, R130 p2);
-static inline S_String *f338(uint64_t p0, S_String *p1);
-static inline S_String *f339(R87 p0, R23 p1, S_Array *p2, R351 p3, R125 p4);
-static inline S_String *f340(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4);
-static inline S_String *f341(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6);
-static inline S_String *f342(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6);
-static inline S_String *f343(R87 p0);
-static inline S_String *f344(S_Array_i64 *p0);
-static inline S_String *f345(R87 p0, S_Array *p1);
-static inline S_String *f346(R131 p0, bool p1, bool p2, S_Array_i64 *p3);
-static inline R352 f347(U81 p0);
-static inline uint64_t f348(R87 p0, R23 p1);
-static inline S_String *f349(uint64_t p0, bool p1);
-static inline S_String *f350(uint64_t p0, S_String *p1);
-static inline S_String *f351(R23 p0, S_String *p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Array_i64 *p5, S_Array *p6, bool p7);
-static inline S_String *f352(S_Array *p0, uint64_t p1);
-static inline S_String *f353(uint64_t p0, S_Array *p1, bool p2);
+static inline S_String *f310(R23 p0, uint64_t p1);
+static inline S_String *f311(R23 p0, uint64_t p1, S_String *p2, S_String *p3);
+static inline S_String *f312(R23 p0, uint64_t p1, bool p2, S_Array *p3);
+static inline S_String *f313(R23 p0, uint64_t p1);
+static inline S_String *f314(R87 p0, R23 p1, R349 p2, bool p3);
+static inline S_String *f315(R23 p0, uint64_t p1, S_String *p2);
+static inline S_String *f316(R23 p0, uint64_t p1);
+static inline S_String *f317(R348 p0, S_String *p1);
+static inline S_String *f318(R23 p0, uint64_t p1, uint64_t p2, S_String *p3);
+static inline S_String *f319(R23 p0, bool p1, S_Array *p2);
+static inline S_String *f320(R348 p0);
+static inline S_String *f321(R23 p0, R348 p1);
+static inline S_String *f322(R23 p0, bool p1);
+static inline S_String *f323(R23 p0);
+static inline S_String *f324(uint64_t p0, uint64_t p1);
+static inline S_String *f325(R23 p0, uint64_t p1, uint64_t p2, S_String *p3, S_String *p4);
+static inline S_Array *f326(R23 p0, uint64_t p1, uint64_t p2, S_Array *p3);
+static inline S_String *f327(R23 p0, uint64_t p1, uint64_t p2, bool p3);
+static inline S_String *f328(R89 p0, bool p1);
+static inline S_String *f329(uint64_t p0, S_Array *p1);
+static inline S_String *f330(R87 p0, uint64_t p1, R23 p2);
+static inline S_String *f331(R23 p0, uint64_t p1, S_String *p2, uint64_t p3, S_String *p4, uint64_t p5, S_String *p6, bool p7);
+static inline S_Array *f332(R23 p0, S_Array_i64 *p1, S_Array *p2, S_Array_i64 *p3, S_Array_i64 *p4);
+static inline S_String *f333(S_Array_i64 *p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Array_i64 *p4);
+static inline S_String *f334(R23 p0, uint64_t p1, S_String *p2, S_String *p3, S_String *p4, bool p5);
+static inline S_String *f335(R23 p0, R87 p1, S_Array *p2, uint64_t p3, S_Array_i64 *p4, uint64_t p5, uint64_t p6, uint64_t p7, S_Array_i64 *p8);
+static inline S_String *f336(R23 p0, S_Array_i64 *p1, S_Array *p2, uint64_t p3, uint64_t p4, uint64_t p5, bool p6, bool p7);
+static inline S_String *f337(S_String *p0, S_Array_i64 *p1);
+static inline S_String *f338(uint64_t p0);
+static inline S_String *f339(R351 p0, uint64_t p1);
+static inline S_String *f340(R87 p0, uint64_t p1);
+static inline R351 f341(R87 p0, S_Array *p1, R130 p2);
+static inline S_String *f342(uint64_t p0, S_String *p1);
+static inline S_String *f343(R87 p0, R23 p1, S_Array *p2, R351 p3, R125 p4);
+static inline S_String *f344(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4);
+static inline S_String *f345(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6);
+static inline S_String *f346(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6);
+static inline S_String *f347(R87 p0);
+static inline S_String *f348(S_Array_i64 *p0);
+static inline S_String *f349(R87 p0, S_Array *p1);
+static inline S_String *f350(R131 p0, bool p1, bool p2, S_Array_i64 *p3);
+static inline R352 f351(U81 p0);
+static inline uint64_t f352(R87 p0, R23 p1);
+static inline S_String *f353(uint64_t p0, bool p1);
 static inline S_String *f354(uint64_t p0, S_String *p1);
-static inline S_String *f355(S_String *p0, S_String *p1, S_Array_i64 *p2, uint64_t p3, R23 p4, bool p5);
-static inline S_String *f356(uint64_t p0, R23 p1);
-static inline S_String *f357(R89 p0);
-static inline S_String *f358(R89 p0);
-static inline S_String *f359(R89 p0);
-static inline bool f360(S_Array *p0, uint64_t p1);
-static inline S_String *f361(R114 p0, bool p1);
-static inline S_String *f362(S_Array *p0, S_Array_i64 *p1, uint64_t p2, bool p3, bool p4);
-static inline S_String *f363(R87 p0, R23 p1);
-static inline S_String *f364(R87 p0, R23 p1, S_Array *p2, S_Array_i64 *p3);
-static inline R353 f365(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R349 p4, R99 p5, bool p6, R130 p7, R351 p8, R133 p9, S_Dict *p10, S_String *p11, bool p12, bool p13, S_Array_i64 *p14);
-static inline R354 f366(R89 p0, S_String *p1);
-static inline R347 f367(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5, bool p6, bool p7, bool p8);
-static inline R347 f368(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5);
-static inline R347 f369(R89 p0);
-static inline R347 f370(R89 p0);
-static inline R347 f371(R89 p0);
-static inline R347 f372(R89 p0);
+static inline S_String *f355(R23 p0, S_String *p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Array_i64 *p5, S_Array *p6, bool p7);
+static inline S_String *f356(S_Array *p0, uint64_t p1);
+static inline S_String *f357(uint64_t p0, S_Array *p1, bool p2);
+static inline S_String *f358(uint64_t p0, S_String *p1);
+static inline S_String *f359(S_String *p0, S_String *p1, S_Array_i64 *p2, uint64_t p3, R23 p4, bool p5);
+static inline S_String *f360(uint64_t p0, R23 p1);
+static inline S_String *f361(R89 p0);
+static inline S_String *f362(R89 p0);
+static inline S_String *f363(R89 p0);
+static inline bool f364(S_Array *p0, uint64_t p1);
+static inline S_String *f365(R114 p0, bool p1);
+static inline S_String *f366(S_Array *p0, S_Array_i64 *p1, uint64_t p2, bool p3, bool p4);
+static inline S_String *f367(R87 p0, R23 p1);
+static inline S_String *f368(R87 p0, R23 p1, S_Array *p2, S_Array_i64 *p3);
+static inline R353 f369(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R349 p4, R99 p5, bool p6, R130 p7, R351 p8, R133 p9, S_Dict *p10, S_String *p11, bool p12, bool p13, S_Array_i64 *p14);
+static inline R354 f370(R89 p0, S_String *p1);
+static inline R347 f371(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5, bool p6, bool p7, bool p8);
+static inline R347 f372(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5);
 static inline R347 f373(R89 p0);
-static inline R347 f374(R89 p0, bool p1);
-static inline R347 f375(S_String *p0);
-static inline R347 f376(R89 p0, S_String *p1, bool p2, bool p3, bool p4, bool p5, bool p6);
-static inline uint64_t f377(void);
+static inline R347 f374(R89 p0);
+static inline R347 f375(R89 p0);
+static inline R347 f376(R89 p0);
+static inline R347 f377(R89 p0);
+static inline R347 f378(R89 p0, bool p1);
+static inline R347 f379(S_String *p0);
+static inline R347 f380(R89 p0, S_String *p1, bool p2, bool p3, bool p4, bool p5, bool p6);
+static inline uint64_t f381(void);
 static inline R23 f0(void) {
 S_MIR_FUNCTION(0)
 uint64_t v[32]; (void)v;
@@ -157950,18 +157961,20 @@ return result; }
 }
 static inline R267 f212(void) {
 S_MIR_FUNCTION(212)
-uint64_t v[2]; (void)v;
+uint64_t v[5]; (void)v;
 S_Dict *d[4]; (void)d;
 S_Array *b[2]; (void)b;
+S_Array_i64 *a[2]; (void)a;
 R267 r267[2]; (void)r267;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
-const S_ArcAuditRootRange audit_ranges[] = {{&d, 4, sizeof(d[0]), scan_item_266}, {&b, 2, sizeof(b[0]), scan_item_265}, {&r267, 2, sizeof(r267[0]), scan_item_267}};
+const S_ArcAuditRootRange audit_ranges[] = {{&d, 4, sizeof(d[0]), scan_item_266}, {&b, 2, sizeof(b[0]), scan_item_265}, {&a, 2, sizeof(a[0]), scan_item_5}, {&r267, 2, sizeof(r267[0]), scan_item_267}};
 if (s_arc_audit_roots_enabled()) {
 for (size_t i = 0; i < 4; ++i) d[i] = (S_Dict *){0};
 for (size_t i = 0; i < 2; ++i) b[i] = (S_Array *){0};
+for (size_t i = 0; i < 2; ++i) a[i] = (S_Array_i64 *){0};
 for (size_t i = 0; i < 2; ++i) r267[i] = (R267 ){0};
-s_arc_audit_frame_enter(&audit_frame, audit_ranges, 3);
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 4);
 }
 #endif
 s_arc_audit_edge_checkpoint();
@@ -157985,19 +157998,33 @@ goto L5;
 S_MIR_LABEL(5);
 goto L6;
 S_MIR_LABEL(6);
-v[0] = UINT64_C(0);
+v[0] = UINT64_C(1);
 goto L7;
 S_MIR_LABEL(7);
+v[1] = UINT64_C(0) - v[0];
 goto L8;
 S_MIR_LABEL(8);
-{ R267 constructed = (R267){.f0 = b[0], .f1 = v[0], .f2 = d[0], .f3 = d[2]};
+goto L9;
+S_MIR_LABEL(9);
+a[0] = s_array_i64_make(0, NULL);
+goto L10;
+S_MIR_LABEL(10);
+goto L11;
+S_MIR_LABEL(11);
+v[3] = UINT64_C(0);
+goto L12;
+S_MIR_LABEL(12);
+goto L13;
+S_MIR_LABEL(13);
+{ R267 constructed = (R267){.f0 = b[0], .f1 = v[3], .f2 = v[1], .f3 = a[0], .f4 = d[0], .f5 = d[2]};
 b[0] = (S_Array *){0};
 d[0] = (S_Dict *){0};
 d[2] = (S_Dict *){0};
+a[0] = (S_Array_i64 *){0};
 r267[0] = constructed;
 }
-goto L9;
-S_MIR_LABEL(9);
+goto L14;
+S_MIR_LABEL(14);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -158012,12 +158039,15 @@ S_String *borrowed1; (void)&borrowed1;
 R240 borrowed2; (void)&borrowed2;
 R260 borrowed3; (void)&borrowed3;
 S_Array *borrowed8; (void)&borrowed8;
-S_Array *borrowed15; (void)&borrowed15;
-S_Array *borrowed21; (void)&borrowed21;
-S_Array *borrowed30; (void)&borrowed30;
-uint64_t v[32]; (void)v;
+S_Array *borrowed17; (void)&borrowed17;
+S_Array *borrowed23; (void)&borrowed23;
+S_Array *borrowed35; (void)&borrowed35;
+S_Array *borrowed82; (void)&borrowed82;
+S_Array *borrowed88; (void)&borrowed88;
+uint64_t v[52]; (void)v;
 S_Dict *d[2]; (void)d;
 S_Array *b[2]; (void)b;
+S_Array_i64 *a[5]; (void)a;
 S_String *s[1]; (void)s;
 R226 r226[1]; (void)r226;
 R240 r240[1]; (void)r240;
@@ -158026,13 +158056,14 @@ R260 r260[1]; (void)r260;
 R262 r262[1]; (void)r262;
 R263 r263[1]; (void)r263;
 O264 o264[1]; (void)o264;
-R267 r267[11]; (void)r267;
+R267 r267[15]; (void)r267;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
-const S_ArcAuditRootRange audit_ranges[] = {{&d, 2, sizeof(d[0]), scan_item_266}, {&b, 2, sizeof(b[0]), scan_item_265}, {&s, 1, sizeof(s[0]), scan_item_2}, {&r226, 1, sizeof(r226[0]), scan_item_226}, {&r240, 1, sizeof(r240[0]), scan_item_240}, {&r249, 2, sizeof(r249[0]), scan_item_249}, {&r260, 1, sizeof(r260[0]), scan_item_260}, {&r262, 1, sizeof(r262[0]), scan_item_262}, {&o264, 1, sizeof(o264[0]), scan_item_264}, {&r267, 11, sizeof(r267[0]), scan_item_267}};
+const S_ArcAuditRootRange audit_ranges[] = {{&d, 2, sizeof(d[0]), scan_item_266}, {&b, 2, sizeof(b[0]), scan_item_265}, {&a, 5, sizeof(a[0]), scan_item_5}, {&s, 1, sizeof(s[0]), scan_item_2}, {&r226, 1, sizeof(r226[0]), scan_item_226}, {&r240, 1, sizeof(r240[0]), scan_item_240}, {&r249, 2, sizeof(r249[0]), scan_item_249}, {&r260, 1, sizeof(r260[0]), scan_item_260}, {&r262, 1, sizeof(r262[0]), scan_item_262}, {&o264, 1, sizeof(o264[0]), scan_item_264}, {&r267, 15, sizeof(r267[0]), scan_item_267}};
 if (s_arc_audit_roots_enabled()) {
 for (size_t i = 0; i < 2; ++i) d[i] = (S_Dict *){0};
 for (size_t i = 0; i < 2; ++i) b[i] = (S_Array *){0};
+for (size_t i = 0; i < 5; ++i) a[i] = (S_Array_i64 *){0};
 for (size_t i = 0; i < 1; ++i) s[i] = (S_String *){0};
 for (size_t i = 0; i < 1; ++i) r226[i] = (R226 ){0};
 for (size_t i = 0; i < 1; ++i) r240[i] = (R240 ){0};
@@ -158040,8 +158071,8 @@ for (size_t i = 0; i < 2; ++i) r249[i] = (R249 ){0};
 for (size_t i = 0; i < 1; ++i) r260[i] = (R260 ){0};
 for (size_t i = 0; i < 1; ++i) r262[i] = (R262 ){0};
 for (size_t i = 0; i < 1; ++i) o264[i] = (O264 ){0};
-for (size_t i = 0; i < 11; ++i) r267[i] = (R267 ){0};
-s_arc_audit_frame_enter(&audit_frame, audit_ranges, 10);
+for (size_t i = 0; i < 15; ++i) r267[i] = (R267 ){0};
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 11);
 }
 #endif
 r267[0] = p0;
@@ -158096,161 +158127,167 @@ S_MIR_LABEL(16);
 v[5] = UINT64_C(0);
 goto L17;
 S_MIR_LABEL(17);
+v[6] = v[5];
 goto L18;
 S_MIR_LABEL(18);
+v[7] = UINT64_C(0);
 goto L19;
 S_MIR_LABEL(19);
-borrowed15 = borrowed2.f6;
 goto L20;
 S_MIR_LABEL(20);
-v[6] = (uint64_t)s_array_length(borrowed15);
 goto L21;
 S_MIR_LABEL(21);
-v[7] = v[5];
+borrowed17 = borrowed2.f6;
 goto L22;
 S_MIR_LABEL(22);
-v[8] = UINT64_C(1);
+v[8] = (uint64_t)s_array_length(borrowed17);
 goto L23;
 S_MIR_LABEL(23);
-v[9] = signed_value(v[7]) < signed_value(v[6]);
+v[9] = v[7];
 goto L24;
 S_MIR_LABEL(24);
-if (!v[9]) goto L67;
+v[10] = UINT64_C(1);
 goto L25;
 S_MIR_LABEL(25);
+v[11] = signed_value(v[9]) < signed_value(v[8]);
 goto L26;
 S_MIR_LABEL(26);
+if (!v[11]) goto L74;
 goto L27;
 S_MIR_LABEL(27);
-borrowed21 = borrowed3.f6;
 goto L28;
 S_MIR_LABEL(28);
-v[10] = v[7];
 goto L29;
 S_MIR_LABEL(29);
-r249[0] = array_get_249(borrowed21, signed_value(v[10]));
+borrowed23 = borrowed3.f6;
 goto L30;
 S_MIR_LABEL(30);
+v[12] = v[9];
 goto L31;
 S_MIR_LABEL(31);
-v[11] = f241(r249[0]);
+r249[0] = array_get_249(borrowed23, signed_value(v[12]));
 goto L32;
 S_MIR_LABEL(32);
-store_R249(&r249[0], (R249 ){0});
 goto L33;
 S_MIR_LABEL(33);
-v[12] = v[11];
+v[13] = f245(r249[0]);
 goto L34;
 S_MIR_LABEL(34);
-v[13] = v[12];
+store_R249(&r249[0], (R249 ){0});
 goto L35;
 S_MIR_LABEL(35);
 v[14] = v[13];
-if (v[13]) goto L46;
 goto L36;
 S_MIR_LABEL(36);
+v[15] = v[14];
 goto L37;
 S_MIR_LABEL(37);
+if (!v[15]) goto L40;
 goto L38;
 S_MIR_LABEL(38);
-borrowed30 = borrowed2.f6;
+v[16] = UINT64_C(1);
 goto L39;
 S_MIR_LABEL(39);
-v[15] = v[7];
+v[6] = v[16];
 goto L40;
 S_MIR_LABEL(40);
-r226[0] = array_get_226(borrowed30, signed_value(v[15]));
 goto L41;
 S_MIR_LABEL(41);
-v[16] = r226[0].f3;
+v[18] = v[14];
 goto L42;
 S_MIR_LABEL(42);
-store_R226(&r226[0], (R226 ){0});
+v[19] = v[18];
+if (v[18]) goto L53;
 goto L43;
 S_MIR_LABEL(43);
-v[17] = UINT64_C(0);
 goto L44;
 S_MIR_LABEL(44);
-v[18] = signed_value(v[16]) < signed_value(v[17]);
 goto L45;
 S_MIR_LABEL(45);
-v[14] = v[18];
+borrowed35 = borrowed2.f6;
 goto L46;
 S_MIR_LABEL(46);
-if (!v[14]) goto L64;
+v[20] = v[9];
 goto L47;
 S_MIR_LABEL(47);
+r226[0] = array_get_226(borrowed35, signed_value(v[20]));
 goto L48;
 S_MIR_LABEL(48);
+v[21] = r226[0].f3;
 goto L49;
 S_MIR_LABEL(49);
+store_R226(&r226[0], (R226 ){0});
 goto L50;
 S_MIR_LABEL(50);
-v[20] = v[0];
+v[22] = UINT64_C(0);
 goto L51;
 S_MIR_LABEL(51);
-v[21] = v[7];
+v[23] = signed_value(v[21]) < signed_value(v[22]);
 goto L52;
 S_MIR_LABEL(52);
-v[22] = v[20] + v[21];
+v[19] = v[23];
 goto L53;
 S_MIR_LABEL(53);
-v[23] = v[2];
+if (!v[19]) goto L71;
 goto L54;
 S_MIR_LABEL(54);
 goto L55;
 S_MIR_LABEL(55);
-v[25] = v[12];
 goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-r263[0] = retain_R263((R263){.f0 = v[23], .f1 = v[25]});
+v[25] = v[0];
 goto L58;
 S_MIR_LABEL(58);
+v[26] = v[9];
 goto L59;
 S_MIR_LABEL(59);
-{ S_Dict *receiver = r267[2].f2; r267[2].f2 = NULL;
-r267[2].f2 = s_dict_insert(receiver, &v[22], &r263[0]);
-}
+v[27] = v[25] + v[26];
 goto L60;
 S_MIR_LABEL(60);
-store_R263(&r263[0], (R263 ){0});
+v[28] = v[2];
 goto L61;
 S_MIR_LABEL(61);
 goto L62;
 S_MIR_LABEL(62);
-v[27] = UINT64_C(1);
+v[30] = v[14];
 goto L63;
 S_MIR_LABEL(63);
-v[4] = v[27];
 goto L64;
 S_MIR_LABEL(64);
+r263[0] = retain_R263((R263){.f0 = v[28], .f1 = v[30]});
 goto L65;
 S_MIR_LABEL(65);
-v[7] = v[7] + v[8];
 goto L66;
 S_MIR_LABEL(66);
-goto L23;
+{ S_Dict *receiver = r267[2].f4; r267[2].f4 = NULL;
+r267[2].f4 = s_dict_insert(receiver, &v[27], &r263[0]);
+}
+goto L67;
 S_MIR_LABEL(67);
-v[29] = v[4];
+store_R263(&r263[0], (R263 ){0});
 goto L68;
 S_MIR_LABEL(68);
-if (!v[29]) goto L87;
 goto L69;
 S_MIR_LABEL(69);
+v[32] = UINT64_C(1);
 goto L70;
 S_MIR_LABEL(70);
+v[4] = v[32];
 goto L71;
 S_MIR_LABEL(71);
 goto L72;
 S_MIR_LABEL(72);
+v[9] = v[9] + v[10];
 goto L73;
 S_MIR_LABEL(73);
-goto L74;
+goto L25;
 S_MIR_LABEL(74);
+v[34] = v[4];
 goto L75;
 S_MIR_LABEL(75);
+if (!v[34]) goto L134;
 goto L76;
 S_MIR_LABEL(76);
 goto L77;
@@ -158263,42 +158300,166 @@ goto L80;
 S_MIR_LABEL(80);
 goto L81;
 S_MIR_LABEL(81);
-v[30] = v[0];
 goto L82;
 S_MIR_LABEL(82);
 goto L83;
 S_MIR_LABEL(83);
-r262[0] = retain_R262((R262){.f0 = v[30], .f1 = borrowed3, .f2 = borrowed1, .f3 = borrowed2});
 goto L84;
 S_MIR_LABEL(84);
-{ O264 constructed = {0}; constructed.has_value = true; constructed.value = r262[0];
-r262[0] = (R262 ){0};
-o264[0] = constructed;
-}
 goto L85;
 S_MIR_LABEL(85);
-{ S_Array *receiver = r267[2].f0; r267[2].f0 = NULL;
-r267[2].f0 = s_array_append_item_take(receiver, &o264[0]);
-o264[0] = (O264 ){0};
-}
 goto L86;
 S_MIR_LABEL(86);
 goto L87;
 S_MIR_LABEL(87);
 goto L88;
 S_MIR_LABEL(88);
+v[35] = v[0];
 goto L89;
 S_MIR_LABEL(89);
-r267[9] = r267[2];
-r267[2] = (R267 ){0};
 goto L90;
 S_MIR_LABEL(90);
+r262[0] = retain_R262((R262){.f0 = v[35], .f1 = borrowed3, .f2 = borrowed1, .f3 = borrowed2});
+goto L91;
+S_MIR_LABEL(91);
+{ O264 constructed = {0}; constructed.has_value = true; constructed.value = r262[0];
+r262[0] = (R262 ){0};
+o264[0] = constructed;
+}
+goto L92;
+S_MIR_LABEL(92);
+{ S_Array *receiver = r267[2].f0; r267[2].f0 = NULL;
+r267[2].f0 = s_array_append_item_take(receiver, &o264[0]);
+o264[0] = (O264 ){0};
+}
+goto L93;
+S_MIR_LABEL(93);
+goto L94;
+S_MIR_LABEL(94);
+v[37] = v[6];
+goto L95;
+S_MIR_LABEL(95);
+v[38] = !v[37];
+goto L96;
+S_MIR_LABEL(96);
+v[39] = v[38];
+if (!v[38]) goto L103;
+goto L97;
+S_MIR_LABEL(97);
+goto L98;
+S_MIR_LABEL(98);
+goto L99;
+S_MIR_LABEL(99);
+v[40] = r267[2].f2;
+goto L100;
+S_MIR_LABEL(100);
+v[41] = UINT64_C(0);
+goto L101;
+S_MIR_LABEL(101);
+v[42] = signed_value(v[40]) < signed_value(v[41]);
+goto L102;
+S_MIR_LABEL(102);
+v[39] = v[42];
+goto L103;
+S_MIR_LABEL(103);
+if (!v[39]) goto L133;
+goto L104;
+S_MIR_LABEL(104);
+goto L105;
+S_MIR_LABEL(105);
+goto L106;
+S_MIR_LABEL(106);
+borrowed82 = borrowed2.f6;
+goto L107;
+S_MIR_LABEL(107);
+v[44] = (uint64_t)s_array_length(borrowed82);
+goto L108;
+S_MIR_LABEL(108);
+a[0] = s_array_i64_with_capacity(signed_value(v[44]));
+goto L109;
+S_MIR_LABEL(109);
+goto L110;
+S_MIR_LABEL(110);
+a[1] = a[0];
+a[0] = (S_Array_i64 *){0};
+goto L111;
+S_MIR_LABEL(111);
+v[45] = UINT64_C(0);
+goto L112;
+S_MIR_LABEL(112);
+goto L113;
+S_MIR_LABEL(113);
+goto L114;
+S_MIR_LABEL(114);
+borrowed88 = borrowed2.f6;
+goto L115;
+S_MIR_LABEL(115);
+v[46] = (uint64_t)s_array_length(borrowed88);
+goto L116;
+S_MIR_LABEL(116);
+v[47] = v[45];
+goto L117;
+S_MIR_LABEL(117);
+v[48] = UINT64_C(1);
+goto L118;
+S_MIR_LABEL(118);
+v[49] = signed_value(v[47]) < signed_value(v[46]);
+goto L119;
+S_MIR_LABEL(119);
+if (!v[49]) goto L126;
+goto L120;
+S_MIR_LABEL(120);
+goto L121;
+S_MIR_LABEL(121);
+v[50] = UINT64_C(0) - UINT64_C(1);
+goto L122;
+S_MIR_LABEL(122);
+{ S_Array_i64 *receiver = a[1]; a[1] = NULL;
+a[1] = s_array_i64_append_cell(receiver, signed_value(v[50]));
+}
+goto L123;
+S_MIR_LABEL(123);
+goto L124;
+S_MIR_LABEL(124);
+v[47] = v[47] + v[48];
+goto L125;
+S_MIR_LABEL(125);
+goto L118;
+S_MIR_LABEL(126);
+goto L127;
+S_MIR_LABEL(127);
+v[51] = v[0];
+goto L128;
+S_MIR_LABEL(128);
+r267[2].f2 = v[51];
+goto L129;
+S_MIR_LABEL(129);
+goto L130;
+S_MIR_LABEL(130);
+goto L131;
+S_MIR_LABEL(131);
+goto L132;
+S_MIR_LABEL(132);
+store_array(&r267[2].f3, a[1]);
+a[1] = (S_Array_i64 *){0};
+goto L133;
+S_MIR_LABEL(133);
+goto L134;
+S_MIR_LABEL(134);
+goto L135;
+S_MIR_LABEL(135);
+goto L136;
+S_MIR_LABEL(136);
+r267[13] = r267[2];
+r267[2] = (R267 ){0};
+goto L137;
+S_MIR_LABEL(137);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 #endif
-{ R267 result = r267[9];
-r267[9] = (R267 ){0};
+{ R267 result = r267[13];
+r267[13] = (R267 ){0};
 return result; }
 }
 static inline R267 f214(R267 p0, uint64_t p1) {
@@ -158307,22 +158468,24 @@ S_Array *borrowed3; (void)&borrowed3;
 S_Array *borrowed14; (void)&borrowed14;
 S_Array *borrowed30; (void)&borrowed30;
 S_Array *borrowed37; (void)&borrowed37;
-uint64_t v[20]; (void)v;
+uint64_t v[25]; (void)v;
 S_Array *b[2]; (void)b;
+S_Array_i64 *a[1]; (void)a;
 R249 r249[2]; (void)r249;
 R262 r262[1]; (void)r262;
 O264 o264[2]; (void)o264;
-R267 r267[15]; (void)r267;
+R267 r267[19]; (void)r267;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
-const S_ArcAuditRootRange audit_ranges[] = {{&b, 2, sizeof(b[0]), scan_item_265}, {&r249, 2, sizeof(r249[0]), scan_item_249}, {&r262, 1, sizeof(r262[0]), scan_item_262}, {&o264, 2, sizeof(o264[0]), scan_item_264}, {&r267, 15, sizeof(r267[0]), scan_item_267}};
+const S_ArcAuditRootRange audit_ranges[] = {{&b, 2, sizeof(b[0]), scan_item_265}, {&a, 1, sizeof(a[0]), scan_item_5}, {&r249, 2, sizeof(r249[0]), scan_item_249}, {&r262, 1, sizeof(r262[0]), scan_item_262}, {&o264, 2, sizeof(o264[0]), scan_item_264}, {&r267, 19, sizeof(r267[0]), scan_item_267}};
 if (s_arc_audit_roots_enabled()) {
 for (size_t i = 0; i < 2; ++i) b[i] = (S_Array *){0};
+for (size_t i = 0; i < 1; ++i) a[i] = (S_Array_i64 *){0};
 for (size_t i = 0; i < 2; ++i) r249[i] = (R249 ){0};
 for (size_t i = 0; i < 1; ++i) r262[i] = (R262 ){0};
 for (size_t i = 0; i < 2; ++i) o264[i] = (O264 ){0};
-for (size_t i = 0; i < 15; ++i) r267[i] = (R267 ){0};
-s_arc_audit_frame_enter(&audit_frame, audit_ranges, 5);
+for (size_t i = 0; i < 19; ++i) r267[i] = (R267 ){0};
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 6);
 }
 #endif
 r267[0] = p0;
@@ -158483,7 +158646,7 @@ S_MIR_LABEL(48);
 v[16] = signed_value(v[14]) < signed_value(v[13]);
 goto L49;
 S_MIR_LABEL(49);
-if (!v[16]) goto L81;
+if (!v[16]) goto L95;
 goto L50;
 S_MIR_LABEL(50);
 goto L51;
@@ -158503,7 +158666,7 @@ goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-v[18] = f241(r249[0]);
+v[18] = f245(r249[0]);
 goto L58;
 S_MIR_LABEL(58);
 store_R249(&r249[0], (R249 ){0});
@@ -158568,21 +158731,59 @@ goto L78;
 S_MIR_LABEL(78);
 goto L79;
 S_MIR_LABEL(79);
-r267[13] = r267[10];
-r267[10] = (R267 ){0};
 goto L80;
 S_MIR_LABEL(80);
+v[20] = r267[10].f2;
+goto L81;
+S_MIR_LABEL(81);
+v[21] = v[0];
+goto L82;
+S_MIR_LABEL(82);
+v[22] = signed_value(v[20]) == signed_value(v[21]);
+goto L83;
+S_MIR_LABEL(83);
+if (!v[22]) goto L91;
+goto L84;
+S_MIR_LABEL(84);
+goto L85;
+S_MIR_LABEL(85);
+v[23] = UINT64_C(1);
+goto L86;
+S_MIR_LABEL(86);
+v[24] = UINT64_C(0) - v[23];
+goto L87;
+S_MIR_LABEL(87);
+r267[10].f2 = v[24];
+goto L88;
+S_MIR_LABEL(88);
+goto L89;
+S_MIR_LABEL(89);
+a[0] = s_array_i64_make(0, NULL);
+goto L90;
+S_MIR_LABEL(90);
+store_array(&r267[10].f3, a[0]);
+a[0] = (S_Array_i64 *){0};
+goto L91;
+S_MIR_LABEL(91);
+goto L92;
+S_MIR_LABEL(92);
+goto L93;
+S_MIR_LABEL(93);
+r267[17] = r267[10];
+r267[10] = (R267 ){0};
+goto L94;
+S_MIR_LABEL(94);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 #endif
-{ R267 result = r267[13];
-r267[13] = (R267 ){0};
+{ R267 result = r267[17];
+r267[17] = (R267 ){0};
 return result; }
-S_MIR_LABEL(81);
+S_MIR_LABEL(95);
 store_R262(&r262[0], (R262 ){0});
-goto L82;
-S_MIR_LABEL(82);
+goto L96;
+S_MIR_LABEL(96);
 goto L67;
 }
 static inline S_String *f215(uint64_t p0, S_Array_i64 *p1) {
@@ -158696,8 +158897,460 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[7] = (S_String *){0};
 return result; }
 }
-static inline S_String *f216(R240 p0, uint64_t p1) {
+static inline uint64_t f216(R267 p0, uint64_t p1) {
 S_MIR_FUNCTION(216)
+R267 borrowed0; (void)&borrowed0;
+S_Array_i64 *borrowed19; (void)&borrowed19;
+uint64_t v[21]; (void)v;
+#ifdef SIRIUS_ARC_AUDIT
+S_ArcAuditFrame audit_frame;
+if (s_arc_audit_roots_enabled()) {
+s_arc_audit_frame_enter(&audit_frame, NULL, 0);
+}
+#endif
+borrowed0 = p0;
+v[0] = p1;
+s_arc_audit_edge_checkpoint();
+goto L0;
+S_MIR_LABEL(0);
+goto L1;
+S_MIR_LABEL(1);
+goto L2;
+S_MIR_LABEL(2);
+goto L3;
+S_MIR_LABEL(3);
+goto L4;
+S_MIR_LABEL(4);
+v[1] = borrowed0.f2;
+goto L5;
+S_MIR_LABEL(5);
+v[2] = UINT64_C(0);
+goto L6;
+S_MIR_LABEL(6);
+v[3] = signed_value(v[1]) >= signed_value(v[2]);
+goto L7;
+S_MIR_LABEL(7);
+v[4] = v[3];
+if (!v[3]) goto L14;
+goto L8;
+S_MIR_LABEL(8);
+v[5] = v[0];
+goto L9;
+S_MIR_LABEL(9);
+goto L10;
+S_MIR_LABEL(10);
+goto L11;
+S_MIR_LABEL(11);
+v[6] = borrowed0.f2;
+goto L12;
+S_MIR_LABEL(12);
+v[7] = signed_value(v[5]) >= signed_value(v[6]);
+goto L13;
+S_MIR_LABEL(13);
+v[4] = v[7];
+goto L14;
+S_MIR_LABEL(14);
+if (!v[4]) goto L31;
+goto L15;
+S_MIR_LABEL(15);
+v[9] = v[0];
+goto L16;
+S_MIR_LABEL(16);
+goto L17;
+S_MIR_LABEL(17);
+goto L18;
+S_MIR_LABEL(18);
+v[10] = borrowed0.f2;
+goto L19;
+S_MIR_LABEL(19);
+v[11] = v[9] - v[10];
+goto L20;
+S_MIR_LABEL(20);
+v[12] = v[11];
+goto L21;
+S_MIR_LABEL(21);
+v[13] = v[12];
+goto L22;
+S_MIR_LABEL(22);
+goto L23;
+S_MIR_LABEL(23);
+goto L24;
+S_MIR_LABEL(24);
+borrowed19 = borrowed0.f3;
+goto L25;
+S_MIR_LABEL(25);
+v[14] = (uint64_t)borrowed19->length;
+goto L26;
+S_MIR_LABEL(26);
+v[15] = signed_value(v[13]) < signed_value(v[14]);
+goto L27;
+S_MIR_LABEL(27);
+if (!v[15]) goto L30;
+goto L28;
+S_MIR_LABEL(28);
+v[16] = v[12];
+goto L29;
+S_MIR_LABEL(29);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ uint64_t result = v[16];
+return result; }
+S_MIR_LABEL(30);
+goto L31;
+S_MIR_LABEL(31);
+goto L32;
+S_MIR_LABEL(32);
+v[18] = UINT64_C(1);
+goto L33;
+S_MIR_LABEL(33);
+v[19] = UINT64_C(0) - v[18];
+goto L34;
+S_MIR_LABEL(34);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ uint64_t result = v[19];
+return result; }
+}
+static inline S_String *f217(R267 p0, uint64_t p1, S_Array_i64 *p2) {
+S_MIR_FUNCTION(217)
+R267 borrowed0; (void)&borrowed0;
+S_Array_i64 *borrowed2; (void)&borrowed2;
+uint64_t v[8]; (void)v;
+S_Array_i64 *a[2]; (void)a;
+S_String *s[4]; (void)s;
+R267 r267[2]; (void)r267;
+#ifdef SIRIUS_ARC_AUDIT
+S_ArcAuditFrame audit_frame;
+const S_ArcAuditRootRange audit_ranges[] = {{&a, 2, sizeof(a[0]), scan_item_5}, {&s, 4, sizeof(s[0]), scan_item_2}, {&r267, 2, sizeof(r267[0]), scan_item_267}};
+if (s_arc_audit_roots_enabled()) {
+for (size_t i = 0; i < 2; ++i) a[i] = (S_Array_i64 *){0};
+for (size_t i = 0; i < 4; ++i) s[i] = (S_String *){0};
+for (size_t i = 0; i < 2; ++i) r267[i] = (R267 ){0};
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 3);
+}
+#endif
+borrowed0 = p0;
+v[0] = p1;
+borrowed2 = p2;
+s_arc_audit_edge_checkpoint();
+goto L0;
+S_MIR_LABEL(0);
+goto L1;
+S_MIR_LABEL(1);
+goto L2;
+S_MIR_LABEL(2);
+goto L3;
+S_MIR_LABEL(3);
+goto L4;
+S_MIR_LABEL(4);
+goto L5;
+S_MIR_LABEL(5);
+v[1] = v[0];
+goto L6;
+S_MIR_LABEL(6);
+goto L7;
+S_MIR_LABEL(7);
+v[3] = f216(borrowed0, v[1]);
+goto L8;
+S_MIR_LABEL(8);
+v[4] = UINT64_C(0);
+goto L9;
+S_MIR_LABEL(9);
+v[5] = signed_value(v[3]) >= signed_value(v[4]);
+goto L10;
+S_MIR_LABEL(10);
+if (!v[5]) goto L13;
+goto L11;
+S_MIR_LABEL(11);
+s[0] = s_string_from_bytes("", 0);
+goto L12;
+S_MIR_LABEL(12);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ S_String *result = s[0];
+s[0] = (S_String *){0};
+return result; }
+S_MIR_LABEL(13);
+goto L14;
+S_MIR_LABEL(14);
+v[6] = v[0];
+goto L15;
+S_MIR_LABEL(15);
+goto L16;
+S_MIR_LABEL(16);
+goto L17;
+S_MIR_LABEL(17);
+goto L18;
+S_MIR_LABEL(18);
+s[2] = f215(v[6], borrowed2);
+goto L19;
+S_MIR_LABEL(19);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ S_String *result = s[2];
+s[2] = (S_String *){0};
+return result; }
+}
+static inline uint64_t f218(R267 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(218)
+R267 borrowed0; (void)&borrowed0;
+S_String *borrowed2; (void)&borrowed2;
+S_Array_i64 *borrowed13; (void)&borrowed13;
+S_Dict *borrowed18; (void)&borrowed18;
+uint64_t v[15]; (void)v;
+O4 o4[1]; (void)o4;
+R267 r267[2]; (void)r267;
+#ifdef SIRIUS_ARC_AUDIT
+S_ArcAuditFrame audit_frame;
+const S_ArcAuditRootRange audit_ranges[] = {{&r267, 2, sizeof(r267[0]), scan_item_267}};
+if (s_arc_audit_roots_enabled()) {
+for (size_t i = 0; i < 2; ++i) r267[i] = (R267 ){0};
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 1);
+}
+#endif
+borrowed0 = p0;
+v[0] = p1;
+borrowed2 = p2;
+s_arc_audit_edge_checkpoint();
+goto L0;
+S_MIR_LABEL(0);
+goto L1;
+S_MIR_LABEL(1);
+goto L2;
+S_MIR_LABEL(2);
+goto L3;
+S_MIR_LABEL(3);
+goto L4;
+S_MIR_LABEL(4);
+goto L5;
+S_MIR_LABEL(5);
+v[1] = v[0];
+goto L6;
+S_MIR_LABEL(6);
+goto L7;
+S_MIR_LABEL(7);
+v[3] = f216(borrowed0, v[1]);
+goto L8;
+S_MIR_LABEL(8);
+v[4] = v[3];
+goto L9;
+S_MIR_LABEL(9);
+v[5] = v[4];
+goto L10;
+S_MIR_LABEL(10);
+v[6] = UINT64_C(0);
+goto L11;
+S_MIR_LABEL(11);
+v[7] = signed_value(v[5]) >= signed_value(v[6]);
+goto L12;
+S_MIR_LABEL(12);
+if (!v[7]) goto L19;
+goto L13;
+S_MIR_LABEL(13);
+goto L14;
+S_MIR_LABEL(14);
+goto L15;
+S_MIR_LABEL(15);
+borrowed13 = borrowed0.f3;
+goto L16;
+S_MIR_LABEL(16);
+v[8] = v[4];
+goto L17;
+S_MIR_LABEL(17);
+v[9] = (uint64_t)s_array_i64_read_cell(borrowed13, signed_value(v[8]));
+goto L18;
+S_MIR_LABEL(18);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ uint64_t result = v[9];
+return result; }
+S_MIR_LABEL(19);
+goto L20;
+S_MIR_LABEL(20);
+goto L21;
+S_MIR_LABEL(21);
+goto L22;
+S_MIR_LABEL(22);
+borrowed18 = borrowed0.f5;
+goto L23;
+S_MIR_LABEL(23);
+goto L24;
+S_MIR_LABEL(24);
+goto L25;
+S_MIR_LABEL(25);
+{ const void *item = s_dict_get(borrowed18, &borrowed2); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
+o4[0] = value;
+}
+goto L26;
+S_MIR_LABEL(26);
+if (o4[0].has_value) {
+v[11] = o4[0].value;
+goto L31; } else {
+v[11] = (uint64_t ){0};
+}
+goto L27;
+S_MIR_LABEL(27);
+store_O4(&o4[0], (O4 ){0});
+goto L28;
+S_MIR_LABEL(28);
+v[12] = UINT64_C(0) - UINT64_C(1);
+goto L29;
+S_MIR_LABEL(29);
+v[11] = v[12];
+goto L30;
+S_MIR_LABEL(30);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ uint64_t result = v[11];
+return result; }
+S_MIR_LABEL(31);
+store_O4(&o4[0], (O4 ){0});
+goto L32;
+S_MIR_LABEL(32);
+goto L30;
+}
+static inline R267 f219(R267 p0, uint64_t p1, S_String *p2, uint64_t p3) {
+S_MIR_FUNCTION(219)
+S_String *borrowed2; (void)&borrowed2;
+uint64_t v[12]; (void)v;
+S_Dict *d[2]; (void)d;
+S_Array_i64 *a[2]; (void)a;
+R267 r267[12]; (void)r267;
+#ifdef SIRIUS_ARC_AUDIT
+S_ArcAuditFrame audit_frame;
+const S_ArcAuditRootRange audit_ranges[] = {{&d, 2, sizeof(d[0]), scan_item_9}, {&a, 2, sizeof(a[0]), scan_item_5}, {&r267, 12, sizeof(r267[0]), scan_item_267}};
+if (s_arc_audit_roots_enabled()) {
+for (size_t i = 0; i < 2; ++i) d[i] = (S_Dict *){0};
+for (size_t i = 0; i < 2; ++i) a[i] = (S_Array_i64 *){0};
+for (size_t i = 0; i < 12; ++i) r267[i] = (R267 ){0};
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 3);
+}
+#endif
+r267[0] = p0;
+v[0] = p1;
+borrowed2 = p2;
+v[1] = p3;
+s_arc_audit_edge_checkpoint();
+goto L0;
+S_MIR_LABEL(0);
+goto L1;
+S_MIR_LABEL(1);
+goto L2;
+S_MIR_LABEL(2);
+goto L3;
+S_MIR_LABEL(3);
+goto L4;
+S_MIR_LABEL(4);
+goto L5;
+S_MIR_LABEL(5);
+goto L6;
+S_MIR_LABEL(6);
+v[2] = v[0];
+goto L7;
+S_MIR_LABEL(7);
+goto L8;
+S_MIR_LABEL(8);
+v[4] = f216(r267[0], v[2]);
+goto L9;
+S_MIR_LABEL(9);
+v[5] = v[4];
+goto L10;
+S_MIR_LABEL(10);
+goto L11;
+S_MIR_LABEL(11);
+r267[3] = r267[0];
+r267[0] = (R267 ){0};
+goto L12;
+S_MIR_LABEL(12);
+goto L13;
+S_MIR_LABEL(13);
+r267[4] = r267[3];
+r267[3] = (R267 ){0};
+goto L14;
+S_MIR_LABEL(14);
+v[6] = v[5];
+goto L15;
+S_MIR_LABEL(15);
+v[7] = UINT64_C(0);
+goto L16;
+S_MIR_LABEL(16);
+v[8] = signed_value(v[6]) >= signed_value(v[7]);
+goto L17;
+S_MIR_LABEL(17);
+if (!v[8]) goto L26;
+goto L18;
+S_MIR_LABEL(18);
+goto L19;
+S_MIR_LABEL(19);
+goto L20;
+S_MIR_LABEL(20);
+v[9] = v[5];
+goto L21;
+S_MIR_LABEL(21);
+v[10] = v[1];
+goto L22;
+S_MIR_LABEL(22);
+goto L23;
+S_MIR_LABEL(23);
+s_array_i64_write_cell(&r267[4].f3, signed_value(v[9]), signed_value(v[10]));
+goto L24;
+S_MIR_LABEL(24);
+goto L25;
+S_MIR_LABEL(25);
+goto L35;
+S_MIR_LABEL(26);
+goto L27;
+S_MIR_LABEL(27);
+goto L28;
+S_MIR_LABEL(28);
+goto L29;
+S_MIR_LABEL(29);
+goto L30;
+S_MIR_LABEL(30);
+goto L31;
+S_MIR_LABEL(31);
+v[11] = v[1];
+goto L32;
+S_MIR_LABEL(32);
+goto L33;
+S_MIR_LABEL(33);
+{ S_Dict *receiver = r267[4].f5; r267[4].f5 = NULL;
+r267[4].f5 = s_dict_insert(receiver, &borrowed2, &v[11]);
+}
+goto L34;
+S_MIR_LABEL(34);
+goto L35;
+S_MIR_LABEL(35);
+goto L36;
+S_MIR_LABEL(36);
+goto L37;
+S_MIR_LABEL(37);
+r267[10] = r267[4];
+r267[4] = (R267 ){0};
+goto L38;
+S_MIR_LABEL(38);
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ R267 result = r267[10];
+r267[10] = (R267 ){0};
+return result; }
+}
+static inline S_String *f220(R240 p0, uint64_t p1) {
+S_MIR_FUNCTION(220)
 R240 borrowed0; (void)&borrowed0;
 S_Array *borrowed3; (void)&borrowed3;
 S_String *borrowed8; (void)&borrowed8;
@@ -158783,8 +159436,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[0] = (S_String *){0};
 return result; }
 }
-static inline bool f217(R240 p0, uint64_t p1, S_String *p2) {
-S_MIR_FUNCTION(217)
+static inline bool f221(R240 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(221)
 R240 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 S_String *borrowed4; (void)&borrowed4;
@@ -158853,8 +159506,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[2];
 return result; }
 }
-static inline R240 f218(R240 p0, S_String *p1) {
-S_MIR_FUNCTION(218)
+static inline R240 f222(R240 p0, S_String *p1) {
+S_MIR_FUNCTION(222)
 S_String *borrowed1; (void)&borrowed1;
 R240 r240[7]; (void)r240;
 #ifdef SIRIUS_ARC_AUDIT
@@ -158909,8 +159562,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r240[5] = (R240 ){0};
 return result; }
 }
-static inline R240 f219(R240 p0, S_Dict *p1) {
-S_MIR_FUNCTION(219)
+static inline R240 f223(R240 p0, S_Dict *p1) {
+S_MIR_FUNCTION(223)
 S_Dict *borrowed1; (void)&borrowed1;
 S_String *borrowed5; (void)&borrowed5;
 S_Array *borrowed16; (void)&borrowed16;
@@ -159074,7 +159727,7 @@ goto L42;
 S_MIR_LABEL(42);
 goto L43;
 S_MIR_LABEL(43);
-s[1] = f216(r240[0], v[6]);
+s[1] = f220(r240[0], v[6]);
 goto L44;
 S_MIR_LABEL(44);
 v[8] = UINT64_C(1);
@@ -159142,7 +159795,7 @@ goto L67;
 S_MIR_LABEL(67);
 goto L68;
 S_MIR_LABEL(68);
-s[2] = f216(r240[0], v[14]);
+s[2] = f220(r240[0], v[14]);
 goto L69;
 S_MIR_LABEL(69);
 v[16] = UINT64_C(1);
@@ -159210,7 +159863,7 @@ goto L92;
 S_MIR_LABEL(92);
 goto L93;
 S_MIR_LABEL(93);
-s[3] = f216(r240[0], v[22]);
+s[3] = f220(r240[0], v[22]);
 goto L94;
 S_MIR_LABEL(94);
 v[24] = UINT64_C(1);
@@ -159278,7 +159931,7 @@ goto L117;
 S_MIR_LABEL(117);
 goto L118;
 S_MIR_LABEL(118);
-s[4] = f216(r240[0], v[30]);
+s[4] = f220(r240[0], v[30]);
 goto L119;
 S_MIR_LABEL(119);
 v[32] = UINT64_C(1);
@@ -159402,7 +160055,7 @@ goto L162;
 S_MIR_LABEL(162);
 goto L163;
 S_MIR_LABEL(163);
-s[5] = f216(r240[0], v[44]);
+s[5] = f220(r240[0], v[44]);
 goto L164;
 S_MIR_LABEL(164);
 goto L165;
@@ -159924,7 +160577,7 @@ goto L346;
 S_MIR_LABEL(346);
 {
 R240 taken3 = r240[2]; r240[2] = (R240 ){0};
-r240[21] = f218(taken3, s[27]);
+r240[21] = f222(taken3, s[27]);
 }
 goto L347;
 S_MIR_LABEL(347);
@@ -160188,7 +160841,7 @@ goto L435;
 S_MIR_LABEL(435);
 {
 R240 taken3 = r240[2]; r240[2] = (R240 ){0};
-r240[25] = f218(taken3, s[29]);
+r240[25] = f222(taken3, s[29]);
 }
 goto L436;
 S_MIR_LABEL(436);
@@ -160276,7 +160929,7 @@ goto L464;
 S_MIR_LABEL(464);
 goto L465;
 S_MIR_LABEL(465);
-s[31] = f216(r240[0], v[170]);
+s[31] = f220(r240[0], v[170]);
 goto L466;
 S_MIR_LABEL(466);
 goto L467;
@@ -160323,7 +160976,7 @@ goto L481;
 S_MIR_LABEL(481);
 goto L482;
 S_MIR_LABEL(482);
-s[33] = f216(r240[0], v[175]);
+s[33] = f220(r240[0], v[175]);
 goto L483;
 S_MIR_LABEL(483);
 s[34] = s_string_from_bytes("\056", 1);
@@ -160403,7 +161056,7 @@ goto L512;
 S_MIR_LABEL(512);
 goto L513;
 S_MIR_LABEL(513);
-v[184] = f217(r240[0], v[182], s[32]);
+v[184] = f221(r240[0], v[182], s[32]);
 goto L514;
 S_MIR_LABEL(514);
 if (!v[184]) goto L526;
@@ -160432,7 +161085,7 @@ goto L523;
 S_MIR_LABEL(523);
 {
 R240 taken3 = r240[2]; r240[2] = (R240 ){0};
-r240[35] = f218(taken3, s[40]);
+r240[35] = f222(taken3, s[40]);
 }
 goto L524;
 S_MIR_LABEL(524);
@@ -160515,7 +161168,7 @@ goto L550;
 S_MIR_LABEL(550);
 {
 R240 taken3 = r240[2]; r240[2] = (R240 ){0};
-r240[39] = f218(taken3, s[43]);
+r240[39] = f222(taken3, s[43]);
 }
 goto L551;
 S_MIR_LABEL(551);
@@ -160627,8 +161280,8 @@ goto L587;
 S_MIR_LABEL(587);
 goto L553;
 }
-static inline S_String *f220(R240 p0, uint64_t p1) {
-S_MIR_FUNCTION(220)
+static inline S_String *f224(R240 p0, uint64_t p1) {
+S_MIR_FUNCTION(224)
 R240 borrowed0; (void)&borrowed0;
 S_Array *borrowed3; (void)&borrowed3;
 S_Dict *borrowed8; (void)&borrowed8;
@@ -160732,7 +161385,7 @@ goto L27;
 S_MIR_LABEL(27);
 goto L28;
 S_MIR_LABEL(28);
-s[0] = f216(borrowed0, v[11]);
+s[0] = f220(borrowed0, v[11]);
 goto L29;
 S_MIR_LABEL(29);
 s[1] = s_string_from_bytes("\056", 1);
@@ -160758,7 +161411,7 @@ goto L37;
 S_MIR_LABEL(37);
 goto L38;
 S_MIR_LABEL(38);
-s[3] = f216(borrowed0, v[13]);
+s[3] = f220(borrowed0, v[13]);
 goto L39;
 S_MIR_LABEL(39);
 s[4] = s_string_concat_many(3, (const S_String *const[]){s[0], s[1], s[3]});
@@ -160801,7 +161454,7 @@ goto L51;
 S_MIR_LABEL(51);
 goto L52;
 S_MIR_LABEL(52);
-s[6] = f216(borrowed0, v[15]);
+s[6] = f220(borrowed0, v[15]);
 goto L53;
 S_MIR_LABEL(53);
 s_arc_audit_edge_checkpoint();
@@ -160817,8 +161470,8 @@ goto L55;
 S_MIR_LABEL(55);
 goto L19;
 }
-static inline S_String *f221(R240 p0, uint64_t p1, uint64_t p2) {
-S_MIR_FUNCTION(221)
+static inline S_String *f225(R240 p0, uint64_t p1, uint64_t p2) {
+S_MIR_FUNCTION(225)
 R240 borrowed0; (void)&borrowed0;
 S_Dict *borrowed4; (void)&borrowed4;
 uint64_t v[17]; (void)v;
@@ -160904,7 +161557,7 @@ goto L21;
 S_MIR_LABEL(21);
 goto L22;
 S_MIR_LABEL(22);
-s[0] = f216(borrowed0, v[11]);
+s[0] = f220(borrowed0, v[11]);
 goto L23;
 S_MIR_LABEL(23);
 s[1] = s_string_from_bytes("\056", 1);
@@ -160921,7 +161574,7 @@ goto L28;
 S_MIR_LABEL(28);
 goto L29;
 S_MIR_LABEL(29);
-s[3] = f216(borrowed0, v[13]);
+s[3] = f220(borrowed0, v[13]);
 goto L30;
 S_MIR_LABEL(30);
 s[4] = s_string_concat_many(3, (const S_String *const[]){s[0], s[1], s[3]});
@@ -160955,7 +161608,7 @@ goto L39;
 S_MIR_LABEL(39);
 goto L40;
 S_MIR_LABEL(40);
-s[6] = f216(borrowed0, v[15]);
+s[6] = f220(borrowed0, v[15]);
 goto L41;
 S_MIR_LABEL(41);
 s_arc_audit_edge_checkpoint();
@@ -160971,8 +161624,8 @@ goto L43;
 S_MIR_LABEL(43);
 goto L13;
 }
-static inline bool f222(R240 p0, S_String *p1, S_String *p2) {
-S_MIR_FUNCTION(222)
+static inline bool f226(R240 p0, S_String *p1, S_String *p2) {
+S_MIR_FUNCTION(226)
 R240 borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_String *borrowed2; (void)&borrowed2;
@@ -161220,8 +161873,8 @@ goto L79;
 S_MIR_LABEL(79);
 goto L69;
 }
-static inline S_String *f223(R240 p0, uint64_t p1) {
-S_MIR_FUNCTION(223)
+static inline S_String *f227(R240 p0, uint64_t p1) {
+S_MIR_FUNCTION(227)
 R240 borrowed0; (void)&borrowed0;
 S_Array *borrowed3; (void)&borrowed3;
 S_Dict *borrowed8; (void)&borrowed8;
@@ -161364,7 +162017,7 @@ goto L38;
 S_MIR_LABEL(38);
 goto L39;
 S_MIR_LABEL(39);
-s[0] = f216(borrowed0, v[17]);
+s[0] = f220(borrowed0, v[17]);
 goto L40;
 S_MIR_LABEL(40);
 s[1] = s_string_from_bytes("\056", 1);
@@ -161381,7 +162034,7 @@ goto L45;
 S_MIR_LABEL(45);
 goto L46;
 S_MIR_LABEL(46);
-s[3] = f216(borrowed0, v[19]);
+s[3] = f220(borrowed0, v[19]);
 goto L47;
 S_MIR_LABEL(47);
 goto L48;
@@ -161409,7 +162062,7 @@ goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-s[7] = f216(borrowed0, v[21]);
+s[7] = f220(borrowed0, v[21]);
 goto L58;
 S_MIR_LABEL(58);
 s[8] = s_string_concat_many(5, (const S_String *const[]){s[0], s[1], s[3], s[5], s[7]});
@@ -161498,7 +162151,7 @@ goto L84;
 S_MIR_LABEL(84);
 goto L85;
 S_MIR_LABEL(85);
-s[10] = f216(borrowed0, v[32]);
+s[10] = f220(borrowed0, v[32]);
 goto L86;
 S_MIR_LABEL(86);
 goto L87;
@@ -161517,7 +162170,7 @@ goto L93;
 S_MIR_LABEL(93);
 goto L94;
 S_MIR_LABEL(94);
-v[34] = f222(borrowed0, s[10], s[10]);
+v[34] = f226(borrowed0, s[10], s[10]);
 goto L95;
 S_MIR_LABEL(95);
 if (!v[34]) goto L130;
@@ -161550,7 +162203,7 @@ goto L106;
 S_MIR_LABEL(106);
 goto L107;
 S_MIR_LABEL(107);
-s[17] = f216(borrowed0, v[35]);
+s[17] = f220(borrowed0, v[35]);
 goto L108;
 S_MIR_LABEL(108);
 s[18] = s_string_concat_many(3, (const S_String *const[]){s[10], s[15], s[17]});
@@ -161595,7 +162248,7 @@ goto L121;
 S_MIR_LABEL(121);
 goto L122;
 S_MIR_LABEL(122);
-s[20] = f216(borrowed0, v[37]);
+s[20] = f220(borrowed0, v[37]);
 goto L123;
 S_MIR_LABEL(123);
 s_arc_audit_edge_checkpoint();
@@ -161626,8 +162279,8 @@ goto L131;
 S_MIR_LABEL(131);
 goto L113;
 }
-static inline R274 f224(R240 p0, uint64_t p1, R23 p2, S_Dict *p3) {
-S_MIR_FUNCTION(224)
+static inline R274 f228(R240 p0, uint64_t p1, R23 p2, S_Dict *p3) {
+S_MIR_FUNCTION(228)
 R240 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Dict *borrowed3; (void)&borrowed3;
@@ -161764,7 +162417,7 @@ goto L29;
 S_MIR_LABEL(29);
 goto L30;
 S_MIR_LABEL(30);
-s[0] = f216(borrowed0, v[13]);
+s[0] = f220(borrowed0, v[13]);
 goto L31;
 S_MIR_LABEL(31);
 goto L32;
@@ -161836,7 +162489,7 @@ goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-v[26] = f217(borrowed0, v[24], s[2]);
+v[26] = f221(borrowed0, v[24], s[2]);
 goto L58;
 S_MIR_LABEL(58);
 store_string(&s[2], (S_String *){0});
@@ -161912,7 +162565,7 @@ goto L84;
 S_MIR_LABEL(84);
 goto L85;
 S_MIR_LABEL(85);
-r274[4] = f224(borrowed0, v[35], borrowed2, borrowed3);
+r274[4] = f228(borrowed0, v[35], borrowed2, borrowed3);
 goto L86;
 S_MIR_LABEL(86);
 goto L87;
@@ -161985,7 +162638,7 @@ goto L112;
 S_MIR_LABEL(112);
 goto L113;
 S_MIR_LABEL(113);
-v[48] = f217(borrowed0, v[46], s[4]);
+v[48] = f221(borrowed0, v[46], s[4]);
 goto L114;
 S_MIR_LABEL(114);
 store_string(&s[4], (S_String *){0});
@@ -162045,7 +162698,7 @@ goto L136;
 S_MIR_LABEL(136);
 goto L137;
 S_MIR_LABEL(137);
-r274[6] = f224(borrowed0, v[53], borrowed107, borrowed3);
+r274[6] = f228(borrowed0, v[53], borrowed107, borrowed3);
 goto L138;
 S_MIR_LABEL(138);
 store_R274(&r274[5], (R274 ){0});
@@ -162121,7 +162774,7 @@ goto L165;
 S_MIR_LABEL(165);
 goto L166;
 S_MIR_LABEL(166);
-v[66] = f217(borrowed0, v[64], s[6]);
+v[66] = f221(borrowed0, v[64], s[6]);
 goto L167;
 S_MIR_LABEL(167);
 store_string(&s[6], (S_String *){0});
@@ -162323,7 +162976,7 @@ goto L238;
 S_MIR_LABEL(238);
 goto L239;
 S_MIR_LABEL(239);
-v[92] = f217(borrowed0, v[90], s[9]);
+v[92] = f221(borrowed0, v[90], s[9]);
 goto L240;
 S_MIR_LABEL(240);
 store_string(&s[9], (S_String *){0});
@@ -162390,7 +163043,7 @@ goto L263;
 S_MIR_LABEL(263);
 goto L264;
 S_MIR_LABEL(264);
-r274[14] = f224(borrowed0, v[101], borrowed2, borrowed3);
+r274[14] = f228(borrowed0, v[101], borrowed2, borrowed3);
 goto L265;
 S_MIR_LABEL(265);
 goto L266;
@@ -162507,7 +163160,7 @@ goto L307;
 S_MIR_LABEL(307);
 goto L308;
 S_MIR_LABEL(308);
-v[121] = f217(borrowed0, v[119], s[11]);
+v[121] = f221(borrowed0, v[119], s[11]);
 goto L309;
 S_MIR_LABEL(309);
 store_string(&s[11], (S_String *){0});
@@ -162586,7 +163239,7 @@ goto L337;
 S_MIR_LABEL(337);
 goto L338;
 S_MIR_LABEL(338);
-r274[19] = f224(borrowed0, v[130], borrowed260, borrowed3);
+r274[19] = f228(borrowed0, v[130], borrowed260, borrowed3);
 goto L339;
 S_MIR_LABEL(339);
 goto L340;
@@ -162655,7 +163308,7 @@ goto L364;
 S_MIR_LABEL(364);
 goto L365;
 S_MIR_LABEL(365);
-v[143] = f217(borrowed0, v[141], s[13]);
+v[143] = f221(borrowed0, v[141], s[13]);
 goto L366;
 S_MIR_LABEL(366);
 store_string(&s[13], (S_String *){0});
@@ -162910,7 +163563,7 @@ goto L457;
 S_MIR_LABEL(457);
 goto L458;
 S_MIR_LABEL(458);
-v[180] = f217(borrowed0, v[178], s[17]);
+v[180] = f221(borrowed0, v[178], s[17]);
 goto L459;
 S_MIR_LABEL(459);
 store_string(&s[17], (S_String *){0});
@@ -162980,7 +163633,7 @@ goto L483;
 S_MIR_LABEL(483);
 goto L484;
 S_MIR_LABEL(484);
-r274[26] = f224(borrowed0, v[189], borrowed2, borrowed3);
+r274[26] = f228(borrowed0, v[189], borrowed2, borrowed3);
 goto L485;
 S_MIR_LABEL(485);
 goto L486;
@@ -163049,7 +163702,7 @@ goto L510;
 S_MIR_LABEL(510);
 goto L511;
 S_MIR_LABEL(511);
-v[202] = f217(borrowed0, v[200], s[19]);
+v[202] = f221(borrowed0, v[200], s[19]);
 goto L512;
 S_MIR_LABEL(512);
 store_string(&s[19], (S_String *){0});
@@ -163405,7 +164058,7 @@ goto L639;
 S_MIR_LABEL(639);
 goto L640;
 S_MIR_LABEL(640);
-v[245] = f217(borrowed0, v[243], s[23]);
+v[245] = f221(borrowed0, v[243], s[23]);
 goto L641;
 S_MIR_LABEL(641);
 store_string(&s[23], (S_String *){0});
@@ -163472,7 +164125,7 @@ goto L664;
 S_MIR_LABEL(664);
 goto L665;
 S_MIR_LABEL(665);
-r274[37] = f224(borrowed0, v[254], borrowed2, borrowed3);
+r274[37] = f228(borrowed0, v[254], borrowed2, borrowed3);
 goto L666;
 S_MIR_LABEL(666);
 goto L667;
@@ -163541,7 +164194,7 @@ goto L691;
 S_MIR_LABEL(691);
 goto L692;
 S_MIR_LABEL(692);
-v[267] = f217(borrowed0, v[265], s[25]);
+v[267] = f221(borrowed0, v[265], s[25]);
 goto L693;
 S_MIR_LABEL(693);
 store_string(&s[25], (S_String *){0});
@@ -163961,7 +164614,7 @@ goto L841;
 S_MIR_LABEL(841);
 goto L842;
 S_MIR_LABEL(842);
-v[326] = f217(borrowed0, v[324], s[31]);
+v[326] = f221(borrowed0, v[324], s[31]);
 goto L843;
 S_MIR_LABEL(843);
 store_string(&s[31], (S_String *){0});
@@ -163997,7 +164650,7 @@ goto L855;
 S_MIR_LABEL(855);
 goto L856;
 S_MIR_LABEL(856);
-s[35] = f216(borrowed0, v[330]);
+s[35] = f220(borrowed0, v[330]);
 goto L857;
 S_MIR_LABEL(857);
 s[36] = s_string_concat_many(3, (const S_String *const[]){s[0], s[33], s[35]});
@@ -164148,8 +164801,8 @@ goto L905;
 S_MIR_LABEL(905);
 goto L895;
 }
-static inline R275 f225(R240 p0, R226 p1, S_Dict *p2) {
-S_MIR_FUNCTION(225)
+static inline R275 f229(R240 p0, R226 p1, S_Dict *p2) {
+S_MIR_FUNCTION(229)
 R240 borrowed0; (void)&borrowed0;
 R226 borrowed1; (void)&borrowed1;
 S_Dict *borrowed2; (void)&borrowed2;
@@ -164230,7 +164883,7 @@ goto L20;
 S_MIR_LABEL(20);
 goto L21;
 S_MIR_LABEL(21);
-v[8] = f217(borrowed0, v[6], s[0]);
+v[8] = f221(borrowed0, v[6], s[0]);
 goto L22;
 S_MIR_LABEL(22);
 store_string(&s[0], (S_String *){0});
@@ -164251,7 +164904,7 @@ goto L28;
 S_MIR_LABEL(28);
 goto L29;
 S_MIR_LABEL(29);
-s[2] = f216(borrowed0, v[10]);
+s[2] = f220(borrowed0, v[10]);
 goto L30;
 S_MIR_LABEL(30);
 goto L31;
@@ -164621,7 +165274,7 @@ goto L154;
 S_MIR_LABEL(154);
 goto L155;
 S_MIR_LABEL(155);
-v[65] = f217(borrowed0, v[63], s[15]);
+v[65] = f221(borrowed0, v[63], s[15]);
 goto L156;
 S_MIR_LABEL(156);
 store_string(&s[15], (S_String *){0});
@@ -164687,8 +165340,8 @@ goto L176;
 S_MIR_LABEL(176);
 goto L52;
 }
-static inline R276 f226(R240 p0, uint64_t p1, R23 p2, S_Dict *p3, S_Dict *p4, S_Array *p5) {
-S_MIR_FUNCTION(226)
+static inline R276 f230(R240 p0, uint64_t p1, R23 p2, S_Dict *p3, S_Dict *p4, S_Array *p5) {
+S_MIR_FUNCTION(230)
 R240 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Dict *borrowed3; (void)&borrowed3;
@@ -164858,7 +165511,7 @@ goto L42;
 S_MIR_LABEL(42);
 goto L43;
 S_MIR_LABEL(43);
-s[2] = f216(borrowed0, v[17]);
+s[2] = f220(borrowed0, v[17]);
 goto L44;
 S_MIR_LABEL(44);
 goto L45;
@@ -164931,7 +165584,7 @@ goto L67;
 S_MIR_LABEL(67);
 goto L68;
 S_MIR_LABEL(68);
-v[32] = f217(borrowed0, v[30], s[3]);
+v[32] = f221(borrowed0, v[30], s[3]);
 goto L69;
 S_MIR_LABEL(69);
 store_string(&s[3], (S_String *){0});
@@ -165049,7 +165702,7 @@ goto L108;
 S_MIR_LABEL(108);
 goto L109;
 S_MIR_LABEL(109);
-r274[0] = f224(borrowed0, v[47], borrowed2, borrowed3);
+r274[0] = f228(borrowed0, v[47], borrowed2, borrowed3);
 goto L110;
 S_MIR_LABEL(110);
 goto L111;
@@ -165387,7 +166040,7 @@ goto L231;
 S_MIR_LABEL(231);
 goto L232;
 S_MIR_LABEL(232);
-v[85] = f217(borrowed0, v[83], s[17]);
+v[85] = f221(borrowed0, v[83], s[17]);
 goto L233;
 S_MIR_LABEL(233);
 store_string(&s[17], (S_String *){0});
@@ -165505,7 +166158,7 @@ goto L274;
 S_MIR_LABEL(274);
 {
 S_Array *taken200 = b[14]; b[14] = (S_Array *){0};
-r276[10] = f226(borrowed0, v[91], borrowed2, borrowed3, borrowed4, taken200);
+r276[10] = f230(borrowed0, v[91], borrowed2, borrowed3, borrowed4, taken200);
 }
 goto L275;
 S_MIR_LABEL(275);
@@ -165561,7 +166214,7 @@ goto L294;
 S_MIR_LABEL(294);
 goto L295;
 S_MIR_LABEL(295);
-v[105] = f217(borrowed0, v[103], s[22]);
+v[105] = f221(borrowed0, v[103], s[22]);
 goto L296;
 S_MIR_LABEL(296);
 store_string(&s[22], (S_String *){0});
@@ -165620,7 +166273,7 @@ goto L319;
 S_MIR_LABEL(319);
 {
 S_Array *taken235 = b[16]; b[16] = (S_Array *){0};
-r276[12] = f226(borrowed0, v[109], borrowed228, borrowed3, borrowed4, taken235);
+r276[12] = f230(borrowed0, v[109], borrowed228, borrowed3, borrowed4, taken235);
 }
 goto L320;
 S_MIR_LABEL(320);
@@ -165700,7 +166353,7 @@ goto L346;
 S_MIR_LABEL(346);
 goto L347;
 S_MIR_LABEL(347);
-v[118] = f217(borrowed0, v[116], s[25]);
+v[118] = f221(borrowed0, v[116], s[25]);
 goto L348;
 S_MIR_LABEL(348);
 store_string(&s[25], (S_String *){0});
@@ -165981,8 +166634,8 @@ goto L446;
 S_MIR_LABEL(446);
 goto L149;
 }
-static inline R277 f227(R23 p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Dict *p4) {
-S_MIR_FUNCTION(227)
+static inline R277 f231(R23 p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Dict *p4) {
+S_MIR_FUNCTION(231)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed1; (void)&borrowed1;
 S_Array *borrowed200; (void)&borrowed200;
@@ -166462,7 +167115,7 @@ goto L148;
 S_MIR_LABEL(148);
 {
 S_Dict *taken4 = d[0]; d[0] = (S_Dict *){0};
-r277[12] = f227(borrowed0, borrowed1, v[58], v[62], taken4);
+r277[12] = f231(borrowed0, borrowed1, v[58], v[62], taken4);
 }
 goto L149;
 S_MIR_LABEL(149);
@@ -166524,7 +167177,7 @@ goto L170;
 S_MIR_LABEL(170);
 {
 S_Dict *taken4 = d[0]; d[0] = (S_Dict *){0};
-r277[14] = f227(borrowed0, borrowed1, v[68], v[72], taken4);
+r277[14] = f231(borrowed0, borrowed1, v[68], v[72], taken4);
 }
 goto L171;
 S_MIR_LABEL(171);
@@ -166586,7 +167239,7 @@ goto L192;
 S_MIR_LABEL(192);
 {
 S_Dict *taken4 = d[0]; d[0] = (S_Dict *){0};
-r277[16] = f227(borrowed0, borrowed1, v[78], v[82], taken4);
+r277[16] = f231(borrowed0, borrowed1, v[78], v[82], taken4);
 }
 goto L193;
 S_MIR_LABEL(193);
@@ -166683,7 +167336,7 @@ goto L226;
 S_MIR_LABEL(226);
 {
 S_Dict *taken181 = d[16]; d[16] = (S_Dict *){0};
-r277[20] = f227(borrowed0, borrowed1, v[89], v[93], taken181);
+r277[20] = f231(borrowed0, borrowed1, v[89], v[93], taken181);
 }
 goto L227;
 S_MIR_LABEL(227);
@@ -166934,7 +167587,7 @@ goto L312;
 S_MIR_LABEL(312);
 {
 S_Dict *taken246 = d[21]; d[21] = (S_Dict *){0};
-r277[28] = f227(borrowed0, borrowed1, v[122], v[124], taken246);
+r277[28] = f231(borrowed0, borrowed1, v[122], v[124], taken246);
 }
 goto L313;
 S_MIR_LABEL(313);
@@ -167037,7 +167690,7 @@ goto L348;
 S_MIR_LABEL(348);
 {
 S_Dict *taken270 = d[23]; d[23] = (S_Dict *){0};
-r277[32] = f227(borrowed0, borrowed1, v[131], v[133], taken270);
+r277[32] = f231(borrowed0, borrowed1, v[131], v[133], taken270);
 }
 goto L349;
 S_MIR_LABEL(349);
@@ -167074,8 +167727,8 @@ goto L359;
 S_MIR_LABEL(359);
 goto L350;
 }
-static inline R24 f228(R23 p0, S_Array *p1, uint64_t p2, S_Dict *p3) {
-S_MIR_FUNCTION(228)
+static inline R24 f232(R23 p0, S_Array *p1, uint64_t p2, S_Dict *p3) {
+S_MIR_FUNCTION(232)
 S_Array *borrowed1; (void)&borrowed1;
 S_Dict *borrowed3; (void)&borrowed3;
 R23 borrowed58; (void)&borrowed58;
@@ -167322,7 +167975,7 @@ goto L71;
 S_MIR_LABEL(71);
 {
 R23 taken0 = r23[0]; r23[0] = (R23 ){0};
-r24[6] = f228(taken0, borrowed1, v[24], borrowed3);
+r24[6] = f232(taken0, borrowed1, v[24], borrowed3);
 }
 goto L72;
 S_MIR_LABEL(72);
@@ -167579,7 +168232,7 @@ goto L157;
 S_MIR_LABEL(157);
 {
 R23 taken0 = r23[0]; r23[0] = (R23 ){0};
-r24[15] = f228(taken0, borrowed1, v[48], borrowed3);
+r24[15] = f232(taken0, borrowed1, v[48], borrowed3);
 }
 goto L158;
 S_MIR_LABEL(158);
@@ -167631,7 +168284,7 @@ goto L177;
 S_MIR_LABEL(177);
 {
 R23 taken119 = r23[16]; r23[16] = (R23 ){0};
-r24[16] = f228(taken119, borrowed1, v[53], borrowed3);
+r24[16] = f232(taken119, borrowed1, v[53], borrowed3);
 }
 goto L178;
 S_MIR_LABEL(178);
@@ -167864,7 +168517,7 @@ goto L260;
 S_MIR_LABEL(260);
 {
 R23 taken175 = r23[23]; r23[23] = (R23 ){0};
-r24[21] = f228(taken175, borrowed1, v[84], borrowed3);
+r24[21] = f232(taken175, borrowed1, v[84], borrowed3);
 }
 goto L261;
 S_MIR_LABEL(261);
@@ -168055,8 +168708,8 @@ goto L328;
 S_MIR_LABEL(328);
 goto L304;
 }
-static inline R278 f229(R23 p0, S_Array *p1, S_Array_i64 *p2) {
-S_MIR_FUNCTION(229)
+static inline R278 f233(R23 p0, S_Array *p1, S_Array_i64 *p2) {
+S_MIR_FUNCTION(233)
 S_Array *borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed2; (void)&borrowed2;
 R23 borrowed103; (void)&borrowed103;
@@ -168249,7 +168902,7 @@ goto L58;
 S_MIR_LABEL(58);
 goto L59;
 S_MIR_LABEL(59);
-r277[0] = f227(r23[0], borrowed1, v[21], v[23], s_dict_retain(d[1]));
+r277[0] = f231(r23[0], borrowed1, v[21], v[23], s_dict_retain(d[1]));
 goto L60;
 S_MIR_LABEL(60);
 goto L61;
@@ -168453,7 +169106,7 @@ goto L131;
 S_MIR_LABEL(131);
 {
 R23 taken0 = r23[0]; r23[0] = (R23 ){0};
-r24[0] = f228(taken0, borrowed1, v[46], d[1]);
+r24[0] = f232(taken0, borrowed1, v[46], d[1]);
 }
 goto L132;
 S_MIR_LABEL(132);
@@ -168522,8 +169175,8 @@ goto L155;
 S_MIR_LABEL(155);
 goto L81;
 }
-static inline R279 f230(R240 p0, R23 p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Dict *p5, S_String *p6) {
-S_MIR_FUNCTION(230)
+static inline R279 f234(R240 p0, R23 p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Dict *p5, S_String *p6) {
+S_MIR_FUNCTION(234)
 R240 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_String *borrowed6; (void)&borrowed6;
@@ -168836,7 +169489,7 @@ goto L96;
 S_MIR_LABEL(96);
 goto L97;
 S_MIR_LABEL(97);
-s[5] = f216(borrowed0, v[35]);
+s[5] = f220(borrowed0, v[35]);
 goto L98;
 S_MIR_LABEL(98);
 goto L99;
@@ -169213,8 +169866,8 @@ goto L225;
 S_MIR_LABEL(225);
 goto L146;
 }
-static inline S_Dict *f231(R240 p0, uint64_t p1, uint64_t p2, R23 p3, S_Dict *p4) {
-S_MIR_FUNCTION(231)
+static inline S_Dict *f235(R240 p0, uint64_t p1, uint64_t p2, R23 p3, S_Dict *p4) {
+S_MIR_FUNCTION(235)
 R240 borrowed0; (void)&borrowed0;
 R23 borrowed3; (void)&borrowed3;
 S_Array *borrowed21; (void)&borrowed21;
@@ -169476,7 +170129,7 @@ goto L84;
 S_MIR_LABEL(84);
 {
 S_Dict *taken19 = d[5]; d[5] = (S_Dict *){0};
-d[8] = f231(borrowed0, v[29], v[33], borrowed3, taken19);
+d[8] = f235(borrowed0, v[29], v[33], borrowed3, taken19);
 }
 goto L85;
 S_MIR_LABEL(85);
@@ -169524,8 +170177,8 @@ goto L98;
 S_MIR_LABEL(98);
 goto L93;
 }
-static inline bool f232(R240 p0, S_String *p1) {
-S_MIR_FUNCTION(232)
+static inline bool f236(R240 p0, S_String *p1) {
+S_MIR_FUNCTION(236)
 R240 borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_Dict *borrowed3; (void)&borrowed3;
@@ -169600,8 +170253,8 @@ goto L16;
 S_MIR_LABEL(16);
 goto L12;
 }
-static inline R261 f233(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6) {
-S_MIR_FUNCTION(233)
+static inline R261 f237(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6) {
+S_MIR_FUNCTION(237)
 R240 borrowed0; (void)&borrowed0;
 S_Array *borrowed2; (void)&borrowed2;
 S_String *borrowed29; (void)&borrowed29;
@@ -170253,7 +170906,7 @@ goto L192;
 S_MIR_LABEL(192);
 goto L193;
 S_MIR_LABEL(193);
-v[59] = f217(borrowed0, v[57], s[11]);
+v[59] = f221(borrowed0, v[57], s[11]);
 goto L194;
 S_MIR_LABEL(194);
 store_string(&s[11], (S_String *){0});
@@ -170282,7 +170935,7 @@ goto L204;
 S_MIR_LABEL(204);
 goto L205;
 S_MIR_LABEL(205);
-r274[0] = f224(borrowed0, v[61], r23[4], d[4]);
+r274[0] = f228(borrowed0, v[61], r23[4], d[4]);
 goto L206;
 S_MIR_LABEL(206);
 goto L207;
@@ -170374,7 +171027,7 @@ goto L239;
 S_MIR_LABEL(239);
 goto L240;
 S_MIR_LABEL(240);
-s[13] = f216(borrowed0, v[71]);
+s[13] = f220(borrowed0, v[71]);
 goto L241;
 S_MIR_LABEL(241);
 goto L242;
@@ -171012,7 +171665,7 @@ goto L465;
 S_MIR_LABEL(465);
 goto L466;
 S_MIR_LABEL(466);
-s[37] = f216(borrowed0, v[156]);
+s[37] = f220(borrowed0, v[156]);
 goto L467;
 S_MIR_LABEL(467);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -171915,7 +172568,7 @@ goto L792;
 S_MIR_LABEL(792);
 goto L793;
 S_MIR_LABEL(793);
-s[49] = f216(borrowed0, v[230]);
+s[49] = f220(borrowed0, v[230]);
 goto L794;
 S_MIR_LABEL(794);
 goto L795;
@@ -172456,7 +173109,7 @@ goto L978;
 S_MIR_LABEL(978);
 goto L979;
 S_MIR_LABEL(979);
-s[63] = f216(borrowed0, v[295]);
+s[63] = f220(borrowed0, v[295]);
 goto L980;
 S_MIR_LABEL(980);
 goto L981;
@@ -172937,7 +173590,7 @@ goto L1154;
 S_MIR_LABEL(1154);
 goto L1155;
 S_MIR_LABEL(1155);
-s[70] = f216(borrowed0, v[319]);
+s[70] = f220(borrowed0, v[319]);
 goto L1156;
 S_MIR_LABEL(1156);
 goto L1157;
@@ -173715,7 +174368,7 @@ goto L1430;
 S_MIR_LABEL(1430);
 goto L1431;
 S_MIR_LABEL(1431);
-s[104] = f216(borrowed0, v[407]);
+s[104] = f220(borrowed0, v[407]);
 goto L1432;
 S_MIR_LABEL(1432);
 goto L1433;
@@ -173747,7 +174400,7 @@ goto L1444;
 S_MIR_LABEL(1444);
 goto L1445;
 S_MIR_LABEL(1445);
-r274[1] = f224(borrowed0, v[409], r23[4], d[4]);
+r274[1] = f228(borrowed0, v[409], r23[4], d[4]);
 goto L1446;
 S_MIR_LABEL(1446);
 store_R23(&r23[4], (R23 ){0});
@@ -174214,7 +174867,7 @@ goto L1615;
 S_MIR_LABEL(1615);
 goto L1616;
 S_MIR_LABEL(1616);
-s[113] = f216(borrowed0, v[435]);
+s[113] = f220(borrowed0, v[435]);
 goto L1617;
 S_MIR_LABEL(1617);
 { const void *item = s_dict_get(d[4], &s[113]); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
@@ -174317,7 +174970,7 @@ goto L1649;
 S_MIR_LABEL(1649);
 goto L1650;
 S_MIR_LABEL(1650);
-s[114] = f216(borrowed0, v[448]);
+s[114] = f220(borrowed0, v[448]);
 goto L1651;
 S_MIR_LABEL(1651);
 goto L1652;
@@ -174864,7 +175517,7 @@ goto L1841;
 S_MIR_LABEL(1841);
 goto L1842;
 S_MIR_LABEL(1842);
-v[516] = f217(borrowed0, v[514], s[142]);
+v[516] = f221(borrowed0, v[514], s[142]);
 goto L1843;
 S_MIR_LABEL(1843);
 store_string(&s[142], (S_String *){0});
@@ -174891,7 +175544,7 @@ goto L1852;
 S_MIR_LABEL(1852);
 goto L1853;
 S_MIR_LABEL(1853);
-r275[0] = f225(borrowed0, r226[0], d[4]);
+r275[0] = f229(borrowed0, r226[0], d[4]);
 goto L1854;
 S_MIR_LABEL(1854);
 goto L1855;
@@ -175108,7 +175761,7 @@ goto L1935;
 S_MIR_LABEL(1935);
 goto L1936;
 S_MIR_LABEL(1936);
-r276[0] = f226(borrowed0, v[539], r23[4], d[4], borrowed1350, s_array_retain(b[43]));
+r276[0] = f230(borrowed0, v[539], r23[4], d[4], borrowed1350, s_array_retain(b[43]));
 goto L1937;
 S_MIR_LABEL(1937);
 goto L1938;
@@ -175380,7 +176033,7 @@ goto L2038;
 S_MIR_LABEL(2038);
 {
 S_Array *taken1276 = b[43]; b[43] = (S_Array *){0};
-r276[1] = f226(borrowed0, v[561], r23[4], d[4], borrowed1414, taken1276);
+r276[1] = f230(borrowed0, v[561], r23[4], d[4], borrowed1414, taken1276);
 }
 goto L2039;
 S_MIR_LABEL(2039);
@@ -175746,7 +176399,7 @@ goto L2172;
 S_MIR_LABEL(2172);
 goto L2173;
 S_MIR_LABEL(2173);
-r274[2] = f224(borrowed0, v[592], r23[4], d[4]);
+r274[2] = f228(borrowed0, v[592], r23[4], d[4]);
 goto L2174;
 S_MIR_LABEL(2174);
 store_R23(&r23[4], (R23 ){0});
@@ -175809,7 +176462,7 @@ goto L2195;
 S_MIR_LABEL(2195);
 goto L2196;
 S_MIR_LABEL(2196);
-s[160] = f216(borrowed0, v[599]);
+s[160] = f220(borrowed0, v[599]);
 goto L2197;
 S_MIR_LABEL(2197);
 s[161] = s_string_concat(s[159], s[160]);
@@ -175960,7 +176613,7 @@ goto L2252;
 S_MIR_LABEL(2252);
 goto L2253;
 S_MIR_LABEL(2253);
-r274[3] = f224(borrowed0, v[617], r23[4], d[4]);
+r274[3] = f228(borrowed0, v[617], r23[4], d[4]);
 goto L2254;
 S_MIR_LABEL(2254);
 store_R23(&r23[4], (R23 ){0});
@@ -176027,7 +176680,7 @@ goto L2277;
 S_MIR_LABEL(2277);
 goto L2278;
 S_MIR_LABEL(2278);
-s[164] = f216(borrowed0, v[624]);
+s[164] = f220(borrowed0, v[624]);
 goto L2279;
 S_MIR_LABEL(2279);
 s[165] = s_string_concat(s[163], s[164]);
@@ -177123,8 +177776,8 @@ goto L2676;
 S_MIR_LABEL(2676);
 goto L2468;
 }
-static inline uint64_t f234(uint64_t p0, uint64_t p1, S_Array_i64 *p2, uint64_t p3) {
-S_MIR_FUNCTION(234)
+static inline uint64_t f238(uint64_t p0, uint64_t p1, S_Array_i64 *p2, uint64_t p3) {
+S_MIR_FUNCTION(238)
 S_Array_i64 *borrowed2; (void)&borrowed2;
 uint64_t v[15]; (void)v;
 S_Array_i64 *a[1]; (void)a;
@@ -177202,8 +177855,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { uint64_t result = v[13];
 return result; }
 }
-static inline R270 f235(R23 p0, R267 p1, R249 p2, uint64_t p3, bool p4) {
-S_MIR_FUNCTION(235)
+static inline R270 f239(R23 p0, R267 p1, R249 p2, uint64_t p3, bool p4) {
+S_MIR_FUNCTION(239)
 R249 borrowed2; (void)&borrowed2;
 S_Array_i64 *borrowed34; (void)&borrowed34;
 uint64_t v[14]; (void)v;
@@ -177267,7 +177920,7 @@ goto L12;
 S_MIR_LABEL(12);
 goto L13;
 S_MIR_LABEL(13);
-v[6] = f241(borrowed2);
+v[6] = f245(borrowed2);
 goto L14;
 S_MIR_LABEL(14);
 v[5] = v[6];
@@ -177356,7 +178009,7 @@ S_MIR_LABEL(45);
 {
 R23 taken0 = r23[0]; r23[0] = (R23 ){0};
 R267 taken1 = r267[0]; r267[0] = (R267 ){0};
-r270[2] = f236(taken0, taken1, v[10], borrowed34, v[12]);
+r270[2] = f240(taken0, taken1, v[10], borrowed34, v[12]);
 }
 goto L46;
 S_MIR_LABEL(46);
@@ -177368,27 +178021,25 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r270[2] = (R270 ){0};
 return result; }
 }
-static inline R270 f236(R23 p0, R267 p1, uint64_t p2, S_Array_i64 *p3, bool p4) {
-S_MIR_FUNCTION(236)
+static inline R270 f240(R23 p0, R267 p1, uint64_t p2, S_Array_i64 *p3, bool p4) {
+S_MIR_FUNCTION(240)
 S_Array_i64 *borrowed3; (void)&borrowed3;
-S_Dict *borrowed12; (void)&borrowed12;
-S_Dict *borrowed50; (void)&borrowed50;
-S_Array *borrowed79; (void)&borrowed79;
-S_String *borrowed153; (void)&borrowed153;
-S_String *borrowed163; (void)&borrowed163;
-R23 borrowed170; (void)&borrowed170;
-R267 borrowed173; (void)&borrowed173;
-S_Dict *borrowed177; (void)&borrowed177;
-uint64_t v[52]; (void)v;
+S_Dict *borrowed52; (void)&borrowed52;
+S_Array *borrowed81; (void)&borrowed81;
+S_String *borrowed155; (void)&borrowed155;
+S_String *borrowed165; (void)&borrowed165;
+R23 borrowed172; (void)&borrowed172;
+R267 borrowed175; (void)&borrowed175;
+R267 borrowed178; (void)&borrowed178;
+uint64_t v[54]; (void)v;
 S_Array *b[2]; (void)b;
 S_Array_i64 *a[3]; (void)a;
-S_String *s[18]; (void)s;
-O4 o4[1]; (void)o4;
+S_String *s[22]; (void)s;
 R23 r23[11]; (void)r23;
 R262 r262[1]; (void)r262;
 R263 r263[7]; (void)r263;
 O264 o264[1]; (void)o264;
-R267 r267[11]; (void)r267;
+R267 r267[16]; (void)r267;
 R268 r268[18]; (void)r268;
 R270 r270[16]; (void)r270;
 R271 r271[1]; (void)r271;
@@ -177396,15 +178047,15 @@ R272 r272[2]; (void)r272;
 O302 o302[1]; (void)o302;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
-const S_ArcAuditRootRange audit_ranges[] = {{&b, 2, sizeof(b[0]), scan_item_265}, {&a, 3, sizeof(a[0]), scan_item_5}, {&s, 18, sizeof(s[0]), scan_item_2}, {&r23, 11, sizeof(r23[0]), scan_item_23}, {&r262, 1, sizeof(r262[0]), scan_item_262}, {&o264, 1, sizeof(o264[0]), scan_item_264}, {&r267, 11, sizeof(r267[0]), scan_item_267}, {&r268, 18, sizeof(r268[0]), scan_item_268}, {&r270, 16, sizeof(r270[0]), scan_item_270}, {&r271, 1, sizeof(r271[0]), scan_item_271}, {&r272, 2, sizeof(r272[0]), scan_item_272}};
+const S_ArcAuditRootRange audit_ranges[] = {{&b, 2, sizeof(b[0]), scan_item_265}, {&a, 3, sizeof(a[0]), scan_item_5}, {&s, 22, sizeof(s[0]), scan_item_2}, {&r23, 11, sizeof(r23[0]), scan_item_23}, {&r262, 1, sizeof(r262[0]), scan_item_262}, {&o264, 1, sizeof(o264[0]), scan_item_264}, {&r267, 16, sizeof(r267[0]), scan_item_267}, {&r268, 18, sizeof(r268[0]), scan_item_268}, {&r270, 16, sizeof(r270[0]), scan_item_270}, {&r271, 1, sizeof(r271[0]), scan_item_271}, {&r272, 2, sizeof(r272[0]), scan_item_272}};
 if (s_arc_audit_roots_enabled()) {
 for (size_t i = 0; i < 2; ++i) b[i] = (S_Array *){0};
 for (size_t i = 0; i < 3; ++i) a[i] = (S_Array_i64 *){0};
-for (size_t i = 0; i < 18; ++i) s[i] = (S_String *){0};
+for (size_t i = 0; i < 22; ++i) s[i] = (S_String *){0};
 for (size_t i = 0; i < 11; ++i) r23[i] = (R23 ){0};
 for (size_t i = 0; i < 1; ++i) r262[i] = (R262 ){0};
 for (size_t i = 0; i < 1; ++i) o264[i] = (O264 ){0};
-for (size_t i = 0; i < 11; ++i) r267[i] = (R267 ){0};
+for (size_t i = 0; i < 16; ++i) r267[i] = (R267 ){0};
 for (size_t i = 0; i < 18; ++i) r268[i] = (R268 ){0};
 for (size_t i = 0; i < 16; ++i) r270[i] = (R270 ){0};
 for (size_t i = 0; i < 1; ++i) r271[i] = (R271 ){0};
@@ -177430,70 +178081,60 @@ goto L4;
 S_MIR_LABEL(4);
 goto L5;
 S_MIR_LABEL(5);
-v[2] = v[0];
 goto L6;
 S_MIR_LABEL(6);
 goto L7;
 S_MIR_LABEL(7);
+v[2] = v[0];
 goto L8;
 S_MIR_LABEL(8);
 goto L9;
 S_MIR_LABEL(9);
-s[0] = f215(v[2], borrowed3);
 goto L10;
 S_MIR_LABEL(10);
 goto L11;
 S_MIR_LABEL(11);
+s[0] = f217(r267[0], v[2], borrowed3);
 goto L12;
 S_MIR_LABEL(12);
 goto L13;
 S_MIR_LABEL(13);
 goto L14;
 S_MIR_LABEL(14);
-borrowed12 = r267[0].f3;
 goto L15;
 S_MIR_LABEL(15);
 goto L16;
 S_MIR_LABEL(16);
+v[4] = v[0];
 goto L17;
 S_MIR_LABEL(17);
-{ const void *item = s_dict_get(borrowed12, &s[0]); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
-o4[0] = value;
-}
 goto L18;
 S_MIR_LABEL(18);
-if (o4[0].has_value) {
-v[4] = o4[0].value;
-goto L258; } else {
-v[4] = (uint64_t ){0};
-}
 goto L19;
 S_MIR_LABEL(19);
-store_O4(&o4[0], (O4 ){0});
 goto L20;
 S_MIR_LABEL(20);
-v[5] = UINT64_C(0) - UINT64_C(1);
+v[6] = f218(r267[0], v[4], s[0]);
 goto L21;
 S_MIR_LABEL(21);
-v[4] = v[5];
+v[7] = v[6];
 goto L22;
 S_MIR_LABEL(22);
-v[7] = v[4];
+v[8] = v[7];
 goto L23;
 S_MIR_LABEL(23);
-v[8] = v[7];
+v[9] = UINT64_C(0) - UINT64_C(2);
 goto L24;
 S_MIR_LABEL(24);
-v[9] = UINT64_C(0) - UINT64_C(2);
+v[10] = signed_value(v[8]) == signed_value(v[9]);
 goto L25;
 S_MIR_LABEL(25);
-v[10] = signed_value(v[8]) == signed_value(v[9]);
+if (!v[10]) goto L41;
 goto L26;
 S_MIR_LABEL(26);
-if (!v[10]) goto L42;
+store_string(&s[0], (S_String *){0});
 goto L27;
 S_MIR_LABEL(27);
-store_string(&s[0], (S_String *){0});
 goto L28;
 S_MIR_LABEL(28);
 goto L29;
@@ -177506,32 +178147,30 @@ goto L32;
 S_MIR_LABEL(32);
 goto L33;
 S_MIR_LABEL(33);
+v[11] = UINT64_C(0) - UINT64_C(1);
 goto L34;
 S_MIR_LABEL(34);
-v[11] = UINT64_C(0) - UINT64_C(1);
 goto L35;
 S_MIR_LABEL(35);
+s[3] = s_string_from_bytes("\143\141\156\156\157\164\040\151\156\146\145\162\040\146\165\156\143\164\151\157\156\040\162\145\163\165\154\164\072\040\162\145\143\165\162\163\151\166\145\040\151\156\146\145\162\145\156\143\145\040\162\145\161\165\151\162\145\163\040\055\076\040\141\156\156\157\164\141\164\151\157\156", 72);
 goto L36;
 S_MIR_LABEL(36);
-s[1] = s_string_from_bytes("\143\141\156\156\157\164\040\151\156\146\145\162\040\146\165\156\143\164\151\157\156\040\162\145\163\165\154\164\072\040\162\145\143\165\162\163\151\166\145\040\151\156\146\145\162\145\156\143\145\040\162\145\161\165\151\162\145\163\040\055\076\040\141\156\156\157\164\141\164\151\157\156", 72);
 goto L37;
 S_MIR_LABEL(37);
+r268[0] = f211();
 goto L38;
 S_MIR_LABEL(38);
-r268[0] = f211();
 goto L39;
 S_MIR_LABEL(39);
-goto L40;
-S_MIR_LABEL(40);
-{ R270 constructed = (R270){.f0 = r268[0], .f1 = s[1], .f2 = r267[0], .f3 = v[11], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[0], .f1 = s[3], .f2 = r267[0], .f3 = v[11], .f4 = r23[0]};
 r268[0] = (R268 ){0};
-s[1] = (S_String *){0};
+s[3] = (S_String *){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[0] = constructed;
 }
-goto L41;
-S_MIR_LABEL(41);
+goto L40;
+S_MIR_LABEL(40);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -177539,22 +178178,24 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[0];
 r270[0] = (R270 ){0};
 return result; }
+S_MIR_LABEL(41);
+goto L42;
 S_MIR_LABEL(42);
+v[13] = v[7];
 goto L43;
 S_MIR_LABEL(43);
-v[13] = v[7];
+v[14] = UINT64_C(0) - UINT64_C(1);
 goto L44;
 S_MIR_LABEL(44);
-v[14] = UINT64_C(0) - UINT64_C(1);
+v[15] = signed_value(v[13]) != signed_value(v[14]);
 goto L45;
 S_MIR_LABEL(45);
-v[15] = signed_value(v[13]) != signed_value(v[14]);
+if (!v[15]) goto L61;
 goto L46;
 S_MIR_LABEL(46);
-if (!v[15]) goto L62;
+store_string(&s[0], (S_String *){0});
 goto L47;
 S_MIR_LABEL(47);
-store_string(&s[0], (S_String *){0});
 goto L48;
 S_MIR_LABEL(48);
 goto L49;
@@ -177567,32 +178208,30 @@ goto L52;
 S_MIR_LABEL(52);
 goto L53;
 S_MIR_LABEL(53);
+v[16] = v[7];
 goto L54;
 S_MIR_LABEL(54);
-v[16] = v[7];
 goto L55;
 S_MIR_LABEL(55);
+s[5] = s_string_from_bytes("", 0);
 goto L56;
 S_MIR_LABEL(56);
-s[3] = s_string_from_bytes("", 0);
 goto L57;
 S_MIR_LABEL(57);
+r268[2] = f211();
 goto L58;
 S_MIR_LABEL(58);
-r268[2] = f211();
 goto L59;
 S_MIR_LABEL(59);
-goto L60;
-S_MIR_LABEL(60);
-{ R270 constructed = (R270){.f0 = r268[2], .f1 = s[3], .f2 = r267[0], .f3 = v[16], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[2], .f1 = s[5], .f2 = r267[0], .f3 = v[16], .f4 = r23[0]};
 r268[2] = (R268 ){0};
-s[3] = (S_String *){0};
+s[5] = (S_String *){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[2] = constructed;
 }
-goto L61;
-S_MIR_LABEL(61);
+goto L60;
+S_MIR_LABEL(60);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -177600,89 +178239,91 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[2];
 r270[2] = (R270 ){0};
 return result; }
+S_MIR_LABEL(61);
+goto L62;
 S_MIR_LABEL(62);
 goto L63;
 S_MIR_LABEL(63);
 goto L64;
 S_MIR_LABEL(64);
+borrowed52 = r267[0].f4;
 goto L65;
 S_MIR_LABEL(65);
-borrowed50 = r267[0].f2;
+v[18] = v[0];
 goto L66;
 S_MIR_LABEL(66);
-v[18] = v[0];
+{ const void *item = s_dict_get(borrowed52, &v[18]); O302 value = {0}; if (item) { value.has_value = true; value.value = retain_R263(*(R263 const *)item); }
+o302[0] = value;
+}
 goto L67;
 S_MIR_LABEL(67);
-{ const void *item = s_dict_get(borrowed50, &v[18]); O302 value = {0}; if (item) { value.has_value = true; value.value = retain_R263(*(R263 const *)item); }
-o302[0] = value;
+if (o302[0].has_value) {
+r263[0] = retain_R263(o302[0].value);
+goto L259; } else {
+r263[0] = (R263 ){0};
 }
 goto L68;
 S_MIR_LABEL(68);
-if (o302[0].has_value) {
-r263[0] = retain_R263(o302[0].value);
-goto L260; } else {
-r263[0] = (R263 ){0};
-}
+store_O302(&o302[0], (O302 ){0});
 goto L69;
 S_MIR_LABEL(69);
-store_O302(&o302[0], (O302 ){0});
+store_R263(&r263[0], (R263 ){0});
 goto L70;
 S_MIR_LABEL(70);
-store_R263(&r263[0], (R263 ){0});
+v[19] = UINT64_C(1);
 goto L71;
 S_MIR_LABEL(71);
-v[19] = UINT64_C(1);
+v[20] = UINT64_C(0) - v[19];
 goto L72;
 S_MIR_LABEL(72);
-v[20] = UINT64_C(0) - v[19];
 goto L73;
 S_MIR_LABEL(73);
+v[22] = UINT64_C(0);
 goto L74;
 S_MIR_LABEL(74);
-v[22] = UINT64_C(0);
 goto L75;
 S_MIR_LABEL(75);
+r263[1] = retain_R263((R263){.f0 = v[20], .f1 = v[22]});
 goto L76;
 S_MIR_LABEL(76);
-r263[1] = retain_R263((R263){.f0 = v[20], .f1 = v[22]});
 goto L77;
 S_MIR_LABEL(77);
-goto L78;
-S_MIR_LABEL(78);
 r263[0] = r263[1];
 r263[1] = (R263 ){0};
+goto L78;
+S_MIR_LABEL(78);
 goto L79;
 S_MIR_LABEL(79);
-goto L80;
-S_MIR_LABEL(80);
 r263[3] = r263[0];
 r263[0] = (R263 ){0};
+goto L80;
+S_MIR_LABEL(80);
 goto L81;
 S_MIR_LABEL(81);
+r263[4] = retain_R263(r263[3]);
 goto L82;
 S_MIR_LABEL(82);
-r263[4] = retain_R263(r263[3]);
+v[24] = r263[4].f0;
 goto L83;
 S_MIR_LABEL(83);
-v[24] = r263[4].f0;
+store_R263(&r263[4], (R263 ){0});
 goto L84;
 S_MIR_LABEL(84);
-store_R263(&r263[4], (R263 ){0});
+v[25] = UINT64_C(0);
 goto L85;
 S_MIR_LABEL(85);
-v[25] = UINT64_C(0);
+v[26] = signed_value(v[24]) < signed_value(v[25]);
 goto L86;
 S_MIR_LABEL(86);
-v[26] = signed_value(v[24]) < signed_value(v[25]);
+if (!v[26]) goto L103;
 goto L87;
 S_MIR_LABEL(87);
-if (!v[26]) goto L104;
+store_string(&s[0], (S_String *){0});
 goto L88;
 S_MIR_LABEL(88);
-store_string(&s[0], (S_String *){0});
+store_R263(&r263[3], (R263 ){0});
 goto L89;
 S_MIR_LABEL(89);
-store_R263(&r263[3], (R263 ){0});
 goto L90;
 S_MIR_LABEL(90);
 goto L91;
@@ -177695,32 +178336,30 @@ goto L94;
 S_MIR_LABEL(94);
 goto L95;
 S_MIR_LABEL(95);
+v[27] = UINT64_C(0) - UINT64_C(1);
 goto L96;
 S_MIR_LABEL(96);
-v[27] = UINT64_C(0) - UINT64_C(1);
 goto L97;
 S_MIR_LABEL(97);
+s[7] = s_string_from_bytes("\155\151\163\163\151\156\147\040\162\145\163\165\154\164\040\144\145\143\154\141\162\141\164\151\157\156\040\145\156\166\151\162\157\156\155\145\156\164", 38);
 goto L98;
 S_MIR_LABEL(98);
-s[5] = s_string_from_bytes("\155\151\163\163\151\156\147\040\162\145\163\165\154\164\040\144\145\143\154\141\162\141\164\151\157\156\040\145\156\166\151\162\157\156\155\145\156\164", 38);
 goto L99;
 S_MIR_LABEL(99);
+r268[4] = f211();
 goto L100;
 S_MIR_LABEL(100);
-r268[4] = f211();
 goto L101;
 S_MIR_LABEL(101);
-goto L102;
-S_MIR_LABEL(102);
-{ R270 constructed = (R270){.f0 = r268[4], .f1 = s[5], .f2 = r267[0], .f3 = v[27], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[4], .f1 = s[7], .f2 = r267[0], .f3 = v[27], .f4 = r23[0]};
 r268[4] = (R268 ){0};
-s[5] = (S_String *){0};
+s[7] = (S_String *){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[4] = constructed;
 }
-goto L103;
-S_MIR_LABEL(103);
+goto L102;
+S_MIR_LABEL(102);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -177728,46 +178367,48 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[4];
 r270[4] = (R270 ){0};
 return result; }
+S_MIR_LABEL(103);
+goto L104;
 S_MIR_LABEL(104);
 goto L105;
 S_MIR_LABEL(105);
 goto L106;
 S_MIR_LABEL(106);
+borrowed81 = r267[0].f0;
 goto L107;
 S_MIR_LABEL(107);
-borrowed79 = r267[0].f0;
 goto L108;
 S_MIR_LABEL(108);
+r263[5] = retain_R263(r263[3]);
 goto L109;
 S_MIR_LABEL(109);
-r263[5] = retain_R263(r263[3]);
+v[29] = r263[5].f0;
 goto L110;
 S_MIR_LABEL(110);
-v[29] = r263[5].f0;
+store_R263(&r263[5], (R263 ){0});
 goto L111;
 S_MIR_LABEL(111);
-store_R263(&r263[5], (R263 ){0});
+o264[0] = array_get_264(borrowed81, signed_value(v[29]));
 goto L112;
 S_MIR_LABEL(112);
-o264[0] = array_get_264(borrowed79, signed_value(v[29]));
-goto L113;
-S_MIR_LABEL(113);
 if (o264[0].has_value) {
 R262  taken = o264[0].value; o264[0] = (O264 ){0};
 r262[0] = taken;
-goto L262; } else {
+goto L261; } else {
 o264[0] = (O264 ){0};
 r262[0] = (R262 ){0};
 }
+goto L113;
+S_MIR_LABEL(113);
+store_string(&s[0], (S_String *){0});
 goto L114;
 S_MIR_LABEL(114);
-store_string(&s[0], (S_String *){0});
+store_R263(&r263[3], (R263 ){0});
 goto L115;
 S_MIR_LABEL(115);
-store_R263(&r263[3], (R263 ){0});
+store_R262(&r262[0], (R262 ){0});
 goto L116;
 S_MIR_LABEL(116);
-store_R262(&r262[0], (R262 ){0});
 goto L117;
 S_MIR_LABEL(117);
 goto L118;
@@ -177780,32 +178421,30 @@ goto L121;
 S_MIR_LABEL(121);
 goto L122;
 S_MIR_LABEL(122);
+v[30] = UINT64_C(0) - UINT64_C(1);
 goto L123;
 S_MIR_LABEL(123);
-v[30] = UINT64_C(0) - UINT64_C(1);
 goto L124;
 S_MIR_LABEL(124);
+s[9] = s_string_from_bytes("\155\151\163\163\151\156\147\040\162\145\163\165\154\164\040\144\145\143\154\141\162\141\164\151\157\156\040\145\156\166\151\162\157\156\155\145\156\164", 38);
 goto L125;
 S_MIR_LABEL(125);
-s[7] = s_string_from_bytes("\155\151\163\163\151\156\147\040\162\145\163\165\154\164\040\144\145\143\154\141\162\141\164\151\157\156\040\145\156\166\151\162\157\156\155\145\156\164", 38);
 goto L126;
 S_MIR_LABEL(126);
+r268[6] = f211();
 goto L127;
 S_MIR_LABEL(127);
-r268[6] = f211();
 goto L128;
 S_MIR_LABEL(128);
-goto L129;
-S_MIR_LABEL(129);
-{ R270 constructed = (R270){.f0 = r268[6], .f1 = s[7], .f2 = r267[0], .f3 = v[30], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[6], .f1 = s[9], .f2 = r267[0], .f3 = v[30], .f4 = r23[0]};
 r268[6] = (R268 ){0};
-s[7] = (S_String *){0};
+s[9] = (S_String *){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[6] = constructed;
 }
-goto L130;
-S_MIR_LABEL(130);
+goto L129;
+S_MIR_LABEL(129);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -177813,47 +178452,49 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[6];
 r270[6] = (R270 ){0};
 return result; }
+S_MIR_LABEL(130);
+goto L131;
 S_MIR_LABEL(131);
 goto L132;
 S_MIR_LABEL(132);
 goto L133;
 S_MIR_LABEL(133);
-goto L134;
-S_MIR_LABEL(134);
 r263[6] = r263[3];
 r263[3] = (R263 ){0};
+goto L134;
+S_MIR_LABEL(134);
+v[32] = r263[6].f1;
 goto L135;
 S_MIR_LABEL(135);
-v[32] = r263[6].f1;
+store_R263(&r263[6], (R263 ){0});
 goto L136;
 S_MIR_LABEL(136);
-store_R263(&r263[6], (R263 ){0});
+v[33] = v[32];
+if (!v[32]) goto L143;
 goto L137;
 S_MIR_LABEL(137);
-v[33] = v[32];
-if (!v[32]) goto L144;
 goto L138;
 S_MIR_LABEL(138);
 goto L139;
 S_MIR_LABEL(139);
+v[34] = r267[0].f1;
 goto L140;
 S_MIR_LABEL(140);
-v[34] = r267[0].f1;
+v[35] = UINT64_C(128);
 goto L141;
 S_MIR_LABEL(141);
-v[35] = UINT64_C(128);
+v[36] = signed_value(v[34]) >= signed_value(v[35]);
 goto L142;
 S_MIR_LABEL(142);
-v[36] = signed_value(v[34]) >= signed_value(v[35]);
+v[33] = v[36];
 goto L143;
 S_MIR_LABEL(143);
-v[33] = v[36];
+if (!v[33]) goto L159;
 goto L144;
 S_MIR_LABEL(144);
-if (!v[33]) goto L160;
+store_string(&s[0], (S_String *){0});
 goto L145;
 S_MIR_LABEL(145);
-store_string(&s[0], (S_String *){0});
 goto L146;
 S_MIR_LABEL(146);
 goto L147;
@@ -177866,32 +178507,30 @@ goto L150;
 S_MIR_LABEL(150);
 goto L151;
 S_MIR_LABEL(151);
+v[38] = UINT64_C(0) - UINT64_C(1);
 goto L152;
 S_MIR_LABEL(152);
-v[38] = UINT64_C(0) - UINT64_C(1);
 goto L153;
 S_MIR_LABEL(153);
+s[11] = s_string_from_bytes("\147\145\156\145\162\151\143\040\162\145\163\165\154\164\040\162\145\163\157\154\165\164\151\157\156\040\154\151\155\151\164\040\145\170\143\145\145\144\145\144", 40);
 goto L154;
 S_MIR_LABEL(154);
-s[9] = s_string_from_bytes("\147\145\156\145\162\151\143\040\162\145\163\165\154\164\040\162\145\163\157\154\165\164\151\157\156\040\154\151\155\151\164\040\145\170\143\145\145\144\145\144", 40);
 goto L155;
 S_MIR_LABEL(155);
+r268[8] = f211();
 goto L156;
 S_MIR_LABEL(156);
-r268[8] = f211();
 goto L157;
 S_MIR_LABEL(157);
-goto L158;
-S_MIR_LABEL(158);
-{ R270 constructed = (R270){.f0 = r268[8], .f1 = s[9], .f2 = r267[0], .f3 = v[38], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[8], .f1 = s[11], .f2 = r267[0], .f3 = v[38], .f4 = r23[0]};
 r268[8] = (R268 ){0};
-s[9] = (S_String *){0};
+s[11] = (S_String *){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[8] = constructed;
 }
-goto L159;
-S_MIR_LABEL(159);
+goto L158;
+S_MIR_LABEL(158);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -177899,10 +178538,12 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[8];
 r270[8] = (R270 ){0};
 return result; }
+S_MIR_LABEL(159);
+goto L160;
 S_MIR_LABEL(160);
+v[40] = v[0];
 goto L161;
 S_MIR_LABEL(161);
-v[40] = v[0];
 goto L162;
 S_MIR_LABEL(162);
 goto L163;
@@ -177911,24 +178552,24 @@ goto L164;
 S_MIR_LABEL(164);
 goto L165;
 S_MIR_LABEL(165);
+r268[10] = retain_R268((R268){.f0 = borrowed3, .f1 = v[40]});
 goto L166;
 S_MIR_LABEL(166);
-r268[10] = retain_R268((R268){.f0 = borrowed3, .f1 = v[40]});
 goto L167;
 S_MIR_LABEL(167);
-goto L168;
-S_MIR_LABEL(168);
 r268[11] = r268[10];
 r268[10] = (R268 ){0};
+goto L168;
+S_MIR_LABEL(168);
+v[42] = v[1];
 goto L169;
 S_MIR_LABEL(169);
-v[42] = v[1];
+if (!v[42]) goto L186;
 goto L170;
 S_MIR_LABEL(170);
-if (!v[42]) goto L187;
+store_string(&s[0], (S_String *){0});
 goto L171;
 S_MIR_LABEL(171);
-store_string(&s[0], (S_String *){0});
 goto L172;
 S_MIR_LABEL(172);
 goto L173;
@@ -177941,14 +178582,14 @@ goto L176;
 S_MIR_LABEL(176);
 goto L177;
 S_MIR_LABEL(177);
+v[43] = UINT64_C(0) - UINT64_C(1);
 goto L178;
 S_MIR_LABEL(178);
-v[43] = UINT64_C(0) - UINT64_C(1);
 goto L179;
 S_MIR_LABEL(179);
+s[13] = s_string_from_bytes("\160\145\156\144\151\156\147\040\162\145\163\165\154\164\040\144\145\160\145\156\144\145\156\143\171", 25);
 goto L180;
 S_MIR_LABEL(180);
-s[11] = s_string_from_bytes("\160\145\156\144\151\156\147\040\162\145\163\165\154\164\040\144\145\160\145\156\144\145\156\143\171", 25);
 goto L181;
 S_MIR_LABEL(181);
 goto L182;
@@ -177957,17 +178598,15 @@ goto L183;
 S_MIR_LABEL(183);
 goto L184;
 S_MIR_LABEL(184);
-goto L185;
-S_MIR_LABEL(185);
-{ R270 constructed = (R270){.f0 = r268[11], .f1 = s[11], .f2 = r267[0], .f3 = v[43], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[11], .f1 = s[13], .f2 = r267[0], .f3 = v[43], .f4 = r23[0]};
 r268[11] = (R268 ){0};
-s[11] = (S_String *){0};
+s[13] = (S_String *){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[10] = constructed;
 }
-goto L186;
-S_MIR_LABEL(186);
+goto L185;
+S_MIR_LABEL(185);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -177975,6 +178614,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[10];
 r270[10] = (R270 ){0};
 return result; }
+S_MIR_LABEL(186);
+goto L187;
 S_MIR_LABEL(187);
 goto L188;
 S_MIR_LABEL(188);
@@ -177996,34 +178637,34 @@ goto L196;
 S_MIR_LABEL(196);
 goto L197;
 S_MIR_LABEL(197);
+v[45] = UINT64_C(0);
 goto L198;
 S_MIR_LABEL(198);
-v[45] = UINT64_C(0);
 goto L199;
 S_MIR_LABEL(199);
-goto L200;
-S_MIR_LABEL(200);
 { R272 constructed = (R272){.f0 = r268[11], .f1 = s_string_retain(s[0]), .f2 = v[45]};
 r268[11] = (R268 ){0};
 r272[0] = constructed;
 }
+goto L200;
+S_MIR_LABEL(200);
 goto L201;
 S_MIR_LABEL(201);
-goto L202;
-S_MIR_LABEL(202);
 { S_Array *constructed = s_array_make_take(1, (R272 []){r272[0]}, sizeof(R272 ), copy_item_272, drop_item_272);
 s_array_arc_audit_elements(constructed, scan_item_272);
 r272[0] = (R272 ){0};
 b[0] = constructed;
 }
+goto L202;
+S_MIR_LABEL(202);
 goto L203;
 S_MIR_LABEL(203);
+r271[0] = f241(retain_R23(r23[0]), retain_R267(r267[0]), b[0]);
 goto L204;
 S_MIR_LABEL(204);
-r271[0] = f237(retain_R23(r23[0]), retain_R267(r267[0]), b[0]);
+store_managed_array(&b[0], (S_Array *){0});
 goto L205;
 S_MIR_LABEL(205);
-store_managed_array(&b[0], (S_Array *){0});
 goto L206;
 S_MIR_LABEL(206);
 goto L207;
@@ -178032,24 +178673,24 @@ goto L208;
 S_MIR_LABEL(208);
 goto L209;
 S_MIR_LABEL(209);
+borrowed155 = r271[0].f0;
 goto L210;
 S_MIR_LABEL(210);
-borrowed153 = r271[0].f0;
+s[16] = s_string_from_bytes("", 0);
 goto L211;
 S_MIR_LABEL(211);
-s[14] = s_string_from_bytes("", 0);
+v[47] = s_string_compare(borrowed155, s[16]) != 0;
 goto L212;
 S_MIR_LABEL(212);
-v[47] = s_string_compare(borrowed153, s[14]) != 0;
+store_string(&s[16], (S_String *){0});
 goto L213;
 S_MIR_LABEL(213);
-store_string(&s[14], (S_String *){0});
+if (!v[47]) goto L263;
 goto L214;
 S_MIR_LABEL(214);
-if (!v[47]) goto L264;
+store_string(&s[0], (S_String *){0});
 goto L215;
 S_MIR_LABEL(215);
-store_string(&s[0], (S_String *){0});
 goto L216;
 S_MIR_LABEL(216);
 goto L217;
@@ -178062,38 +178703,36 @@ goto L220;
 S_MIR_LABEL(220);
 goto L221;
 S_MIR_LABEL(221);
+v[48] = UINT64_C(0) - UINT64_C(1);
 goto L222;
 S_MIR_LABEL(222);
-v[48] = UINT64_C(0) - UINT64_C(1);
 goto L223;
 S_MIR_LABEL(223);
 goto L224;
 S_MIR_LABEL(224);
 goto L225;
 S_MIR_LABEL(225);
+borrowed165 = r271[0].f0;
 goto L226;
 S_MIR_LABEL(226);
-borrowed163 = r271[0].f0;
 goto L227;
 S_MIR_LABEL(227);
+r268[14] = f211();
 goto L228;
 S_MIR_LABEL(228);
-r268[14] = f211();
 goto L229;
 S_MIR_LABEL(229);
-goto L230;
-S_MIR_LABEL(230);
-{ R270 constructed = (R270){.f0 = r268[14], .f1 = s_string_retain(borrowed163), .f2 = r267[0], .f3 = v[48], .f4 = r23[0]};
+{ R270 constructed = (R270){.f0 = r268[14], .f1 = s_string_retain(borrowed165), .f2 = r267[0], .f3 = v[48], .f4 = r23[0]};
 r268[14] = (R268 ){0};
 r267[0] = (R267 ){0};
 r23[0] = (R23 ){0};
 r270[12] = constructed;
 }
+goto L230;
+S_MIR_LABEL(230);
+store_R271(&r271[0], (R271 ){0});
 goto L231;
 S_MIR_LABEL(231);
-store_R271(&r271[0], (R271 ){0});
-goto L232;
-S_MIR_LABEL(232);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -178101,70 +178740,73 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[12];
 r270[12] = (R270 ){0};
 return result; }
+S_MIR_LABEL(232);
+goto L233;
 S_MIR_LABEL(233);
 goto L234;
 S_MIR_LABEL(234);
 goto L235;
 S_MIR_LABEL(235);
+borrowed172 = r271[0].f3;
 goto L236;
 S_MIR_LABEL(236);
-borrowed170 = r271[0].f3;
 goto L237;
 S_MIR_LABEL(237);
 goto L238;
 S_MIR_LABEL(238);
 goto L239;
 S_MIR_LABEL(239);
+borrowed175 = r271[0].f2;
 goto L240;
 S_MIR_LABEL(240);
-borrowed173 = r271[0].f2;
 goto L241;
 S_MIR_LABEL(241);
 goto L242;
 S_MIR_LABEL(242);
 goto L243;
 S_MIR_LABEL(243);
+borrowed178 = r271[0].f2;
 goto L244;
 S_MIR_LABEL(244);
 goto L245;
 S_MIR_LABEL(245);
-borrowed177 = r271[0].f2.f3;
+v[50] = v[0];
 goto L246;
 S_MIR_LABEL(246);
 goto L247;
 S_MIR_LABEL(247);
 goto L248;
 S_MIR_LABEL(248);
-{ const void *dict_value = s_dict_get(borrowed177, &s[0]); if (!dict_value) s_panic("missing dictionary key");
-v[50] = * (uint64_t const *)dict_value;
-}
 goto L249;
 S_MIR_LABEL(249);
-store_string(&s[0], (S_String *){0});
+v[52] = f218(borrowed178, v[50], s[0]);
 goto L250;
 S_MIR_LABEL(250);
+store_string(&s[0], (S_String *){0});
 goto L251;
 S_MIR_LABEL(251);
-s[16] = s_string_from_bytes("", 0);
 goto L252;
 S_MIR_LABEL(252);
+s[20] = s_string_from_bytes("", 0);
 goto L253;
 S_MIR_LABEL(253);
-r268[16] = f211();
 goto L254;
 S_MIR_LABEL(254);
+r268[16] = f211();
 goto L255;
 S_MIR_LABEL(255);
-{ R270 constructed = (R270){.f0 = r268[16], .f1 = s[16], .f2 = retain_R267(borrowed173), .f3 = v[50], .f4 = retain_R23(borrowed170)};
-r268[16] = (R268 ){0};
-s[16] = (S_String *){0};
-r270[14] = constructed;
-}
 goto L256;
 S_MIR_LABEL(256);
-store_R271(&r271[0], (R271 ){0});
+{ R270 constructed = (R270){.f0 = r268[16], .f1 = s[20], .f2 = retain_R267(borrowed175), .f3 = v[52], .f4 = retain_R23(borrowed172)};
+r268[16] = (R268 ){0};
+s[20] = (S_String *){0};
+r270[14] = constructed;
+}
 goto L257;
 S_MIR_LABEL(257);
+store_R271(&r271[0], (R271 ){0});
+goto L258;
+S_MIR_LABEL(258);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -178172,71 +178814,66 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R270 result = r270[14];
 r270[14] = (R270 ){0};
 return result; }
-S_MIR_LABEL(258);
-store_O4(&o4[0], (O4 ){0});
-goto L259;
 S_MIR_LABEL(259);
-goto L22;
-S_MIR_LABEL(260);
 store_O302(&o302[0], (O302 ){0});
-goto L261;
+goto L260;
+S_MIR_LABEL(260);
+goto L78;
 S_MIR_LABEL(261);
-goto L79;
-S_MIR_LABEL(262);
 store_R262(&r262[0], (R262 ){0});
-goto L263;
+goto L262;
+S_MIR_LABEL(262);
+goto L130;
 S_MIR_LABEL(263);
-goto L131;
-S_MIR_LABEL(264);
 store_R23(&r23[0], (R23 ){0});
+goto L264;
+S_MIR_LABEL(264);
+store_R267(&r267[0], (R267 ){0});
 goto L265;
 S_MIR_LABEL(265);
-store_R267(&r267[0], (R267 ){0});
-goto L266;
-S_MIR_LABEL(266);
-goto L233;
+goto L232;
 }
-static inline R271 f237(R23 p0, R267 p1, S_Array *p2) {
-S_MIR_FUNCTION(237)
+static inline R271 f241(R23 p0, R267 p1, S_Array *p2) {
+S_MIR_FUNCTION(241)
 S_Array *borrowed2; (void)&borrowed2;
-S_Dict *borrowed17; (void)&borrowed17;
-S_String *borrowed19; (void)&borrowed19;
-S_Dict *borrowed50; (void)&borrowed50;
-R268 borrowed52; (void)&borrowed52;
-S_Array *borrowed57; (void)&borrowed57;
-R268 borrowed64; (void)&borrowed64;
-S_Dict *borrowed71; (void)&borrowed71;
-S_String *borrowed73; (void)&borrowed73;
-S_String *borrowed84; (void)&borrowed84;
-R260 borrowed101; (void)&borrowed101;
-S_Array_i64 *borrowed107; (void)&borrowed107;
-R259 borrowed119; (void)&borrowed119;
-R268 borrowed122; (void)&borrowed122;
-R268 borrowed134; (void)&borrowed134;
-S_String *borrowed137; (void)&borrowed137;
-R268 borrowed145; (void)&borrowed145;
-R268 borrowed148; (void)&borrowed148;
-S_Array_i64 *borrowed153; (void)&borrowed153;
-S_String *borrowed178; (void)&borrowed178;
-S_String *borrowed182; (void)&borrowed182;
-S_Array *borrowed186; (void)&borrowed186;
+R268 borrowed19; (void)&borrowed19;
+S_String *borrowed23; (void)&borrowed23;
+S_Dict *borrowed52; (void)&borrowed52;
+R268 borrowed54; (void)&borrowed54;
+S_Array *borrowed59; (void)&borrowed59;
+R268 borrowed66; (void)&borrowed66;
+R268 borrowed75; (void)&borrowed75;
+S_String *borrowed79; (void)&borrowed79;
+R268 borrowed87; (void)&borrowed87;
+S_String *borrowed91; (void)&borrowed91;
+R260 borrowed110; (void)&borrowed110;
+S_Array_i64 *borrowed116; (void)&borrowed116;
+R259 borrowed128; (void)&borrowed128;
+R268 borrowed131; (void)&borrowed131;
+R268 borrowed143; (void)&borrowed143;
+S_String *borrowed146; (void)&borrowed146;
+R268 borrowed154; (void)&borrowed154;
+R268 borrowed159; (void)&borrowed159;
+S_Array_i64 *borrowed164; (void)&borrowed164;
 S_String *borrowed189; (void)&borrowed189;
+S_String *borrowed193; (void)&borrowed193;
+S_Array *borrowed197; (void)&borrowed197;
 S_String *borrowed200; (void)&borrowed200;
-S_Array *borrowed217; (void)&borrowed217;
-S_Dict *borrowed219; (void)&borrowed219;
-R268 borrowed221; (void)&borrowed221;
-S_Array *borrowed230; (void)&borrowed230;
+S_String *borrowed211; (void)&borrowed211;
+S_Array *borrowed228; (void)&borrowed228;
+S_Dict *borrowed230; (void)&borrowed230;
 R268 borrowed232; (void)&borrowed232;
-S_String *borrowed240; (void)&borrowed240;
-S_String *borrowed244; (void)&borrowed244;
-R268 borrowed264; (void)&borrowed264;
-S_String *borrowed276; (void)&borrowed276;
-uint64_t v[93]; (void)v;
-S_Dict *d[4]; (void)d;
+S_Array *borrowed241; (void)&borrowed241;
+R268 borrowed243; (void)&borrowed243;
+S_String *borrowed251; (void)&borrowed251;
+S_String *borrowed255; (void)&borrowed255;
+R268 borrowed275; (void)&borrowed275;
+R268 borrowed286; (void)&borrowed286;
+S_String *borrowed290; (void)&borrowed290;
+uint64_t v[99]; (void)v;
 S_Array *b[18]; (void)b;
 S_Array_i64 *a[2]; (void)a;
-S_String *s[29]; (void)s;
-O4 o4[2]; (void)o4;
+S_String *s[33]; (void)s;
 R23 r23[11]; (void)r23;
 R240 r240[2]; (void)r240;
 R249 r249[2]; (void)r249;
@@ -178244,31 +178881,30 @@ R260 r260[1]; (void)r260;
 R262 r262[2]; (void)r262;
 R263 r263[5]; (void)r263;
 O264 o264[2]; (void)o264;
-R267 r267[15]; (void)r267;
+R267 r267[23]; (void)r267;
 R268 r268[2]; (void)r268;
 R269 r269[1]; (void)r269;
 R271 r271[4]; (void)r271;
 R272 r272[6]; (void)r272;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
-const S_ArcAuditRootRange audit_ranges[] = {{&d, 4, sizeof(d[0]), scan_item_9}, {&b, 18, sizeof(b[0]), scan_item_293}, {&a, 2, sizeof(a[0]), scan_item_5}, {&s, 29, sizeof(s[0]), scan_item_2}, {&r23, 11, sizeof(r23[0]), scan_item_23}, {&r240, 2, sizeof(r240[0]), scan_item_240}, {&r249, 2, sizeof(r249[0]), scan_item_249}, {&r260, 1, sizeof(r260[0]), scan_item_260}, {&r262, 2, sizeof(r262[0]), scan_item_262}, {&o264, 2, sizeof(o264[0]), scan_item_264}, {&r267, 15, sizeof(r267[0]), scan_item_267}, {&r268, 2, sizeof(r268[0]), scan_item_268}, {&r269, 1, sizeof(r269[0]), scan_item_269}, {&r271, 4, sizeof(r271[0]), scan_item_271}, {&r272, 6, sizeof(r272[0]), scan_item_272}};
+const S_ArcAuditRootRange audit_ranges[] = {{&b, 18, sizeof(b[0]), scan_item_293}, {&a, 2, sizeof(a[0]), scan_item_5}, {&s, 33, sizeof(s[0]), scan_item_2}, {&r23, 11, sizeof(r23[0]), scan_item_23}, {&r240, 2, sizeof(r240[0]), scan_item_240}, {&r249, 2, sizeof(r249[0]), scan_item_249}, {&r260, 1, sizeof(r260[0]), scan_item_260}, {&r262, 2, sizeof(r262[0]), scan_item_262}, {&o264, 2, sizeof(o264[0]), scan_item_264}, {&r267, 23, sizeof(r267[0]), scan_item_267}, {&r268, 2, sizeof(r268[0]), scan_item_268}, {&r269, 1, sizeof(r269[0]), scan_item_269}, {&r271, 4, sizeof(r271[0]), scan_item_271}, {&r272, 6, sizeof(r272[0]), scan_item_272}};
 if (s_arc_audit_roots_enabled()) {
-for (size_t i = 0; i < 4; ++i) d[i] = (S_Dict *){0};
 for (size_t i = 0; i < 18; ++i) b[i] = (S_Array *){0};
 for (size_t i = 0; i < 2; ++i) a[i] = (S_Array_i64 *){0};
-for (size_t i = 0; i < 29; ++i) s[i] = (S_String *){0};
+for (size_t i = 0; i < 33; ++i) s[i] = (S_String *){0};
 for (size_t i = 0; i < 11; ++i) r23[i] = (R23 ){0};
 for (size_t i = 0; i < 2; ++i) r240[i] = (R240 ){0};
 for (size_t i = 0; i < 2; ++i) r249[i] = (R249 ){0};
 for (size_t i = 0; i < 1; ++i) r260[i] = (R260 ){0};
 for (size_t i = 0; i < 2; ++i) r262[i] = (R262 ){0};
 for (size_t i = 0; i < 2; ++i) o264[i] = (O264 ){0};
-for (size_t i = 0; i < 15; ++i) r267[i] = (R267 ){0};
+for (size_t i = 0; i < 23; ++i) r267[i] = (R267 ){0};
 for (size_t i = 0; i < 2; ++i) r268[i] = (R268 ){0};
 for (size_t i = 0; i < 1; ++i) r269[i] = (R269 ){0};
 for (size_t i = 0; i < 4; ++i) r271[i] = (R271 ){0};
 for (size_t i = 0; i < 6; ++i) r272[i] = (R272 ){0};
-s_arc_audit_frame_enter(&audit_frame, audit_ranges, 15);
+s_arc_audit_frame_enter(&audit_frame, audit_ranges, 14);
 }
 #endif
 r23[0] = p0;
@@ -178334,7 +178970,7 @@ S_MIR_LABEL(20);
 v[4] = signed_value(v[2]) < signed_value(v[1]);
 goto L21;
 S_MIR_LABEL(21);
-if (!v[4]) goto L429;
+if (!v[4]) goto L445;
 goto L22;
 S_MIR_LABEL(22);
 r272[0] = array_get_272(borrowed2, signed_value(v[2]));
@@ -178344,132 +178980,123 @@ goto L24;
 S_MIR_LABEL(24);
 goto L25;
 S_MIR_LABEL(25);
-borrowed17 = r267[2].f3;
 goto L26;
 S_MIR_LABEL(26);
 goto L27;
 S_MIR_LABEL(27);
+borrowed19 = r272[0].f0;
 goto L28;
 S_MIR_LABEL(28);
-borrowed19 = r272[0].f1;
+v[5] = borrowed19.f1;
 goto L29;
 S_MIR_LABEL(29);
-{ const void *item = s_dict_get(borrowed17, &borrowed19); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
-o4[0] = value;
-}
 goto L30;
 S_MIR_LABEL(30);
-if (o4[0].has_value) {
-v[5] = o4[0].value;
-goto L433; } else {
-v[5] = (uint64_t ){0};
-}
 goto L31;
 S_MIR_LABEL(31);
-store_O4(&o4[0], (O4 ){0});
 goto L32;
 S_MIR_LABEL(32);
-v[6] = UINT64_C(0) - UINT64_C(1);
+borrowed23 = r272[0].f1;
 goto L33;
 S_MIR_LABEL(33);
-v[5] = v[6];
 goto L34;
 S_MIR_LABEL(34);
-v[8] = UINT64_C(0) - UINT64_C(1);
+v[7] = f218(r267[2], v[5], borrowed23);
 goto L35;
 S_MIR_LABEL(35);
-v[9] = signed_value(v[5]) != signed_value(v[8]);
+v[8] = UINT64_C(0) - UINT64_C(1);
 goto L36;
 S_MIR_LABEL(36);
-if (!v[9]) goto L39;
+v[9] = signed_value(v[7]) != signed_value(v[8]);
 goto L37;
 S_MIR_LABEL(37);
-store_R272(&r272[0], (R272 ){0});
+if (!v[9]) goto L40;
 goto L38;
 S_MIR_LABEL(38);
-goto L414;
+store_R272(&r272[0], (R272 ){0});
+goto L39;
 S_MIR_LABEL(39);
-goto L40;
+goto L430;
 S_MIR_LABEL(40);
 goto L41;
 S_MIR_LABEL(41);
-v[10] = (uint64_t)s_array_length(b[1]);
 goto L42;
 S_MIR_LABEL(42);
-v[11] = UINT64_C(0);
+v[10] = (uint64_t)s_array_length(b[1]);
 goto L43;
 S_MIR_LABEL(43);
-v[12] = signed_value(v[10]) == signed_value(v[11]);
+v[11] = UINT64_C(0);
 goto L44;
 S_MIR_LABEL(44);
-if (!v[12]) goto L51;
+v[12] = signed_value(v[10]) == signed_value(v[11]);
 goto L45;
 S_MIR_LABEL(45);
+if (!v[12]) goto L52;
 goto L46;
 S_MIR_LABEL(46);
 goto L47;
 S_MIR_LABEL(47);
 goto L48;
 S_MIR_LABEL(48);
+goto L49;
+S_MIR_LABEL(49);
 { S_Array *receiver = b[1]; b[1] = NULL;
 b[1] = s_array_append(receiver, &r272[0]);
 }
-goto L49;
-S_MIR_LABEL(49);
 goto L50;
 S_MIR_LABEL(50);
-goto L57;
+goto L51;
 S_MIR_LABEL(51);
-goto L52;
+goto L58;
 S_MIR_LABEL(52);
-v[13] = UINT64_C(0);
 goto L53;
 S_MIR_LABEL(53);
+v[13] = UINT64_C(0);
 goto L54;
 S_MIR_LABEL(54);
 goto L55;
 S_MIR_LABEL(55);
 goto L56;
 S_MIR_LABEL(56);
-s_array_set(&b[1], managed_array_index(b[1], signed_value(v[13])), &r272[0]);
 goto L57;
 S_MIR_LABEL(57);
+s_array_set(&b[1], managed_array_index(b[1], signed_value(v[13])), &r272[0]);
 goto L58;
 S_MIR_LABEL(58);
-v[14] = UINT64_C(1);
 goto L59;
 S_MIR_LABEL(59);
-v[15] = v[14];
+v[14] = UINT64_C(1);
 goto L60;
 S_MIR_LABEL(60);
+v[15] = v[14];
 goto L61;
 S_MIR_LABEL(61);
-v[16] = v[15];
 goto L62;
 S_MIR_LABEL(62);
-v[17] = UINT64_C(0);
+v[16] = v[15];
 goto L63;
 S_MIR_LABEL(63);
-v[18] = signed_value(v[16]) > signed_value(v[17]);
+v[17] = UINT64_C(0);
 goto L64;
 S_MIR_LABEL(64);
-if (!v[18]) goto L435;
+v[18] = signed_value(v[16]) > signed_value(v[17]);
 goto L65;
 S_MIR_LABEL(65);
+if (!v[18]) goto L449;
 goto L66;
 S_MIR_LABEL(66);
-v[19] = v[15];
 goto L67;
 S_MIR_LABEL(67);
-v[20] = UINT64_C(1);
+v[19] = v[15];
 goto L68;
 S_MIR_LABEL(68);
-v[21] = v[19] - v[20];
+v[20] = UINT64_C(1);
 goto L69;
 S_MIR_LABEL(69);
-r272[1] = array_get_272(b[1], signed_value(v[21]));
+v[21] = v[19] - v[20];
 goto L70;
 S_MIR_LABEL(70);
+r272[1] = array_get_272(b[1], signed_value(v[21]));
 goto L71;
 S_MIR_LABEL(71);
 goto L72;
@@ -178478,57 +179105,57 @@ goto L73;
 S_MIR_LABEL(73);
 goto L74;
 S_MIR_LABEL(74);
-borrowed50 = r267[2].f2;
 goto L75;
 S_MIR_LABEL(75);
+borrowed52 = r267[2].f4;
 goto L76;
 S_MIR_LABEL(76);
 goto L77;
 S_MIR_LABEL(77);
-borrowed52 = r272[1].f0;
 goto L78;
 S_MIR_LABEL(78);
-v[22] = borrowed52.f1;
+borrowed54 = r272[1].f0;
 goto L79;
 S_MIR_LABEL(79);
-{ const void *dict_value = s_dict_get(borrowed50, &v[22]); if (!dict_value) s_panic("missing dictionary key");
-r263[0] = retain_R263(* (R263 const *)dict_value);
-}
+v[22] = borrowed54.f1;
 goto L80;
 S_MIR_LABEL(80);
+{ const void *dict_value = s_dict_get(borrowed52, &v[22]); if (!dict_value) s_panic("missing dictionary key");
+r263[0] = retain_R263(* (R263 const *)dict_value);
+}
 goto L81;
 S_MIR_LABEL(81);
-r263[1] = r263[0];
-r263[0] = (R263 ){0};
 goto L82;
 S_MIR_LABEL(82);
+r263[1] = r263[0];
+r263[0] = (R263 ){0};
 goto L83;
 S_MIR_LABEL(83);
 goto L84;
 S_MIR_LABEL(84);
-borrowed57 = r267[2].f0;
 goto L85;
 S_MIR_LABEL(85);
+borrowed59 = r267[2].f0;
 goto L86;
 S_MIR_LABEL(86);
-r263[2] = retain_R263(r263[1]);
 goto L87;
 S_MIR_LABEL(87);
-v[23] = r263[2].f0;
+r263[2] = retain_R263(r263[1]);
 goto L88;
 S_MIR_LABEL(88);
-store_R263(&r263[2], (R263 ){0});
+v[23] = r263[2].f0;
 goto L89;
 S_MIR_LABEL(89);
-o264[0] = array_get_264(borrowed57, signed_value(v[23]));
+store_R263(&r263[2], (R263 ){0});
 goto L90;
 S_MIR_LABEL(90);
+o264[0] = array_get_264(borrowed59, signed_value(v[23]));
+goto L91;
+S_MIR_LABEL(91);
 { if (!o264[0].has_value) s_panic("missing optional value");
 R262 taken = o264[0].value; o264[0] = (O264 ){0};
 r262[0] = taken;
 }
-goto L91;
-S_MIR_LABEL(91);
 goto L92;
 S_MIR_LABEL(92);
 goto L93;
@@ -178537,71 +179164,62 @@ goto L94;
 S_MIR_LABEL(94);
 goto L95;
 S_MIR_LABEL(95);
-borrowed64 = r272[1].f0;
 goto L96;
 S_MIR_LABEL(96);
-v[24] = borrowed64.f1;
+borrowed66 = r272[1].f0;
 goto L97;
 S_MIR_LABEL(97);
+v[24] = borrowed66.f1;
 goto L98;
 S_MIR_LABEL(98);
 goto L99;
 S_MIR_LABEL(99);
-v[25] = r262[0].f0;
 goto L100;
 S_MIR_LABEL(100);
-v[26] = v[24] - v[25];
+v[25] = r262[0].f0;
 goto L101;
 S_MIR_LABEL(101);
-v[27] = v[26];
+v[26] = v[24] - v[25];
 goto L102;
 S_MIR_LABEL(102);
+v[27] = v[26];
 goto L103;
 S_MIR_LABEL(103);
 goto L104;
 S_MIR_LABEL(104);
-borrowed71 = r267[2].f3;
 goto L105;
 S_MIR_LABEL(105);
 goto L106;
 S_MIR_LABEL(106);
 goto L107;
 S_MIR_LABEL(107);
-borrowed73 = r272[1].f1;
+borrowed75 = r272[1].f0;
 goto L108;
 S_MIR_LABEL(108);
-{ const void *item = s_dict_get(borrowed71, &borrowed73); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
-o4[1] = value;
-}
+v[28] = borrowed75.f1;
 goto L109;
 S_MIR_LABEL(109);
-if (o4[1].has_value) {
-v[28] = o4[1].value;
-goto L437; } else {
-v[28] = (uint64_t ){0};
-}
 goto L110;
 S_MIR_LABEL(110);
-store_O4(&o4[1], (O4 ){0});
 goto L111;
 S_MIR_LABEL(111);
-v[29] = UINT64_C(0) - UINT64_C(1);
 goto L112;
 S_MIR_LABEL(112);
-v[28] = v[29];
+borrowed79 = r272[1].f1;
 goto L113;
 S_MIR_LABEL(113);
-v[31] = UINT64_C(0) - UINT64_C(2);
 goto L114;
 S_MIR_LABEL(114);
-v[32] = signed_value(v[28]) != signed_value(v[31]);
+v[30] = f218(r267[2], v[28], borrowed79);
 goto L115;
 S_MIR_LABEL(115);
-if (!v[32]) goto L439;
+v[31] = UINT64_C(0) - UINT64_C(2);
 goto L116;
 S_MIR_LABEL(116);
+v[32] = signed_value(v[30]) != signed_value(v[31]);
 goto L117;
 S_MIR_LABEL(117);
+if (!v[32]) goto L451;
 goto L118;
 S_MIR_LABEL(118);
 goto L119;
@@ -178610,66 +179228,69 @@ goto L120;
 S_MIR_LABEL(120);
 goto L121;
 S_MIR_LABEL(121);
-borrowed84 = r272[1].f1;
 goto L122;
 S_MIR_LABEL(122);
-v[33] = UINT64_C(0) - UINT64_C(2);
+borrowed87 = r272[1].f0;
 goto L123;
 S_MIR_LABEL(123);
+v[33] = borrowed87.f1;
 goto L124;
 S_MIR_LABEL(124);
-{ S_Dict *receiver = r267[2].f3; r267[2].f3 = NULL;
-r267[2].f3 = s_dict_insert(receiver, &borrowed84, &v[33]);
-}
 goto L125;
 S_MIR_LABEL(125);
 goto L126;
 S_MIR_LABEL(126);
 goto L127;
 S_MIR_LABEL(127);
-r263[3] = r263[1];
-r263[1] = (R263 ){0};
+borrowed91 = r272[1].f1;
 goto L128;
 S_MIR_LABEL(128);
-v[34] = r263[3].f1;
 goto L129;
 S_MIR_LABEL(129);
-store_R263(&r263[3], (R263 ){0});
+v[35] = UINT64_C(0) - UINT64_C(2);
 goto L130;
 S_MIR_LABEL(130);
-if (!v[34]) goto L136;
 goto L131;
 S_MIR_LABEL(131);
+{
+R267 taken4 = r267[2]; r267[2] = (R267 ){0};
+r267[9] = f219(taken4, v[33], borrowed91, v[35]);
+}
 goto L132;
 S_MIR_LABEL(132);
-v[35] = r267[2].f1;
 goto L133;
 S_MIR_LABEL(133);
-v[36] = UINT64_C(1);
+r267[2] = r267[9];
+r267[9] = (R267 ){0};
 goto L134;
 S_MIR_LABEL(134);
-v[37] = v[35] + v[36];
 goto L135;
 S_MIR_LABEL(135);
-r267[2].f1 = v[37];
+r263[3] = r263[1];
+r263[1] = (R263 ){0};
 goto L136;
 S_MIR_LABEL(136);
+v[37] = r263[3].f1;
 goto L137;
 S_MIR_LABEL(137);
+store_R263(&r263[3], (R263 ){0});
 goto L138;
 S_MIR_LABEL(138);
+if (!v[37]) goto L144;
 goto L139;
 S_MIR_LABEL(139);
 goto L140;
 S_MIR_LABEL(140);
-v[40] = r262[0].f0;
+v[38] = r267[2].f1;
 goto L141;
 S_MIR_LABEL(141);
-r240[0] = retain_R240(r262[0].f3);
+v[39] = UINT64_C(1);
 goto L142;
 S_MIR_LABEL(142);
+v[40] = v[38] + v[39];
 goto L143;
 S_MIR_LABEL(143);
+r267[2].f1 = v[40];
 goto L144;
 S_MIR_LABEL(144);
 goto L145;
@@ -178678,12 +179299,12 @@ goto L146;
 S_MIR_LABEL(146);
 goto L147;
 S_MIR_LABEL(147);
-borrowed101 = r262[0].f1;
 goto L148;
 S_MIR_LABEL(148);
+v[43] = r262[0].f0;
 goto L149;
 S_MIR_LABEL(149);
-v[38] = v[27];
+r240[0] = retain_R240(r262[0].f3);
 goto L150;
 S_MIR_LABEL(150);
 goto L151;
@@ -178694,13 +179315,14 @@ goto L153;
 S_MIR_LABEL(153);
 goto L154;
 S_MIR_LABEL(154);
-borrowed107 = r272[1].f0.f0;
 goto L155;
 S_MIR_LABEL(155);
+borrowed110 = r262[0].f1;
 goto L156;
 S_MIR_LABEL(156);
 goto L157;
 S_MIR_LABEL(157);
+v[41] = v[27];
 goto L158;
 S_MIR_LABEL(158);
 goto L159;
@@ -178709,16 +179331,11 @@ goto L160;
 S_MIR_LABEL(160);
 goto L161;
 S_MIR_LABEL(161);
-v[42] = UINT64_C(1);
 goto L162;
 S_MIR_LABEL(162);
+borrowed116 = r272[1].f0.f0;
 goto L163;
 S_MIR_LABEL(163);
-{
-R240 taken96 = r240[0]; r240[0] = (R240 ){0};
-R23 taken6 = r23[2]; r23[2] = (R23 ){0};
-r269[0] = f238(taken96, taken6, borrowed101, v[38], borrowed107, retain_R267(r267[2]), v[40], v[42]);
-}
 goto L164;
 S_MIR_LABEL(164);
 goto L165;
@@ -178729,216 +179346,216 @@ goto L167;
 S_MIR_LABEL(167);
 goto L168;
 S_MIR_LABEL(168);
-borrowed119 = r269[0].f0;
 goto L169;
 S_MIR_LABEL(169);
+v[45] = UINT64_C(1);
 goto L170;
 S_MIR_LABEL(170);
 goto L171;
 S_MIR_LABEL(171);
+{
+R240 taken105 = r240[0]; r240[0] = (R240 ){0};
+R23 taken6 = r23[2]; r23[2] = (R23 ){0};
+r269[0] = f242(taken105, taken6, borrowed110, v[41], borrowed116, retain_R267(r267[2]), v[43], v[45]);
+}
 goto L172;
 S_MIR_LABEL(172);
 goto L173;
 S_MIR_LABEL(173);
-borrowed122 = r269[0].f1;
 goto L174;
 S_MIR_LABEL(174);
-v[44] = borrowed122.f1;
 goto L175;
 S_MIR_LABEL(175);
-v[45] = UINT64_C(0);
 goto L176;
 S_MIR_LABEL(176);
-v[46] = signed_value(v[44]) >= signed_value(v[45]);
+borrowed128 = r269[0].f0;
 goto L177;
 S_MIR_LABEL(177);
-if (!v[46]) goto L249;
 goto L178;
 S_MIR_LABEL(178);
-store_R262(&r262[0], (R262 ){0});
 goto L179;
 S_MIR_LABEL(179);
 goto L180;
 S_MIR_LABEL(180);
 goto L181;
 S_MIR_LABEL(181);
-r23[5] = retain_R23(borrowed119.f12);
+borrowed131 = r269[0].f1;
 goto L182;
 S_MIR_LABEL(182);
+v[47] = borrowed131.f1;
 goto L183;
 S_MIR_LABEL(183);
-r23[2] = r23[5];
-r23[5] = (R23 ){0};
+v[48] = UINT64_C(0);
 goto L184;
 S_MIR_LABEL(184);
+v[49] = signed_value(v[47]) >= signed_value(v[48]);
 goto L185;
 S_MIR_LABEL(185);
-v[47] = v[15];
+if (!v[49]) goto L259;
 goto L186;
 S_MIR_LABEL(186);
-v[48] = UINT64_C(1);
+store_R262(&r262[0], (R262 ){0});
 goto L187;
 S_MIR_LABEL(187);
-v[49] = v[47] - v[48];
 goto L188;
 S_MIR_LABEL(188);
 goto L189;
 S_MIR_LABEL(189);
+r23[5] = retain_R23(borrowed128.f12);
 goto L190;
 S_MIR_LABEL(190);
-borrowed134 = r272[1].f0;
 goto L191;
 S_MIR_LABEL(191);
+r23[2] = r23[5];
+r23[5] = (R23 ){0};
 goto L192;
 S_MIR_LABEL(192);
 goto L193;
 S_MIR_LABEL(193);
+v[50] = v[15];
 goto L194;
 S_MIR_LABEL(194);
-borrowed137 = r272[1].f1;
+v[51] = UINT64_C(1);
 goto L195;
 S_MIR_LABEL(195);
+v[52] = v[50] - v[51];
 goto L196;
 S_MIR_LABEL(196);
 goto L197;
 S_MIR_LABEL(197);
 goto L198;
 S_MIR_LABEL(198);
-v[50] = borrowed119.f6;
+borrowed143 = r272[1].f0;
 goto L199;
 S_MIR_LABEL(199);
 goto L200;
 S_MIR_LABEL(200);
-r272[2] = retain_R272((R272){.f0 = borrowed134, .f1 = borrowed137, .f2 = v[50]});
 goto L201;
 S_MIR_LABEL(201);
-store_R272(&r272[1], (R272 ){0});
 goto L202;
 S_MIR_LABEL(202);
+borrowed146 = r272[1].f1;
 goto L203;
 S_MIR_LABEL(203);
-s_array_set_item_take(&b[1], managed_array_index(b[1], signed_value(v[49])), &r272[2]);
-r272[2] = (R272 ){0};
 goto L204;
 S_MIR_LABEL(204);
 goto L205;
 S_MIR_LABEL(205);
 goto L206;
 S_MIR_LABEL(206);
-borrowed145 = r269[0].f1;
+v[53] = borrowed128.f6;
 goto L207;
 S_MIR_LABEL(207);
 goto L208;
 S_MIR_LABEL(208);
+r272[2] = retain_R272((R272){.f0 = borrowed143, .f1 = borrowed146, .f2 = v[53]});
 goto L209;
 S_MIR_LABEL(209);
+store_R272(&r272[1], (R272 ){0});
 goto L210;
 S_MIR_LABEL(210);
-borrowed148 = r269[0].f1;
 goto L211;
 S_MIR_LABEL(211);
-v[52] = borrowed148.f1;
+s_array_set_item_take(&b[1], managed_array_index(b[1], signed_value(v[52])), &r272[2]);
+r272[2] = (R272 ){0};
 goto L212;
 S_MIR_LABEL(212);
 goto L213;
 S_MIR_LABEL(213);
 goto L214;
 S_MIR_LABEL(214);
+borrowed154 = r269[0].f1;
 goto L215;
 S_MIR_LABEL(215);
 goto L216;
 S_MIR_LABEL(216);
-borrowed153 = r269[0].f1.f0;
 goto L217;
 S_MIR_LABEL(217);
 goto L218;
 S_MIR_LABEL(218);
-s[1] = f215(v[52], borrowed153);
 goto L219;
 S_MIR_LABEL(219);
 goto L220;
 S_MIR_LABEL(220);
-v[54] = UINT64_C(0);
+borrowed159 = r269[0].f1;
 goto L221;
 S_MIR_LABEL(221);
+v[55] = borrowed159.f1;
 goto L222;
 S_MIR_LABEL(222);
-{ R272 constructed = (R272){.f0 = retain_R268(borrowed145), .f1 = s[1], .f2 = v[54]};
-s[1] = (S_String *){0};
-r272[3] = constructed;
-}
 goto L223;
 S_MIR_LABEL(223);
-store_R269(&r269[0], (R269 ){0});
 goto L224;
 S_MIR_LABEL(224);
 goto L225;
 S_MIR_LABEL(225);
-r272[4] = r272[3];
-r272[3] = (R272 ){0};
 goto L226;
 S_MIR_LABEL(226);
-v[56] = v[15];
+borrowed164 = r269[0].f1.f0;
 goto L227;
 S_MIR_LABEL(227);
 goto L228;
 S_MIR_LABEL(228);
-v[57] = (uint64_t)s_array_length(b[1]);
+s[4] = f217(r267[2], v[55], borrowed164);
 goto L229;
 S_MIR_LABEL(229);
-v[58] = signed_value(v[56]) == signed_value(v[57]);
 goto L230;
 S_MIR_LABEL(230);
-if (!v[58]) goto L237;
+v[57] = UINT64_C(0);
 goto L231;
 S_MIR_LABEL(231);
 goto L232;
 S_MIR_LABEL(232);
+{ R272 constructed = (R272){.f0 = retain_R268(borrowed154), .f1 = s[4], .f2 = v[57]};
+s[4] = (S_String *){0};
+r272[3] = constructed;
+}
 goto L233;
 S_MIR_LABEL(233);
+store_R269(&r269[0], (R269 ){0});
 goto L234;
 S_MIR_LABEL(234);
+goto L235;
+S_MIR_LABEL(235);
+r272[4] = r272[3];
+r272[3] = (R272 ){0};
+goto L236;
+S_MIR_LABEL(236);
+v[59] = v[15];
+goto L237;
+S_MIR_LABEL(237);
+goto L238;
+S_MIR_LABEL(238);
+v[60] = (uint64_t)s_array_length(b[1]);
+goto L239;
+S_MIR_LABEL(239);
+v[61] = signed_value(v[59]) == signed_value(v[60]);
+goto L240;
+S_MIR_LABEL(240);
+if (!v[61]) goto L247;
+goto L241;
+S_MIR_LABEL(241);
+goto L242;
+S_MIR_LABEL(242);
+goto L243;
+S_MIR_LABEL(243);
+goto L244;
+S_MIR_LABEL(244);
 { S_Array *receiver = b[1]; b[1] = NULL;
 S_Array *updated = s_array_append_item_take(receiver, &r272[4]);
 r272[4] = (R272 ){0};
 b[1] = updated;
 }
-goto L235;
-S_MIR_LABEL(235);
-goto L236;
-S_MIR_LABEL(236);
-goto L243;
-S_MIR_LABEL(237);
-goto L238;
-S_MIR_LABEL(238);
-v[59] = v[15];
-goto L239;
-S_MIR_LABEL(239);
-goto L240;
-S_MIR_LABEL(240);
-goto L241;
-S_MIR_LABEL(241);
-goto L242;
-S_MIR_LABEL(242);
-s_array_set_item_take(&b[1], managed_array_index(b[1], signed_value(v[59])), &r272[4]);
-r272[4] = (R272 ){0};
-goto L243;
-S_MIR_LABEL(243);
-goto L244;
-S_MIR_LABEL(244);
-v[60] = v[15];
 goto L245;
 S_MIR_LABEL(245);
-v[61] = UINT64_C(1);
 goto L246;
 S_MIR_LABEL(246);
-v[62] = v[60] + v[61];
-goto L247;
+goto L253;
 S_MIR_LABEL(247);
-v[15] = v[62];
 goto L248;
 S_MIR_LABEL(248);
-goto L60;
+v[62] = v[15];
+goto L249;
 S_MIR_LABEL(249);
 goto L250;
 S_MIR_LABEL(250);
@@ -178946,371 +179563,362 @@ goto L251;
 S_MIR_LABEL(251);
 goto L252;
 S_MIR_LABEL(252);
-borrowed178 = r269[0].f0.f4;
+s_array_set_item_take(&b[1], managed_array_index(b[1], signed_value(v[62])), &r272[4]);
+r272[4] = (R272 ){0};
 goto L253;
 S_MIR_LABEL(253);
-s[3] = s_string_from_bytes("", 0);
 goto L254;
 S_MIR_LABEL(254);
-v[64] = s_string_compare(borrowed178, s[3]) != 0;
+v[63] = v[15];
 goto L255;
 S_MIR_LABEL(255);
-store_string(&s[3], (S_String *){0});
+v[64] = UINT64_C(1);
 goto L256;
 S_MIR_LABEL(256);
-if (!v[64]) goto L441;
+v[65] = v[63] + v[64];
 goto L257;
 S_MIR_LABEL(257);
-store_R272(&r272[1], (R272 ){0});
+v[15] = v[65];
 goto L258;
 S_MIR_LABEL(258);
-goto L259;
+goto L61;
 S_MIR_LABEL(259);
 goto L260;
 S_MIR_LABEL(260);
-borrowed182 = r262[0].f2;
 goto L261;
 S_MIR_LABEL(261);
-s[4] = s_string_from_bytes("\056", 1);
 goto L262;
 S_MIR_LABEL(262);
+borrowed189 = r269[0].f0.f4;
 goto L263;
 S_MIR_LABEL(263);
+s[6] = s_string_from_bytes("", 0);
 goto L264;
 S_MIR_LABEL(264);
+v[67] = s_string_compare(borrowed189, s[6]) != 0;
 goto L265;
 S_MIR_LABEL(265);
-borrowed186 = r269[0].f0.f11;
+store_string(&s[6], (S_String *){0});
 goto L266;
 S_MIR_LABEL(266);
-v[65] = v[27];
+if (!v[67]) goto L453;
 goto L267;
 S_MIR_LABEL(267);
-r249[0] = array_get_249(borrowed186, signed_value(v[65]));
+store_R272(&r272[1], (R272 ){0});
 goto L268;
 S_MIR_LABEL(268);
-borrowed189 = r249[0].f0;
 goto L269;
 S_MIR_LABEL(269);
 goto L270;
 S_MIR_LABEL(270);
-s[7] = s_string_from_bytes("\072", 1);
+borrowed193 = r262[0].f2;
 goto L271;
 S_MIR_LABEL(271);
+s[7] = s_string_from_bytes("\056", 1);
 goto L272;
 S_MIR_LABEL(272);
 goto L273;
 S_MIR_LABEL(273);
 goto L274;
 S_MIR_LABEL(274);
-v[66] = borrowed119.f6;
 goto L275;
 S_MIR_LABEL(275);
-s[9] = s_string_from_i64(signed_value(v[66]));
+borrowed197 = r269[0].f0.f11;
 goto L276;
 S_MIR_LABEL(276);
+v[68] = v[27];
 goto L277;
 S_MIR_LABEL(277);
-s[11] = s_string_from_bytes("\072\040", 2);
+r249[0] = array_get_249(borrowed197, signed_value(v[68]));
 goto L278;
 S_MIR_LABEL(278);
+borrowed200 = r249[0].f0;
 goto L279;
 S_MIR_LABEL(279);
 goto L280;
 S_MIR_LABEL(280);
+s[10] = s_string_from_bytes("\072", 1);
 goto L281;
 S_MIR_LABEL(281);
-borrowed200 = r269[0].f0.f4;
 goto L282;
 S_MIR_LABEL(282);
-s[13] = s_string_concat_many(7, (const S_String *const[]){borrowed182, s[4], borrowed189, s[7], s[9], s[11], borrowed200});
 goto L283;
 S_MIR_LABEL(283);
-store_string(&s[4], (S_String *){0});
 goto L284;
 S_MIR_LABEL(284);
-store_string(&s[7], (S_String *){0});
+v[69] = borrowed128.f6;
 goto L285;
 S_MIR_LABEL(285);
-store_string(&s[9], (S_String *){0});
+s[12] = s_string_from_i64(signed_value(v[69]));
 goto L286;
 S_MIR_LABEL(286);
-store_string(&s[11], (S_String *){0});
 goto L287;
 S_MIR_LABEL(287);
-store_R262(&r262[0], (R262 ){0});
+s[14] = s_string_from_bytes("\072\040", 2);
 goto L288;
 S_MIR_LABEL(288);
-store_R249(&r249[0], (R249 ){0});
 goto L289;
 S_MIR_LABEL(289);
-store_R269(&r269[0], (R269 ){0});
 goto L290;
 S_MIR_LABEL(290);
 goto L291;
 S_MIR_LABEL(291);
-s[14] = s[13];
-s[13] = (S_String *){0};
+borrowed211 = r269[0].f0.f4;
 goto L292;
 S_MIR_LABEL(292);
+s[16] = s_string_concat_many(7, (const S_String *const[]){borrowed193, s[7], borrowed200, s[10], s[12], s[14], borrowed211});
 goto L293;
 S_MIR_LABEL(293);
-v[67] = v[15];
+store_string(&s[7], (S_String *){0});
 goto L294;
 S_MIR_LABEL(294);
-v[68] = UINT64_C(1);
+store_string(&s[10], (S_String *){0});
 goto L295;
 S_MIR_LABEL(295);
-v[69] = signed_value(v[67]) > signed_value(v[68]);
+store_string(&s[12], (S_String *){0});
 goto L296;
 S_MIR_LABEL(296);
-if (!v[69]) goto L443;
+store_string(&s[14], (S_String *){0});
 goto L297;
 S_MIR_LABEL(297);
-v[70] = v[15];
+store_R262(&r262[0], (R262 ){0});
 goto L298;
 S_MIR_LABEL(298);
-v[71] = UINT64_C(1);
+store_R249(&r249[0], (R249 ){0});
 goto L299;
 S_MIR_LABEL(299);
-v[72] = v[70] - v[71];
+store_R269(&r269[0], (R269 ){0});
 goto L300;
 S_MIR_LABEL(300);
-v[15] = v[72];
 goto L301;
 S_MIR_LABEL(301);
+s[17] = s[16];
+s[16] = (S_String *){0};
 goto L302;
 S_MIR_LABEL(302);
-v[74] = v[15];
 goto L303;
 S_MIR_LABEL(303);
-v[75] = UINT64_C(1);
+v[70] = v[15];
 goto L304;
 S_MIR_LABEL(304);
-v[76] = v[74] - v[75];
+v[71] = UINT64_C(1);
 goto L305;
 S_MIR_LABEL(305);
-r272[5] = array_get_272(b[1], signed_value(v[76]));
+v[72] = signed_value(v[70]) > signed_value(v[71]);
 goto L306;
 S_MIR_LABEL(306);
+if (!v[72]) goto L455;
 goto L307;
 S_MIR_LABEL(307);
+v[73] = v[15];
 goto L308;
 S_MIR_LABEL(308);
+v[74] = UINT64_C(1);
 goto L309;
 S_MIR_LABEL(309);
+v[75] = v[73] - v[74];
 goto L310;
 S_MIR_LABEL(310);
-borrowed217 = r267[2].f0;
+v[15] = v[75];
 goto L311;
 S_MIR_LABEL(311);
 goto L312;
 S_MIR_LABEL(312);
+v[77] = v[15];
 goto L313;
 S_MIR_LABEL(313);
-borrowed219 = r267[2].f2;
+v[78] = UINT64_C(1);
 goto L314;
 S_MIR_LABEL(314);
+v[79] = v[77] - v[78];
 goto L315;
 S_MIR_LABEL(315);
+r272[5] = array_get_272(b[1], signed_value(v[79]));
 goto L316;
 S_MIR_LABEL(316);
-borrowed221 = r272[5].f0;
 goto L317;
 S_MIR_LABEL(317);
-v[77] = borrowed221.f1;
 goto L318;
 S_MIR_LABEL(318);
-{ const void *dict_value = s_dict_get(borrowed219, &v[77]); if (!dict_value) s_panic("missing dictionary key");
-r263[4] = retain_R263(* (R263 const *)dict_value);
-}
 goto L319;
 S_MIR_LABEL(319);
-v[78] = r263[4].f0;
 goto L320;
 S_MIR_LABEL(320);
-store_R263(&r263[4], (R263 ){0});
+borrowed228 = r267[2].f0;
 goto L321;
 S_MIR_LABEL(321);
-o264[1] = array_get_264(borrowed217, signed_value(v[78]));
 goto L322;
 S_MIR_LABEL(322);
-{ if (!o264[1].has_value) s_panic("missing optional value");
-R262 taken = o264[1].value; o264[1] = (O264 ){0};
-r262[1] = taken;
-}
 goto L323;
 S_MIR_LABEL(323);
+borrowed230 = r267[2].f4;
 goto L324;
 S_MIR_LABEL(324);
 goto L325;
 S_MIR_LABEL(325);
 goto L326;
 S_MIR_LABEL(326);
+borrowed232 = r272[5].f0;
 goto L327;
 S_MIR_LABEL(327);
+v[80] = borrowed232.f1;
 goto L328;
 S_MIR_LABEL(328);
-borrowed230 = r262[1].f1.f6;
+{ const void *dict_value = s_dict_get(borrowed230, &v[80]); if (!dict_value) s_panic("missing dictionary key");
+r263[4] = retain_R263(* (R263 const *)dict_value);
+}
 goto L329;
 S_MIR_LABEL(329);
+v[81] = r263[4].f0;
 goto L330;
 S_MIR_LABEL(330);
+store_R263(&r263[4], (R263 ){0});
 goto L331;
 S_MIR_LABEL(331);
-borrowed232 = r272[5].f0;
+o264[1] = array_get_264(borrowed228, signed_value(v[81]));
 goto L332;
 S_MIR_LABEL(332);
-v[79] = borrowed232.f1;
+{ if (!o264[1].has_value) s_panic("missing optional value");
+R262 taken = o264[1].value; o264[1] = (O264 ){0};
+r262[1] = taken;
+}
 goto L333;
 S_MIR_LABEL(333);
 goto L334;
 S_MIR_LABEL(334);
 goto L335;
 S_MIR_LABEL(335);
-v[80] = r262[1].f0;
 goto L336;
 S_MIR_LABEL(336);
-v[81] = v[79] - v[80];
 goto L337;
 S_MIR_LABEL(337);
-r249[1] = array_get_249(borrowed230, signed_value(v[81]));
 goto L338;
 S_MIR_LABEL(338);
+borrowed241 = r262[1].f1.f6;
 goto L339;
 S_MIR_LABEL(339);
 goto L340;
 S_MIR_LABEL(340);
 goto L341;
 S_MIR_LABEL(341);
+borrowed243 = r272[5].f0;
 goto L342;
 S_MIR_LABEL(342);
-borrowed240 = r262[1].f2;
+v[82] = borrowed243.f1;
 goto L343;
 S_MIR_LABEL(343);
-s[15] = s_string_from_bytes("\056", 1);
 goto L344;
 S_MIR_LABEL(344);
 goto L345;
 S_MIR_LABEL(345);
+v[83] = r262[1].f0;
 goto L346;
 S_MIR_LABEL(346);
+v[84] = v[82] - v[83];
 goto L347;
 S_MIR_LABEL(347);
-borrowed244 = r249[1].f0;
+r249[1] = array_get_249(borrowed241, signed_value(v[84]));
 goto L348;
 S_MIR_LABEL(348);
 goto L349;
 S_MIR_LABEL(349);
-s[18] = s_string_from_bytes("\072", 1);
 goto L350;
 S_MIR_LABEL(350);
 goto L351;
 S_MIR_LABEL(351);
 goto L352;
 S_MIR_LABEL(352);
+borrowed251 = r262[1].f2;
 goto L353;
 S_MIR_LABEL(353);
-v[82] = r272[5].f2;
+s[18] = s_string_from_bytes("\056", 1);
 goto L354;
 S_MIR_LABEL(354);
-store_R272(&r272[5], (R272 ){0});
 goto L355;
 S_MIR_LABEL(355);
-s[20] = s_string_from_i64(signed_value(v[82]));
 goto L356;
 S_MIR_LABEL(356);
 goto L357;
 S_MIR_LABEL(357);
-s[22] = s_string_from_bytes("\072\040", 2);
+borrowed255 = r249[1].f0;
 goto L358;
 S_MIR_LABEL(358);
 goto L359;
 S_MIR_LABEL(359);
+s[21] = s_string_from_bytes("\072", 1);
 goto L360;
 S_MIR_LABEL(360);
 goto L361;
 S_MIR_LABEL(361);
-s[24] = s_string_concat_many(7, (const S_String *const[]){borrowed240, s[15], borrowed244, s[18], s[20], s[22], s[14]});
 goto L362;
 S_MIR_LABEL(362);
-store_string(&s[15], (S_String *){0});
 goto L363;
 S_MIR_LABEL(363);
-store_string(&s[18], (S_String *){0});
+v[85] = r272[5].f2;
 goto L364;
 S_MIR_LABEL(364);
-store_string(&s[20], (S_String *){0});
+store_R272(&r272[5], (R272 ){0});
 goto L365;
 S_MIR_LABEL(365);
-store_string(&s[22], (S_String *){0});
+s[23] = s_string_from_i64(signed_value(v[85]));
 goto L366;
 S_MIR_LABEL(366);
-store_string(&s[14], (S_String *){0});
 goto L367;
 S_MIR_LABEL(367);
-store_R262(&r262[1], (R262 ){0});
+s[25] = s_string_from_bytes("\072\040", 2);
 goto L368;
 S_MIR_LABEL(368);
-store_R249(&r249[1], (R249 ){0});
 goto L369;
 S_MIR_LABEL(369);
 goto L370;
 S_MIR_LABEL(370);
-s[14] = s[24];
-s[24] = (S_String *){0};
 goto L371;
 S_MIR_LABEL(371);
-goto L292;
+s[27] = s_string_concat_many(7, (const S_String *const[]){borrowed251, s[18], borrowed255, s[21], s[23], s[25], s[17]});
+goto L372;
 S_MIR_LABEL(372);
+store_string(&s[18], (S_String *){0});
 goto L373;
 S_MIR_LABEL(373);
+store_string(&s[21], (S_String *){0});
 goto L374;
 S_MIR_LABEL(374);
+store_string(&s[23], (S_String *){0});
 goto L375;
 S_MIR_LABEL(375);
+store_string(&s[25], (S_String *){0});
 goto L376;
 S_MIR_LABEL(376);
+store_string(&s[17], (S_String *){0});
 goto L377;
 S_MIR_LABEL(377);
+store_R262(&r262[1], (R262 ){0});
 goto L378;
 S_MIR_LABEL(378);
+store_R249(&r249[1], (R249 ){0});
 goto L379;
 S_MIR_LABEL(379);
 goto L380;
 S_MIR_LABEL(380);
+s[17] = s[27];
+s[27] = (S_String *){0};
 goto L381;
 S_MIR_LABEL(381);
-goto L382;
+goto L302;
 S_MIR_LABEL(382);
 goto L383;
 S_MIR_LABEL(383);
-borrowed264 = r272[0].f0;
 goto L384;
 S_MIR_LABEL(384);
-v[83] = borrowed264.f1;
 goto L385;
 S_MIR_LABEL(385);
-store_R272(&r272[0], (R272 ){0});
 goto L386;
 S_MIR_LABEL(386);
 goto L387;
 S_MIR_LABEL(387);
-{ R271 constructed = (R271){.f0 = s[14], .f1 = v[83], .f2 = r267[0], .f3 = r23[0]};
-s[14] = (S_String *){0};
-r267[0] = (R267 ){0};
-r23[0] = (R23 ){0};
-r271[0] = constructed;
-}
 goto L388;
 S_MIR_LABEL(388);
-s_arc_audit_edge_checkpoint();
-#ifdef SIRIUS_ARC_AUDIT
-if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
-#endif
-{ R271 result = r271[0];
-r271[0] = (R271 ){0};
-return result; }
+goto L389;
 S_MIR_LABEL(389);
 goto L390;
 S_MIR_LABEL(390);
@@ -179318,102 +179926,154 @@ goto L391;
 S_MIR_LABEL(391);
 goto L392;
 S_MIR_LABEL(392);
-r23[8] = retain_R23(borrowed119.f12);
 goto L393;
 S_MIR_LABEL(393);
+borrowed275 = r272[0].f0;
 goto L394;
 S_MIR_LABEL(394);
-r23[2] = r23[8];
-r23[8] = (R23 ){0};
+v[86] = borrowed275.f1;
 goto L395;
 S_MIR_LABEL(395);
+store_R272(&r272[0], (R272 ){0});
 goto L396;
 S_MIR_LABEL(396);
 goto L397;
 S_MIR_LABEL(397);
+{ R271 constructed = (R271){.f0 = s[17], .f1 = v[86], .f2 = r267[0], .f3 = r23[0]};
+s[17] = (S_String *){0};
+r267[0] = (R267 ){0};
+r23[0] = (R23 ){0};
+r271[0] = constructed;
+}
 goto L398;
 S_MIR_LABEL(398);
-goto L399;
+s_arc_audit_edge_checkpoint();
+#ifdef SIRIUS_ARC_AUDIT
+if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
+#endif
+{ R271 result = r271[0];
+r271[0] = (R271 ){0};
+return result; }
 S_MIR_LABEL(399);
 goto L400;
 S_MIR_LABEL(400);
-borrowed276 = r272[1].f1;
 goto L401;
 S_MIR_LABEL(401);
 goto L402;
 S_MIR_LABEL(402);
+r23[8] = retain_R23(borrowed128.f12);
 goto L403;
 S_MIR_LABEL(403);
-v[85] = r269[0].f3;
 goto L404;
 S_MIR_LABEL(404);
-store_R269(&r269[0], (R269 ){0});
+r23[2] = r23[8];
+r23[8] = (R23 ){0};
 goto L405;
 S_MIR_LABEL(405);
 goto L406;
 S_MIR_LABEL(406);
-{ S_Dict *receiver = r267[2].f3; r267[2].f3 = NULL;
-r267[2].f3 = s_dict_insert(receiver, &borrowed276, &v[85]);
-}
 goto L407;
 S_MIR_LABEL(407);
-store_R272(&r272[1], (R272 ){0});
 goto L408;
 S_MIR_LABEL(408);
 goto L409;
 S_MIR_LABEL(409);
-v[86] = v[15];
+borrowed286 = r272[1].f0;
 goto L410;
 S_MIR_LABEL(410);
-v[87] = UINT64_C(1);
+v[88] = borrowed286.f1;
 goto L411;
 S_MIR_LABEL(411);
-v[88] = v[86] - v[87];
 goto L412;
 S_MIR_LABEL(412);
-v[15] = v[88];
 goto L413;
 S_MIR_LABEL(413);
-goto L60;
+goto L414;
 S_MIR_LABEL(414);
-v[2] = v[2] + v[3];
+borrowed290 = r272[1].f1;
 goto L415;
 S_MIR_LABEL(415);
-goto L20;
+goto L416;
 S_MIR_LABEL(416);
 goto L417;
 S_MIR_LABEL(417);
 goto L418;
 S_MIR_LABEL(418);
+v[90] = r269[0].f3;
 goto L419;
 S_MIR_LABEL(419);
+store_R269(&r269[0], (R269 ){0});
 goto L420;
 S_MIR_LABEL(420);
 goto L421;
 S_MIR_LABEL(421);
+{
+R267 taken4 = r267[2]; r267[2] = (R267 ){0};
+r267[20] = f219(taken4, v[88], borrowed290, v[90]);
+}
 goto L422;
 S_MIR_LABEL(422);
-s[27] = s_string_from_bytes("", 0);
+store_R272(&r272[1], (R272 ){0});
 goto L423;
 S_MIR_LABEL(423);
 goto L424;
 S_MIR_LABEL(424);
-v[90] = UINT64_C(1);
+r267[2] = r267[20];
+r267[20] = (R267 ){0};
 goto L425;
 S_MIR_LABEL(425);
-v[91] = UINT64_C(0) - v[90];
+v[92] = v[15];
 goto L426;
 S_MIR_LABEL(426);
+v[93] = UINT64_C(1);
 goto L427;
 S_MIR_LABEL(427);
-{ R271 constructed = (R271){.f0 = s[27], .f1 = v[91], .f2 = r267[2], .f3 = r23[2]};
-s[27] = (S_String *){0};
+v[94] = v[92] - v[93];
+goto L428;
+S_MIR_LABEL(428);
+v[15] = v[94];
+goto L429;
+S_MIR_LABEL(429);
+goto L61;
+S_MIR_LABEL(430);
+v[2] = v[2] + v[3];
+goto L431;
+S_MIR_LABEL(431);
+goto L20;
+S_MIR_LABEL(432);
+goto L433;
+S_MIR_LABEL(433);
+goto L434;
+S_MIR_LABEL(434);
+goto L435;
+S_MIR_LABEL(435);
+goto L436;
+S_MIR_LABEL(436);
+goto L437;
+S_MIR_LABEL(437);
+goto L438;
+S_MIR_LABEL(438);
+s[31] = s_string_from_bytes("", 0);
+goto L439;
+S_MIR_LABEL(439);
+goto L440;
+S_MIR_LABEL(440);
+v[96] = UINT64_C(1);
+goto L441;
+S_MIR_LABEL(441);
+v[97] = UINT64_C(0) - v[96];
+goto L442;
+S_MIR_LABEL(442);
+goto L443;
+S_MIR_LABEL(443);
+{ R271 constructed = (R271){.f0 = s[31], .f1 = v[97], .f2 = r267[2], .f3 = r23[2]};
+s[31] = (S_String *){0};
 r267[2] = (R267 ){0};
 r23[2] = (R23 ){0};
 r271[2] = constructed;
 }
-goto L428;
-S_MIR_LABEL(428);
+goto L444;
+S_MIR_LABEL(444);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -179421,53 +180081,43 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R271 result = r271[2];
 r271[2] = (R271 ){0};
 return result; }
-S_MIR_LABEL(429);
-store_R23(&r23[0], (R23 ){0});
-goto L430;
-S_MIR_LABEL(430);
-store_R267(&r267[0], (R267 ){0});
-goto L431;
-S_MIR_LABEL(431);
-store_managed_array(&b[1], (S_Array *){0});
-goto L432;
-S_MIR_LABEL(432);
-goto L416;
-S_MIR_LABEL(433);
-store_O4(&o4[0], (O4 ){0});
-goto L434;
-S_MIR_LABEL(434);
-goto L34;
-S_MIR_LABEL(435);
-store_R272(&r272[0], (R272 ){0});
-goto L436;
-S_MIR_LABEL(436);
-goto L414;
-S_MIR_LABEL(437);
-store_O4(&o4[1], (O4 ){0});
-goto L438;
-S_MIR_LABEL(438);
-goto L113;
-S_MIR_LABEL(439);
-store_R263(&r263[1], (R263 ){0});
-goto L440;
-S_MIR_LABEL(440);
-goto L137;
-S_MIR_LABEL(441);
-store_R262(&r262[0], (R262 ){0});
-goto L442;
-S_MIR_LABEL(442);
-goto L389;
-S_MIR_LABEL(443);
-store_R267(&r267[2], (R267 ){0});
-goto L444;
-S_MIR_LABEL(444);
-store_managed_array(&b[1], (S_Array *){0});
-goto L445;
 S_MIR_LABEL(445);
-goto L372;
+store_R23(&r23[0], (R23 ){0});
+goto L446;
+S_MIR_LABEL(446);
+store_R267(&r267[0], (R267 ){0});
+goto L447;
+S_MIR_LABEL(447);
+store_managed_array(&b[1], (S_Array *){0});
+goto L448;
+S_MIR_LABEL(448);
+goto L432;
+S_MIR_LABEL(449);
+store_R272(&r272[0], (R272 ){0});
+goto L450;
+S_MIR_LABEL(450);
+goto L430;
+S_MIR_LABEL(451);
+store_R263(&r263[1], (R263 ){0});
+goto L452;
+S_MIR_LABEL(452);
+goto L145;
+S_MIR_LABEL(453);
+store_R262(&r262[0], (R262 ){0});
+goto L454;
+S_MIR_LABEL(454);
+goto L399;
+S_MIR_LABEL(455);
+store_R267(&r267[2], (R267 ){0});
+goto L456;
+S_MIR_LABEL(456);
+store_managed_array(&b[1], (S_Array *){0});
+goto L457;
+S_MIR_LABEL(457);
+goto L382;
 }
-static inline R269 f238(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6, bool p7) {
-S_MIR_FUNCTION(238)
+static inline R269 f242(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6, bool p7) {
+S_MIR_FUNCTION(242)
 R260 borrowed2; (void)&borrowed2;
 S_Array_i64 *borrowed4; (void)&borrowed4;
 S_Array_i64 *borrowed18; (void)&borrowed18;
@@ -180637,7 +181287,7 @@ goto L358;
 S_MIR_LABEL(358);
 goto L359;
 S_MIR_LABEL(359);
-r278[0] = f229(retain_R23(r23[2]), borrowed247, a[5]);
+r278[0] = f233(retain_R23(r23[2]), borrowed247, a[5]);
 goto L360;
 S_MIR_LABEL(360);
 goto L361;
@@ -180872,7 +181522,7 @@ goto L448;
 S_MIR_LABEL(448);
 goto L449;
 S_MIR_LABEL(449);
-r275[0] = f225(r240[0], r226[1], d[1]);
+r275[0] = f229(r240[0], r226[1], d[1]);
 goto L450;
 S_MIR_LABEL(450);
 store_R226(&r226[1], (R226 ){0});
@@ -181356,7 +182006,7 @@ goto L618;
 S_MIR_LABEL(618);
 goto L619;
 S_MIR_LABEL(619);
-v[141] = f241(r249[1]);
+v[141] = f245(r249[1]);
 goto L620;
 S_MIR_LABEL(620);
 store_R249(&r249[1], (R249 ){0});
@@ -181534,7 +182184,7 @@ goto L686;
 S_MIR_LABEL(686);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[54] = f231(r240[0], v[164], v[166], r23[2], taken385);
+d[54] = f235(r240[0], v[164], v[166], r23[2], taken385);
 }
 goto L687;
 S_MIR_LABEL(687);
@@ -181643,7 +182293,7 @@ goto L726;
 S_MIR_LABEL(726);
 goto L727;
 S_MIR_LABEL(727);
-r274[0] = f224(r240[0], v[183], r23[2], d[13]);
+r274[0] = f228(r240[0], v[183], r23[2], d[13]);
 goto L728;
 S_MIR_LABEL(728);
 store_R23(&r23[2], (R23 ){0});
@@ -181706,7 +182356,7 @@ goto L751;
 S_MIR_LABEL(751);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[60] = f231(r240[0], v[185], v[187], r23[2], taken385);
+d[60] = f235(r240[0], v[185], v[187], r23[2], taken385);
 }
 goto L752;
 S_MIR_LABEL(752);
@@ -181753,7 +182403,7 @@ goto L768;
 S_MIR_LABEL(768);
 goto L769;
 S_MIR_LABEL(769);
-s[13] = f220(r240[0], v[194]);
+s[13] = f224(r240[0], v[194]);
 goto L770;
 S_MIR_LABEL(770);
 goto L771;
@@ -182088,7 +182738,7 @@ goto L885;
 S_MIR_LABEL(885);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[66] = f231(r240[0], v[231], v[234], r23[2], taken385);
+d[66] = f235(r240[0], v[231], v[234], r23[2], taken385);
 }
 goto L886;
 S_MIR_LABEL(886);
@@ -182583,7 +183233,7 @@ goto L1065;
 S_MIR_LABEL(1065);
 goto L1066;
 S_MIR_LABEL(1066);
-r274[1] = f224(r240[0], v[313], r23[2], d[13]);
+r274[1] = f228(r240[0], v[313], r23[2], d[13]);
 goto L1067;
 S_MIR_LABEL(1067);
 store_R23(&r23[2], (R23 ){0});
@@ -182646,7 +183296,7 @@ goto L1090;
 S_MIR_LABEL(1090);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[81] = f231(r240[0], v[315], v[317], r23[2], taken385);
+d[81] = f235(r240[0], v[315], v[317], r23[2], taken385);
 }
 goto L1091;
 S_MIR_LABEL(1091);
@@ -183058,7 +183708,7 @@ goto L1234;
 S_MIR_LABEL(1234);
 goto L1235;
 S_MIR_LABEL(1235);
-v[385] = f241(r249[5]);
+v[385] = f245(r249[5]);
 goto L1236;
 S_MIR_LABEL(1236);
 store_R249(&r249[5], (R249 ){0});
@@ -183184,7 +183834,7 @@ goto L1277;
 S_MIR_LABEL(1277);
 goto L1278;
 S_MIR_LABEL(1278);
-s[14] = f216(r240[0], v[401]);
+s[14] = f220(r240[0], v[401]);
 goto L1279;
 S_MIR_LABEL(1279);
 goto L1280;
@@ -183289,7 +183939,7 @@ goto L1314;
 S_MIR_LABEL(1314);
 goto L1315;
 S_MIR_LABEL(1315);
-v[415] = f232(r240[0], s[14]);
+v[415] = f236(r240[0], s[14]);
 goto L1316;
 S_MIR_LABEL(1316);
 v[416] = !v[415];
@@ -183648,7 +184298,7 @@ goto L1448;
 S_MIR_LABEL(1448);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[96] = f231(r240[0], v[426], v[431], r23[2], taken385);
+d[96] = f235(r240[0], v[426], v[431], r23[2], taken385);
 }
 goto L1449;
 S_MIR_LABEL(1449);
@@ -183764,7 +184414,7 @@ goto L1489;
 S_MIR_LABEL(1489);
 goto L1490;
 S_MIR_LABEL(1490);
-s[29] = f216(r240[0], v[447]);
+s[29] = f220(r240[0], v[447]);
 goto L1491;
 S_MIR_LABEL(1491);
 goto L1492;
@@ -183884,7 +184534,7 @@ goto L1531;
 S_MIR_LABEL(1531);
 goto L1532;
 S_MIR_LABEL(1532);
-s[30] = f221(r240[0], v[472], v[474]);
+s[30] = f225(r240[0], v[472], v[474]);
 goto L1533;
 S_MIR_LABEL(1533);
 goto L1534;
@@ -183947,7 +184597,7 @@ goto L1553;
 S_MIR_LABEL(1553);
 goto L1554;
 S_MIR_LABEL(1554);
-v[484] = f222(r240[0], s[30], s[30]);
+v[484] = f226(r240[0], s[30], s[30]);
 goto L1555;
 S_MIR_LABEL(1555);
 v[483] = v[484];
@@ -184165,7 +184815,7 @@ goto L1633;
 S_MIR_LABEL(1633);
 goto L1634;
 S_MIR_LABEL(1634);
-s[44] = f223(r240[0], v[515]);
+s[44] = f227(r240[0], v[515]);
 goto L1635;
 S_MIR_LABEL(1635);
 goto L1636;
@@ -184504,7 +185154,7 @@ goto L1757;
 S_MIR_LABEL(1757);
 goto L1758;
 S_MIR_LABEL(1758);
-s[56] = f223(r240[0], v[557]);
+s[56] = f227(r240[0], v[557]);
 goto L1759;
 S_MIR_LABEL(1759);
 goto L1760;
@@ -185169,7 +185819,7 @@ goto L1996;
 S_MIR_LABEL(1996);
 goto L1997;
 S_MIR_LABEL(1997);
-s[76] = f223(r240[0], v[630]);
+s[76] = f227(r240[0], v[630]);
 goto L1998;
 S_MIR_LABEL(1998);
 { const void *item = s_dict_get(borrowed24, &s[76]); O301 value = {0}; if (item) { value.has_value = true; value.value = retain_R251(*(R251 const *)item); }
@@ -185546,7 +186196,7 @@ goto L2128;
 S_MIR_LABEL(2128);
 goto L2129;
 S_MIR_LABEL(2129);
-s[85] = f216(r240[0], v[675]);
+s[85] = f220(r240[0], v[675]);
 goto L2130;
 S_MIR_LABEL(2130);
 goto L2131;
@@ -185942,7 +186592,7 @@ goto L2268;
 S_MIR_LABEL(2268);
 goto L2269;
 S_MIR_LABEL(2269);
-s[93] = f221(r240[0], v[721], v[723]);
+s[93] = f225(r240[0], v[721], v[723]);
 goto L2270;
 S_MIR_LABEL(2270);
 goto L2271;
@@ -186050,7 +186700,7 @@ goto L2308;
 S_MIR_LABEL(2308);
 goto L2309;
 S_MIR_LABEL(2309);
-s[97] = f216(r240[0], v[735]);
+s[97] = f220(r240[0], v[735]);
 goto L2310;
 S_MIR_LABEL(2310);
 goto L2311;
@@ -186130,7 +186780,7 @@ goto L2338;
 S_MIR_LABEL(2338);
 goto L2339;
 S_MIR_LABEL(2339);
-s[101] = f221(r240[0], v[746], v[748]);
+s[101] = f225(r240[0], v[746], v[748]);
 goto L2340;
 S_MIR_LABEL(2340);
 goto L2341;
@@ -186238,7 +186888,7 @@ goto L2378;
 S_MIR_LABEL(2378);
 goto L2379;
 S_MIR_LABEL(2379);
-s[105] = f216(r240[0], v[760]);
+s[105] = f220(r240[0], v[760]);
 goto L2380;
 S_MIR_LABEL(2380);
 goto L2381;
@@ -186386,7 +187036,7 @@ goto L2435;
 S_MIR_LABEL(2435);
 goto L2436;
 S_MIR_LABEL(2436);
-s[111] = f221(r240[0], v[782], v[784]);
+s[111] = f225(r240[0], v[782], v[784]);
 goto L2437;
 S_MIR_LABEL(2437);
 { const void *item = s_dict_get(d[1], &s[111]); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
@@ -186869,7 +187519,7 @@ goto L2611;
 S_MIR_LABEL(2611);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[0] = f230(r240[0], r23[2], v[865], v[870], v[872], taken45, s[116]);
+r279[0] = f234(r240[0], r23[2], v[865], v[870], v[872], taken45, s[116]);
 }
 goto L2612;
 S_MIR_LABEL(2612);
@@ -186929,7 +187579,7 @@ goto L2634;
 S_MIR_LABEL(2634);
 goto L2635;
 S_MIR_LABEL(2635);
-s[119] = f216(r240[0], v[874]);
+s[119] = f220(r240[0], v[874]);
 goto L2636;
 S_MIR_LABEL(2636);
 goto L2637;
@@ -187217,7 +187867,7 @@ goto L2742;
 S_MIR_LABEL(2742);
 goto L2743;
 S_MIR_LABEL(2743);
-r274[2] = f224(r240[0], v[916], r23[2], d[13]);
+r274[2] = f228(r240[0], v[916], r23[2], d[13]);
 goto L2744;
 S_MIR_LABEL(2744);
 store_R23(&r23[2], (R23 ){0});
@@ -187419,7 +188069,7 @@ goto L2820;
 S_MIR_LABEL(2820);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[1] = f230(r240[0], r23[2], v[929], v[934], v[936], taken45, s[130]);
+r279[1] = f234(r240[0], r23[2], v[929], v[934], v[936], taken45, s[130]);
 }
 goto L2821;
 S_MIR_LABEL(2821);
@@ -187497,7 +188147,7 @@ goto L2851;
 S_MIR_LABEL(2851);
 goto L2852;
 S_MIR_LABEL(2852);
-r274[3] = f224(r240[0], v[940], r23[2], d[13]);
+r274[3] = f228(r240[0], v[940], r23[2], d[13]);
 goto L2853;
 S_MIR_LABEL(2853);
 store_R23(&r23[2], (R23 ){0});
@@ -187975,7 +188625,7 @@ goto L3031;
 S_MIR_LABEL(3031);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[2] = f230(r240[0], r23[2], v[1000], v[1005], v[1009], taken45, s[141]);
+r279[2] = f234(r240[0], r23[2], v[1000], v[1005], v[1009], taken45, s[141]);
 }
 goto L3032;
 S_MIR_LABEL(3032);
@@ -188051,7 +188701,7 @@ goto L3061;
 S_MIR_LABEL(3061);
 goto L3062;
 S_MIR_LABEL(3062);
-r274[4] = f224(r240[0], v[1013], r23[2], d[13]);
+r274[4] = f228(r240[0], v[1013], r23[2], d[13]);
 goto L3063;
 S_MIR_LABEL(3063);
 store_R23(&r23[2], (R23 ){0});
@@ -188211,7 +188861,7 @@ goto L3120;
 S_MIR_LABEL(3120);
 goto L3121;
 S_MIR_LABEL(3121);
-v[1040] = f217(r240[0], v[1038], s[146]);
+v[1040] = f221(r240[0], v[1038], s[146]);
 goto L3122;
 S_MIR_LABEL(3122);
 store_string(&s[146], (S_String *){0});
@@ -188243,7 +188893,7 @@ goto L3132;
 S_MIR_LABEL(3132);
 goto L3133;
 S_MIR_LABEL(3133);
-v[1044] = f217(r240[0], v[1042], s[148]);
+v[1044] = f221(r240[0], v[1042], s[148]);
 goto L3134;
 S_MIR_LABEL(3134);
 store_string(&s[148], (S_String *){0});
@@ -188280,7 +188930,7 @@ goto L3147;
 S_MIR_LABEL(3147);
 goto L3148;
 S_MIR_LABEL(3148);
-r274[5] = f224(r240[0], v[1046], r23[2], d[13]);
+r274[5] = f228(r240[0], v[1046], r23[2], d[13]);
 goto L3149;
 S_MIR_LABEL(3149);
 store_R23(&r23[2], (R23 ){0});
@@ -188808,7 +189458,7 @@ goto L3339;
 S_MIR_LABEL(3339);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[3] = f230(r240[0], r23[2], v[1118], v[1123], v[1125], taken45, s[159]);
+r279[3] = f234(r240[0], r23[2], v[1118], v[1123], v[1125], taken45, s[159]);
 }
 goto L3340;
 S_MIR_LABEL(3340);
@@ -189517,7 +190167,7 @@ goto L3604;
 S_MIR_LABEL(3604);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[4] = f230(r240[0], r23[2], v[1226], v[1231], v[1235], taken45, s[172]);
+r279[4] = f234(r240[0], r23[2], v[1226], v[1231], v[1235], taken45, s[172]);
 }
 goto L3605;
 S_MIR_LABEL(3605);
@@ -189875,7 +190525,7 @@ goto L3737;
 S_MIR_LABEL(3737);
 goto L3738;
 S_MIR_LABEL(3738);
-s[179] = f216(r240[0], v[1292]);
+s[179] = f220(r240[0], v[1292]);
 goto L3739;
 S_MIR_LABEL(3739);
 v[1294] = v[354];
@@ -190006,7 +190656,7 @@ goto L3785;
 S_MIR_LABEL(3785);
 goto L3786;
 S_MIR_LABEL(3786);
-s[180] = f216(r240[0], v[1316]);
+s[180] = f220(r240[0], v[1316]);
 goto L3787;
 S_MIR_LABEL(3787);
 goto L3788;
@@ -190694,7 +191344,7 @@ goto L4036;
 S_MIR_LABEL(4036);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[5] = f230(r240[0], r23[2], v[1414], v[1419], v[1421], taken45, s[191]);
+r279[5] = f234(r240[0], r23[2], v[1414], v[1419], v[1421], taken45, s[191]);
 }
 goto L4037;
 S_MIR_LABEL(4037);
@@ -190840,7 +191490,7 @@ goto L4092;
 S_MIR_LABEL(4092);
 goto L4093;
 S_MIR_LABEL(4093);
-s[196] = f216(r240[0], v[1439]);
+s[196] = f220(r240[0], v[1439]);
 goto L4094;
 S_MIR_LABEL(4094);
 goto L4095;
@@ -190889,7 +191539,7 @@ goto L4110;
 S_MIR_LABEL(4110);
 goto L4111;
 S_MIR_LABEL(4111);
-s[199] = f216(r240[0], v[1446]);
+s[199] = f220(r240[0], v[1446]);
 goto L4112;
 S_MIR_LABEL(4112);
 s[200] = s_string_concat(s[198], s[199]);
@@ -191075,7 +191725,7 @@ goto L4180;
 S_MIR_LABEL(4180);
 goto L4181;
 S_MIR_LABEL(4181);
-s[202] = f216(r240[0], v[1476]);
+s[202] = f220(r240[0], v[1476]);
 goto L4182;
 S_MIR_LABEL(4182);
 goto L4183;
@@ -191124,7 +191774,7 @@ goto L4198;
 S_MIR_LABEL(4198);
 goto L4199;
 S_MIR_LABEL(4199);
-s[205] = f216(r240[0], v[1483]);
+s[205] = f220(r240[0], v[1483]);
 goto L4200;
 S_MIR_LABEL(4200);
 s[206] = s_string_concat(s[204], s[205]);
@@ -191406,7 +192056,7 @@ goto L4302;
 S_MIR_LABEL(4302);
 goto L4303;
 S_MIR_LABEL(4303);
-s[208] = f216(r240[0], v[1527]);
+s[208] = f220(r240[0], v[1527]);
 goto L4304;
 S_MIR_LABEL(4304);
 goto L4305;
@@ -191452,7 +192102,7 @@ goto L4319;
 S_MIR_LABEL(4319);
 goto L4320;
 S_MIR_LABEL(4320);
-s[211] = f216(r240[0], v[1534]);
+s[211] = f220(r240[0], v[1534]);
 goto L4321;
 S_MIR_LABEL(4321);
 s[212] = s_string_concat(s[210], s[211]);
@@ -191547,7 +192197,7 @@ goto L4357;
 S_MIR_LABEL(4357);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[6] = f230(r240[0], r23[2], v[1536], v[1541], v[1547], taken45, s[214]);
+r279[6] = f234(r240[0], r23[2], v[1536], v[1541], v[1547], taken45, s[214]);
 }
 goto L4358;
 S_MIR_LABEL(4358);
@@ -191648,7 +192298,7 @@ goto L4395;
 S_MIR_LABEL(4395);
 goto L4396;
 S_MIR_LABEL(4396);
-s[217] = f216(r240[0], v[1552]);
+s[217] = f220(r240[0], v[1552]);
 goto L4397;
 S_MIR_LABEL(4397);
 goto L4398;
@@ -191804,7 +192454,7 @@ goto L4453;
 S_MIR_LABEL(4453);
 goto L4454;
 S_MIR_LABEL(4454);
-s[218] = f216(r240[0], v[1578]);
+s[218] = f220(r240[0], v[1578]);
 goto L4455;
 S_MIR_LABEL(4455);
 goto L4456;
@@ -191892,7 +192542,7 @@ goto L4485;
 S_MIR_LABEL(4485);
 goto L4486;
 S_MIR_LABEL(4486);
-s[224] = f216(r240[0], v[1587]);
+s[224] = f220(r240[0], v[1587]);
 goto L4487;
 S_MIR_LABEL(4487);
 s[225] = s_string_concat(s[223], s[224]);
@@ -191987,7 +192637,7 @@ goto L4523;
 S_MIR_LABEL(4523);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[7] = f230(r240[0], r23[2], v[1589], v[1594], v[1600], taken45, s[227]);
+r279[7] = f234(r240[0], r23[2], v[1589], v[1594], v[1600], taken45, s[227]);
 }
 goto L4524;
 S_MIR_LABEL(4524);
@@ -192057,7 +192707,7 @@ goto L4550;
 S_MIR_LABEL(4550);
 goto L4551;
 S_MIR_LABEL(4551);
-s[230] = f216(r240[0], v[1604]);
+s[230] = f220(r240[0], v[1604]);
 goto L4552;
 S_MIR_LABEL(4552);
 goto L4553;
@@ -192278,7 +192928,7 @@ goto L4628;
 S_MIR_LABEL(4628);
 goto L4629;
 S_MIR_LABEL(4629);
-s[234] = f220(r240[0], v[1637]);
+s[234] = f224(r240[0], v[1637]);
 goto L4630;
 S_MIR_LABEL(4630);
 goto L4631;
@@ -192480,7 +193130,7 @@ goto L4701;
 S_MIR_LABEL(4701);
 goto L4702;
 S_MIR_LABEL(4702);
-v[1667] = f234(v[1661], v[1663], borrowed18, v[1665]);
+v[1667] = f238(v[1661], v[1663], borrowed18, v[1665]);
 goto L4703;
 S_MIR_LABEL(4703);
 goto L4704;
@@ -192493,7 +193143,7 @@ S_MIR_LABEL(4706);
 {
 R23 taken13 = r23[2]; r23[2] = (R23 ){0};
 R267 taken9 = r267[2]; r267[2] = (R267 ){0};
-r270[0] = f235(taken13, taken9, r249[7], v[1667], v[1669]);
+r270[0] = f239(taken13, taken9, r249[7], v[1667], v[1669]);
 }
 goto L4707;
 S_MIR_LABEL(4707);
@@ -192588,7 +193238,7 @@ goto L4742;
 S_MIR_LABEL(4742);
 goto L4743;
 S_MIR_LABEL(4743);
-v[1672] = f241(r249[7]);
+v[1672] = f245(r249[7]);
 goto L4744;
 S_MIR_LABEL(4744);
 v[1673] = v[1672];
@@ -193067,7 +193717,7 @@ goto L4919;
 S_MIR_LABEL(4919);
 goto L4920;
 S_MIR_LABEL(4920);
-s[253] = f220(r240[0], v[1742]);
+s[253] = f224(r240[0], v[1742]);
 goto L4921;
 S_MIR_LABEL(4921);
 goto L4922;
@@ -193965,7 +194615,7 @@ goto L5242;
 S_MIR_LABEL(5242);
 goto L5243;
 S_MIR_LABEL(5243);
-s[262] = f216(r240[0], v[1865]);
+s[262] = f220(r240[0], v[1865]);
 goto L5244;
 S_MIR_LABEL(5244);
 goto L5245;
@@ -194122,7 +194772,7 @@ goto L5301;
 S_MIR_LABEL(5301);
 goto L5302;
 S_MIR_LABEL(5302);
-v[1892] = f234(v[1886], v[1888], borrowed18, v[1890]);
+v[1892] = f238(v[1886], v[1888], borrowed18, v[1890]);
 goto L5303;
 S_MIR_LABEL(5303);
 v[1791] = v[1892];
@@ -194362,7 +195012,7 @@ goto L5389;
 S_MIR_LABEL(5389);
 goto L5390;
 S_MIR_LABEL(5390);
-r278[1] = f229(retain_R23(r23[2]), borrowed3746, a[122]);
+r278[1] = f233(retain_R23(r23[2]), borrowed3746, a[122]);
 goto L5391;
 S_MIR_LABEL(5391);
 store_array(&a[122], (S_Array_i64 *){0});
@@ -194701,7 +195351,7 @@ goto L5516;
 S_MIR_LABEL(5516);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[8] = f230(r240[0], r23[2], v[1958], v[1963], v[1966], taken45, s[275]);
+r279[8] = f234(r240[0], r23[2], v[1958], v[1963], v[1966], taken45, s[275]);
 }
 goto L5517;
 S_MIR_LABEL(5517);
@@ -194923,7 +195573,7 @@ goto L5596;
 S_MIR_LABEL(5596);
 goto L5597;
 S_MIR_LABEL(5597);
-v[1993] = f241(r249[13]);
+v[1993] = f245(r249[13]);
 goto L5598;
 S_MIR_LABEL(5598);
 store_R249(&r249[13], (R249 ){0});
@@ -195251,7 +195901,7 @@ S_MIR_LABEL(5712);
 {
 R23 taken13 = r23[2]; r23[2] = (R23 ){0};
 R267 taken9 = r267[2]; r267[2] = (R267 ){0};
-r270[1] = f236(taken13, taken9, v[2039], a[138], v[2041]);
+r270[1] = f240(taken13, taken9, v[2039], a[138], v[2041]);
 }
 goto L5713;
 S_MIR_LABEL(5713);
@@ -195472,7 +196122,7 @@ S_MIR_LABEL(5795);
 {
 R23 taken13 = r23[2]; r23[2] = (R23 ){0};
 R267 taken9 = r267[2]; r267[2] = (R267 ){0};
-r270[2] = f236(taken13, taken9, v[2063], a[108], v[2065]);
+r270[2] = f240(taken13, taken9, v[2063], a[108], v[2065]);
 }
 goto L5796;
 S_MIR_LABEL(5796);
@@ -195759,7 +196409,7 @@ goto L5902;
 S_MIR_LABEL(5902);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[191] = f231(r240[0], v[2102], v[2104], r23[2], taken385);
+d[191] = f235(r240[0], v[2102], v[2104], r23[2], taken385);
 }
 goto L5903;
 S_MIR_LABEL(5903);
@@ -195847,7 +196497,7 @@ goto L5936;
 S_MIR_LABEL(5936);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[9] = f230(r240[0], r23[2], v[2108], v[2113], v[2115], taken45, s[285]);
+r279[9] = f234(r240[0], r23[2], v[2108], v[2113], v[2115], taken45, s[285]);
 }
 goto L5937;
 S_MIR_LABEL(5937);
@@ -196845,7 +197495,7 @@ goto L6299;
 S_MIR_LABEL(6299);
 goto L6300;
 S_MIR_LABEL(6300);
-s[306] = f216(r240[0], v[2295]);
+s[306] = f220(r240[0], v[2295]);
 goto L6301;
 S_MIR_LABEL(6301);
 v[2297] = v[354];
@@ -196970,7 +197620,7 @@ goto L6346;
 S_MIR_LABEL(6346);
 goto L6347;
 S_MIR_LABEL(6347);
-s[307] = f216(r240[0], v[2323]);
+s[307] = f220(r240[0], v[2323]);
 goto L6348;
 S_MIR_LABEL(6348);
 goto L6349;
@@ -197074,7 +197724,7 @@ goto L6383;
 S_MIR_LABEL(6383);
 goto L6384;
 S_MIR_LABEL(6384);
-v[2338] = f232(r240[0], s[307]);
+v[2338] = f236(r240[0], s[307]);
 goto L6385;
 S_MIR_LABEL(6385);
 if (!v[2338]) goto L6443;
@@ -197389,7 +198039,7 @@ goto L6497;
 S_MIR_LABEL(6497);
 goto L6498;
 S_MIR_LABEL(6498);
-v[2387] = f234(v[2381], v[2383], borrowed18, v[2385]);
+v[2387] = f238(v[2381], v[2383], borrowed18, v[2385]);
 goto L6499;
 S_MIR_LABEL(6499);
 goto L6500;
@@ -197402,7 +198052,7 @@ S_MIR_LABEL(6502);
 {
 R23 taken13 = r23[2]; r23[2] = (R23 ){0};
 R267 taken9 = r267[2]; r267[2] = (R267 ){0};
-r270[3] = f235(taken13, taken9, r249[16], v[2387], v[2389]);
+r270[3] = f239(taken13, taken9, r249[16], v[2387], v[2389]);
 }
 goto L6503;
 S_MIR_LABEL(6503);
@@ -197915,7 +198565,7 @@ goto L6695;
 S_MIR_LABEL(6695);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[10] = f230(r240[0], r23[2], v[2435], v[2440], v[2442], taken45, s[327]);
+r279[10] = f234(r240[0], r23[2], v[2435], v[2440], v[2442], taken45, s[327]);
 }
 goto L6696;
 S_MIR_LABEL(6696);
@@ -197989,7 +198639,7 @@ goto L6724;
 S_MIR_LABEL(6724);
 goto L6725;
 S_MIR_LABEL(6725);
-s[330] = f216(r240[0], v[2447]);
+s[330] = f220(r240[0], v[2447]);
 goto L6726;
 S_MIR_LABEL(6726);
 goto L6727;
@@ -198198,7 +198848,7 @@ goto L6799;
 S_MIR_LABEL(6799);
 goto L6800;
 S_MIR_LABEL(6800);
-r274[6] = f224(r240[0], v[2473], r23[2], d[13]);
+r274[6] = f228(r240[0], v[2473], r23[2], d[13]);
 goto L6801;
 S_MIR_LABEL(6801);
 store_R23(&r23[2], (R23 ){0});
@@ -198266,7 +198916,7 @@ goto L6824;
 S_MIR_LABEL(6824);
 goto L6825;
 S_MIR_LABEL(6825);
-s[335] = f216(r240[0], v[2480]);
+s[335] = f220(r240[0], v[2480]);
 goto L6826;
 S_MIR_LABEL(6826);
 s[336] = s_string_concat(s[334], s[335]);
@@ -198328,7 +198978,7 @@ goto L6849;
 S_MIR_LABEL(6849);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[11] = f230(r240[0], r23[2], v[2482], v[2484], v[2486], taken45, s[338]);
+r279[11] = f234(r240[0], r23[2], v[2482], v[2484], v[2486], taken45, s[338]);
 }
 goto L6850;
 S_MIR_LABEL(6850);
@@ -198460,7 +199110,7 @@ goto L6899;
 S_MIR_LABEL(6899);
 goto L6900;
 S_MIR_LABEL(6900);
-s[341] = f216(r240[0], v[2502]);
+s[341] = f220(r240[0], v[2502]);
 goto L6901;
 S_MIR_LABEL(6901);
 goto L6902;
@@ -198484,7 +199134,7 @@ goto L6909;
 S_MIR_LABEL(6909);
 goto L6910;
 S_MIR_LABEL(6910);
-s[342] = f216(r240[0], v[2504]);
+s[342] = f220(r240[0], v[2504]);
 goto L6911;
 S_MIR_LABEL(6911);
 goto L6912;
@@ -199285,12 +199935,12 @@ goto L7203;
 S_MIR_LABEL(7203);
 goto L7204;
 S_MIR_LABEL(7204);
-s[358] = f216(r240[0], v[2632]);
+s[358] = f220(r240[0], v[2632]);
 goto L7205;
 S_MIR_LABEL(7205);
 goto L7206;
 S_MIR_LABEL(7206);
-v[2634] = f222(r240[0], s[341], s[358]);
+v[2634] = f226(r240[0], s[341], s[358]);
 goto L7207;
 S_MIR_LABEL(7207);
 store_string(&s[341], (S_String *){0});
@@ -199342,7 +199992,7 @@ goto L7224;
 S_MIR_LABEL(7224);
 goto L7225;
 S_MIR_LABEL(7225);
-s[360] = f221(r240[0], v[2640], v[2642]);
+s[360] = f225(r240[0], v[2640], v[2642]);
 goto L7226;
 S_MIR_LABEL(7226);
 { const void *item = s_dict_get(d[1], &s[360]); O4 value = {0}; if (item) { value.has_value = true; value.value = *(uint64_t const *)item; }
@@ -199647,7 +200297,7 @@ goto L7333;
 S_MIR_LABEL(7333);
 goto L7334;
 S_MIR_LABEL(7334);
-v[2692] = f232(r240[0], s[355]);
+v[2692] = f236(r240[0], s[355]);
 goto L7335;
 S_MIR_LABEL(7335);
 v[2693] = !v[2692];
@@ -199778,7 +200428,7 @@ goto L7382;
 S_MIR_LABEL(7382);
 goto L7383;
 S_MIR_LABEL(7383);
-v[2709] = f234(v[2703], v[2705], borrowed18, v[2707]);
+v[2709] = f238(v[2703], v[2705], borrowed18, v[2707]);
 goto L7384;
 S_MIR_LABEL(7384);
 goto L7385;
@@ -199791,7 +200441,7 @@ S_MIR_LABEL(7387);
 {
 R23 taken13 = r23[2]; r23[2] = (R23 ){0};
 R267 taken9 = r267[2]; r267[2] = (R267 ){0};
-r270[4] = f235(taken13, taken9, r249[19], v[2709], v[2711]);
+r270[4] = f239(taken13, taken9, r249[19], v[2709], v[2711]);
 }
 goto L7388;
 S_MIR_LABEL(7388);
@@ -200252,7 +200902,7 @@ goto L7560;
 S_MIR_LABEL(7560);
 goto L7561;
 S_MIR_LABEL(7561);
-v[2768] = f217(r240[0], v[2766], s[380]);
+v[2768] = f221(r240[0], v[2766], s[380]);
 goto L7562;
 S_MIR_LABEL(7562);
 store_string(&s[380], (S_String *){0});
@@ -201246,7 +201896,7 @@ goto L7927;
 S_MIR_LABEL(7927);
 {
 S_Dict *taken45 = d[11]; d[11] = (S_Dict *){0};
-r279[12] = f230(r240[0], r23[2], v[2943], v[2948], v[2950], taken45, s[402]);
+r279[12] = f234(r240[0], r23[2], v[2943], v[2948], v[2950], taken45, s[402]);
 }
 goto L7928;
 S_MIR_LABEL(7928);
@@ -201707,7 +202357,7 @@ goto L8101;
 S_MIR_LABEL(8101);
 goto L8102;
 S_MIR_LABEL(8102);
-s[415] = f216(r240[0], v[3018]);
+s[415] = f220(r240[0], v[3018]);
 goto L8103;
 S_MIR_LABEL(8103);
 goto L8104;
@@ -202804,7 +203454,7 @@ goto L8523;
 S_MIR_LABEL(8523);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[238] = f231(r240[0], v[3161], v[3165], r23[2], taken385);
+d[238] = f235(r240[0], v[3161], v[3165], r23[2], taken385);
 }
 goto L8524;
 S_MIR_LABEL(8524);
@@ -202928,7 +203578,7 @@ goto L8570;
 S_MIR_LABEL(8570);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[242] = f231(r240[0], v[3178], v[3182], r23[2], taken385);
+d[242] = f235(r240[0], v[3178], v[3182], r23[2], taken385);
 }
 goto L8571;
 S_MIR_LABEL(8571);
@@ -202980,7 +203630,7 @@ goto L8590;
 S_MIR_LABEL(8590);
 {
 S_Dict *taken385 = d[45]; d[45] = (S_Dict *){0};
-d[246] = f231(r240[0], v[3184], v[3188], r23[2], taken385);
+d[246] = f235(r240[0], v[3184], v[3188], r23[2], taken385);
 }
 goto L8591;
 S_MIR_LABEL(8591);
@@ -204200,35 +204850,35 @@ goto L9056;
 S_MIR_LABEL(9056);
 goto L8719;
 }
-static inline R269 f239(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6) {
-S_MIR_FUNCTION(239)
+static inline R269 f243(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4, R267 p5, uint64_t p6) {
+S_MIR_FUNCTION(243)
 S_Array_i64 *borrowed4; (void)&borrowed4;
 S_Array *borrowed20; (void)&borrowed20;
 S_Array *borrowed26; (void)&borrowed26;
 S_Array_i64 *borrowed48; (void)&borrowed48;
-S_Array_i64 *borrowed55; (void)&borrowed55;
-S_String *borrowed77; (void)&borrowed77;
-S_Array *borrowed85; (void)&borrowed85;
-S_Array_i64 *borrowed98; (void)&borrowed98;
-S_Dict *borrowed101; (void)&borrowed101;
-S_Dict *borrowed104; (void)&borrowed104;
-S_String *borrowed109; (void)&borrowed109;
-S_Array *borrowed112; (void)&borrowed112;
+S_Array_i64 *borrowed57; (void)&borrowed57;
+S_String *borrowed79; (void)&borrowed79;
+S_Array *borrowed87; (void)&borrowed87;
+S_Array_i64 *borrowed100; (void)&borrowed100;
+S_Dict *borrowed103; (void)&borrowed103;
+S_Dict *borrowed106; (void)&borrowed106;
+S_String *borrowed111; (void)&borrowed111;
 S_Array *borrowed114; (void)&borrowed114;
-R268 borrowed148; (void)&borrowed148;
-S_Array *borrowed154; (void)&borrowed154;
-S_String *borrowed162; (void)&borrowed162;
-S_Array_i64 *borrowed165; (void)&borrowed165;
-S_Dict *borrowed168; (void)&borrowed168;
-S_String *borrowed170; (void)&borrowed170;
-S_Array *borrowed174; (void)&borrowed174;
-S_String *borrowed199; (void)&borrowed199;
-R259 borrowed203; (void)&borrowed203;
-uint64_t v[62]; (void)v;
+S_Array *borrowed116; (void)&borrowed116;
+R268 borrowed150; (void)&borrowed150;
+S_Array *borrowed156; (void)&borrowed156;
+S_String *borrowed164; (void)&borrowed164;
+S_Array_i64 *borrowed167; (void)&borrowed167;
+R268 borrowed172; (void)&borrowed172;
+S_String *borrowed176; (void)&borrowed176;
+S_Array *borrowed181; (void)&borrowed181;
+S_String *borrowed206; (void)&borrowed206;
+R259 borrowed210; (void)&borrowed210;
+uint64_t v[64]; (void)v;
 S_Dict *d[8]; (void)d;
 S_Array *b[14]; (void)b;
 S_Array_i64 *a[10]; (void)a;
-S_String *s[6]; (void)s;
+S_String *s[7]; (void)s;
 R23 r23[10]; (void)r23;
 R220 r220[1]; (void)r220;
 R226 r226[1]; (void)r226;
@@ -204236,26 +204886,26 @@ R240 r240[4]; (void)r240;
 R249 r249[5]; (void)r249;
 R259 r259[3]; (void)r259;
 R260 r260[7]; (void)r260;
-R267 r267[11]; (void)r267;
+R267 r267[15]; (void)r267;
 R268 r268[6]; (void)r268;
 R269 r269[8]; (void)r269;
 R271 r271[1]; (void)r271;
 R272 r272[2]; (void)r272;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
-const S_ArcAuditRootRange audit_ranges[] = {{&d, 8, sizeof(d[0]), scan_item_255}, {&b, 14, sizeof(b[0]), scan_item_293}, {&a, 10, sizeof(a[0]), scan_item_5}, {&s, 6, sizeof(s[0]), scan_item_2}, {&r23, 10, sizeof(r23[0]), scan_item_23}, {&r226, 1, sizeof(r226[0]), scan_item_226}, {&r240, 4, sizeof(r240[0]), scan_item_240}, {&r249, 5, sizeof(r249[0]), scan_item_249}, {&r259, 3, sizeof(r259[0]), scan_item_259}, {&r260, 7, sizeof(r260[0]), scan_item_260}, {&r267, 11, sizeof(r267[0]), scan_item_267}, {&r268, 6, sizeof(r268[0]), scan_item_268}, {&r269, 8, sizeof(r269[0]), scan_item_269}, {&r271, 1, sizeof(r271[0]), scan_item_271}, {&r272, 2, sizeof(r272[0]), scan_item_272}};
+const S_ArcAuditRootRange audit_ranges[] = {{&d, 8, sizeof(d[0]), scan_item_255}, {&b, 14, sizeof(b[0]), scan_item_293}, {&a, 10, sizeof(a[0]), scan_item_5}, {&s, 7, sizeof(s[0]), scan_item_2}, {&r23, 10, sizeof(r23[0]), scan_item_23}, {&r226, 1, sizeof(r226[0]), scan_item_226}, {&r240, 4, sizeof(r240[0]), scan_item_240}, {&r249, 5, sizeof(r249[0]), scan_item_249}, {&r259, 3, sizeof(r259[0]), scan_item_259}, {&r260, 7, sizeof(r260[0]), scan_item_260}, {&r267, 15, sizeof(r267[0]), scan_item_267}, {&r268, 6, sizeof(r268[0]), scan_item_268}, {&r269, 8, sizeof(r269[0]), scan_item_269}, {&r271, 1, sizeof(r271[0]), scan_item_271}, {&r272, 2, sizeof(r272[0]), scan_item_272}};
 if (s_arc_audit_roots_enabled()) {
 for (size_t i = 0; i < 8; ++i) d[i] = (S_Dict *){0};
 for (size_t i = 0; i < 14; ++i) b[i] = (S_Array *){0};
 for (size_t i = 0; i < 10; ++i) a[i] = (S_Array_i64 *){0};
-for (size_t i = 0; i < 6; ++i) s[i] = (S_String *){0};
+for (size_t i = 0; i < 7; ++i) s[i] = (S_String *){0};
 for (size_t i = 0; i < 10; ++i) r23[i] = (R23 ){0};
 for (size_t i = 0; i < 1; ++i) r226[i] = (R226 ){0};
 for (size_t i = 0; i < 4; ++i) r240[i] = (R240 ){0};
 for (size_t i = 0; i < 5; ++i) r249[i] = (R249 ){0};
 for (size_t i = 0; i < 3; ++i) r259[i] = (R259 ){0};
 for (size_t i = 0; i < 7; ++i) r260[i] = (R260 ){0};
-for (size_t i = 0; i < 11; ++i) r267[i] = (R267 ){0};
+for (size_t i = 0; i < 15; ++i) r267[i] = (R267 ){0};
 for (size_t i = 0; i < 6; ++i) r268[i] = (R268 ){0};
 for (size_t i = 0; i < 8; ++i) r269[i] = (R269 ){0};
 for (size_t i = 0; i < 1; ++i) r271[i] = (R271 ){0};
@@ -204329,7 +204979,7 @@ S_MIR_LABEL(21);
 v[4] = signed_value(v[2]) < signed_value(v[3]);
 goto L22;
 S_MIR_LABEL(22);
-if (!v[4]) goto L289;
+if (!v[4]) goto L296;
 goto L23;
 S_MIR_LABEL(23);
 b[0] = s_array_make(0, NULL, sizeof(R272 ), copy_item_272, drop_item_272);
@@ -204364,7 +205014,7 @@ S_MIR_LABEL(33);
 v[9] = signed_value(v[7]) < signed_value(v[6]);
 goto L34;
 S_MIR_LABEL(34);
-if (!v[9]) goto L84;
+if (!v[9]) goto L86;
 goto L35;
 S_MIR_LABEL(35);
 goto L36;
@@ -204405,7 +205055,7 @@ goto L49;
 S_MIR_LABEL(49);
 goto L50;
 S_MIR_LABEL(50);
-v[15] = f241(r249[0]);
+v[15] = f245(r249[0]);
 goto L51;
 S_MIR_LABEL(51);
 v[16] = !v[15];
@@ -204414,7 +205064,7 @@ S_MIR_LABEL(52);
 v[14] = v[16];
 goto L53;
 S_MIR_LABEL(53);
-if (!v[14]) goto L292;
+if (!v[14]) goto L299;
 goto L54;
 S_MIR_LABEL(54);
 v[18] = v[1];
@@ -204450,72 +205100,72 @@ goto L66;
 S_MIR_LABEL(66);
 goto L67;
 S_MIR_LABEL(67);
-v[24] = v[21];
 goto L68;
 S_MIR_LABEL(68);
 goto L69;
 S_MIR_LABEL(69);
+v[24] = v[21];
 goto L70;
 S_MIR_LABEL(70);
 goto L71;
 S_MIR_LABEL(71);
-borrowed55 = r249[0].f1;
 goto L72;
 S_MIR_LABEL(72);
 goto L73;
 S_MIR_LABEL(73);
-s[0] = f215(v[24], borrowed55);
+borrowed57 = r249[0].f1;
 goto L74;
 S_MIR_LABEL(74);
-store_R249(&r249[0], (R249 ){0});
 goto L75;
 S_MIR_LABEL(75);
+s[0] = f217(r267[2], v[24], borrowed57);
 goto L76;
 S_MIR_LABEL(76);
-v[26] = UINT64_C(0);
+store_R249(&r249[0], (R249 ){0});
 goto L77;
 S_MIR_LABEL(77);
 goto L78;
 S_MIR_LABEL(78);
+v[26] = UINT64_C(0);
+goto L79;
+S_MIR_LABEL(79);
+goto L80;
+S_MIR_LABEL(80);
 { R272 constructed = (R272){.f0 = r268[0], .f1 = s[0], .f2 = v[26]};
 s[0] = (S_String *){0};
 r268[0] = (R268 ){0};
 r272[0] = constructed;
 }
-goto L79;
-S_MIR_LABEL(79);
+goto L81;
+S_MIR_LABEL(81);
 { S_Array *receiver = b[1]; b[1] = NULL;
 S_Array *updated = s_array_append_item_take(receiver, &r272[0]);
 r272[0] = (R272 ){0};
 b[1] = updated;
 }
-goto L80;
-S_MIR_LABEL(80);
-goto L81;
-S_MIR_LABEL(81);
 goto L82;
 S_MIR_LABEL(82);
-v[7] = v[7] + v[8];
 goto L83;
 S_MIR_LABEL(83);
-goto L33;
+goto L84;
 S_MIR_LABEL(84);
+v[7] = v[7] + v[8];
 goto L85;
 S_MIR_LABEL(85);
-v[28] = (uint64_t)s_array_length(b[1]);
-goto L86;
+goto L33;
 S_MIR_LABEL(86);
-v[29] = UINT64_C(0);
 goto L87;
 S_MIR_LABEL(87);
-v[30] = signed_value(v[28]) != signed_value(v[29]);
+v[28] = (uint64_t)s_array_length(b[1]);
 goto L88;
 S_MIR_LABEL(88);
-if (!v[30]) goto L294;
+v[29] = UINT64_C(0);
 goto L89;
 S_MIR_LABEL(89);
+v[30] = signed_value(v[28]) != signed_value(v[29]);
 goto L90;
 S_MIR_LABEL(90);
+if (!v[30]) goto L301;
 goto L91;
 S_MIR_LABEL(91);
 goto L92;
@@ -204526,44 +205176,44 @@ goto L94;
 S_MIR_LABEL(94);
 goto L95;
 S_MIR_LABEL(95);
-{
-R23 taken8 = r23[2]; r23[2] = (R23 ){0};
-R267 taken10 = r267[2]; r267[2] = (R267 ){0};
-r271[0] = f237(taken8, taken10, b[1]);
-}
 goto L96;
 S_MIR_LABEL(96);
 goto L97;
 S_MIR_LABEL(97);
+{
+R23 taken8 = r23[2]; r23[2] = (R23 ){0};
+R267 taken10 = r267[2]; r267[2] = (R267 ){0};
+r271[0] = f241(taken8, taken10, b[1]);
+}
 goto L98;
 S_MIR_LABEL(98);
 goto L99;
 S_MIR_LABEL(99);
 goto L100;
 S_MIR_LABEL(100);
-borrowed77 = r271[0].f0;
 goto L101;
 S_MIR_LABEL(101);
-s[2] = s_string_from_bytes("", 0);
 goto L102;
 S_MIR_LABEL(102);
-v[31] = s_string_compare(borrowed77, s[2]) != 0;
+borrowed79 = r271[0].f0;
 goto L103;
 S_MIR_LABEL(103);
-store_string(&s[2], (S_String *){0});
+s[2] = s_string_from_bytes("", 0);
 goto L104;
 S_MIR_LABEL(104);
-if (!v[31]) goto L298;
+v[31] = s_string_compare(borrowed79, s[2]) != 0;
 goto L105;
 S_MIR_LABEL(105);
-store_R260(&r260[2], (R260 ){0});
+store_string(&s[2], (S_String *){0});
 goto L106;
 S_MIR_LABEL(106);
-store_managed_array(&b[1], (S_Array *){0});
+if (!v[31]) goto L305;
 goto L107;
 S_MIR_LABEL(107);
+store_R260(&r260[2], (R260 ){0});
 goto L108;
 S_MIR_LABEL(108);
+store_managed_array(&b[1], (S_Array *){0});
 goto L109;
 S_MIR_LABEL(109);
 goto L110;
@@ -204578,129 +205228,133 @@ goto L114;
 S_MIR_LABEL(114);
 goto L115;
 S_MIR_LABEL(115);
-borrowed85 = r260[0].f6;
 goto L116;
 S_MIR_LABEL(116);
 goto L117;
 S_MIR_LABEL(117);
-a[2] = s_array_i64_make(0, NULL);
+borrowed87 = r260[0].f6;
 goto L118;
 S_MIR_LABEL(118);
 goto L119;
 S_MIR_LABEL(119);
-a[4] = s_array_i64_make(0, NULL);
+a[2] = s_array_i64_make(0, NULL);
 goto L120;
 S_MIR_LABEL(120);
 goto L121;
 S_MIR_LABEL(121);
-d[0] = s_dict_new(sizeof(uint64_t ), sizeof(R251 ), NULL, NULL, dict_copy_value_255, dict_drop_value_255, s_hash_i64_key, s_eq_i64_key);
-s_dict_arc_audit_entries(d[0], NULL, scan_item_251);
+a[4] = s_array_i64_make(0, NULL);
 goto L122;
 S_MIR_LABEL(122);
 goto L123;
 S_MIR_LABEL(123);
-d[2] = s_dict_new(sizeof(uint64_t ), sizeof(S_Array_i64 *), NULL, NULL, dict_copy_value_244, dict_drop_value_244, s_hash_i64_key, s_eq_i64_key);
-s_dict_arc_audit_entries(d[2], NULL, scan_item_5);
+d[0] = s_dict_new(sizeof(uint64_t ), sizeof(R251 ), NULL, NULL, dict_copy_value_255, dict_drop_value_255, s_hash_i64_key, s_eq_i64_key);
+s_dict_arc_audit_entries(d[0], NULL, scan_item_251);
 goto L124;
 S_MIR_LABEL(124);
 goto L125;
 S_MIR_LABEL(125);
-d[4] = s_dict_new(sizeof(uint64_t ), sizeof(R252 ), NULL, NULL, dict_copy_value_256, dict_drop_value_256, s_hash_i64_key, s_eq_i64_key);
-s_dict_arc_audit_entries(d[4], NULL, NULL);
+d[2] = s_dict_new(sizeof(uint64_t ), sizeof(S_Array_i64 *), NULL, NULL, dict_copy_value_244, dict_drop_value_244, s_hash_i64_key, s_eq_i64_key);
+s_dict_arc_audit_entries(d[2], NULL, scan_item_5);
 goto L126;
 S_MIR_LABEL(126);
 goto L127;
 S_MIR_LABEL(127);
+d[4] = s_dict_new(sizeof(uint64_t ), sizeof(R252 ), NULL, NULL, dict_copy_value_256, dict_drop_value_256, s_hash_i64_key, s_eq_i64_key);
+s_dict_arc_audit_entries(d[4], NULL, NULL);
 goto L128;
 S_MIR_LABEL(128);
 goto L129;
 S_MIR_LABEL(129);
-borrowed98 = r260[0].f2;
 goto L130;
 S_MIR_LABEL(130);
 goto L131;
 S_MIR_LABEL(131);
+borrowed100 = r260[0].f2;
 goto L132;
 S_MIR_LABEL(132);
 goto L133;
 S_MIR_LABEL(133);
-borrowed101 = r260[0].f5;
 goto L134;
 S_MIR_LABEL(134);
 goto L135;
 S_MIR_LABEL(135);
+borrowed103 = r260[0].f5;
 goto L136;
 S_MIR_LABEL(136);
 goto L137;
 S_MIR_LABEL(137);
-borrowed104 = r260[0].f0;
 goto L138;
 S_MIR_LABEL(138);
 goto L139;
 S_MIR_LABEL(139);
-b[9] = s_array_make(0, NULL, sizeof(R253 ), copy_item_253, drop_item_253);
-s_array_arc_audit_elements(b[9], scan_item_253);
+borrowed106 = r260[0].f0;
 goto L140;
 S_MIR_LABEL(140);
 goto L141;
 S_MIR_LABEL(141);
+b[9] = s_array_make(0, NULL, sizeof(R253 ), copy_item_253, drop_item_253);
+s_array_arc_audit_elements(b[9], scan_item_253);
 goto L142;
 S_MIR_LABEL(142);
 goto L143;
 S_MIR_LABEL(143);
-borrowed109 = r271[0].f0;
 goto L144;
 S_MIR_LABEL(144);
 goto L145;
 S_MIR_LABEL(145);
+borrowed111 = r271[0].f0;
 goto L146;
 S_MIR_LABEL(146);
 goto L147;
 S_MIR_LABEL(147);
-borrowed112 = r240[0].f17;
 goto L148;
 S_MIR_LABEL(148);
 goto L149;
 S_MIR_LABEL(149);
+borrowed114 = r240[0].f17;
 goto L150;
 S_MIR_LABEL(150);
-borrowed114 = r240[0].f6;
 goto L151;
 S_MIR_LABEL(151);
 goto L152;
 S_MIR_LABEL(152);
+borrowed116 = r240[0].f6;
 goto L153;
 S_MIR_LABEL(153);
-v[32] = r271[0].f1;
 goto L154;
 S_MIR_LABEL(154);
-v[33] = v[1];
 goto L155;
 S_MIR_LABEL(155);
-v[34] = v[32] - v[33];
+v[32] = r271[0].f1;
 goto L156;
 S_MIR_LABEL(156);
-r226[0] = array_get_226(borrowed114, signed_value(v[34]));
+v[33] = v[1];
 goto L157;
 S_MIR_LABEL(157);
-v[35] = r226[0].f5;
+v[34] = v[32] - v[33];
 goto L158;
 S_MIR_LABEL(158);
-store_R226(&r226[0], (R226 ){0});
+r226[0] = array_get_226(borrowed116, signed_value(v[34]));
 goto L159;
 S_MIR_LABEL(159);
-r220[0] = array_get_220(borrowed112, signed_value(v[35]));
+v[35] = r226[0].f5;
 goto L160;
 S_MIR_LABEL(160);
-v[36] = r220[0].f3;
+store_R226(&r226[0], (R226 ){0});
 goto L161;
 S_MIR_LABEL(161);
-store_R220(&r220[0], (R220 ){0});
+r220[0] = array_get_220(borrowed114, signed_value(v[35]));
 goto L162;
 S_MIR_LABEL(162);
+v[36] = r220[0].f3;
 goto L163;
 S_MIR_LABEL(163);
-{ R259 constructed = (R259){.f0 = d[0], .f1 = d[4], .f2 = s_dict_retain(borrowed104), .f3 = s_dict_retain(borrowed101), .f4 = s_string_retain(borrowed109), .f5 = s_array_i64_retain(borrowed98), .f6 = v[36], .f7 = d[2], .f8 = r240[0], .f9 = a[2], .f10 = b[9], .f11 = s_array_retain(borrowed85), .f12 = r23[0], .f13 = a[4]};
+store_R220(&r220[0], (R220 ){0});
+goto L164;
+S_MIR_LABEL(164);
+goto L165;
+S_MIR_LABEL(165);
+{ R259 constructed = (R259){.f0 = d[0], .f1 = d[4], .f2 = s_dict_retain(borrowed106), .f3 = s_dict_retain(borrowed103), .f4 = s_string_retain(borrowed111), .f5 = s_array_i64_retain(borrowed100), .f6 = v[36], .f7 = d[2], .f8 = r240[0], .f9 = a[2], .f10 = b[9], .f11 = s_array_retain(borrowed87), .f12 = r23[0], .f13 = a[4]};
 r240[0] = (R240 ){0};
 r23[0] = (R23 ){0};
 a[2] = (S_Array_i64 *){0};
@@ -204711,40 +205365,40 @@ d[4] = (S_Dict *){0};
 b[9] = (S_Array *){0};
 r259[0] = constructed;
 }
-goto L164;
-S_MIR_LABEL(164);
-store_R260(&r260[0], (R260 ){0});
-goto L165;
-S_MIR_LABEL(165);
-store_R271(&r271[0], (R271 ){0});
 goto L166;
 S_MIR_LABEL(166);
+store_R260(&r260[0], (R260 ){0});
 goto L167;
 S_MIR_LABEL(167);
+store_R271(&r271[0], (R271 ){0});
 goto L168;
 S_MIR_LABEL(168);
 goto L169;
 S_MIR_LABEL(169);
 goto L170;
 S_MIR_LABEL(170);
-r268[2] = f211();
 goto L171;
 S_MIR_LABEL(171);
 goto L172;
 S_MIR_LABEL(172);
-v[38] = UINT64_C(0) - UINT64_C(1);
+r268[2] = f211();
 goto L173;
 S_MIR_LABEL(173);
 goto L174;
 S_MIR_LABEL(174);
+v[38] = UINT64_C(0) - UINT64_C(1);
+goto L175;
+S_MIR_LABEL(175);
+goto L176;
+S_MIR_LABEL(176);
 { R269 constructed = (R269){.f0 = r259[0], .f1 = r268[2], .f2 = r267[0], .f3 = v[38]};
 r268[2] = (R268 ){0};
 r267[0] = (R267 ){0};
 r259[0] = (R259 ){0};
 r269[0] = constructed;
 }
-goto L175;
-S_MIR_LABEL(175);
+goto L177;
+S_MIR_LABEL(177);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -204752,146 +205406,138 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R269 result = r269[0];
 r269[0] = (R269 ){0};
 return result; }
-S_MIR_LABEL(176);
-goto L177;
-S_MIR_LABEL(177);
-goto L178;
 S_MIR_LABEL(178);
 goto L179;
 S_MIR_LABEL(179);
-r23[6] = retain_R23(r271[0].f3);
 goto L180;
 S_MIR_LABEL(180);
 goto L181;
 S_MIR_LABEL(181);
-r23[2] = r23[6];
-r23[6] = (R23 ){0};
+r23[6] = retain_R23(r271[0].f3);
 goto L182;
 S_MIR_LABEL(182);
 goto L183;
 S_MIR_LABEL(183);
+r23[2] = r23[6];
+r23[6] = (R23 ){0};
 goto L184;
 S_MIR_LABEL(184);
-{ R267 taken = r271[0].f2;
-s_string_release(r271[0].f0);
-release_R23(r271[0].f3);
-r271[0] = (R271 ){0};
-r267[6] = taken;
-}
 goto L185;
 S_MIR_LABEL(185);
 goto L186;
 S_MIR_LABEL(186);
-r267[2] = r267[6];
-r267[6] = (R267 ){0};
+{ R267 taken = r271[0].f2;
+s_string_release(r271[0].f0);
+release_R23(r271[0].f3);
+r271[0] = (R271 ){0};
+r267[8] = taken;
+}
 goto L187;
 S_MIR_LABEL(187);
 goto L188;
 S_MIR_LABEL(188);
+r267[2] = r267[8];
+r267[8] = (R267 ){0};
 goto L189;
 S_MIR_LABEL(189);
-v[40] = UINT64_C(0);
 goto L190;
 S_MIR_LABEL(190);
-v[41] = (uint64_t)s_array_length(b[1]);
 goto L191;
 S_MIR_LABEL(191);
-v[42] = v[40];
+v[40] = UINT64_C(0);
 goto L192;
 S_MIR_LABEL(192);
-v[43] = UINT64_C(1);
+v[41] = (uint64_t)s_array_length(b[1]);
 goto L193;
 S_MIR_LABEL(193);
-v[44] = signed_value(v[42]) < signed_value(v[41]);
+v[42] = v[40];
 goto L194;
 S_MIR_LABEL(194);
-if (!v[44]) goto L300;
+v[43] = UINT64_C(1);
 goto L195;
 S_MIR_LABEL(195);
-r272[1] = array_get_272(b[1], signed_value(v[42]));
+v[44] = signed_value(v[42]) < signed_value(v[41]);
 goto L196;
 S_MIR_LABEL(196);
+if (!v[44]) goto L307;
 goto L197;
 S_MIR_LABEL(197);
+r272[1] = array_get_272(b[1], signed_value(v[42]));
 goto L198;
 S_MIR_LABEL(198);
-borrowed148 = r272[1].f0;
 goto L199;
 S_MIR_LABEL(199);
-v[45] = borrowed148.f1;
 goto L200;
 S_MIR_LABEL(200);
-v[46] = v[1];
+borrowed150 = r272[1].f0;
 goto L201;
 S_MIR_LABEL(201);
-v[47] = v[45] - v[46];
+v[45] = borrowed150.f1;
 goto L202;
 S_MIR_LABEL(202);
-v[48] = v[47];
+v[46] = v[1];
 goto L203;
 S_MIR_LABEL(203);
+v[47] = v[45] - v[46];
 goto L204;
 S_MIR_LABEL(204);
+v[48] = v[47];
 goto L205;
 S_MIR_LABEL(205);
-borrowed154 = r260[0].f6;
 goto L206;
 S_MIR_LABEL(206);
-v[49] = v[48];
 goto L207;
 S_MIR_LABEL(207);
-r249[3] = array_get_249(borrowed154, signed_value(v[49]));
+borrowed156 = r260[0].f6;
 goto L208;
 S_MIR_LABEL(208);
+v[49] = v[48];
 goto L209;
 S_MIR_LABEL(209);
+r249[3] = array_get_249(borrowed156, signed_value(v[49]));
 goto L210;
 S_MIR_LABEL(210);
 goto L211;
 S_MIR_LABEL(211);
 goto L212;
 S_MIR_LABEL(212);
-v[50] = v[48];
 goto L213;
 S_MIR_LABEL(213);
 goto L214;
 S_MIR_LABEL(214);
+v[50] = v[48];
 goto L215;
 S_MIR_LABEL(215);
-borrowed162 = r249[3].f0;
 goto L216;
 S_MIR_LABEL(216);
 goto L217;
 S_MIR_LABEL(217);
+borrowed164 = r249[3].f0;
 goto L218;
 S_MIR_LABEL(218);
 goto L219;
 S_MIR_LABEL(219);
-borrowed165 = r249[3].f1;
 goto L220;
 S_MIR_LABEL(220);
 goto L221;
 S_MIR_LABEL(221);
+borrowed167 = r249[3].f1;
 goto L222;
 S_MIR_LABEL(222);
 goto L223;
 S_MIR_LABEL(223);
-borrowed168 = r267[2].f3;
 goto L224;
 S_MIR_LABEL(224);
 goto L225;
 S_MIR_LABEL(225);
 goto L226;
 S_MIR_LABEL(226);
-borrowed170 = r272[1].f1;
 goto L227;
 S_MIR_LABEL(227);
-{ const void *dict_value = s_dict_get(borrowed168, &borrowed170); if (!dict_value) s_panic("missing dictionary key");
-v[51] = * (uint64_t const *)dict_value;
-}
+borrowed172 = r272[1].f0;
 goto L228;
 S_MIR_LABEL(228);
-store_R272(&r272[1], (R272 ){0});
+v[51] = borrowed172.f1;
 goto L229;
 S_MIR_LABEL(229);
 goto L230;
@@ -204900,47 +205546,49 @@ goto L231;
 S_MIR_LABEL(231);
 goto L232;
 S_MIR_LABEL(232);
-borrowed174 = r249[3].f2;
+borrowed176 = r272[1].f1;
 goto L233;
 S_MIR_LABEL(233);
 goto L234;
 S_MIR_LABEL(234);
-r249[4] = retain_R249((R249){.f0 = borrowed162, .f1 = borrowed165, .f2 = borrowed174, .f3 = v[51]});
+v[53] = f218(r267[2], v[51], borrowed176);
 goto L235;
 S_MIR_LABEL(235);
-store_R249(&r249[3], (R249 ){0});
+store_R272(&r272[1], (R272 ){0});
 goto L236;
 S_MIR_LABEL(236);
 goto L237;
 S_MIR_LABEL(237);
-s_array_set_item_take(&r260[2].f6, managed_array_index(r260[2].f6, signed_value(v[50])), &r249[4]);
-r249[4] = (R249 ){0};
 goto L238;
 S_MIR_LABEL(238);
 goto L239;
 S_MIR_LABEL(239);
-v[42] = v[42] + v[43];
+borrowed181 = r249[3].f2;
 goto L240;
 S_MIR_LABEL(240);
-goto L193;
+goto L241;
 S_MIR_LABEL(241);
+r249[4] = retain_R249((R249){.f0 = borrowed164, .f1 = borrowed167, .f2 = borrowed181, .f3 = v[53]});
 goto L242;
 S_MIR_LABEL(242);
+store_R249(&r249[3], (R249 ){0});
 goto L243;
 S_MIR_LABEL(243);
 goto L244;
 S_MIR_LABEL(244);
+s_array_set_item_take(&r260[2].f6, managed_array_index(r260[2].f6, signed_value(v[50])), &r249[4]);
+r249[4] = (R249 ){0};
 goto L245;
 S_MIR_LABEL(245);
 goto L246;
 S_MIR_LABEL(246);
+v[42] = v[42] + v[43];
 goto L247;
 S_MIR_LABEL(247);
-goto L248;
+goto L195;
 S_MIR_LABEL(248);
 goto L249;
 S_MIR_LABEL(249);
-v[53] = v[0];
 goto L250;
 S_MIR_LABEL(250);
 goto L251;
@@ -204953,89 +205601,104 @@ goto L254;
 S_MIR_LABEL(254);
 goto L255;
 S_MIR_LABEL(255);
-v[55] = v[1];
 goto L256;
 S_MIR_LABEL(256);
+v[55] = v[0];
 goto L257;
 S_MIR_LABEL(257);
-v[57] = UINT64_C(0);
 goto L258;
 S_MIR_LABEL(258);
 goto L259;
 S_MIR_LABEL(259);
-{
-R240 taken0 = r240[0]; r240[0] = (R240 ){0};
-R23 taken8 = r23[2]; r23[2] = (R23 ){0};
-R267 taken10 = r267[2]; r267[2] = (R267 ){0};
-r269[2] = f238(taken0, taken8, r260[2], v[53], borrowed4, taken10, v[55], v[57]);
-}
 goto L260;
 S_MIR_LABEL(260);
-store_R260(&r260[2], (R260 ){0});
 goto L261;
 S_MIR_LABEL(261);
 goto L262;
 S_MIR_LABEL(262);
-r269[3] = r269[2];
-r269[2] = (R269 ){0};
+v[57] = v[1];
 goto L263;
 S_MIR_LABEL(263);
 goto L264;
 S_MIR_LABEL(264);
+v[59] = UINT64_C(0);
 goto L265;
 S_MIR_LABEL(265);
 goto L266;
 S_MIR_LABEL(266);
-borrowed199 = r269[3].f0.f4;
+{
+R240 taken0 = r240[0]; r240[0] = (R240 ){0};
+R23 taken8 = r23[2]; r23[2] = (R23 ){0};
+R267 taken10 = r267[2]; r267[2] = (R267 ){0};
+r269[2] = f242(taken0, taken8, r260[2], v[55], borrowed4, taken10, v[57], v[59]);
+}
 goto L267;
 S_MIR_LABEL(267);
-s[5] = s_string_from_bytes("", 0);
+store_R260(&r260[2], (R260 ){0});
 goto L268;
 S_MIR_LABEL(268);
-v[59] = s_string_compare(borrowed199, s[5]) != 0;
 goto L269;
 S_MIR_LABEL(269);
-store_string(&s[5], (S_String *){0});
+r269[3] = r269[2];
+r269[2] = (R269 ){0};
 goto L270;
 S_MIR_LABEL(270);
-if (!v[59]) goto L303;
 goto L271;
 S_MIR_LABEL(271);
 goto L272;
 S_MIR_LABEL(272);
 goto L273;
 S_MIR_LABEL(273);
-borrowed203 = r269[3].f0;
+borrowed206 = r269[3].f0.f4;
 goto L274;
 S_MIR_LABEL(274);
+s[6] = s_string_from_bytes("", 0);
 goto L275;
 S_MIR_LABEL(275);
+v[61] = s_string_compare(borrowed206, s[6]) != 0;
 goto L276;
 S_MIR_LABEL(276);
+store_string(&s[6], (S_String *){0});
 goto L277;
 S_MIR_LABEL(277);
+if (!v[61]) goto L310;
 goto L278;
 S_MIR_LABEL(278);
-r268[4] = f211();
 goto L279;
 S_MIR_LABEL(279);
 goto L280;
 S_MIR_LABEL(280);
-v[60] = UINT64_C(0) - UINT64_C(1);
+borrowed210 = r269[3].f0;
 goto L281;
 S_MIR_LABEL(281);
 goto L282;
 S_MIR_LABEL(282);
-{ R269 constructed = (R269){.f0 = retain_R259(borrowed203), .f1 = r268[4], .f2 = r267[0], .f3 = v[60]};
+goto L283;
+S_MIR_LABEL(283);
+goto L284;
+S_MIR_LABEL(284);
+goto L285;
+S_MIR_LABEL(285);
+r268[4] = f211();
+goto L286;
+S_MIR_LABEL(286);
+goto L287;
+S_MIR_LABEL(287);
+v[62] = UINT64_C(0) - UINT64_C(1);
+goto L288;
+S_MIR_LABEL(288);
+goto L289;
+S_MIR_LABEL(289);
+{ R269 constructed = (R269){.f0 = retain_R259(borrowed210), .f1 = r268[4], .f2 = r267[0], .f3 = v[62]};
 r268[4] = (R268 ){0};
 r267[0] = (R267 ){0};
 r269[4] = constructed;
 }
-goto L283;
-S_MIR_LABEL(283);
+goto L290;
+S_MIR_LABEL(290);
 store_R269(&r269[3], (R269 ){0});
-goto L284;
-S_MIR_LABEL(284);
+goto L291;
+S_MIR_LABEL(291);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -205043,15 +205706,15 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R269 result = r269[4];
 r269[4] = (R269 ){0};
 return result; }
-S_MIR_LABEL(285);
-goto L286;
-S_MIR_LABEL(286);
-goto L287;
-S_MIR_LABEL(287);
+S_MIR_LABEL(292);
+goto L293;
+S_MIR_LABEL(293);
+goto L294;
+S_MIR_LABEL(294);
 r269[6] = r269[3];
 r269[3] = (R269 ){0};
-goto L288;
-S_MIR_LABEL(288);
+goto L295;
+S_MIR_LABEL(295);
 s_arc_audit_edge_checkpoint();
 #ifdef SIRIUS_ARC_AUDIT
 if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
@@ -205059,51 +205722,51 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { R269 result = r269[6];
 r269[6] = (R269 ){0};
 return result; }
-S_MIR_LABEL(289);
-store_R23(&r23[0], (R23 ){0});
-goto L290;
-S_MIR_LABEL(290);
-store_R260(&r260[0], (R260 ){0});
-goto L291;
-S_MIR_LABEL(291);
-goto L242;
-S_MIR_LABEL(292);
-store_R249(&r249[0], (R249 ){0});
-goto L293;
-S_MIR_LABEL(293);
-goto L81;
-S_MIR_LABEL(294);
-store_R23(&r23[0], (R23 ){0});
-goto L295;
-S_MIR_LABEL(295);
-store_R260(&r260[0], (R260 ){0});
-goto L296;
 S_MIR_LABEL(296);
-store_managed_array(&b[1], (S_Array *){0});
+store_R23(&r23[0], (R23 ){0});
 goto L297;
 S_MIR_LABEL(297);
-goto L241;
-S_MIR_LABEL(298);
-store_R23(&r23[0], (R23 ){0});
-goto L299;
-S_MIR_LABEL(299);
-goto L176;
-S_MIR_LABEL(300);
 store_R260(&r260[0], (R260 ){0});
-goto L301;
+goto L298;
+S_MIR_LABEL(298);
+goto L249;
+S_MIR_LABEL(299);
+store_R249(&r249[0], (R249 ){0});
+goto L300;
+S_MIR_LABEL(300);
+goto L83;
 S_MIR_LABEL(301);
-store_managed_array(&b[1], (S_Array *){0});
+store_R23(&r23[0], (R23 ){0});
 goto L302;
 S_MIR_LABEL(302);
-goto L241;
+store_R260(&r260[0], (R260 ){0});
+goto L303;
 S_MIR_LABEL(303);
-store_R267(&r267[0], (R267 ){0});
+store_managed_array(&b[1], (S_Array *){0});
 goto L304;
 S_MIR_LABEL(304);
-goto L285;
+goto L248;
+S_MIR_LABEL(305);
+store_R23(&r23[0], (R23 ){0});
+goto L306;
+S_MIR_LABEL(306);
+goto L178;
+S_MIR_LABEL(307);
+store_R260(&r260[0], (R260 ){0});
+goto L308;
+S_MIR_LABEL(308);
+store_managed_array(&b[1], (S_Array *){0});
+goto L309;
+S_MIR_LABEL(309);
+goto L248;
+S_MIR_LABEL(310);
+store_R267(&r267[0], (R267 ){0});
+goto L311;
+S_MIR_LABEL(311);
+goto L292;
 }
-static inline R259 f240(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4) {
-S_MIR_FUNCTION(240)
+static inline R259 f244(R240 p0, R23 p1, R260 p2, uint64_t p3, S_Array_i64 *p4) {
+S_MIR_FUNCTION(244)
 S_Array_i64 *borrowed4; (void)&borrowed4;
 uint64_t v[7]; (void)v;
 S_Array_i64 *a[2]; (void)a;
@@ -205220,7 +205883,7 @@ R240 taken0 = r240[0]; r240[0] = (R240 ){0};
 R23 taken1 = r23[0]; r23[0] = (R23 ){0};
 R260 taken2 = r260[0]; r260[0] = (R260 ){0};
 R267 taken16 = r267[3]; r267[3] = (R267 ){0};
-r269[0] = f239(taken0, taken1, taken2, v[3], borrowed4, taken16, v[5]);
+r269[0] = f243(taken0, taken1, taken2, v[3], borrowed4, taken16, v[5]);
 }
 goto L34;
 S_MIR_LABEL(34);
@@ -205240,8 +205903,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r259[0] = (R259 ){0};
 return result; }
 }
-static inline bool f241(R249 p0) {
-S_MIR_FUNCTION(241)
+static inline bool f245(R249 p0) {
+S_MIR_FUNCTION(245)
 R249 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed2; (void)&borrowed2;
 uint64_t v[13]; (void)v;
@@ -205324,8 +205987,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[11];
 return result; }
 }
-static inline R259 f242(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6) {
-S_MIR_FUNCTION(242)
+static inline R259 f246(R240 p0, R23 p1, S_Array *p2, S_Dict *p3, S_Dict *p4, S_Dict *p5, bool p6) {
+S_MIR_FUNCTION(246)
 S_Array *borrowed2; (void)&borrowed2;
 S_String *borrowed24; (void)&borrowed24;
 R23 borrowed30; (void)&borrowed30;
@@ -205418,7 +206081,7 @@ R23 taken1 = r23[0]; r23[0] = (R23 ){0};
 S_Dict *taken3 = d[0]; d[0] = (S_Dict *){0};
 S_Dict *taken4 = d[1]; d[1] = (S_Dict *){0};
 S_Dict *taken5 = d[2]; d[2] = (S_Dict *){0};
-r261[0] = f233(r240[0], taken1, borrowed2, taken3, taken4, taken5, v[1]);
+r261[0] = f237(r240[0], taken1, borrowed2, taken3, taken4, taken5, v[1]);
 }
 goto L22;
 S_MIR_LABEL(22);
@@ -205625,7 +206288,7 @@ S_MIR_LABEL(97);
 R240 taken0 = r240[0]; r240[0] = (R240 ){0};
 R23 taken71 = r23[4]; r23[4] = (R23 ){0};
 R260 taken74 = r260[0]; r260[0] = (R260 ){0};
-r259[2] = f240(taken0, taken71, taken74, v[7], a[5]);
+r259[2] = f244(taken0, taken71, taken74, v[7], a[5]);
 }
 goto L98;
 S_MIR_LABEL(98);
@@ -205640,8 +206303,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r259[2] = (R259 ){0};
 return result; }
 }
-static inline R259 f243(R240 p0) {
-S_MIR_FUNCTION(243)
+static inline R259 f247(R240 p0) {
+S_MIR_FUNCTION(247)
 S_Array *borrowed2; (void)&borrowed2;
 S_Array *borrowed35; (void)&borrowed35;
 S_Array *borrowed37; (void)&borrowed37;
@@ -205853,7 +206516,7 @@ goto L60;
 S_MIR_LABEL(60);
 {
 R240 taken0 = r240[0]; r240[0] = (R240 ){0};
-r240[4] = f219(taken0, d[10]);
+r240[4] = f223(taken0, d[10]);
 }
 goto L61;
 S_MIR_LABEL(61);
@@ -205902,7 +206565,7 @@ R23 taken52 = r23[2]; r23[2] = (R23 ){0};
 S_Dict *taken56 = d[12]; d[12] = (S_Dict *){0};
 S_Dict *taken58 = d[14]; d[14] = (S_Dict *){0};
 S_Dict *taken60 = d[16]; d[16] = (S_Dict *){0};
-r259[2] = f242(taken50, taken52, b[4], taken56, taken58, taken60, v[7]);
+r259[2] = f246(taken50, taken52, b[4], taken56, taken58, taken60, v[7]);
 }
 goto L76;
 S_MIR_LABEL(76);
@@ -205917,8 +206580,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r259[2] = (R259 ){0};
 return result; }
 }
-static inline bool f244(S_String *p0) {
-S_MIR_FUNCTION(244)
+static inline bool f248(S_String *p0) {
+S_MIR_FUNCTION(248)
 S_String *borrowed0; (void)&borrowed0;
 uint64_t v[74]; (void)v;
 O4 o4[1]; (void)o4;
@@ -206236,8 +206899,8 @@ goto L96;
 S_MIR_LABEL(96);
 goto L28;
 }
-static inline S_String *f245(S_String *p0, S_String *p1) {
-S_MIR_FUNCTION(245)
+static inline S_String *f249(S_String *p0, S_String *p1) {
+S_MIR_FUNCTION(249)
 S_String *borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[17]; (void)v;
@@ -206442,8 +207105,8 @@ goto L65;
 S_MIR_LABEL(65);
 goto L25;
 }
-static inline S_String *f246(R310 p0, S_String *p1, S_String *p2) {
-S_MIR_FUNCTION(246)
+static inline S_String *f250(R310 p0, S_String *p1, S_String *p2) {
+S_MIR_FUNCTION(250)
 R310 borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_String *borrowed2; (void)&borrowed2;
@@ -206650,7 +207313,7 @@ goto L58;
 S_MIR_LABEL(58);
 goto L59;
 S_MIR_LABEL(59);
-s[2] = f248(borrowed35, v[14]);
+s[2] = f252(borrowed35, v[14]);
 goto L60;
 S_MIR_LABEL(60);
 goto L61;
@@ -206738,7 +207401,7 @@ goto L90;
 S_MIR_LABEL(90);
 goto L91;
 S_MIR_LABEL(91);
-s[5] = f248(borrowed55, v[22]);
+s[5] = f252(borrowed55, v[22]);
 goto L92;
 S_MIR_LABEL(92);
 goto L93;
@@ -206826,7 +207489,7 @@ goto L122;
 S_MIR_LABEL(122);
 goto L123;
 S_MIR_LABEL(123);
-s[8] = f248(borrowed75, v[30]);
+s[8] = f252(borrowed75, v[30]);
 goto L124;
 S_MIR_LABEL(124);
 goto L125;
@@ -206916,7 +207579,7 @@ goto L154;
 S_MIR_LABEL(154);
 goto L155;
 S_MIR_LABEL(155);
-s[11] = f248(borrowed95, v[38]);
+s[11] = f252(borrowed95, v[38]);
 goto L156;
 S_MIR_LABEL(156);
 goto L157;
@@ -207004,7 +207667,7 @@ goto L186;
 S_MIR_LABEL(186);
 goto L187;
 S_MIR_LABEL(187);
-s[14] = f248(borrowed115, v[46]);
+s[14] = f252(borrowed115, v[46]);
 goto L188;
 S_MIR_LABEL(188);
 goto L189;
@@ -207078,8 +207741,8 @@ goto L208;
 S_MIR_LABEL(208);
 goto L199;
 }
-static inline S_String *f247(R310 p0, S_String *p1, S_String *p2, S_String *p3) {
-S_MIR_FUNCTION(247)
+static inline S_String *f251(R310 p0, S_String *p1, S_String *p2, S_String *p3) {
+S_MIR_FUNCTION(251)
 R310 borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_String *borrowed2; (void)&borrowed2;
@@ -207239,7 +207902,7 @@ goto L50;
 S_MIR_LABEL(50);
 goto L51;
 S_MIR_LABEL(51);
-s[3] = f246(borrowed0, borrowed32, borrowed3);
+s[3] = f250(borrowed0, borrowed32, borrowed3);
 goto L52;
 S_MIR_LABEL(52);
 store_R232(&r232[0], (R232 ){0});
@@ -207297,8 +207960,8 @@ goto L66;
 S_MIR_LABEL(66);
 goto L54;
 }
-static inline S_String *f248(R240 p0, uint64_t p1) {
-S_MIR_FUNCTION(248)
+static inline S_String *f252(R240 p0, uint64_t p1) {
+S_MIR_FUNCTION(252)
 R240 borrowed0; (void)&borrowed0;
 S_Array *borrowed3; (void)&borrowed3;
 S_String *borrowed8; (void)&borrowed8;
@@ -207384,8 +208047,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[0] = (S_String *){0};
 return result; }
 }
-static inline R310 f249(R310 p0, S_String *p1, S_String *p2) {
-S_MIR_FUNCTION(249)
+static inline R310 f253(R310 p0, S_String *p1, S_String *p2) {
+S_MIR_FUNCTION(253)
 S_String *borrowed1; (void)&borrowed1;
 S_String *borrowed2; (void)&borrowed2;
 S_String *borrowed6; (void)&borrowed6;
@@ -207501,7 +208164,7 @@ goto L19;
 S_MIR_LABEL(19);
 goto L20;
 S_MIR_LABEL(20);
-v[1] = f244(borrowed2);
+v[1] = f248(borrowed2);
 goto L21;
 S_MIR_LABEL(21);
 v[2] = !v[1];
@@ -207663,7 +208326,7 @@ goto L71;
 S_MIR_LABEL(71);
 goto L72;
 S_MIR_LABEL(72);
-s[11] = f245(borrowed1, borrowed2);
+s[11] = f249(borrowed1, borrowed2);
 goto L73;
 S_MIR_LABEL(73);
 goto L74;
@@ -207925,7 +208588,7 @@ goto L166;
 S_MIR_LABEL(166);
 goto L167;
 S_MIR_LABEL(167);
-s[31] = f248(r240[0], v[20]);
+s[31] = f252(r240[0], v[20]);
 goto L168;
 S_MIR_LABEL(168);
 goto L169;
@@ -208081,7 +208744,7 @@ goto L221;
 S_MIR_LABEL(221);
 goto L222;
 S_MIR_LABEL(222);
-s[35] = f248(r240[0], v[31]);
+s[35] = f252(r240[0], v[31]);
 goto L223;
 S_MIR_LABEL(223);
 goto L224;
@@ -208237,7 +208900,7 @@ goto L276;
 S_MIR_LABEL(276);
 goto L277;
 S_MIR_LABEL(277);
-s[39] = f248(r240[0], v[42]);
+s[39] = f252(r240[0], v[42]);
 goto L278;
 S_MIR_LABEL(278);
 goto L279;
@@ -208393,7 +209056,7 @@ goto L331;
 S_MIR_LABEL(331);
 goto L332;
 S_MIR_LABEL(332);
-s[43] = f248(r240[0], v[53]);
+s[43] = f252(r240[0], v[53]);
 goto L333;
 S_MIR_LABEL(333);
 goto L334;
@@ -208551,7 +209214,7 @@ goto L386;
 S_MIR_LABEL(386);
 goto L387;
 S_MIR_LABEL(387);
-s[47] = f248(r240[0], v[64]);
+s[47] = f252(r240[0], v[64]);
 goto L388;
 S_MIR_LABEL(388);
 goto L389;
@@ -208851,7 +209514,7 @@ goto L492;
 S_MIR_LABEL(492);
 {
 R310 taken4 = r310[2]; r310[2] = (R310 ){0};
-r310[50] = f249(taken4, borrowed1, borrowed319);
+r310[50] = f253(taken4, borrowed1, borrowed319);
 }
 goto L493;
 S_MIR_LABEL(493);
@@ -209025,8 +209688,8 @@ goto L553;
 S_MIR_LABEL(553);
 goto L462;
 }
-static inline R310 f250(S_String *p0, S_String *p1) {
-S_MIR_FUNCTION(250)
+static inline R310 f254(S_String *p0, S_String *p1) {
+S_MIR_FUNCTION(254)
 S_String *borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_Dict *d[2]; (void)d;
@@ -209090,7 +209753,7 @@ goto L14;
 S_MIR_LABEL(14);
 {
 R310 taken8 = r310[0]; r310[0] = (R310 ){0};
-r310[2] = f249(taken8, borrowed0, borrowed1);
+r310[2] = f253(taken8, borrowed0, borrowed1);
 }
 goto L15;
 S_MIR_LABEL(15);
@@ -209102,8 +209765,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r310[2] = (R310 ){0};
 return result; }
 }
-static inline uint64_t f251(S_Array_i64 *p0, S_Array_i64 *p1) {
-S_MIR_FUNCTION(251)
+static inline uint64_t f255(S_Array_i64 *p0, S_Array_i64 *p1) {
+S_MIR_FUNCTION(255)
 S_Array_i64 *borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed1; (void)&borrowed1;
 uint64_t v[28]; (void)v;
@@ -209251,8 +209914,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { uint64_t result = v[26];
 return result; }
 }
-static inline S_Array_i64 *f252(S_Array_i64 *p0) {
-S_MIR_FUNCTION(252)
+static inline S_Array_i64 *f256(S_Array_i64 *p0) {
+S_MIR_FUNCTION(256)
 uint64_t v[22]; (void)v;
 S_Array_i64 *a[9]; (void)a;
 #ifdef SIRIUS_ARC_AUDIT
@@ -209384,8 +210047,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 a[7] = (S_Array_i64 *){0};
 return result; }
 }
-static inline S_Array_i64 *f253(S_Array_i64 *p0, S_Array_i64 *p1) {
-S_MIR_FUNCTION(253)
+static inline S_Array_i64 *f257(S_Array_i64 *p0, S_Array_i64 *p1) {
+S_MIR_FUNCTION(257)
 S_Array_i64 *borrowed1; (void)&borrowed1;
 uint64_t v[28]; (void)v;
 S_Array_i64 *a[10]; (void)a;
@@ -209542,8 +210205,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 a[8] = (S_Array_i64 *){0};
 return result; }
 }
-static inline uint64_t f254(S_String *p0, uint64_t p1, uint64_t p2) {
-S_MIR_FUNCTION(254)
+static inline uint64_t f258(S_String *p0, uint64_t p1, uint64_t p2) {
+S_MIR_FUNCTION(258)
 S_String *borrowed0; (void)&borrowed0;
 uint64_t v[309]; (void)v;
 S_Array_i64 *a[70]; (void)a;
@@ -210425,7 +211088,7 @@ goto L293;
 S_MIR_LABEL(293);
 goto L294;
 S_MIR_LABEL(294);
-v[205] = f251(a[10], a[15]);
+v[205] = f255(a[10], a[15]);
 goto L295;
 S_MIR_LABEL(295);
 v[206] = UINT64_C(0);
@@ -210443,7 +211106,7 @@ goto L300;
 S_MIR_LABEL(300);
 {
 S_Array_i64 *taken198 = a[10]; a[10] = (S_Array_i64 *){0};
-a[28] = f252(taken198);
+a[28] = f256(taken198);
 }
 goto L301;
 S_MIR_LABEL(301);
@@ -210479,7 +211142,7 @@ goto L312;
 S_MIR_LABEL(312);
 goto L313;
 S_MIR_LABEL(313);
-a[32] = f252(s_array_i64_retain(a[15]));
+a[32] = f256(s_array_i64_retain(a[15]));
 goto L314;
 S_MIR_LABEL(314);
 goto L315;
@@ -210496,7 +211159,7 @@ goto L319;
 S_MIR_LABEL(319);
 goto L320;
 S_MIR_LABEL(320);
-v[213] = f251(a[10], a[33]);
+v[213] = f255(a[10], a[33]);
 goto L321;
 S_MIR_LABEL(321);
 v[214] = UINT64_C(0);
@@ -210627,7 +211290,7 @@ goto L363;
 S_MIR_LABEL(363);
 goto L364;
 S_MIR_LABEL(364);
-v[235] = f251(a[10], a[15]);
+v[235] = f255(a[10], a[15]);
 goto L365;
 S_MIR_LABEL(365);
 store_array(&a[10], (S_Array_i64 *){0});
@@ -210714,7 +211377,7 @@ goto L392;
 S_MIR_LABEL(392);
 {
 S_Array_i64 *taken198 = a[10]; a[10] = (S_Array_i64 *){0};
-a[48] = f253(taken198, a[15]);
+a[48] = f257(taken198, a[15]);
 }
 goto L393;
 S_MIR_LABEL(393);
@@ -210754,7 +211417,7 @@ goto L405;
 S_MIR_LABEL(405);
 {
 S_Array_i64 *taken308 = a[49]; a[49] = (S_Array_i64 *){0};
-a[52] = f252(taken308);
+a[52] = f256(taken308);
 }
 goto L406;
 S_MIR_LABEL(406);
@@ -210784,7 +211447,7 @@ goto L415;
 S_MIR_LABEL(415);
 goto L416;
 S_MIR_LABEL(416);
-v[263] = f251(a[49], a[15]);
+v[263] = f255(a[49], a[15]);
 goto L417;
 S_MIR_LABEL(417);
 v[264] = UINT64_C(0);
@@ -210806,7 +211469,7 @@ goto L424;
 S_MIR_LABEL(424);
 {
 S_Array_i64 *taken308 = a[49]; a[49] = (S_Array_i64 *){0};
-a[62] = f253(taken308, a[15]);
+a[62] = f257(taken308, a[15]);
 }
 goto L425;
 S_MIR_LABEL(425);
@@ -210841,7 +211504,7 @@ goto L436;
 S_MIR_LABEL(436);
 {
 S_Array_i64 *taken308 = a[49]; a[49] = (S_Array_i64 *){0};
-a[66] = f252(taken308);
+a[66] = f256(taken308);
 }
 goto L437;
 S_MIR_LABEL(437);
@@ -210851,7 +211514,7 @@ goto L439;
 S_MIR_LABEL(439);
 goto L440;
 S_MIR_LABEL(440);
-v[270] = f251(a[66], a[15]);
+v[270] = f255(a[66], a[15]);
 goto L441;
 S_MIR_LABEL(441);
 store_array(&a[66], (S_Array_i64 *){0});
@@ -211023,8 +211686,8 @@ goto L494;
 S_MIR_LABEL(494);
 goto L326;
 }
-static inline R313 f255(S_String *p0, uint64_t p1, uint64_t p2, bool p3) {
-S_MIR_FUNCTION(255)
+static inline R313 f259(S_String *p0, uint64_t p1, uint64_t p2, bool p3) {
+S_MIR_FUNCTION(259)
 S_String *borrowed0; (void)&borrowed0;
 uint64_t v[104]; (void)v;
 S_Array *b[11]; (void)b;
@@ -211744,8 +212407,8 @@ goto L232;
 S_MIR_LABEL(232);
 goto L179;
 }
-static inline U81 f256(uint64_t p0, uint64_t p1, uint64_t p2, R23 p3) {
-S_MIR_FUNCTION(256)
+static inline U81 f260(uint64_t p0, uint64_t p1, uint64_t p2, R23 p3) {
+S_MIR_FUNCTION(260)
 R23 borrowed3; (void)&borrowed3;
 uint64_t v[49]; (void)v;
 R23 r23[10]; (void)r23;
@@ -212077,8 +212740,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 u81[13] = (U81 ){0};
 return result; }
 }
-static inline uint64_t f257(uint64_t p0, S_Dict *p1) {
-S_MIR_FUNCTION(257)
+static inline uint64_t f261(uint64_t p0, S_Dict *p1) {
+S_MIR_FUNCTION(261)
 S_Dict *borrowed1; (void)&borrowed1;
 uint64_t v[11]; (void)v;
 S_Dict *d[1]; (void)d;
@@ -212162,8 +212825,8 @@ goto L18;
 S_MIR_LABEL(18);
 goto L16;
 }
-static inline uint64_t f258(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(258)
+static inline uint64_t f262(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(262)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed8; (void)&borrowed8;
 S_Array_i64 *borrowed22; (void)&borrowed22;
@@ -212447,8 +213110,8 @@ goto L86;
 S_MIR_LABEL(86);
 goto L70;
 }
-static inline uint64_t f259(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(259)
+static inline uint64_t f263(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(263)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed4; (void)&borrowed4;
 S_Array *borrowed25; (void)&borrowed25;
@@ -212740,7 +213403,7 @@ goto L92;
 S_MIR_LABEL(92);
 goto L93;
 S_MIR_LABEL(93);
-v[41] = f258(borrowed0, v[39]);
+v[41] = f262(borrowed0, v[39]);
 goto L94;
 S_MIR_LABEL(94);
 v[42] = v[41];
@@ -212906,8 +213569,8 @@ goto L144;
 S_MIR_LABEL(144);
 goto L132;
 }
-static inline bool f260(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(260)
+static inline bool f264(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(264)
 R259 borrowed0; (void)&borrowed0;
 S_Dict *borrowed3; (void)&borrowed3;
 uint64_t v[11]; (void)v;
@@ -213002,8 +213665,8 @@ goto L24;
 S_MIR_LABEL(24);
 goto L18;
 }
-static inline R316 f261(R259 p0, uint64_t p1, uint64_t p2) {
-S_MIR_FUNCTION(261)
+static inline R316 f265(R259 p0, uint64_t p1, uint64_t p2) {
+S_MIR_FUNCTION(265)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed14; (void)&borrowed14;
 S_Array_i64 *borrowed67; (void)&borrowed67;
@@ -213149,7 +213812,7 @@ goto L39;
 S_MIR_LABEL(39);
 goto L40;
 S_MIR_LABEL(40);
-v[14] = f260(borrowed0, v[12]);
+v[14] = f264(borrowed0, v[12]);
 goto L41;
 S_MIR_LABEL(41);
 v[15] = !v[14];
@@ -213447,7 +214110,7 @@ goto L142;
 S_MIR_LABEL(142);
 goto L143;
 S_MIR_LABEL(143);
-v[62] = f260(borrowed0, v[60]);
+v[62] = f264(borrowed0, v[60]);
 goto L144;
 S_MIR_LABEL(144);
 v[63] = !v[62];
@@ -213624,7 +214287,7 @@ goto L203;
 S_MIR_LABEL(203);
 goto L204;
 S_MIR_LABEL(204);
-v[89] = f260(borrowed0, v[87]);
+v[89] = f264(borrowed0, v[87]);
 goto L205;
 S_MIR_LABEL(205);
 v[90] = !v[89];
@@ -213989,7 +214652,7 @@ goto L326;
 S_MIR_LABEL(326);
 goto L327;
 S_MIR_LABEL(327);
-v[146] = f260(borrowed0, v[144]);
+v[146] = f264(borrowed0, v[144]);
 goto L328;
 S_MIR_LABEL(328);
 v[147] = !v[146];
@@ -214233,8 +214896,8 @@ goto L408;
 S_MIR_LABEL(408);
 goto L389;
 }
-static inline R316 f262(R259 p0, uint64_t p1, uint64_t p2) {
-S_MIR_FUNCTION(262)
+static inline R316 f266(R259 p0, uint64_t p1, uint64_t p2) {
+S_MIR_FUNCTION(266)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed14; (void)&borrowed14;
 S_Array_i64 *borrowed85; (void)&borrowed85;
@@ -214553,7 +215216,7 @@ goto L99;
 S_MIR_LABEL(99);
 goto L100;
 S_MIR_LABEL(100);
-v[39] = f260(borrowed0, v[37]);
+v[39] = f264(borrowed0, v[37]);
 goto L101;
 S_MIR_LABEL(101);
 v[40] = !v[39];
@@ -215361,8 +216024,8 @@ goto L378;
 S_MIR_LABEL(378);
 goto L340;
 }
-static inline bool f263(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(263)
+static inline bool f267(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(267)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed4; (void)&borrowed4;
 S_Dict *borrowed35; (void)&borrowed35;
@@ -215425,7 +216088,7 @@ goto L14;
 S_MIR_LABEL(14);
 goto L15;
 S_MIR_LABEL(15);
-v[6] = f260(borrowed0, v[4]);
+v[6] = f264(borrowed0, v[4]);
 goto L16;
 S_MIR_LABEL(16);
 v[7] = v[6];
@@ -215564,8 +216227,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[7];
 return result; }
 }
-static inline bool f264(R259 p0, uint64_t p1, uint64_t p2) {
-S_MIR_FUNCTION(264)
+static inline bool f268(R259 p0, uint64_t p1, uint64_t p2) {
+S_MIR_FUNCTION(268)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed5; (void)&borrowed5;
 S_Array_i64 *borrowed17; (void)&borrowed17;
@@ -215698,7 +216361,7 @@ goto L40;
 S_MIR_LABEL(40);
 goto L41;
 S_MIR_LABEL(41);
-v[22] = f260(borrowed0, v[20]);
+v[22] = f264(borrowed0, v[20]);
 goto L42;
 S_MIR_LABEL(42);
 v[19] = v[22];
@@ -215716,8 +216379,8 @@ goto L45;
 S_MIR_LABEL(45);
 goto L36;
 }
-static inline S_Array_i64 *f265(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(265)
+static inline S_Array_i64 *f269(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(269)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed4; (void)&borrowed4;
 S_Array *borrowed32; (void)&borrowed32;
@@ -215832,7 +216495,7 @@ goto L33;
 S_MIR_LABEL(33);
 goto L34;
 S_MIR_LABEL(34);
-v[17] = f264(borrowed0, v[13], v[15]);
+v[17] = f268(borrowed0, v[13], v[15]);
 goto L35;
 S_MIR_LABEL(35);
 v[12] = v[17];
@@ -216027,8 +216690,8 @@ goto L102;
 S_MIR_LABEL(102);
 goto L98;
 }
-static inline uint64_t f266(R259 p0, R224 p1, S_Dict *p2) {
-S_MIR_FUNCTION(266)
+static inline uint64_t f270(R259 p0, R224 p1, S_Dict *p2) {
+S_MIR_FUNCTION(270)
 R259 borrowed0; (void)&borrowed0;
 S_Dict *borrowed2; (void)&borrowed2;
 S_Array *borrowed14; (void)&borrowed14;
@@ -216177,8 +216840,8 @@ goto L41;
 S_MIR_LABEL(41);
 goto L16;
 }
-static inline R86 f267(R259 p0, uint64_t p1, uint64_t p2, S_Array_i64 *p3, uint64_t p4) {
-S_MIR_FUNCTION(267)
+static inline R86 f271(R259 p0, uint64_t p1, uint64_t p2, S_Array_i64 *p3, uint64_t p4) {
+S_MIR_FUNCTION(271)
 R259 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed3; (void)&borrowed3;
 S_String *borrowed9; (void)&borrowed9;
@@ -216873,7 +217536,7 @@ goto L151;
 S_MIR_LABEL(151);
 goto L152;
 S_MIR_LABEL(152);
-v[44] = f264(borrowed0, v[40], v[42]);
+v[44] = f268(borrowed0, v[40], v[42]);
 goto L153;
 S_MIR_LABEL(153);
 if (!v[44]) goto L169;
@@ -216953,7 +217616,7 @@ goto L181;
 S_MIR_LABEL(181);
 goto L182;
 S_MIR_LABEL(182);
-v[53] = f264(borrowed0, v[49], v[51]);
+v[53] = f268(borrowed0, v[49], v[51]);
 goto L183;
 S_MIR_LABEL(183);
 if (!v[53]) goto L5099;
@@ -217039,7 +217702,7 @@ goto L213;
 S_MIR_LABEL(213);
 goto L214;
 S_MIR_LABEL(214);
-v[65] = f259(borrowed0, v[63]);
+v[65] = f263(borrowed0, v[63]);
 goto L215;
 S_MIR_LABEL(215);
 v[66] = v[65];
@@ -217173,7 +217836,7 @@ goto L263;
 S_MIR_LABEL(263);
 goto L264;
 S_MIR_LABEL(264);
-r316[0] = f262(borrowed0, v[80], v[82]);
+r316[0] = f266(borrowed0, v[80], v[82]);
 goto L265;
 S_MIR_LABEL(265);
 goto L266;
@@ -217310,7 +217973,7 @@ goto L316;
 S_MIR_LABEL(316);
 goto L317;
 S_MIR_LABEL(317);
-r316[1] = f261(borrowed0, v[101], v[103]);
+r316[1] = f265(borrowed0, v[101], v[103]);
 goto L318;
 S_MIR_LABEL(318);
 goto L319;
@@ -217654,7 +218317,7 @@ goto L437;
 S_MIR_LABEL(437);
 goto L438;
 S_MIR_LABEL(438);
-v[160] = f260(borrowed0, v[158]);
+v[160] = f264(borrowed0, v[158]);
 goto L439;
 S_MIR_LABEL(439);
 v[157] = v[160];
@@ -217997,7 +218660,7 @@ goto L563;
 S_MIR_LABEL(563);
 goto L564;
 S_MIR_LABEL(564);
-v[226] = f258(borrowed0, v[224]);
+v[226] = f262(borrowed0, v[224]);
 goto L565;
 S_MIR_LABEL(565);
 v[227] = v[226];
@@ -218944,7 +219607,7 @@ goto L891;
 S_MIR_LABEL(891);
 goto L892;
 S_MIR_LABEL(892);
-v[318] = f257(v[316], d[1]);
+v[318] = f261(v[316], d[1]);
 goto L893;
 S_MIR_LABEL(893);
 goto L894;
@@ -219324,7 +219987,7 @@ goto L1027;
 S_MIR_LABEL(1027);
 goto L1028;
 S_MIR_LABEL(1028);
-v[371] = f257(v[369], d[1]);
+v[371] = f261(v[369], d[1]);
 goto L1029;
 S_MIR_LABEL(1029);
 goto L1030;
@@ -220322,7 +220985,7 @@ goto L1371;
 S_MIR_LABEL(1371);
 goto L1372;
 S_MIR_LABEL(1372);
-v[489] = f257(v[487], d[1]);
+v[489] = f261(v[487], d[1]);
 goto L1373;
 S_MIR_LABEL(1373);
 goto L1374;
@@ -220424,7 +221087,7 @@ goto L1405;
 S_MIR_LABEL(1405);
 goto L1406;
 S_MIR_LABEL(1406);
-v[502] = f257(v[500], d[1]);
+v[502] = f261(v[500], d[1]);
 goto L1407;
 S_MIR_LABEL(1407);
 goto L1408;
@@ -220517,7 +221180,7 @@ goto L1436;
 S_MIR_LABEL(1436);
 goto L1437;
 S_MIR_LABEL(1437);
-v[512] = f257(v[510], d[1]);
+v[512] = f261(v[510], d[1]);
 goto L1438;
 S_MIR_LABEL(1438);
 goto L1439;
@@ -220581,7 +221244,7 @@ goto L1459;
 S_MIR_LABEL(1459);
 goto L1460;
 S_MIR_LABEL(1460);
-v[520] = f257(v[518], d[1]);
+v[520] = f261(v[518], d[1]);
 goto L1461;
 S_MIR_LABEL(1461);
 goto L1462;
@@ -220769,7 +221432,7 @@ goto L1525;
 S_MIR_LABEL(1525);
 goto L1526;
 S_MIR_LABEL(1526);
-v[545] = f257(v[543], d[1]);
+v[545] = f261(v[543], d[1]);
 goto L1527;
 S_MIR_LABEL(1527);
 { S_Array_i64 *receiver = a[39]; a[39] = NULL;
@@ -221038,7 +221701,7 @@ goto L1620;
 S_MIR_LABEL(1620);
 goto L1621;
 S_MIR_LABEL(1621);
-v[579] = f266(borrowed0, retain_R224(r224[97]), d[6]);
+v[579] = f270(borrowed0, retain_R224(r224[97]), d[6]);
 goto L1622;
 S_MIR_LABEL(1622);
 store_R224(&r224[97], (R224 ){0});
@@ -221580,7 +222243,7 @@ goto L1810;
 S_MIR_LABEL(1810);
 goto L1811;
 S_MIR_LABEL(1811);
-v[660] = f257(v[658], d[1]);
+v[660] = f261(v[658], d[1]);
 goto L1812;
 S_MIR_LABEL(1812);
 goto L1813;
@@ -221666,7 +222329,7 @@ goto L1838;
 S_MIR_LABEL(1838);
 goto L1839;
 S_MIR_LABEL(1839);
-v[671] = f257(v[669], d[1]);
+v[671] = f261(v[669], d[1]);
 goto L1840;
 S_MIR_LABEL(1840);
 goto L1841;
@@ -221736,7 +222399,7 @@ goto L1863;
 S_MIR_LABEL(1863);
 goto L1864;
 S_MIR_LABEL(1864);
-v[681] = f257(v[679], d[1]);
+v[681] = f261(v[679], d[1]);
 goto L1865;
 S_MIR_LABEL(1865);
 goto L1866;
@@ -222014,7 +222677,7 @@ goto L1959;
 S_MIR_LABEL(1959);
 goto L1960;
 S_MIR_LABEL(1960);
-v[706] = f266(borrowed0, retain_R224(r224[122]), d[6]);
+v[706] = f270(borrowed0, retain_R224(r224[122]), d[6]);
 goto L1961;
 S_MIR_LABEL(1961);
 store_R224(&r224[122], (R224 ){0});
@@ -222077,7 +222740,7 @@ goto L1983;
 S_MIR_LABEL(1983);
 goto L1984;
 S_MIR_LABEL(1984);
-v[717] = f257(v[715], d[1]);
+v[717] = f261(v[715], d[1]);
 goto L1985;
 S_MIR_LABEL(1985);
 goto L1986;
@@ -222171,7 +222834,7 @@ goto L2018;
 S_MIR_LABEL(2018);
 goto L2019;
 S_MIR_LABEL(2019);
-v[730] = f257(v[728], d[1]);
+v[730] = f261(v[728], d[1]);
 goto L2020;
 S_MIR_LABEL(2020);
 goto L2021;
@@ -222350,7 +223013,7 @@ goto L2081;
 S_MIR_LABEL(2081);
 goto L2082;
 S_MIR_LABEL(2082);
-v[755] = f257(v[753], d[1]);
+v[755] = f261(v[753], d[1]);
 goto L2083;
 S_MIR_LABEL(2083);
 goto L2084;
@@ -222730,7 +223393,7 @@ goto L2217;
 S_MIR_LABEL(2217);
 goto L2218;
 S_MIR_LABEL(2218);
-v[806] = f257(v[804], d[1]);
+v[806] = f261(v[804], d[1]);
 goto L2219;
 S_MIR_LABEL(2219);
 goto L2220;
@@ -222943,7 +223606,7 @@ goto L2294;
 S_MIR_LABEL(2294);
 goto L2295;
 S_MIR_LABEL(2295);
-v[836] = f257(v[834], d[1]);
+v[836] = f261(v[834], d[1]);
 goto L2296;
 S_MIR_LABEL(2296);
 goto L2297;
@@ -223446,7 +224109,7 @@ goto L2471;
 S_MIR_LABEL(2471);
 goto L2472;
 S_MIR_LABEL(2472);
-v[913] = f257(v[911], d[1]);
+v[913] = f261(v[911], d[1]);
 goto L2473;
 S_MIR_LABEL(2473);
 v[910] = v[913];
@@ -224055,7 +224718,7 @@ goto L2684;
 S_MIR_LABEL(2684);
 goto L2685;
 S_MIR_LABEL(2685);
-v[983] = f263(borrowed0, v[981]);
+v[983] = f267(borrowed0, v[981]);
 goto L2686;
 S_MIR_LABEL(2686);
 v[980] = v[983];
@@ -224338,7 +225001,7 @@ goto L2783;
 S_MIR_LABEL(2783);
 goto L2784;
 S_MIR_LABEL(2784);
-v[1021] = f257(v[1019], d[1]);
+v[1021] = f261(v[1019], d[1]);
 goto L2785;
 S_MIR_LABEL(2785);
 goto L2786;
@@ -224403,7 +225066,7 @@ goto L2806;
 S_MIR_LABEL(2806);
 goto L2807;
 S_MIR_LABEL(2807);
-v[1031] = f257(v[1029], d[1]);
+v[1031] = f261(v[1029], d[1]);
 goto L2808;
 S_MIR_LABEL(2808);
 goto L2809;
@@ -224700,7 +225363,7 @@ goto L2908;
 S_MIR_LABEL(2908);
 goto L2909;
 S_MIR_LABEL(2909);
-v[1069] = f257(v[1067], d[1]);
+v[1069] = f261(v[1067], d[1]);
 goto L2910;
 S_MIR_LABEL(2910);
 goto L2911;
@@ -224759,7 +225422,7 @@ goto L2929;
 S_MIR_LABEL(2929);
 goto L2930;
 S_MIR_LABEL(2930);
-v[1077] = f257(v[1075], d[1]);
+v[1077] = f261(v[1075], d[1]);
 goto L2931;
 S_MIR_LABEL(2931);
 goto L2932;
@@ -224782,7 +225445,7 @@ goto L2938;
 S_MIR_LABEL(2938);
 goto L2939;
 S_MIR_LABEL(2939);
-v[1081] = f257(v[1079], d[1]);
+v[1081] = f261(v[1079], d[1]);
 goto L2940;
 S_MIR_LABEL(2940);
 goto L2941;
@@ -225298,7 +225961,7 @@ goto L3118;
 S_MIR_LABEL(3118);
 goto L3119;
 S_MIR_LABEL(3119);
-r313[0] = f255(borrowed9, v[1143], v[1145], v[1147]);
+r313[0] = f259(borrowed9, v[1143], v[1145], v[1147]);
 goto L3120;
 S_MIR_LABEL(3120);
 goto L3121;
@@ -226895,7 +227558,7 @@ goto L3677;
 S_MIR_LABEL(3677);
 goto L3678;
 S_MIR_LABEL(3678);
-v[1318] = f257(v[1316], d[1]);
+v[1318] = f261(v[1316], d[1]);
 goto L3679;
 S_MIR_LABEL(3679);
 goto L3680;
@@ -226933,7 +227596,7 @@ goto L3692;
 S_MIR_LABEL(3692);
 goto L3693;
 S_MIR_LABEL(3693);
-u81[0] = f256(v[1314], v[1318], v[1321], borrowed2514);
+u81[0] = f260(v[1314], v[1318], v[1321], borrowed2514);
 goto L3694;
 S_MIR_LABEL(3694);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -227813,7 +228476,7 @@ goto L3998;
 S_MIR_LABEL(3998);
 goto L3999;
 S_MIR_LABEL(3999);
-v[1411] = f254(borrowed9, v[1407], v[1409]);
+v[1411] = f258(borrowed9, v[1407], v[1409]);
 goto L4000;
 S_MIR_LABEL(4000);
 goto L4001;
@@ -228416,7 +229079,7 @@ goto L4197;
 S_MIR_LABEL(4197);
 goto L4198;
 S_MIR_LABEL(4198);
-a[86] = f265(borrowed0, v[1492]);
+a[86] = f269(borrowed0, v[1492]);
 goto L4199;
 S_MIR_LABEL(4199);
 goto L4200;
@@ -229193,7 +229856,7 @@ goto L4462;
 S_MIR_LABEL(4462);
 goto L4463;
 S_MIR_LABEL(4463);
-u81[1] = f256(v[1579], v[1582], v[1585], borrowed3010);
+u81[1] = f260(v[1579], v[1582], v[1585], borrowed3010);
 goto L4464;
 S_MIR_LABEL(4464);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -229236,7 +229899,7 @@ goto L4478;
 S_MIR_LABEL(4478);
 goto L4479;
 S_MIR_LABEL(4479);
-v[1592] = f257(v[1590], d[1]);
+v[1592] = f261(v[1590], d[1]);
 goto L4480;
 S_MIR_LABEL(4480);
 v[1593] = v[1592];
@@ -229311,7 +229974,7 @@ goto L4504;
 S_MIR_LABEL(4504);
 goto L4505;
 S_MIR_LABEL(4505);
-v[1607] = f263(borrowed0, v[1605]);
+v[1607] = f267(borrowed0, v[1605]);
 goto L4506;
 S_MIR_LABEL(4506);
 v[1604] = v[1607];
@@ -229390,7 +230053,7 @@ goto L4533;
 S_MIR_LABEL(4533);
 goto L4534;
 S_MIR_LABEL(4534);
-u81[2] = f256(v[1613], v[1615], v[1618], borrowed3064);
+u81[2] = f260(v[1613], v[1615], v[1618], borrowed3064);
 goto L4535;
 S_MIR_LABEL(4535);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -229522,7 +230185,7 @@ goto L4577;
 S_MIR_LABEL(4577);
 goto L4578;
 S_MIR_LABEL(4578);
-v[1634] = f257(v[1632], d[1]);
+v[1634] = f261(v[1632], d[1]);
 goto L4579;
 S_MIR_LABEL(4579);
 goto L4580;
@@ -229551,7 +230214,7 @@ goto L4589;
 S_MIR_LABEL(4589);
 goto L4590;
 S_MIR_LABEL(4590);
-u81[3] = f256(v[1630], v[1634], v[1637], borrowed3104);
+u81[3] = f260(v[1630], v[1634], v[1637], borrowed3104);
 goto L4591;
 S_MIR_LABEL(4591);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -229854,7 +230517,7 @@ goto L4695;
 S_MIR_LABEL(4695);
 goto L4696;
 S_MIR_LABEL(4696);
-v[1666] = f257(v[1664], d[1]);
+v[1666] = f261(v[1664], d[1]);
 goto L4697;
 S_MIR_LABEL(4697);
 goto L4698;
@@ -230150,7 +230813,7 @@ goto L4821;
 S_MIR_LABEL(4821);
 goto L4822;
 S_MIR_LABEL(4822);
-v[1682] = f257(v[1680], d[1]);
+v[1682] = f261(v[1680], d[1]);
 goto L4823;
 S_MIR_LABEL(4823);
 goto L4824;
@@ -230212,7 +230875,7 @@ goto L4843;
 S_MIR_LABEL(4843);
 goto L4844;
 S_MIR_LABEL(4844);
-v[1692] = f257(v[1690], d[1]);
+v[1692] = f261(v[1690], d[1]);
 goto L4845;
 S_MIR_LABEL(4845);
 goto L4846;
@@ -231236,8 +231899,8 @@ goto L5217;
 S_MIR_LABEL(5217);
 goto L5059;
 }
-static inline R87 f268(void) {
-S_MIR_FUNCTION(268)
+static inline R87 f272(void) {
+S_MIR_FUNCTION(272)
 uint64_t v[6]; (void)v;
 S_Array *b[2]; (void)b;
 S_Array_i64 *a[4]; (void)a;
@@ -231353,8 +232016,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r87[0] = (R87 ){0};
 return result; }
 }
-static inline R87 f269(R259 p0, uint64_t p1, uint64_t p2) {
-S_MIR_FUNCTION(269)
+static inline R87 f273(R259 p0, uint64_t p1, uint64_t p2) {
+S_MIR_FUNCTION(273)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed4; (void)&borrowed4;
 S_Array *borrowed10; (void)&borrowed10;
@@ -232011,7 +232674,7 @@ goto L222;
 S_MIR_LABEL(222);
 goto L223;
 S_MIR_LABEL(223);
-r86[3] = f267(borrowed0, v[56], v[58], a[16], v[60]);
+r86[3] = f271(borrowed0, v[56], v[58], a[16], v[60]);
 goto L224;
 S_MIR_LABEL(224);
 store_array(&a[16], (S_Array_i64 *){0});
@@ -232086,8 +232749,8 @@ goto L251;
 S_MIR_LABEL(251);
 goto L209;
 }
-static inline R89 f270(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(270)
+static inline R89 f274(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(274)
 R259 borrowed0; (void)&borrowed0;
 S_String *borrowed5; (void)&borrowed5;
 R23 borrowed14; (void)&borrowed14;
@@ -232275,7 +232938,7 @@ goto L54;
 S_MIR_LABEL(54);
 goto L55;
 S_MIR_LABEL(55);
-v[16] = f241(r249[0]);
+v[16] = f245(r249[0]);
 goto L56;
 S_MIR_LABEL(56);
 if (!v[16]) goto L63;
@@ -232286,7 +232949,7 @@ goto L58;
 S_MIR_LABEL(58);
 goto L59;
 S_MIR_LABEL(59);
-r87[0] = f268();
+r87[0] = f272();
 goto L60;
 S_MIR_LABEL(60);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -232316,7 +232979,7 @@ goto L69;
 S_MIR_LABEL(69);
 goto L70;
 S_MIR_LABEL(70);
-r87[1] = f269(borrowed0, v[17], v[19]);
+r87[1] = f273(borrowed0, v[17], v[19]);
 goto L71;
 S_MIR_LABEL(71);
 goto L72;
@@ -232526,8 +233189,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r89[4] = (R89 ){0};
 return result; }
 }
-static inline R89 f271(S_String *p0) {
-S_MIR_FUNCTION(271)
+static inline R89 f275(S_String *p0) {
+S_MIR_FUNCTION(275)
 S_String *borrowed0; (void)&borrowed0;
 S_String *borrowed8; (void)&borrowed8;
 R23 borrowed17; (void)&borrowed17;
@@ -232573,7 +233236,7 @@ goto L5;
 S_MIR_LABEL(5);
 {
 R240 taken3 = r240[0]; r240[0] = (R240 ){0};
-r259[0] = f243(taken3);
+r259[0] = f247(taken3);
 }
 goto L6;
 S_MIR_LABEL(6);
@@ -232692,7 +233355,7 @@ goto L48;
 S_MIR_LABEL(48);
 goto L49;
 S_MIR_LABEL(49);
-v[11] = f241(r249[0]);
+v[11] = f245(r249[0]);
 goto L50;
 S_MIR_LABEL(50);
 store_R249(&r249[0], (R249 ){0});
@@ -232770,7 +233433,7 @@ goto L76;
 S_MIR_LABEL(76);
 goto L77;
 S_MIR_LABEL(77);
-r89[4] = f270(r259[0], v[17]);
+r89[4] = f274(r259[0], v[17]);
 goto L78;
 S_MIR_LABEL(78);
 store_R259(&r259[0], (R259 ){0});
@@ -232784,8 +233447,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r89[4] = (R89 ){0};
 return result; }
 }
-static inline S_Dict *f272(R259 p0, uint64_t p1) {
-S_MIR_FUNCTION(272)
+static inline S_Dict *f276(R259 p0, uint64_t p1) {
+S_MIR_FUNCTION(276)
 R259 borrowed0; (void)&borrowed0;
 S_Array *borrowed10; (void)&borrowed10;
 S_Array *borrowed46; (void)&borrowed46;
@@ -233154,8 +233817,8 @@ goto L123;
 S_MIR_LABEL(123);
 goto L116;
 }
-static inline R89 f273(R310 p0) {
-S_MIR_FUNCTION(273)
+static inline R89 f277(R310 p0) {
+S_MIR_FUNCTION(277)
 R310 borrowed0; (void)&borrowed0;
 S_String *borrowed6; (void)&borrowed6;
 S_String *borrowed17; (void)&borrowed17;
@@ -234417,7 +235080,7 @@ goto L364;
 S_MIR_LABEL(364);
 {
 R240 taken246 = r240[0]; r240[0] = (R240 ){0};
-r240[2] = f219(taken246, d[33]);
+r240[2] = f223(taken246, d[33]);
 }
 goto L365;
 S_MIR_LABEL(365);
@@ -234509,7 +235172,7 @@ R23 taken4 = r23[1]; r23[1] = (R23 ){0};
 S_Dict *taken93 = d[12]; d[12] = (S_Dict *){0};
 S_Dict *taken95 = d[14]; d[14] = (S_Dict *){0};
 S_Dict *taken97 = d[16]; d[16] = (S_Dict *){0};
-r261[0] = f233(r240[3], taken4, b[7], taken93, taken95, taken97, v[75]);
+r261[0] = f237(r240[3], taken4, b[7], taken93, taken95, taken97, v[75]);
 }
 goto L400;
 S_MIR_LABEL(400);
@@ -234749,7 +235412,7 @@ S_MIR_LABEL(488);
 R23 taken326 = r23[9]; r23[9] = (R23 ){0};
 R260 taken329 = r260[1]; r260[1] = (R260 ){0};
 R267 taken34 = r267[1]; r267[1] = (R267 ){0};
-r269[0] = f239(retain_R240(r240[3]), taken326, taken329, v[88], a[0], taken34, v[90]);
+r269[0] = f243(retain_R240(r240[3]), taken326, taken329, v[88], a[0], taken34, v[90]);
 }
 goto L489;
 S_MIR_LABEL(489);
@@ -234918,7 +235581,7 @@ goto L551;
 S_MIR_LABEL(551);
 goto L552;
 S_MIR_LABEL(552);
-d[46] = f272(borrowed343, v[98]);
+d[46] = f276(borrowed343, v[98]);
 goto L553;
 S_MIR_LABEL(553);
 goto L554;
@@ -234990,7 +235653,7 @@ goto L577;
 S_MIR_LABEL(577);
 goto L578;
 S_MIR_LABEL(578);
-r89[6] = f270(borrowed343, v[108]);
+r89[6] = f274(borrowed343, v[108]);
 goto L579;
 S_MIR_LABEL(579);
 goto L580;
@@ -236860,7 +237523,7 @@ goto L1238;
 S_MIR_LABEL(1238);
 goto L1239;
 S_MIR_LABEL(1239);
-borrowed841 = r267[1].f2;
+borrowed841 = r267[1].f4;
 goto L1240;
 S_MIR_LABEL(1240);
 goto L1241;
@@ -236968,7 +237631,7 @@ R240 taken856 = r240[10]; r240[10] = (R240 ){0};
 R23 taken4 = r23[1]; r23[1] = (R23 ){0};
 R260 taken861 = r260[3]; r260[3] = (R260 ){0};
 R267 taken34 = r267[1]; r267[1] = (R267 ){0};
-r269[1] = f239(taken856, taken4, taken861, v[245], borrowed866, taken34, v[247]);
+r269[1] = f243(taken856, taken4, taken861, v[245], borrowed866, taken34, v[247]);
 }
 goto L1281;
 S_MIR_LABEL(1281);
@@ -237285,7 +237948,7 @@ goto L1398;
 S_MIR_LABEL(1398);
 goto L1399;
 S_MIR_LABEL(1399);
-d[70] = f272(borrowed876, v[266]);
+d[70] = f276(borrowed876, v[266]);
 goto L1400;
 S_MIR_LABEL(1400);
 goto L1401;
@@ -237357,7 +238020,7 @@ goto L1422;
 S_MIR_LABEL(1422);
 goto L1423;
 S_MIR_LABEL(1423);
-r87[2] = f269(borrowed876, v[269], v[271]);
+r87[2] = f273(borrowed876, v[269], v[271]);
 goto L1424;
 S_MIR_LABEL(1424);
 store_R269(&r269[1], (R269 ){0});
@@ -238237,7 +238900,7 @@ goto L1746;
 S_MIR_LABEL(1746);
 goto L1747;
 S_MIR_LABEL(1747);
-r87[6] = f268();
+r87[6] = f272();
 goto L1748;
 S_MIR_LABEL(1748);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -238831,7 +239494,7 @@ goto L1983;
 S_MIR_LABEL(1983);
 goto L1984;
 S_MIR_LABEL(1984);
-borrowed1369 = r267[1].f2;
+borrowed1369 = r267[1].f4;
 goto L1985;
 S_MIR_LABEL(1985);
 v[503] = v[500];
@@ -240287,8 +240950,8 @@ goto L2528;
 S_MIR_LABEL(2528);
 goto L2399;
 }
-static inline R340 f274(U81 p0, R87 p1, R23 p2) {
-S_MIR_FUNCTION(274)
+static inline R340 f278(U81 p0, R87 p1, R23 p2) {
+S_MIR_FUNCTION(278)
 U81 borrowed0; (void)&borrowed0;
 R87 borrowed1; (void)&borrowed1;
 R23 borrowed2; (void)&borrowed2;
@@ -241435,8 +242098,8 @@ return result; }
 S_MIR_LABEL(361);
 s_panic("invalid match tag");
 }
-static inline bool f275(U81 p0) {
-S_MIR_FUNCTION(275)
+static inline bool f279(U81 p0) {
+S_MIR_FUNCTION(279)
 U81 borrowed0; (void)&borrowed0;
 uint64_t v[91]; (void)v;
 #ifdef SIRIUS_ARC_AUDIT
@@ -241781,8 +242444,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[85];
 return result; }
 }
-static inline uint64_t f276(U81 p0) {
-S_MIR_FUNCTION(276)
+static inline uint64_t f280(U81 p0) {
+S_MIR_FUNCTION(280)
 U81 borrowed0; (void)&borrowed0;
 uint64_t v[126]; (void)v;
 U48 u48[1]; (void)u48;
@@ -242151,8 +242814,8 @@ return result; }
 S_MIR_LABEL(138);
 s_panic("invalid match tag");
 }
-static inline S_Array *f277(S_Array *p0) {
-S_MIR_FUNCTION(277)
+static inline S_Array *f281(S_Array *p0) {
+S_MIR_FUNCTION(281)
 S_Array *borrowed0; (void)&borrowed0;
 uint64_t v[166]; (void)v;
 S_Array *b[39]; (void)b;
@@ -243179,8 +243842,8 @@ goto L359;
 S_MIR_LABEL(359);
 goto L305;
 }
-static inline R341 f278(R87 p0, S_Array *p1, R23 p2, uint64_t p3) {
-S_MIR_FUNCTION(278)
+static inline R341 f282(R87 p0, S_Array *p1, R23 p2, uint64_t p3) {
+S_MIR_FUNCTION(282)
 R87 borrowed0; (void)&borrowed0;
 S_Array *borrowed1; (void)&borrowed1;
 R23 borrowed2; (void)&borrowed2;
@@ -243421,7 +244084,7 @@ goto L66;
 S_MIR_LABEL(66);
 goto L67;
 S_MIR_LABEL(67);
-b[10] = f277(borrowed50);
+b[10] = f281(borrowed50);
 goto L68;
 S_MIR_LABEL(68);
 goto L69;
@@ -243493,7 +244156,7 @@ goto L95;
 S_MIR_LABEL(95);
 goto L96;
 S_MIR_LABEL(96);
-v[19] = f276(u81[0]);
+v[19] = f280(u81[0]);
 goto L97;
 S_MIR_LABEL(97);
 v[20] = v[19];
@@ -243603,7 +244266,7 @@ goto L135;
 S_MIR_LABEL(135);
 goto L136;
 S_MIR_LABEL(136);
-v[44] = f275(u81[0]);
+v[44] = f279(u81[0]);
 goto L137;
 S_MIR_LABEL(137);
 v[45] = !v[44];
@@ -244483,7 +245146,7 @@ goto L480;
 S_MIR_LABEL(480);
 goto L481;
 S_MIR_LABEL(481);
-r340[0] = f274(u81[7], borrowed0, borrowed2);
+r340[0] = f278(u81[7], borrowed0, borrowed2);
 goto L482;
 S_MIR_LABEL(482);
 store_U81(&u81[7], (U81 ){0});
@@ -244867,8 +245530,8 @@ goto L615;
 S_MIR_LABEL(615);
 goto L577;
 }
-static inline uint64_t f279(uint64_t p0) {
-S_MIR_FUNCTION(279)
+static inline uint64_t f283(uint64_t p0) {
+S_MIR_FUNCTION(283)
 uint64_t v[8]; (void)v;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
@@ -244916,8 +245579,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { uint64_t result = v[6];
 return result; }
 }
-static inline R348 f280(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(280)
+static inline R348 f284(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(284)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed3; (void)&borrowed3;
 S_Array *borrowed18; (void)&borrowed18;
@@ -245035,7 +245698,7 @@ goto L34;
 S_MIR_LABEL(34);
 goto L35;
 S_MIR_LABEL(35);
-v[18] = f279(v[16]);
+v[18] = f283(v[16]);
 goto L36;
 S_MIR_LABEL(36);
 goto L37;
@@ -245072,8 +245735,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r348[2] = (R348 ){0};
 return result; }
 }
-static inline uint64_t f281(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(281)
+static inline uint64_t f285(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(285)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed11; (void)&borrowed11;
 S_Array *borrowed36; (void)&borrowed36;
@@ -245252,7 +245915,7 @@ goto L51;
 S_MIR_LABEL(51);
 goto L52;
 S_MIR_LABEL(52);
-v[32] = f279(v[30]);
+v[32] = f283(v[30]);
 goto L53;
 S_MIR_LABEL(53);
 s_arc_audit_edge_checkpoint();
@@ -245354,8 +246017,8 @@ return result; }
 S_MIR_LABEL(79);
 s_panic("invalid match tag");
 }
-static inline bool f282(R23 p0, uint64_t p1, bool p2) {
-S_MIR_FUNCTION(282)
+static inline bool f286(R23 p0, uint64_t p1, bool p2) {
+S_MIR_FUNCTION(286)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed30; (void)&borrowed30;
 S_Array *borrowed41; (void)&borrowed41;
@@ -245626,8 +246289,8 @@ goto L85;
 S_MIR_LABEL(85);
 goto L79;
 }
-static inline S_String *f283(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(283)
+static inline S_String *f287(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(287)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[4]; (void)v;
 S_String *s[4]; (void)s;
@@ -245689,8 +246352,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[2] = (S_String *){0};
 return result; }
 }
-static inline S_String *f284(R23 p0, uint64_t p1, S_String *p2) {
-S_MIR_FUNCTION(284)
+static inline S_String *f288(R23 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(288)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 S_Array *borrowed11; (void)&borrowed11;
@@ -246040,8 +246703,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[43] = (S_String *){0};
 return result; }
 }
-static inline bool f285(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(285)
+static inline bool f289(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(289)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[7]; (void)v;
 R23 r23[2]; (void)r23;
@@ -246071,7 +246734,7 @@ goto L5;
 S_MIR_LABEL(5);
 goto L6;
 S_MIR_LABEL(6);
-v[3] = f281(borrowed0, v[1]);
+v[3] = f285(borrowed0, v[1]);
 goto L7;
 S_MIR_LABEL(7);
 v[4] = UINT64_C(4);
@@ -246087,8 +246750,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[5];
 return result; }
 }
-static inline S_String *f286(R23 p0, uint64_t p1, S_String *p2) {
-S_MIR_FUNCTION(286)
+static inline S_String *f290(R23 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(290)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 uint64_t v[25]; (void)v;
@@ -246124,7 +246787,7 @@ goto L6;
 S_MIR_LABEL(6);
 goto L7;
 S_MIR_LABEL(7);
-v[3] = f281(borrowed0, v[1]);
+v[3] = f285(borrowed0, v[1]);
 goto L8;
 S_MIR_LABEL(8);
 goto L9;
@@ -246388,8 +247051,8 @@ return result; }
 S_MIR_LABEL(90);
 s_panic("invalid match tag");
 }
-static inline S_String *f287(R23 p0, uint64_t p1, S_String *p2) {
-S_MIR_FUNCTION(287)
+static inline S_String *f291(R23 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(291)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[4]; (void)v;
 S_String *s[13]; (void)s;
@@ -246429,7 +247092,7 @@ goto L8;
 S_MIR_LABEL(8);
 goto L9;
 S_MIR_LABEL(9);
-s[3] = f286(borrowed0, v[1], s[1]);
+s[3] = f290(borrowed0, v[1], s[1]);
 goto L10;
 S_MIR_LABEL(10);
 store_string(&s[1], (S_String *){0});
@@ -246515,8 +247178,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[11] = (S_String *){0};
 return result; }
 }
-static inline S_String *f288(R23 p0, uint64_t p1, S_String *p2) {
-S_MIR_FUNCTION(288)
+static inline S_String *f292(R23 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(292)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 uint64_t v[4]; (void)v;
@@ -246557,7 +247220,7 @@ goto L8;
 S_MIR_LABEL(8);
 goto L9;
 S_MIR_LABEL(9);
-s[2] = f286(borrowed0, v[1], s[0]);
+s[2] = f290(borrowed0, v[1], s[0]);
 goto L10;
 S_MIR_LABEL(10);
 store_string(&s[0], (S_String *){0});
@@ -246647,8 +247310,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[11] = (S_String *){0};
 return result; }
 }
-static inline S_String *f289(S_String *p0, U42 p1, bool p2) {
-S_MIR_FUNCTION(289)
+static inline S_String *f293(S_String *p0, U42 p1, bool p2) {
+S_MIR_FUNCTION(293)
 S_String *borrowed0; (void)&borrowed0;
 uint64_t v[10]; (void)v;
 S_String *s[28]; (void)s;
@@ -246911,8 +247574,8 @@ goto L85;
 S_MIR_LABEL(85);
 goto L83;
 }
-static inline S_String *f290(void) {
-S_MIR_FUNCTION(290)
+static inline S_String *f294(void) {
+S_MIR_FUNCTION(294)
 S_String *s[16]; (void)s;
 #ifdef SIRIUS_ARC_AUDIT
 S_ArcAuditFrame audit_frame;
@@ -246996,8 +247659,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[14] = (S_String *){0};
 return result; }
 }
-static inline S_String *f291(S_String *p0, S_String *p1) {
-S_MIR_FUNCTION(291)
+static inline S_String *f295(S_String *p0, S_String *p1) {
+S_MIR_FUNCTION(295)
 S_String *borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[18]; (void)v;
@@ -247181,8 +247844,8 @@ goto L54;
 S_MIR_LABEL(54);
 goto L21;
 }
-static inline S_String *f292(uint64_t p0) {
-S_MIR_FUNCTION(292)
+static inline S_String *f296(uint64_t p0) {
+S_MIR_FUNCTION(296)
 uint64_t v[7]; (void)v;
 S_String *s[6]; (void)s;
 #ifdef SIRIUS_ARC_AUDIT
@@ -247260,8 +247923,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline S_String *f293(uint64_t p0, R23 p1) {
-S_MIR_FUNCTION(293)
+static inline S_String *f297(uint64_t p0, R23 p1) {
+S_MIR_FUNCTION(297)
 R23 borrowed1; (void)&borrowed1;
 uint64_t v[27]; (void)v;
 S_String *s[32]; (void)s;
@@ -247293,7 +247956,7 @@ goto L5;
 S_MIR_LABEL(5);
 goto L6;
 S_MIR_LABEL(6);
-v[3] = f281(borrowed1, v[1]);
+v[3] = f285(borrowed1, v[1]);
 goto L7;
 S_MIR_LABEL(7);
 goto L8;
@@ -247557,8 +248220,8 @@ return result; }
 S_MIR_LABEL(81);
 s_panic("invalid match tag");
 }
-static inline uint64_t f294(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(294)
+static inline uint64_t f298(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(298)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[34]; (void)v;
 R23 r23[2]; (void)r23;
@@ -247588,7 +248251,7 @@ goto L5;
 S_MIR_LABEL(5);
 goto L6;
 S_MIR_LABEL(6);
-v[3] = f281(borrowed0, v[1]);
+v[3] = f285(borrowed0, v[1]);
 goto L7;
 S_MIR_LABEL(7);
 goto L8;
@@ -247715,8 +248378,8 @@ return result; }
 S_MIR_LABEL(43);
 s_panic("invalid match tag");
 }
-static inline S_String *f295(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(295)
+static inline S_String *f299(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(299)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[39]; (void)v;
 S_String *s[24]; (void)s;
@@ -248038,8 +248701,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[22] = (S_String *){0};
 return result; }
 }
-static inline uint64_t f296(R87 p0, R23 p1, uint64_t p2, uint64_t p3) {
-S_MIR_FUNCTION(296)
+static inline uint64_t f300(R87 p0, R23 p1, uint64_t p2, uint64_t p3) {
+S_MIR_FUNCTION(300)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed7; (void)&borrowed7;
@@ -248090,7 +248753,7 @@ goto L11;
 S_MIR_LABEL(11);
 goto L12;
 S_MIR_LABEL(12);
-v[5] = f294(borrowed1, v[3]);
+v[5] = f298(borrowed1, v[3]);
 goto L13;
 S_MIR_LABEL(13);
 v[6] = v[5];
@@ -248150,8 +248813,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { uint64_t result = v[16];
 return result; }
 }
-static inline bool f297(R87 p0, uint64_t p1, S_Array *p2, bool p3) {
-S_MIR_FUNCTION(297)
+static inline bool f301(R87 p0, uint64_t p1, S_Array *p2, bool p3) {
+S_MIR_FUNCTION(301)
 R87 borrowed0; (void)&borrowed0;
 S_Array *borrowed2; (void)&borrowed2;
 S_Array_i64 *borrowed5; (void)&borrowed5;
@@ -248294,8 +248957,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[21];
 return result; }
 }
-static inline R349 f298(R87 p0, R23 p1, S_Array *p2, bool p3, R99 p4, bool p5) {
-S_MIR_FUNCTION(298)
+static inline R349 f302(R87 p0, R23 p1, S_Array *p2, bool p3, R99 p4, bool p5) {
+S_MIR_FUNCTION(302)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_Array *borrowed2; (void)&borrowed2;
@@ -249156,7 +249819,7 @@ goto L286;
 S_MIR_LABEL(286);
 goto L287;
 S_MIR_LABEL(287);
-v[117] = f297(borrowed0, v[110], borrowed2, v[113]);
+v[117] = f301(borrowed0, v[110], borrowed2, v[113]);
 goto L288;
 S_MIR_LABEL(288);
 v[118] = !v[117];
@@ -249255,7 +249918,7 @@ goto L324;
 S_MIR_LABEL(324);
 goto L325;
 S_MIR_LABEL(325);
-s[6] = f293(v[130], borrowed1);
+s[6] = f297(v[130], borrowed1);
 goto L326;
 S_MIR_LABEL(326);
 goto L327;
@@ -249324,7 +249987,7 @@ goto L351;
 S_MIR_LABEL(351);
 goto L352;
 S_MIR_LABEL(352);
-v[136] = f296(borrowed0, borrowed1, v[132], v[134]);
+v[136] = f300(borrowed0, borrowed1, v[132], v[134]);
 goto L353;
 S_MIR_LABEL(353);
 v[137] = v[136];
@@ -249739,7 +250402,7 @@ goto L504;
 S_MIR_LABEL(504);
 goto L505;
 S_MIR_LABEL(505);
-s[16] = f293(v[207], borrowed1);
+s[16] = f297(v[207], borrowed1);
 goto L506;
 S_MIR_LABEL(506);
 goto L507;
@@ -249818,7 +250481,7 @@ goto L534;
 S_MIR_LABEL(534);
 goto L535;
 S_MIR_LABEL(535);
-s[23] = f295(borrowed1, v[213]);
+s[23] = f299(borrowed1, v[213]);
 goto L536;
 S_MIR_LABEL(536);
 s[24] = s_string_from_bytes("\133", 1);
@@ -250317,7 +250980,7 @@ goto L706;
 S_MIR_LABEL(706);
 goto L707;
 S_MIR_LABEL(707);
-v[276] = f297(borrowed0, v[269], borrowed2, v[272]);
+v[276] = f301(borrowed0, v[269], borrowed2, v[272]);
 goto L708;
 S_MIR_LABEL(708);
 if (!v[276]) goto L724;
@@ -250440,7 +251103,7 @@ goto L748;
 S_MIR_LABEL(748);
 goto L749;
 S_MIR_LABEL(749);
-v[284] = f296(borrowed0, borrowed1, v[280], v[282]);
+v[284] = f300(borrowed0, borrowed1, v[280], v[282]);
 goto L750;
 S_MIR_LABEL(750);
 v[285] = signed_value(v[279]) != signed_value(v[284]);
@@ -250830,7 +251493,7 @@ goto L878;
 S_MIR_LABEL(878);
 goto L879;
 S_MIR_LABEL(879);
-v[320] = f296(borrowed0, borrowed1, v[316], v[318]);
+v[320] = f300(borrowed0, borrowed1, v[316], v[318]);
 goto L880;
 S_MIR_LABEL(880);
 v[321] = v[320];
@@ -250929,7 +251592,7 @@ goto L915;
 S_MIR_LABEL(915);
 goto L916;
 S_MIR_LABEL(916);
-s[46] = f295(borrowed1, v[338]);
+s[46] = f299(borrowed1, v[338]);
 goto L917;
 S_MIR_LABEL(917);
 goto L918;
@@ -251085,7 +251748,7 @@ goto L970;
 S_MIR_LABEL(970);
 goto L971;
 S_MIR_LABEL(971);
-s[57] = f293(v[359], borrowed1);
+s[57] = f297(v[359], borrowed1);
 goto L972;
 S_MIR_LABEL(972);
 goto L973;
@@ -251394,8 +252057,8 @@ goto L1082;
 S_MIR_LABEL(1082);
 goto L1044;
 }
-static inline S_String *f299(R23 p0, S_Array_i64 *p1) {
-S_MIR_FUNCTION(299)
+static inline S_String *f303(R23 p0, S_Array_i64 *p1) {
+S_MIR_FUNCTION(303)
 R23 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed1; (void)&borrowed1;
 S_Array *borrowed7; (void)&borrowed7;
@@ -251523,7 +252186,7 @@ goto L37;
 S_MIR_LABEL(37);
 goto L38;
 S_MIR_LABEL(38);
-s[0] = f295(borrowed0, v[18]);
+s[0] = f299(borrowed0, v[18]);
 goto L39;
 S_MIR_LABEL(39);
 s[1] = s_string_from_bytes("\133\151\135", 3);
@@ -251749,7 +252412,7 @@ goto L120;
 S_MIR_LABEL(120);
 goto L121;
 S_MIR_LABEL(121);
-s[27] = f288(borrowed0, v[34], s[2]);
+s[27] = f292(borrowed0, v[34], s[2]);
 goto L122;
 S_MIR_LABEL(122);
 store_string(&s[2], (S_String *){0});
@@ -251852,8 +252515,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[38] = (S_String *){0};
 return result; }
 }
-static inline S_String *f300(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(300)
+static inline S_String *f304(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(304)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[18]; (void)v;
 S_Array *b[20]; (void)b;
@@ -252031,7 +252694,7 @@ goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-s[12] = f293(v[12], borrowed0);
+s[12] = f297(v[12], borrowed0);
 goto L58;
 S_MIR_LABEL(58);
 goto L59;
@@ -252132,7 +252795,7 @@ goto L97;
 S_MIR_LABEL(97);
 {
 S_String *taken71 = s[29]; s[29] = (S_String *){0};
-s[31] = f287(borrowed0, v[14], taken71);
+s[31] = f291(borrowed0, v[14], taken71);
 }
 goto L98;
 S_MIR_LABEL(98);
@@ -252212,7 +252875,7 @@ goto L126;
 S_MIR_LABEL(126);
 goto L127;
 S_MIR_LABEL(127);
-s[44] = f288(borrowed0, v[16], s[42]);
+s[44] = f292(borrowed0, v[16], s[42]);
 goto L128;
 S_MIR_LABEL(128);
 store_string(&s[42], (S_String *){0});
@@ -252351,8 +253014,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[62] = (S_String *){0};
 return result; }
 }
-static inline S_String *f301(S_String *p0, S_String *p1, S_String *p2, bool p3) {
-S_MIR_FUNCTION(301)
+static inline S_String *f305(S_String *p0, S_String *p1, S_String *p2, bool p3) {
+S_MIR_FUNCTION(305)
 S_String *borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_String *borrowed2; (void)&borrowed2;
@@ -252473,8 +253136,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[13] = (S_String *){0};
 return result; }
 }
-static inline S_String *f302(R23 p0, uint64_t p1, S_String *p2, S_String *p3, bool p4) {
-S_MIR_FUNCTION(302)
+static inline S_String *f306(R23 p0, uint64_t p1, S_String *p2, S_String *p3, bool p4) {
+S_MIR_FUNCTION(306)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 S_String *borrowed3; (void)&borrowed3;
@@ -252560,7 +253223,7 @@ goto L23;
 S_MIR_LABEL(23);
 goto L24;
 S_MIR_LABEL(24);
-v[5] = f281(borrowed0, v[3]);
+v[5] = f285(borrowed0, v[3]);
 goto L25;
 S_MIR_LABEL(25);
 goto L26;
@@ -253026,8 +253689,8 @@ return result; }
 S_MIR_LABEL(189);
 s_panic("invalid match tag");
 }
-static inline S_String *f303(R23 p0, S_Array *p1, S_String *p2) {
-S_MIR_FUNCTION(303)
+static inline S_String *f307(R23 p0, S_Array *p1, S_String *p2) {
+S_MIR_FUNCTION(307)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed1; (void)&borrowed1;
 S_String *borrowed2; (void)&borrowed2;
@@ -253113,7 +253776,7 @@ goto L22;
 S_MIR_LABEL(22);
 goto L23;
 S_MIR_LABEL(23);
-s[2] = f286(borrowed0, v[6], borrowed2);
+s[2] = f290(borrowed0, v[6], borrowed2);
 goto L24;
 S_MIR_LABEL(24);
 goto L25;
@@ -253218,8 +253881,8 @@ goto L59;
 S_MIR_LABEL(59);
 goto L48;
 }
-static inline S_String *f304(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(304)
+static inline S_String *f308(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(308)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed10; (void)&borrowed10;
 S_Array *borrowed13; (void)&borrowed13;
@@ -253388,7 +254051,7 @@ goto L50;
 S_MIR_LABEL(50);
 goto L51;
 S_MIR_LABEL(51);
-s[5] = f293(v[12], borrowed0);
+s[5] = f297(v[12], borrowed0);
 goto L52;
 S_MIR_LABEL(52);
 s[6] = s_string_from_bytes("\146", 1);
@@ -253543,7 +254206,7 @@ goto L107;
 S_MIR_LABEL(107);
 goto L108;
 S_MIR_LABEL(108);
-s[28] = f303(borrowed0, borrowed13, s[26]);
+s[28] = f307(borrowed0, borrowed13, s[26]);
 goto L109;
 S_MIR_LABEL(109);
 store_string(&s[26], (S_String *){0});
@@ -253619,7 +254282,7 @@ goto L135;
 S_MIR_LABEL(135);
 goto L136;
 S_MIR_LABEL(136);
-s[38] = f303(borrowed0, borrowed13, s[36]);
+s[38] = f307(borrowed0, borrowed13, s[36]);
 goto L137;
 S_MIR_LABEL(137);
 store_string(&s[36], (S_String *){0});
@@ -253738,8 +254401,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[53] = (S_String *){0};
 return result; }
 }
-static inline S_String *f305(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(305)
+static inline S_String *f309(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(309)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed9; (void)&borrowed9;
 S_Array *borrowed12; (void)&borrowed12;
@@ -254135,7 +254798,7 @@ goto L132;
 S_MIR_LABEL(132);
 goto L133;
 S_MIR_LABEL(133);
-s[21] = f293(v[25], borrowed0);
+s[21] = f297(v[25], borrowed0);
 goto L134;
 S_MIR_LABEL(134);
 goto L135;
@@ -254554,7 +255217,7 @@ goto L286;
 S_MIR_LABEL(286);
 goto L287;
 S_MIR_LABEL(287);
-r348[0] = f280(borrowed0, v[37]);
+r348[0] = f284(borrowed0, v[37]);
 goto L288;
 S_MIR_LABEL(288);
 goto L289;
@@ -254599,7 +255262,7 @@ goto L305;
 S_MIR_LABEL(305);
 goto L306;
 S_MIR_LABEL(306);
-s[75] = f317(borrowed0, retain_R348(r348[1]));
+s[75] = f321(borrowed0, retain_R348(r348[1]));
 goto L307;
 S_MIR_LABEL(307);
 goto L308;
@@ -254617,7 +255280,7 @@ goto L313;
 S_MIR_LABEL(313);
 goto L314;
 S_MIR_LABEL(314);
-s[81] = f313(retain_R348(r348[1]), s[72]);
+s[81] = f317(retain_R348(r348[1]), s[72]);
 goto L315;
 S_MIR_LABEL(315);
 s[82] = s_string_concat_many(5, (const S_String *const[]){s[72], s[73], s[75], s[77], s[81]});
@@ -254886,7 +255549,7 @@ goto L416;
 S_MIR_LABEL(416);
 {
 S_String *taken273 = s[113]; s[113] = (S_String *){0};
-s[120] = f287(borrowed0, v[41], taken273);
+s[120] = f291(borrowed0, v[41], taken273);
 }
 goto L417;
 S_MIR_LABEL(417);
@@ -256021,7 +256684,7 @@ goto L848;
 S_MIR_LABEL(848);
 goto L849;
 S_MIR_LABEL(849);
-s[299] = f293(v[54], borrowed0);
+s[299] = f297(v[54], borrowed0);
 goto L850;
 S_MIR_LABEL(850);
 goto L851;
@@ -256087,7 +256750,7 @@ goto L875;
 S_MIR_LABEL(875);
 {
 S_String *taken593 = s[307]; s[307] = (S_String *){0};
-s[309] = f287(borrowed0, v[57], taken593);
+s[309] = f291(borrowed0, v[57], taken593);
 }
 goto L876;
 S_MIR_LABEL(876);
@@ -256505,8 +257168,8 @@ goto L1030;
 S_MIR_LABEL(1030);
 goto L926;
 }
-static inline S_String *f306(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(306)
+static inline S_String *f310(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(310)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed8; (void)&borrowed8;
 S_Array *borrowed11; (void)&borrowed11;
@@ -256639,7 +257302,7 @@ goto L38;
 S_MIR_LABEL(38);
 goto L39;
 S_MIR_LABEL(39);
-s[5] = f293(v[9], borrowed0);
+s[5] = f297(v[9], borrowed0);
 goto L40;
 S_MIR_LABEL(40);
 s[6] = s_string_from_bytes("\160", 1);
@@ -256865,7 +257528,7 @@ goto L120;
 S_MIR_LABEL(120);
 {
 S_String *taken90 = s[33]; s[33] = (S_String *){0};
-s[35] = f287(borrowed0, v[21], taken90);
+s[35] = f291(borrowed0, v[21], taken90);
 }
 goto L121;
 S_MIR_LABEL(121);
@@ -257050,7 +257713,7 @@ goto L184;
 S_MIR_LABEL(184);
 goto L185;
 S_MIR_LABEL(185);
-s[56] = f288(borrowed0, v[33], s[54]);
+s[56] = f292(borrowed0, v[33], s[54]);
 goto L186;
 S_MIR_LABEL(186);
 store_string(&s[54], (S_String *){0});
@@ -257213,8 +257876,8 @@ goto L241;
 S_MIR_LABEL(241);
 goto L199;
 }
-static inline S_String *f307(R23 p0, uint64_t p1, S_String *p2, S_String *p3) {
-S_MIR_FUNCTION(307)
+static inline S_String *f311(R23 p0, uint64_t p1, S_String *p2, S_String *p3) {
+S_MIR_FUNCTION(311)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 S_String *borrowed3; (void)&borrowed3;
@@ -257740,8 +258403,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[74] = (S_String *){0};
 return result; }
 }
-static inline S_String *f308(R23 p0, uint64_t p1, bool p2, S_Array *p3) {
-S_MIR_FUNCTION(308)
+static inline S_String *f312(R23 p0, uint64_t p1, bool p2, S_Array *p3) {
+S_MIR_FUNCTION(312)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed3; (void)&borrowed3;
 S_Array *borrowed31; (void)&borrowed31;
@@ -258023,7 +258686,7 @@ goto L91;
 S_MIR_LABEL(91);
 goto L92;
 S_MIR_LABEL(92);
-s[24] = f307(borrowed0, v[16], s[18], s[22]);
+s[24] = f311(borrowed0, v[16], s[18], s[22]);
 goto L93;
 S_MIR_LABEL(93);
 store_string(&s[18], (S_String *){0});
@@ -258202,7 +258865,7 @@ goto L158;
 S_MIR_LABEL(158);
 goto L159;
 S_MIR_LABEL(159);
-s[50] = f307(borrowed0, v[26], s[46], s[48]);
+s[50] = f311(borrowed0, v[26], s[46], s[48]);
 goto L160;
 S_MIR_LABEL(160);
 store_string(&s[46], (S_String *){0});
@@ -258472,7 +259135,7 @@ goto L256;
 S_MIR_LABEL(256);
 goto L257;
 S_MIR_LABEL(257);
-s[82] = f307(borrowed0, v[40], s[76], s[80]);
+s[82] = f311(borrowed0, v[40], s[76], s[80]);
 goto L258;
 S_MIR_LABEL(258);
 store_string(&s[76], (S_String *){0});
@@ -258580,7 +259243,7 @@ goto L293;
 S_MIR_LABEL(293);
 goto L294;
 S_MIR_LABEL(294);
-r348[0] = f280(borrowed0, v[47]);
+r348[0] = f284(borrowed0, v[47]);
 goto L295;
 S_MIR_LABEL(295);
 goto L296;
@@ -258652,7 +259315,7 @@ goto L320;
 S_MIR_LABEL(320);
 goto L321;
 S_MIR_LABEL(321);
-s[94] = f293(v[55], borrowed0);
+s[94] = f297(v[55], borrowed0);
 goto L322;
 S_MIR_LABEL(322);
 goto L323;
@@ -258849,7 +259512,7 @@ goto L394;
 S_MIR_LABEL(394);
 goto L395;
 S_MIR_LABEL(395);
-s[115] = f307(borrowed0, v[68], s[109], s[113]);
+s[115] = f311(borrowed0, v[68], s[109], s[113]);
 goto L396;
 S_MIR_LABEL(396);
 store_string(&s[109], (S_String *){0});
@@ -258991,7 +259654,7 @@ goto L441;
 S_MIR_LABEL(441);
 goto L442;
 S_MIR_LABEL(442);
-s[129] = f293(v[75], borrowed0);
+s[129] = f297(v[75], borrowed0);
 goto L443;
 S_MIR_LABEL(443);
 goto L444;
@@ -259049,7 +259712,7 @@ goto L463;
 S_MIR_LABEL(463);
 goto L464;
 S_MIR_LABEL(464);
-v[84] = f282(borrowed0, v[80], v[82]);
+v[84] = f286(borrowed0, v[80], v[82]);
 goto L465;
 S_MIR_LABEL(465);
 if (!v[84]) goto L506;
@@ -259110,7 +259773,7 @@ goto L489;
 S_MIR_LABEL(489);
 goto L490;
 S_MIR_LABEL(490);
-s[148] = f307(borrowed0, v[85], s[144], s[146]);
+s[148] = f311(borrowed0, v[85], s[144], s[146]);
 goto L491;
 S_MIR_LABEL(491);
 store_string(&s[144], (S_String *){0});
@@ -259259,7 +259922,7 @@ goto L546;
 S_MIR_LABEL(546);
 goto L547;
 S_MIR_LABEL(547);
-s[172] = f307(borrowed0, v[87], s[156], s[160]);
+s[172] = f311(borrowed0, v[87], s[156], s[160]);
 goto L548;
 S_MIR_LABEL(548);
 store_string(&s[156], (S_String *){0});
@@ -259346,7 +260009,7 @@ goto L577;
 S_MIR_LABEL(577);
 goto L578;
 S_MIR_LABEL(578);
-s[177] = f293(v[96], borrowed0);
+s[177] = f297(v[96], borrowed0);
 goto L579;
 S_MIR_LABEL(579);
 goto L580;
@@ -259487,7 +260150,7 @@ goto L633;
 S_MIR_LABEL(633);
 goto L634;
 S_MIR_LABEL(634);
-s[202] = f307(borrowed0, v[102], s[181], s[185]);
+s[202] = f311(borrowed0, v[102], s[181], s[185]);
 goto L635;
 S_MIR_LABEL(635);
 store_string(&s[181], (S_String *){0});
@@ -259561,8 +260224,8 @@ goto L656;
 S_MIR_LABEL(656);
 goto L408;
 }
-static inline S_String *f309(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(309)
+static inline S_String *f313(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(313)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[6]; (void)v;
 S_String *s[6]; (void)s;
@@ -259642,8 +260305,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline S_String *f310(R87 p0, R23 p1, R349 p2, bool p3) {
-S_MIR_FUNCTION(310)
+static inline S_String *f314(R87 p0, R23 p1, R349 p2, bool p3) {
+S_MIR_FUNCTION(314)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 R349 borrowed2; (void)&borrowed2;
@@ -259839,7 +260502,7 @@ goto L60;
 S_MIR_LABEL(60);
 goto L61;
 S_MIR_LABEL(61);
-v[33] = f294(borrowed1, v[31]);
+v[33] = f298(borrowed1, v[31]);
 goto L62;
 S_MIR_LABEL(62);
 v[34] = v[5];
@@ -259902,7 +260565,7 @@ goto L85;
 S_MIR_LABEL(85);
 goto L86;
 S_MIR_LABEL(86);
-s[0] = f295(borrowed1, v[43]);
+s[0] = f299(borrowed1, v[43]);
 goto L87;
 S_MIR_LABEL(87);
 goto L88;
@@ -259966,7 +260629,7 @@ goto L113;
 S_MIR_LABEL(113);
 goto L114;
 S_MIR_LABEL(114);
-s[12] = f309(borrowed1, v[46]);
+s[12] = f313(borrowed1, v[46]);
 goto L115;
 S_MIR_LABEL(115);
 goto L116;
@@ -260046,7 +260709,7 @@ goto L143;
 S_MIR_LABEL(143);
 goto L144;
 S_MIR_LABEL(144);
-s[23] = f293(v[49], borrowed1);
+s[23] = f297(v[49], borrowed1);
 goto L145;
 S_MIR_LABEL(145);
 goto L146;
@@ -260313,8 +260976,8 @@ goto L234;
 S_MIR_LABEL(234);
 goto L157;
 }
-static inline S_String *f311(R23 p0, uint64_t p1, S_String *p2) {
-S_MIR_FUNCTION(311)
+static inline S_String *f315(R23 p0, uint64_t p1, S_String *p2) {
+S_MIR_FUNCTION(315)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 uint64_t v[7]; (void)v;
@@ -260381,7 +261044,7 @@ goto L16;
 S_MIR_LABEL(16);
 goto L17;
 S_MIR_LABEL(17);
-s[2] = f309(borrowed0, v[5]);
+s[2] = f313(borrowed0, v[5]);
 goto L18;
 S_MIR_LABEL(18);
 s[3] = s_string_from_bytes("\050\046", 2);
@@ -260418,8 +261081,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[7] = (S_String *){0};
 return result; }
 }
-static inline S_String *f312(R23 p0, uint64_t p1) {
-S_MIR_FUNCTION(312)
+static inline S_String *f316(R23 p0, uint64_t p1) {
+S_MIR_FUNCTION(316)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed35; (void)&borrowed35;
 S_Array *borrowed42; (void)&borrowed42;
@@ -260466,7 +261129,7 @@ goto L6;
 S_MIR_LABEL(6);
 goto L7;
 S_MIR_LABEL(7);
-s[1] = f309(borrowed0, v[1]);
+s[1] = f313(borrowed0, v[1]);
 goto L8;
 S_MIR_LABEL(8);
 goto L9;
@@ -260538,7 +261201,7 @@ goto L33;
 S_MIR_LABEL(33);
 goto L34;
 S_MIR_LABEL(34);
-s[7] = f293(v[6], borrowed0);
+s[7] = f297(v[6], borrowed0);
 goto L35;
 S_MIR_LABEL(35);
 goto L36;
@@ -260686,7 +261349,7 @@ goto L86;
 S_MIR_LABEL(86);
 goto L87;
 S_MIR_LABEL(87);
-s[17] = f293(v[20], borrowed0);
+s[17] = f297(v[20], borrowed0);
 goto L88;
 S_MIR_LABEL(88);
 goto L89;
@@ -260797,7 +261460,7 @@ goto L126;
 S_MIR_LABEL(126);
 goto L127;
 S_MIR_LABEL(127);
-s[25] = f311(borrowed0, v[29], s[23]);
+s[25] = f315(borrowed0, v[29], s[23]);
 goto L128;
 S_MIR_LABEL(128);
 store_string(&s[23], (S_String *){0});
@@ -260848,7 +261511,7 @@ goto L145;
 S_MIR_LABEL(145);
 goto L146;
 S_MIR_LABEL(146);
-s[27] = f293(v[35], borrowed0);
+s[27] = f297(v[35], borrowed0);
 goto L147;
 S_MIR_LABEL(147);
 goto L148;
@@ -260902,7 +261565,7 @@ goto L165;
 S_MIR_LABEL(165);
 goto L166;
 S_MIR_LABEL(166);
-s[33] = f311(borrowed0, v[39], s[31]);
+s[33] = f315(borrowed0, v[39], s[31]);
 goto L167;
 S_MIR_LABEL(167);
 store_string(&s[31], (S_String *){0});
@@ -260960,7 +261623,7 @@ goto L186;
 S_MIR_LABEL(186);
 goto L187;
 S_MIR_LABEL(187);
-s[37] = f293(v[44], borrowed0);
+s[37] = f297(v[44], borrowed0);
 goto L188;
 S_MIR_LABEL(188);
 goto L189;
@@ -261087,7 +261750,7 @@ goto L232;
 S_MIR_LABEL(232);
 goto L233;
 S_MIR_LABEL(233);
-s[50] = f311(borrowed0, v[54], s[48]);
+s[50] = f315(borrowed0, v[54], s[48]);
 goto L234;
 S_MIR_LABEL(234);
 store_string(&s[48], (S_String *){0});
@@ -261160,7 +261823,7 @@ goto L257;
 S_MIR_LABEL(257);
 goto L258;
 S_MIR_LABEL(258);
-s[56] = f293(v[57], borrowed0);
+s[56] = f297(v[57], borrowed0);
 goto L259;
 S_MIR_LABEL(259);
 goto L260;
@@ -261243,8 +261906,8 @@ goto L285;
 S_MIR_LABEL(285);
 goto L247;
 }
-static inline S_String *f313(R348 p0, S_String *p1) {
-S_MIR_FUNCTION(313)
+static inline S_String *f317(R348 p0, S_String *p1) {
+S_MIR_FUNCTION(317)
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[3]; (void)v;
 S_String *s[11]; (void)s;
@@ -261356,8 +262019,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[9] = (S_String *){0};
 return result; }
 }
-static inline S_String *f314(R23 p0, uint64_t p1, uint64_t p2, S_String *p3) {
-S_MIR_FUNCTION(314)
+static inline S_String *f318(R23 p0, uint64_t p1, uint64_t p2, S_String *p3) {
+S_MIR_FUNCTION(318)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed3; (void)&borrowed3;
 uint64_t v[6]; (void)v;
@@ -261410,7 +262073,7 @@ goto L13;
 S_MIR_LABEL(13);
 goto L14;
 S_MIR_LABEL(14);
-s[4] = f309(borrowed0, v[2]);
+s[4] = f313(borrowed0, v[2]);
 goto L15;
 S_MIR_LABEL(15);
 goto L16;
@@ -261429,7 +262092,7 @@ goto L21;
 S_MIR_LABEL(21);
 goto L22;
 S_MIR_LABEL(22);
-s[8] = f309(borrowed0, v[4]);
+s[8] = f313(borrowed0, v[4]);
 goto L23;
 S_MIR_LABEL(23);
 goto L24;
@@ -261466,8 +262129,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[11] = (S_String *){0};
 return result; }
 }
-static inline S_String *f315(R23 p0, bool p1, S_Array *p2) {
-S_MIR_FUNCTION(315)
+static inline S_String *f319(R23 p0, bool p1, S_Array *p2) {
+S_MIR_FUNCTION(319)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed2; (void)&borrowed2;
 S_Array *borrowed7; (void)&borrowed7;
@@ -261580,7 +262243,7 @@ goto L34;
 S_MIR_LABEL(34);
 goto L35;
 S_MIR_LABEL(35);
-s[0] = f305(borrowed0, v[13]);
+s[0] = f309(borrowed0, v[13]);
 goto L36;
 S_MIR_LABEL(36);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -261620,7 +262283,7 @@ goto L49;
 S_MIR_LABEL(49);
 goto L50;
 S_MIR_LABEL(50);
-s[1] = f304(borrowed0, v[18]);
+s[1] = f308(borrowed0, v[18]);
 goto L51;
 S_MIR_LABEL(51);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -261660,7 +262323,7 @@ goto L64;
 S_MIR_LABEL(64);
 goto L65;
 S_MIR_LABEL(65);
-s[2] = f300(borrowed0, v[23]);
+s[2] = f304(borrowed0, v[23]);
 goto L66;
 S_MIR_LABEL(66);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -261700,7 +262363,7 @@ goto L79;
 S_MIR_LABEL(79);
 goto L80;
 S_MIR_LABEL(80);
-s[3] = f306(borrowed0, v[28]);
+s[3] = f310(borrowed0, v[28]);
 goto L81;
 S_MIR_LABEL(81);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -261740,7 +262403,7 @@ goto L95;
 S_MIR_LABEL(95);
 goto L96;
 S_MIR_LABEL(96);
-s[4] = f308(borrowed0, v[30], v[32], borrowed2);
+s[4] = f312(borrowed0, v[30], v[32], borrowed2);
 goto L97;
 S_MIR_LABEL(97);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -261781,7 +262444,7 @@ goto L110;
 S_MIR_LABEL(110);
 goto L111;
 S_MIR_LABEL(111);
-s[6] = f312(borrowed0, v[37]);
+s[6] = f316(borrowed0, v[37]);
 goto L112;
 S_MIR_LABEL(112);
 goto L113;
@@ -261841,8 +262504,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[11] = (S_String *){0};
 return result; }
 }
-static inline S_String *f316(R348 p0) {
-S_MIR_FUNCTION(316)
+static inline S_String *f320(R348 p0) {
+S_MIR_FUNCTION(320)
 uint64_t v[4]; (void)v;
 S_String *s[10]; (void)s;
 R348 r348[4]; (void)r348;
@@ -261955,8 +262618,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[8] = (S_String *){0};
 return result; }
 }
-static inline S_String *f317(R23 p0, R348 p1) {
-S_MIR_FUNCTION(317)
+static inline S_String *f321(R23 p0, R348 p1) {
+S_MIR_FUNCTION(321)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[2]; (void)v;
 S_String *s[8]; (void)s;
@@ -262000,7 +262663,7 @@ goto L9;
 S_MIR_LABEL(9);
 goto L10;
 S_MIR_LABEL(10);
-s[1] = f293(v[0], borrowed0);
+s[1] = f297(v[0], borrowed0);
 goto L11;
 S_MIR_LABEL(11);
 goto L12;
@@ -262014,7 +262677,7 @@ goto L15;
 S_MIR_LABEL(15);
 goto L16;
 S_MIR_LABEL(16);
-s[5] = f316(retain_R348(r348[0]));
+s[5] = f320(retain_R348(r348[0]));
 goto L17;
 S_MIR_LABEL(17);
 store_R348(&r348[0], (R348 ){0});
@@ -262043,8 +262706,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[6] = (S_String *){0};
 return result; }
 }
-static inline S_String *f318(R23 p0, bool p1) {
-S_MIR_FUNCTION(318)
+static inline S_String *f322(R23 p0, bool p1) {
+S_MIR_FUNCTION(322)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed6; (void)&borrowed6;
 S_Array *borrowed122; (void)&borrowed122;
@@ -262119,7 +262782,7 @@ goto L17;
 S_MIR_LABEL(17);
 goto L18;
 S_MIR_LABEL(18);
-v[8] = f285(borrowed0, v[6]);
+v[8] = f289(borrowed0, v[6]);
 goto L19;
 S_MIR_LABEL(19);
 v[9] = !v[8];
@@ -262163,7 +262826,7 @@ goto L34;
 S_MIR_LABEL(34);
 goto L35;
 S_MIR_LABEL(35);
-r348[0] = f280(borrowed0, v[16]);
+r348[0] = f284(borrowed0, v[16]);
 goto L36;
 S_MIR_LABEL(36);
 goto L37;
@@ -262195,7 +262858,7 @@ goto L46;
 S_MIR_LABEL(46);
 goto L47;
 S_MIR_LABEL(47);
-s[0] = f293(v[20], borrowed0);
+s[0] = f297(v[20], borrowed0);
 goto L48;
 S_MIR_LABEL(48);
 goto L49;
@@ -262217,7 +262880,7 @@ goto L55;
 S_MIR_LABEL(55);
 goto L56;
 S_MIR_LABEL(56);
-s[2] = f283(borrowed0, v[23]);
+s[2] = f287(borrowed0, v[23]);
 goto L57;
 S_MIR_LABEL(57);
 s[3] = s_string_concat(s[1], s[2]);
@@ -262308,7 +262971,7 @@ goto L92;
 S_MIR_LABEL(92);
 {
 S_String *taken69 = s[14]; s[14] = (S_String *){0};
-s[16] = f287(borrowed0, v[26], taken69);
+s[16] = f291(borrowed0, v[26], taken69);
 }
 goto L93;
 S_MIR_LABEL(93);
@@ -262392,7 +263055,7 @@ goto L122;
 S_MIR_LABEL(122);
 goto L123;
 S_MIR_LABEL(123);
-s[29] = f288(borrowed0, v[28], s[27]);
+s[29] = f292(borrowed0, v[28], s[27]);
 goto L124;
 S_MIR_LABEL(124);
 store_string(&s[27], (S_String *){0});
@@ -262443,7 +263106,7 @@ goto L140;
 S_MIR_LABEL(140);
 goto L141;
 S_MIR_LABEL(141);
-v[34] = f282(borrowed0, v[30], v[32]);
+v[34] = f286(borrowed0, v[30], v[32]);
 goto L142;
 S_MIR_LABEL(142);
 if (!v[34]) goto L270;
@@ -262472,12 +263135,12 @@ goto L152;
 S_MIR_LABEL(152);
 goto L153;
 S_MIR_LABEL(153);
-s[33] = f283(borrowed0, v[37]);
+s[33] = f287(borrowed0, v[37]);
 goto L154;
 S_MIR_LABEL(154);
 goto L155;
 S_MIR_LABEL(155);
-s[35] = f284(borrowed0, v[35], s[33]);
+s[35] = f288(borrowed0, v[35], s[33]);
 goto L156;
 S_MIR_LABEL(156);
 store_string(&s[33], (S_String *){0});
@@ -262935,7 +263598,7 @@ goto L331;
 S_MIR_LABEL(331);
 {
 S_String *taken234 = s[102]; s[102] = (S_String *){0};
-s[104] = f287(borrowed0, v[50], taken234);
+s[104] = f291(borrowed0, v[50], taken234);
 }
 goto L332;
 S_MIR_LABEL(332);
@@ -263013,8 +263676,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[109] = (S_String *){0};
 return result; }
 }
-static inline S_String *f319(R23 p0) {
-S_MIR_FUNCTION(319)
+static inline S_String *f323(R23 p0) {
+S_MIR_FUNCTION(323)
 R23 borrowed0; (void)&borrowed0;
 S_Array *borrowed5; (void)&borrowed5;
 uint64_t v[44]; (void)v;
@@ -263271,7 +263934,7 @@ goto L83;
 S_MIR_LABEL(83);
 goto L84;
 S_MIR_LABEL(84);
-s[10] = f293(v[36], borrowed0);
+s[10] = f297(v[36], borrowed0);
 goto L85;
 S_MIR_LABEL(85);
 goto L86;
@@ -263341,7 +264004,7 @@ goto L112;
 S_MIR_LABEL(112);
 {
 S_String *taken90 = s[22]; s[22] = (S_String *){0};
-s[24] = f287(borrowed0, v[39], taken90);
+s[24] = f291(borrowed0, v[39], taken90);
 }
 goto L113;
 S_MIR_LABEL(113);
@@ -263433,7 +264096,7 @@ goto L144;
 S_MIR_LABEL(144);
 goto L145;
 S_MIR_LABEL(145);
-s[38] = f288(borrowed0, v[42], s[36]);
+s[38] = f292(borrowed0, v[42], s[36]);
 goto L146;
 S_MIR_LABEL(146);
 store_string(&s[36], (S_String *){0});
@@ -263502,8 +264165,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[43] = (S_String *){0};
 return result; }
 }
-static inline S_String *f320(uint64_t p0, uint64_t p1) {
-S_MIR_FUNCTION(320)
+static inline S_String *f324(uint64_t p0, uint64_t p1) {
+S_MIR_FUNCTION(324)
 uint64_t v[4]; (void)v;
 S_String *s[8]; (void)s;
 #ifdef SIRIUS_ARC_AUDIT
@@ -263568,8 +264231,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[6] = (S_String *){0};
 return result; }
 }
-static inline S_String *f321(R23 p0, uint64_t p1, uint64_t p2, S_String *p3, S_String *p4) {
-S_MIR_FUNCTION(321)
+static inline S_String *f325(R23 p0, uint64_t p1, uint64_t p2, S_String *p3, S_String *p4) {
+S_MIR_FUNCTION(325)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed4; (void)&borrowed4;
 uint64_t v[13]; (void)v;
@@ -263660,7 +264323,7 @@ goto L29;
 S_MIR_LABEL(29);
 goto L30;
 S_MIR_LABEL(30);
-s[10] = f287(borrowed0, v[7], s_string_retain(s[0]));
+s[10] = f291(borrowed0, v[7], s_string_retain(s[0]));
 goto L31;
 S_MIR_LABEL(31);
 goto L32;
@@ -263709,7 +264372,7 @@ goto L45;
 S_MIR_LABEL(45);
 goto L46;
 S_MIR_LABEL(46);
-s[15] = f320(v[9], v[11]);
+s[15] = f324(v[9], v[11]);
 goto L47;
 S_MIR_LABEL(47);
 s[16] = s_string_from_bytes("\050", 1);
@@ -263763,8 +264426,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[23] = (S_String *){0};
 return result; }
 }
-static inline S_Array *f322(R23 p0, uint64_t p1, uint64_t p2, S_Array *p3) {
-S_MIR_FUNCTION(322)
+static inline S_Array *f326(R23 p0, uint64_t p1, uint64_t p2, S_Array *p3) {
+S_MIR_FUNCTION(326)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[72]; (void)v;
 S_Array *b[23]; (void)b;
@@ -263914,7 +264577,7 @@ goto L49;
 S_MIR_LABEL(49);
 {
 S_Array *taken14 = b[4]; b[4] = (S_Array *){0};
-b[7] = f322(borrowed0, v[17], v[21], taken14);
+b[7] = f326(borrowed0, v[17], v[21], taken14);
 }
 goto L50;
 S_MIR_LABEL(50);
@@ -263998,7 +264661,7 @@ goto L82;
 S_MIR_LABEL(82);
 {
 S_Array *taken14 = b[4]; b[4] = (S_Array *){0};
-b[11] = f322(borrowed0, v[33], v[37], taken14);
+b[11] = f326(borrowed0, v[33], v[37], taken14);
 }
 goto L83;
 S_MIR_LABEL(83);
@@ -264082,7 +264745,7 @@ goto L115;
 S_MIR_LABEL(115);
 {
 S_Array *taken14 = b[4]; b[4] = (S_Array *){0};
-b[15] = f322(borrowed0, v[49], v[53], taken14);
+b[15] = f326(borrowed0, v[49], v[53], taken14);
 }
 goto L116;
 S_MIR_LABEL(116);
@@ -264233,8 +264896,8 @@ goto L163;
 S_MIR_LABEL(163);
 goto L144;
 }
-static inline S_String *f323(R23 p0, uint64_t p1, uint64_t p2, bool p3) {
-S_MIR_FUNCTION(323)
+static inline S_String *f327(R23 p0, uint64_t p1, uint64_t p2, bool p3) {
+S_MIR_FUNCTION(327)
 R23 borrowed0; (void)&borrowed0;
 uint64_t v[141]; (void)v;
 S_Array *b[49]; (void)b;
@@ -264276,7 +264939,7 @@ goto L7;
 S_MIR_LABEL(7);
 goto L8;
 S_MIR_LABEL(8);
-s[0] = f320(v[3], v[5]);
+s[0] = f324(v[3], v[5]);
 goto L9;
 S_MIR_LABEL(9);
 goto L10;
@@ -264292,7 +264955,7 @@ goto L14;
 S_MIR_LABEL(14);
 goto L15;
 S_MIR_LABEL(15);
-s[1] = f293(v[7], borrowed0);
+s[1] = f297(v[7], borrowed0);
 goto L16;
 S_MIR_LABEL(16);
 s[2] = s_string_from_bytes("\166\141\154\165\145\054\040\142\157\157\154\040\164\141\153\145", 16);
@@ -264468,7 +265131,7 @@ goto L84;
 S_MIR_LABEL(84);
 {
 S_String *taken73 = s[27]; s[27] = (S_String *){0};
-s[31] = f321(borrowed0, v[27], v[29], taken73, s[29]);
+s[31] = f325(borrowed0, v[27], v[29], taken73, s[29]);
 }
 goto L85;
 S_MIR_LABEL(85);
@@ -264616,7 +265279,7 @@ goto L137;
 S_MIR_LABEL(137);
 {
 S_String *taken108 = s[36]; s[36] = (S_String *){0};
-s[40] = f321(borrowed0, v[41], v[45], taken108, s[38]);
+s[40] = f325(borrowed0, v[41], v[45], taken108, s[38]);
 }
 goto L138;
 S_MIR_LABEL(138);
@@ -264776,7 +265439,7 @@ goto L196;
 S_MIR_LABEL(196);
 goto L197;
 S_MIR_LABEL(197);
-r348[0] = f280(borrowed0, v[57]);
+r348[0] = f284(borrowed0, v[57]);
 goto L198;
 S_MIR_LABEL(198);
 goto L199;
@@ -264794,7 +265457,7 @@ goto L203;
 S_MIR_LABEL(203);
 goto L204;
 S_MIR_LABEL(204);
-r348[2] = f280(borrowed0, v[59]);
+r348[2] = f284(borrowed0, v[59]);
 goto L205;
 S_MIR_LABEL(205);
 goto L206;
@@ -264841,7 +265504,7 @@ goto L220;
 S_MIR_LABEL(220);
 goto L221;
 S_MIR_LABEL(221);
-s[60] = f293(v[65], borrowed0);
+s[60] = f297(v[65], borrowed0);
 goto L222;
 S_MIR_LABEL(222);
 goto L223;
@@ -264874,7 +265537,7 @@ goto L234;
 S_MIR_LABEL(234);
 {
 S_String *taken180 = s[61]; s[61] = (S_String *){0};
-s[65] = f321(borrowed0, v[67], v[69], taken180, s[63]);
+s[65] = f325(borrowed0, v[67], v[69], taken180, s[63]);
 }
 goto L235;
 S_MIR_LABEL(235);
@@ -264955,7 +265618,7 @@ goto L263;
 S_MIR_LABEL(263);
 goto L264;
 S_MIR_LABEL(264);
-v[75] = f282(borrowed0, v[71], v[73]);
+v[75] = f286(borrowed0, v[71], v[73]);
 goto L265;
 S_MIR_LABEL(265);
 if (!v[75]) goto L286;
@@ -264983,7 +265646,7 @@ goto L274;
 S_MIR_LABEL(274);
 goto L275;
 S_MIR_LABEL(275);
-s[77] = f283(borrowed0, v[77]);
+s[77] = f287(borrowed0, v[77]);
 goto L276;
 S_MIR_LABEL(276);
 goto L277;
@@ -265030,7 +265693,7 @@ goto L291;
 S_MIR_LABEL(291);
 goto L292;
 S_MIR_LABEL(292);
-s[82] = f317(borrowed0, retain_R348(r348[3]));
+s[82] = f321(borrowed0, retain_R348(r348[3]));
 goto L293;
 S_MIR_LABEL(293);
 goto L294;
@@ -265072,7 +265735,7 @@ goto L306;
 S_MIR_LABEL(306);
 goto L307;
 S_MIR_LABEL(307);
-s[88] = f313(retain_R348(r348[3]), s[86]);
+s[88] = f317(retain_R348(r348[3]), s[86]);
 goto L308;
 S_MIR_LABEL(308);
 store_R348(&r348[3], (R348 ){0});
@@ -265118,7 +265781,7 @@ goto L321;
 S_MIR_LABEL(321);
 goto L322;
 S_MIR_LABEL(322);
-v[83] = f282(borrowed0, v[79], v[81]);
+v[83] = f286(borrowed0, v[79], v[81]);
 goto L323;
 S_MIR_LABEL(323);
 if (!v[83]) goto L340;
@@ -265207,7 +265870,7 @@ goto L354;
 S_MIR_LABEL(354);
 goto L355;
 S_MIR_LABEL(355);
-s[97] = f293(v[84], borrowed0);
+s[97] = f297(v[84], borrowed0);
 goto L356;
 S_MIR_LABEL(356);
 s[98] = s_string_from_bytes("\143\157\156\166\145\162\164\145\144\040\075\040", 12);
@@ -265679,7 +266342,7 @@ goto L518;
 S_MIR_LABEL(518);
 goto L519;
 S_MIR_LABEL(519);
-s[150] = f293(v[121], borrowed0);
+s[150] = f297(v[121], borrowed0);
 goto L520;
 S_MIR_LABEL(520);
 goto L521;
@@ -265698,7 +266361,7 @@ goto L526;
 S_MIR_LABEL(526);
 goto L527;
 S_MIR_LABEL(527);
-s[154] = f293(v[123], borrowed0);
+s[154] = f297(v[123], borrowed0);
 goto L528;
 S_MIR_LABEL(528);
 goto L529;
@@ -265856,7 +266519,7 @@ goto L588;
 S_MIR_LABEL(588);
 goto L589;
 S_MIR_LABEL(589);
-s[178] = f314(borrowed0, v[125], v[127], s[176]);
+s[178] = f318(borrowed0, v[125], v[127], s[176]);
 goto L590;
 S_MIR_LABEL(590);
 store_string(&s[176], (S_String *){0});
@@ -265896,7 +266559,7 @@ goto L601;
 S_MIR_LABEL(601);
 goto L602;
 S_MIR_LABEL(602);
-s[180] = f293(v[129], borrowed0);
+s[180] = f297(v[129], borrowed0);
 goto L603;
 S_MIR_LABEL(603);
 s[181] = s_string_from_bytes("\143\157\156\163\164\040\052\151\164\145\155\040\075\040\163\137\144\151\143\164\137\166\141\154\165\145\137\163\154\157\164\050\166\141\154\165\145\054\040\143\165\162\163\157\162\051\073\012", 48);
@@ -265931,7 +266594,7 @@ goto L613;
 S_MIR_LABEL(613);
 goto L614;
 S_MIR_LABEL(614);
-s[183] = f293(v[131], borrowed0);
+s[183] = f297(v[131], borrowed0);
 goto L615;
 S_MIR_LABEL(615);
 s[184] = s_string_from_bytes("\143\157\156\166\145\162\164\145\144\040\075\040", 12);
@@ -265965,7 +266628,7 @@ goto L627;
 S_MIR_LABEL(627);
 {
 S_String *taken464 = s[186]; s[186] = (S_String *){0};
-s[190] = f321(borrowed0, v[133], v[135], taken464, s[188]);
+s[190] = f325(borrowed0, v[133], v[135], taken464, s[188]);
 }
 goto L628;
 S_MIR_LABEL(628);
@@ -266012,7 +266675,7 @@ goto L642;
 S_MIR_LABEL(642);
 goto L643;
 S_MIR_LABEL(643);
-s[194] = f293(v[137], borrowed0);
+s[194] = f297(v[137], borrowed0);
 goto L644;
 S_MIR_LABEL(644);
 s[195] = s_string_from_bytes("\153\145\171\040\075\040\052\050", 8);
@@ -266029,7 +266692,7 @@ goto L649;
 S_MIR_LABEL(649);
 goto L650;
 S_MIR_LABEL(650);
-s[197] = f293(v[139], borrowed0);
+s[197] = f297(v[139], borrowed0);
 goto L651;
 S_MIR_LABEL(651);
 goto L652;
@@ -266132,8 +266795,8 @@ goto L680;
 S_MIR_LABEL(680);
 goto L675;
 }
-static inline S_String *f324(R89 p0, bool p1) {
-S_MIR_FUNCTION(324)
+static inline S_String *f328(R89 p0, bool p1) {
+S_MIR_FUNCTION(328)
 R89 borrowed0; (void)&borrowed0;
 S_Array *borrowed5; (void)&borrowed5;
 S_Array *borrowed14; (void)&borrowed14;
@@ -266308,7 +266971,7 @@ goto L53;
 S_MIR_LABEL(53);
 {
 S_Array *taken3 = b[1]; b[1] = (S_Array *){0};
-b[4] = f322(borrowed28, v[17], v[20], taken3);
+b[4] = f326(borrowed28, v[17], v[20], taken3);
 }
 goto L54;
 S_MIR_LABEL(54);
@@ -266617,7 +267280,7 @@ goto L192;
 S_MIR_LABEL(192);
 goto L193;
 S_MIR_LABEL(193);
-s[0] = f323(borrowed151, v[123], v[125], v[127]);
+s[0] = f327(borrowed151, v[123], v[125], v[127]);
 goto L194;
 S_MIR_LABEL(194);
 { S_Array *receiver = b[7]; b[7] = NULL;
@@ -266676,8 +267339,8 @@ goto L211;
 S_MIR_LABEL(211);
 goto L198;
 }
-static inline S_String *f325(uint64_t p0, S_Array *p1) {
-S_MIR_FUNCTION(325)
+static inline S_String *f329(uint64_t p0, S_Array *p1) {
+S_MIR_FUNCTION(329)
 S_Array *borrowed1; (void)&borrowed1;
 uint64_t v[13]; (void)v;
 S_Array *b[8]; (void)b;
@@ -266898,8 +267561,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[22] = (S_String *){0};
 return result; }
 }
-static inline S_String *f326(R87 p0, uint64_t p1, R23 p2) {
-S_MIR_FUNCTION(326)
+static inline S_String *f330(R87 p0, uint64_t p1, R23 p2) {
+S_MIR_FUNCTION(330)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Array_i64 *borrowed7; (void)&borrowed7;
@@ -266986,7 +267649,7 @@ goto L23;
 S_MIR_LABEL(23);
 goto L24;
 S_MIR_LABEL(24);
-s[0] = f293(v[7], borrowed2);
+s[0] = f297(v[7], borrowed2);
 goto L25;
 S_MIR_LABEL(25);
 s[1] = s_string_from_bytes("\160", 1);
@@ -267092,7 +267755,7 @@ goto L61;
 S_MIR_LABEL(61);
 goto L62;
 S_MIR_LABEL(62);
-s[11] = f293(v[13], borrowed2);
+s[11] = f297(v[13], borrowed2);
 goto L63;
 S_MIR_LABEL(63);
 goto L64;
@@ -267156,8 +267819,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[21] = (S_String *){0};
 return result; }
 }
-static inline S_String *f327(R23 p0, uint64_t p1, S_String *p2, uint64_t p3, S_String *p4, uint64_t p5, S_String *p6, bool p7) {
-S_MIR_FUNCTION(327)
+static inline S_String *f331(R23 p0, uint64_t p1, S_String *p2, uint64_t p3, S_String *p4, uint64_t p5, S_String *p6, bool p7) {
+S_MIR_FUNCTION(331)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 S_String *borrowed4; (void)&borrowed4;
@@ -267258,7 +267921,7 @@ goto L26;
 S_MIR_LABEL(26);
 goto L27;
 S_MIR_LABEL(27);
-s[1] = f293(v[8], borrowed0);
+s[1] = f297(v[8], borrowed0);
 goto L28;
 S_MIR_LABEL(28);
 goto L29;
@@ -267436,7 +268099,7 @@ goto L91;
 S_MIR_LABEL(91);
 goto L92;
 S_MIR_LABEL(92);
-s[18] = f288(borrowed0, v[26], s[16]);
+s[18] = f292(borrowed0, v[26], s[16]);
 goto L93;
 S_MIR_LABEL(93);
 store_string(&s[16], (S_String *){0});
@@ -267490,7 +268153,7 @@ goto L111;
 S_MIR_LABEL(111);
 goto L112;
 S_MIR_LABEL(112);
-s[23] = f293(v[29], borrowed0);
+s[23] = f297(v[29], borrowed0);
 goto L113;
 S_MIR_LABEL(113);
 goto L114;
@@ -267544,7 +268207,7 @@ goto L131;
 S_MIR_LABEL(131);
 goto L132;
 S_MIR_LABEL(132);
-s[31] = f302(borrowed0, v[31], borrowed6, s[29], v[33]);
+s[31] = f306(borrowed0, v[31], borrowed6, s[29], v[33]);
 goto L133;
 S_MIR_LABEL(133);
 store_string(&s[29], (S_String *){0});
@@ -267600,8 +268263,8 @@ goto L148;
 S_MIR_LABEL(148);
 goto L103;
 }
-static inline S_Array *f328(R23 p0, S_Array_i64 *p1, S_Array *p2, S_Array_i64 *p3, S_Array_i64 *p4) {
-S_MIR_FUNCTION(328)
+static inline S_Array *f332(R23 p0, S_Array_i64 *p1, S_Array *p2, S_Array_i64 *p3, S_Array_i64 *p4) {
+S_MIR_FUNCTION(332)
 R23 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed1; (void)&borrowed1;
 S_Array *borrowed2; (void)&borrowed2;
@@ -267734,7 +268397,7 @@ goto L39;
 S_MIR_LABEL(39);
 {
 S_String *taken20 = s[1]; s[1] = (S_String *){0};
-s[4] = f287(borrowed0, v[14], taken20);
+s[4] = f291(borrowed0, v[14], taken20);
 }
 goto L40;
 S_MIR_LABEL(40);
@@ -267780,8 +268443,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 b[6] = (S_Array *){0};
 return result; }
 }
-static inline S_String *f329(S_Array_i64 *p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Array_i64 *p4) {
-S_MIR_FUNCTION(329)
+static inline S_String *f333(S_Array_i64 *p0, S_Array *p1, uint64_t p2, uint64_t p3, S_Array_i64 *p4) {
+S_MIR_FUNCTION(333)
 S_Array_i64 *borrowed0; (void)&borrowed0;
 S_Array *borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed4; (void)&borrowed4;
@@ -268131,8 +268794,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[40] = (S_String *){0};
 return result; }
 }
-static inline S_String *f330(R23 p0, uint64_t p1, S_String *p2, S_String *p3, S_String *p4, bool p5) {
-S_MIR_FUNCTION(330)
+static inline S_String *f334(R23 p0, uint64_t p1, S_String *p2, S_String *p3, S_String *p4, bool p5) {
+S_MIR_FUNCTION(334)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed2; (void)&borrowed2;
 S_String *borrowed3; (void)&borrowed3;
@@ -268292,7 +268955,7 @@ goto L54;
 S_MIR_LABEL(54);
 goto L55;
 S_MIR_LABEL(55);
-s[17] = f288(borrowed0, v[9], borrowed4);
+s[17] = f292(borrowed0, v[9], borrowed4);
 goto L56;
 S_MIR_LABEL(56);
 goto L57;
@@ -268426,7 +269089,7 @@ goto L101;
 S_MIR_LABEL(101);
 goto L102;
 S_MIR_LABEL(102);
-r348[0] = f280(borrowed0, v[12]);
+r348[0] = f284(borrowed0, v[12]);
 goto L103;
 S_MIR_LABEL(103);
 goto L104;
@@ -268608,7 +269271,7 @@ goto L170;
 S_MIR_LABEL(170);
 goto L171;
 S_MIR_LABEL(171);
-s[59] = f293(v[22], borrowed0);
+s[59] = f297(v[22], borrowed0);
 goto L172;
 S_MIR_LABEL(172);
 goto L173;
@@ -268787,8 +269450,8 @@ goto L235;
 S_MIR_LABEL(235);
 goto L182;
 }
-static inline S_String *f331(R23 p0, R87 p1, S_Array *p2, uint64_t p3, S_Array_i64 *p4, uint64_t p5, uint64_t p6, uint64_t p7, S_Array_i64 *p8) {
-S_MIR_FUNCTION(331)
+static inline S_String *f335(R23 p0, R87 p1, S_Array *p2, uint64_t p3, S_Array_i64 *p4, uint64_t p5, uint64_t p6, uint64_t p7, S_Array_i64 *p8) {
+S_MIR_FUNCTION(335)
 R23 borrowed0; (void)&borrowed0;
 R87 borrowed1; (void)&borrowed1;
 S_Array *borrowed2; (void)&borrowed2;
@@ -269032,7 +269695,7 @@ goto L78;
 S_MIR_LABEL(78);
 goto L79;
 S_MIR_LABEL(79);
-s[13] = f330(borrowed0, v[24], s[1], s[9], s[11], v[28]);
+s[13] = f334(borrowed0, v[24], s[1], s[9], s[11], v[28]);
 goto L80;
 S_MIR_LABEL(80);
 store_string(&s[1], (S_String *){0});
@@ -269094,7 +269757,7 @@ goto L102;
 S_MIR_LABEL(102);
 goto L103;
 S_MIR_LABEL(103);
-s[19] = f293(v[33], borrowed0);
+s[19] = f297(v[33], borrowed0);
 goto L104;
 S_MIR_LABEL(104);
 goto L105;
@@ -269298,7 +269961,7 @@ goto L175;
 S_MIR_LABEL(175);
 goto L176;
 S_MIR_LABEL(176);
-s[41] = f288(borrowed0, v[47], s[39]);
+s[41] = f292(borrowed0, v[47], s[39]);
 goto L177;
 S_MIR_LABEL(177);
 store_string(&s[39], (S_String *){0});
@@ -269343,7 +270006,7 @@ goto L193;
 S_MIR_LABEL(193);
 goto L194;
 S_MIR_LABEL(194);
-s[48] = f293(v[52], borrowed0);
+s[48] = f297(v[52], borrowed0);
 goto L195;
 S_MIR_LABEL(195);
 goto L196;
@@ -269426,7 +270089,7 @@ goto L221;
 S_MIR_LABEL(221);
 goto L222;
 S_MIR_LABEL(222);
-s[56] = f293(v[54], borrowed0);
+s[56] = f297(v[54], borrowed0);
 goto L223;
 S_MIR_LABEL(223);
 goto L224;
@@ -269535,7 +270198,7 @@ goto L264;
 S_MIR_LABEL(264);
 goto L265;
 S_MIR_LABEL(265);
-s[68] = f329(borrowed187, borrowed2, v[59], v[61], borrowed8);
+s[68] = f333(borrowed187, borrowed2, v[59], v[61], borrowed8);
 goto L266;
 S_MIR_LABEL(266);
 goto L267;
@@ -269578,7 +270241,7 @@ goto L279;
 S_MIR_LABEL(279);
 goto L280;
 S_MIR_LABEL(280);
-r348[0] = f280(borrowed0, v[63]);
+r348[0] = f284(borrowed0, v[63]);
 goto L281;
 S_MIR_LABEL(281);
 goto L282;
@@ -269816,7 +270479,7 @@ goto L366;
 S_MIR_LABEL(366);
 goto L367;
 S_MIR_LABEL(367);
-s[92] = f293(v[79], borrowed0);
+s[92] = f297(v[79], borrowed0);
 goto L368;
 S_MIR_LABEL(368);
 goto L369;
@@ -270067,7 +270730,7 @@ goto L457;
 S_MIR_LABEL(457);
 goto L458;
 S_MIR_LABEL(458);
-s[111] = f293(v[103], borrowed0);
+s[111] = f297(v[103], borrowed0);
 goto L459;
 S_MIR_LABEL(459);
 goto L460;
@@ -270152,8 +270815,8 @@ goto L484;
 S_MIR_LABEL(484);
 goto L380;
 }
-static inline S_String *f332(R23 p0, S_Array_i64 *p1, S_Array *p2, uint64_t p3, uint64_t p4, uint64_t p5, bool p6, bool p7) {
-S_MIR_FUNCTION(332)
+static inline S_String *f336(R23 p0, S_Array_i64 *p1, S_Array *p2, uint64_t p3, uint64_t p4, uint64_t p5, bool p6, bool p7) {
+S_MIR_FUNCTION(336)
 R23 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed1; (void)&borrowed1;
 S_Array *borrowed2; (void)&borrowed2;
@@ -270595,7 +271258,7 @@ goto L155;
 S_MIR_LABEL(155);
 goto L156;
 S_MIR_LABEL(156);
-s[58] = f293(v[26], borrowed0);
+s[58] = f297(v[26], borrowed0);
 goto L157;
 S_MIR_LABEL(157);
 goto L158;
@@ -270794,7 +271457,7 @@ goto L230;
 S_MIR_LABEL(230);
 goto L231;
 S_MIR_LABEL(231);
-s[83] = f288(borrowed0, v[35], s[81]);
+s[83] = f292(borrowed0, v[35], s[81]);
 goto L232;
 S_MIR_LABEL(232);
 store_string(&s[81], (S_String *){0});
@@ -270834,7 +271497,7 @@ goto L246;
 S_MIR_LABEL(246);
 goto L247;
 S_MIR_LABEL(247);
-s[90] = f293(v[40], borrowed0);
+s[90] = f297(v[40], borrowed0);
 goto L248;
 S_MIR_LABEL(248);
 goto L249;
@@ -270916,7 +271579,7 @@ goto L279;
 S_MIR_LABEL(279);
 goto L280;
 S_MIR_LABEL(280);
-s[101] = f302(borrowed0, v[42], s[97], s[99], v[45]);
+s[101] = f306(borrowed0, v[42], s[97], s[99], v[45]);
 goto L281;
 S_MIR_LABEL(281);
 store_string(&s[97], (S_String *){0});
@@ -270961,8 +271624,8 @@ goto L293;
 S_MIR_LABEL(293);
 goto L149;
 }
-static inline S_String *f333(S_String *p0, S_Array_i64 *p1) {
-S_MIR_FUNCTION(333)
+static inline S_String *f337(S_String *p0, S_Array_i64 *p1) {
+S_MIR_FUNCTION(337)
 S_String *borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed1; (void)&borrowed1;
 uint64_t v[98]; (void)v;
@@ -271743,8 +272406,8 @@ goto L265;
 S_MIR_LABEL(265);
 goto L215;
 }
-static inline S_String *f334(uint64_t p0) {
-S_MIR_FUNCTION(334)
+static inline S_String *f338(uint64_t p0) {
+S_MIR_FUNCTION(338)
 uint64_t v[2]; (void)v;
 S_String *s[4]; (void)s;
 #ifdef SIRIUS_ARC_AUDIT
@@ -271787,8 +272450,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[2] = (S_String *){0};
 return result; }
 }
-static inline S_String *f335(R351 p0, uint64_t p1) {
-S_MIR_FUNCTION(335)
+static inline S_String *f339(R351 p0, uint64_t p1) {
+S_MIR_FUNCTION(339)
 R351 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed3; (void)&borrowed3;
 uint64_t v[8]; (void)v;
@@ -271877,8 +272540,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline S_String *f336(R87 p0, uint64_t p1) {
-S_MIR_FUNCTION(336)
+static inline S_String *f340(R87 p0, uint64_t p1) {
+S_MIR_FUNCTION(340)
 R87 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed3; (void)&borrowed3;
 uint64_t v[7]; (void)v;
@@ -271967,8 +272630,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline R351 f337(R87 p0, S_Array *p1, R130 p2) {
-S_MIR_FUNCTION(337)
+static inline R351 f341(R87 p0, S_Array *p1, R130 p2) {
+S_MIR_FUNCTION(341)
 R87 borrowed0; (void)&borrowed0;
 S_Array *borrowed1; (void)&borrowed1;
 R130 borrowed2; (void)&borrowed2;
@@ -272550,8 +273213,8 @@ goto L183;
 S_MIR_LABEL(183);
 goto L158;
 }
-static inline S_String *f338(uint64_t p0, S_String *p1) {
-S_MIR_FUNCTION(338)
+static inline S_String *f342(uint64_t p0, S_String *p1) {
+S_MIR_FUNCTION(342)
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[2]; (void)v;
 S_String *s[9]; (void)s;
@@ -272620,8 +273283,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[7] = (S_String *){0};
 return result; }
 }
-static inline S_String *f339(R87 p0, R23 p1, S_Array *p2, R351 p3, R125 p4) {
-S_MIR_FUNCTION(339)
+static inline S_String *f343(R87 p0, R23 p1, S_Array *p2, R351 p3, R125 p4) {
+S_MIR_FUNCTION(343)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_Array *borrowed2; (void)&borrowed2;
@@ -272815,7 +273478,7 @@ goto L59;
 S_MIR_LABEL(59);
 goto L60;
 S_MIR_LABEL(60);
-s[9] = f335(borrowed3, v[17]);
+s[9] = f339(borrowed3, v[17]);
 goto L61;
 S_MIR_LABEL(61);
 goto L62;
@@ -272838,7 +273501,7 @@ goto L68;
 S_MIR_LABEL(68);
 goto L69;
 S_MIR_LABEL(69);
-s[12] = f336(borrowed0, v[19]);
+s[12] = f340(borrowed0, v[19]);
 goto L70;
 S_MIR_LABEL(70);
 goto L71;
@@ -272893,7 +273556,7 @@ goto L91;
 S_MIR_LABEL(91);
 goto L92;
 S_MIR_LABEL(92);
-s[23] = f309(borrowed1, v[23]);
+s[23] = f313(borrowed1, v[23]);
 goto L93;
 S_MIR_LABEL(93);
 goto L94;
@@ -272912,7 +273575,7 @@ goto L99;
 S_MIR_LABEL(99);
 goto L100;
 S_MIR_LABEL(100);
-s[27] = f336(borrowed0, v[25]);
+s[27] = f340(borrowed0, v[25]);
 goto L101;
 S_MIR_LABEL(101);
 goto L102;
@@ -272942,7 +273605,7 @@ goto L112;
 S_MIR_LABEL(112);
 goto L113;
 S_MIR_LABEL(113);
-s[34] = f335(borrowed3, v[27]);
+s[34] = f339(borrowed3, v[27]);
 goto L114;
 S_MIR_LABEL(114);
 goto L115;
@@ -272957,7 +273620,7 @@ goto L118;
 S_MIR_LABEL(118);
 goto L119;
 S_MIR_LABEL(119);
-s[38] = f334(v[29]);
+s[38] = f338(v[29]);
 goto L120;
 S_MIR_LABEL(120);
 goto L121;
@@ -272972,7 +273635,7 @@ goto L124;
 S_MIR_LABEL(124);
 goto L125;
 S_MIR_LABEL(125);
-s[42] = f334(v[31]);
+s[42] = f338(v[31]);
 goto L126;
 S_MIR_LABEL(126);
 goto L127;
@@ -273048,8 +273711,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[45] = (S_String *){0};
 return result; }
 }
-static inline S_String *f340(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4) {
-S_MIR_FUNCTION(340)
+static inline S_String *f344(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4) {
+S_MIR_FUNCTION(344)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Array *borrowed3; (void)&borrowed3;
@@ -273214,7 +273877,7 @@ goto L46;
 S_MIR_LABEL(46);
 goto L47;
 S_MIR_LABEL(47);
-s[4] = f338(v[15], s[2]);
+s[4] = f342(v[15], s[2]);
 goto L48;
 S_MIR_LABEL(48);
 store_string(&s[2], (S_String *){0});
@@ -273343,7 +274006,7 @@ goto L91;
 S_MIR_LABEL(91);
 goto L92;
 S_MIR_LABEL(92);
-s[20] = f338(v[27], s[18]);
+s[20] = f342(v[27], s[18]);
 goto L93;
 S_MIR_LABEL(93);
 store_string(&s[18], (S_String *){0});
@@ -273372,7 +274035,7 @@ goto L101;
 S_MIR_LABEL(101);
 goto L102;
 S_MIR_LABEL(102);
-s[22] = f336(borrowed0, v[30]);
+s[22] = f340(borrowed0, v[30]);
 goto L103;
 S_MIR_LABEL(103);
 goto L104;
@@ -273442,7 +274105,7 @@ goto L129;
 S_MIR_LABEL(129);
 goto L130;
 S_MIR_LABEL(130);
-s[38] = f309(borrowed2, v[36]);
+s[38] = f313(borrowed2, v[36]);
 goto L131;
 S_MIR_LABEL(131);
 goto L132;
@@ -273461,7 +274124,7 @@ goto L137;
 S_MIR_LABEL(137);
 goto L138;
 S_MIR_LABEL(138);
-s[42] = f335(borrowed4, v[38]);
+s[42] = f339(borrowed4, v[38]);
 goto L139;
 S_MIR_LABEL(139);
 goto L140;
@@ -273476,7 +274139,7 @@ goto L143;
 S_MIR_LABEL(143);
 goto L144;
 S_MIR_LABEL(144);
-s[46] = f334(v[40]);
+s[46] = f338(v[40]);
 goto L145;
 S_MIR_LABEL(145);
 goto L146;
@@ -273575,8 +274238,8 @@ goto L175;
 S_MIR_LABEL(175);
 goto L167;
 }
-static inline S_String *f341(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6) {
-S_MIR_FUNCTION(341)
+static inline S_String *f345(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6) {
+S_MIR_FUNCTION(345)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Array *borrowed3; (void)&borrowed3;
@@ -273667,7 +274330,7 @@ goto L18;
 S_MIR_LABEL(18);
 goto L19;
 S_MIR_LABEL(19);
-s[5] = f338(v[3], s[2]);
+s[5] = f342(v[3], s[2]);
 goto L20;
 S_MIR_LABEL(20);
 goto L21;
@@ -273828,7 +274491,7 @@ goto L76;
 S_MIR_LABEL(76);
 goto L77;
 S_MIR_LABEL(77);
-s[26] = f334(v[14]);
+s[26] = f338(v[14]);
 goto L78;
 S_MIR_LABEL(78);
 goto L79;
@@ -273929,7 +274592,7 @@ goto L112;
 S_MIR_LABEL(112);
 goto L113;
 S_MIR_LABEL(113);
-s[35] = f338(v[22], s[33]);
+s[35] = f342(v[22], s[33]);
 goto L114;
 S_MIR_LABEL(114);
 store_string(&s[33], (S_String *){0});
@@ -273958,7 +274621,7 @@ goto L122;
 S_MIR_LABEL(122);
 goto L123;
 S_MIR_LABEL(123);
-s[37] = f336(borrowed0, v[25]);
+s[37] = f340(borrowed0, v[25]);
 goto L124;
 S_MIR_LABEL(124);
 goto L125;
@@ -274093,7 +274756,7 @@ goto L170;
 S_MIR_LABEL(170);
 goto L171;
 S_MIR_LABEL(171);
-s[42] = f335(borrowed4, v[45]);
+s[42] = f339(borrowed4, v[45]);
 goto L172;
 S_MIR_LABEL(172);
 goto L173;
@@ -274307,7 +274970,7 @@ goto L247;
 S_MIR_LABEL(247);
 goto L248;
 S_MIR_LABEL(248);
-s[60] = f338(v[60], s[58]);
+s[60] = f342(v[60], s[58]);
 goto L249;
 S_MIR_LABEL(249);
 store_string(&s[58], (S_String *){0});
@@ -274393,7 +275056,7 @@ goto L278;
 S_MIR_LABEL(278);
 goto L279;
 S_MIR_LABEL(279);
-s[66] = f335(borrowed4, v[71]);
+s[66] = f339(borrowed4, v[71]);
 goto L280;
 S_MIR_LABEL(280);
 goto L281;
@@ -274463,7 +275126,7 @@ goto L307;
 S_MIR_LABEL(307);
 goto L308;
 S_MIR_LABEL(308);
-s[79] = f309(borrowed2, v[75]);
+s[79] = f313(borrowed2, v[75]);
 goto L309;
 S_MIR_LABEL(309);
 goto L310;
@@ -274482,7 +275145,7 @@ goto L315;
 S_MIR_LABEL(315);
 goto L316;
 S_MIR_LABEL(316);
-s[83] = f336(borrowed0, v[77]);
+s[83] = f340(borrowed0, v[77]);
 goto L317;
 S_MIR_LABEL(317);
 goto L318;
@@ -274508,7 +275171,7 @@ goto L326;
 S_MIR_LABEL(326);
 goto L327;
 S_MIR_LABEL(327);
-s[90] = f334(v[79]);
+s[90] = f338(v[79]);
 goto L328;
 S_MIR_LABEL(328);
 goto L329;
@@ -274681,8 +275344,8 @@ goto L385;
 S_MIR_LABEL(385);
 goto L349;
 }
-static inline S_String *f342(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6) {
-S_MIR_FUNCTION(342)
+static inline S_String *f346(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R351 p4, R128 p5, uint64_t p6) {
+S_MIR_FUNCTION(346)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Array *borrowed3; (void)&borrowed3;
@@ -274833,7 +275496,7 @@ goto L42;
 S_MIR_LABEL(42);
 goto L43;
 S_MIR_LABEL(43);
-s[12] = f338(v[5], s[10]);
+s[12] = f342(v[5], s[10]);
 goto L44;
 S_MIR_LABEL(44);
 store_string(&s[10], (S_String *){0});
@@ -274864,7 +275527,7 @@ goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-s[13] = f339(borrowed0, borrowed2, borrowed3, borrowed4, borrowed43);
+s[13] = f343(borrowed0, borrowed2, borrowed3, borrowed4, borrowed43);
 goto L58;
 S_MIR_LABEL(58);
 s[14] = s_string_concat(s[12], s[13]);
@@ -274940,7 +275603,7 @@ goto L82;
 S_MIR_LABEL(82);
 goto L83;
 S_MIR_LABEL(83);
-s[22] = f338(v[13], s[20]);
+s[22] = f342(v[13], s[20]);
 goto L84;
 S_MIR_LABEL(84);
 store_string(&s[20], (S_String *){0});
@@ -274979,8 +275642,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[26] = (S_String *){0};
 return result; }
 }
-static inline S_String *f343(R87 p0) {
-S_MIR_FUNCTION(343)
+static inline S_String *f347(R87 p0) {
+S_MIR_FUNCTION(347)
 R87 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed5; (void)&borrowed5;
 S_Array_i64 *borrowed11; (void)&borrowed11;
@@ -275075,7 +275738,7 @@ goto L26;
 S_MIR_LABEL(26);
 goto L27;
 S_MIR_LABEL(27);
-s[1] = f336(borrowed0, v[9]);
+s[1] = f340(borrowed0, v[9]);
 goto L28;
 S_MIR_LABEL(28);
 goto L29;
@@ -275135,8 +275798,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[6] = (S_String *){0};
 return result; }
 }
-static inline S_String *f344(S_Array_i64 *p0) {
-S_MIR_FUNCTION(344)
+static inline S_String *f348(S_Array_i64 *p0) {
+S_MIR_FUNCTION(348)
 S_Array_i64 *borrowed0; (void)&borrowed0;
 uint64_t v[7]; (void)v;
 S_Array *b[5]; (void)b;
@@ -275237,8 +275900,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[2] = (S_String *){0};
 return result; }
 }
-static inline S_String *f345(R87 p0, S_Array *p1) {
-S_MIR_FUNCTION(345)
+static inline S_String *f349(R87 p0, S_Array *p1) {
+S_MIR_FUNCTION(349)
 R87 borrowed0; (void)&borrowed0;
 S_Array *borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed4; (void)&borrowed4;
@@ -275443,8 +276106,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[18] = (S_String *){0};
 return result; }
 }
-static inline S_String *f346(R131 p0, bool p1, bool p2, S_Array_i64 *p3) {
-S_MIR_FUNCTION(346)
+static inline S_String *f350(R131 p0, bool p1, bool p2, S_Array_i64 *p3) {
+S_MIR_FUNCTION(350)
 R131 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed3; (void)&borrowed3;
 S_Array_i64 *borrowed40; (void)&borrowed40;
@@ -275587,7 +276250,7 @@ goto L48;
 S_MIR_LABEL(48);
 goto L49;
 S_MIR_LABEL(49);
-s[21] = f344(borrowed40);
+s[21] = f348(borrowed40);
 goto L50;
 S_MIR_LABEL(50);
 goto L51;
@@ -275606,7 +276269,7 @@ goto L56;
 S_MIR_LABEL(56);
 goto L57;
 S_MIR_LABEL(57);
-s[25] = f344(borrowed47);
+s[25] = f348(borrowed47);
 goto L58;
 S_MIR_LABEL(58);
 goto L59;
@@ -275620,7 +276283,7 @@ goto L62;
 S_MIR_LABEL(62);
 goto L63;
 S_MIR_LABEL(63);
-s[29] = f344(borrowed3);
+s[29] = f348(borrowed3);
 goto L64;
 S_MIR_LABEL(64);
 goto L65;
@@ -275690,8 +276353,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[32] = (S_String *){0};
 return result; }
 }
-static inline R352 f347(U81 p0) {
-S_MIR_FUNCTION(347)
+static inline R352 f351(U81 p0) {
+S_MIR_FUNCTION(351)
 U81 borrowed0; (void)&borrowed0;
 uint64_t v[241]; (void)v;
 S_Array_i64 *a[1]; (void)a;
@@ -276593,8 +277256,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r352[20] = (R352 ){0};
 return result; }
 }
-static inline uint64_t f348(R87 p0, R23 p1) {
-S_MIR_FUNCTION(348)
+static inline uint64_t f352(R87 p0, R23 p1) {
+S_MIR_FUNCTION(352)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed3; (void)&borrowed3;
@@ -276989,7 +277652,7 @@ goto L124;
 S_MIR_LABEL(124);
 goto L125;
 S_MIR_LABEL(125);
-r352[0] = f347(u81[0]);
+r352[0] = f351(u81[0]);
 goto L126;
 S_MIR_LABEL(126);
 store_U81(&u81[0], (U81 ){0});
@@ -279233,8 +279896,8 @@ goto L928;
 S_MIR_LABEL(928);
 goto L912;
 }
-static inline S_String *f349(uint64_t p0, bool p1) {
-S_MIR_FUNCTION(349)
+static inline S_String *f353(uint64_t p0, bool p1) {
+S_MIR_FUNCTION(353)
 uint64_t v[5]; (void)v;
 S_String *s[12]; (void)s;
 #ifdef SIRIUS_ARC_AUDIT
@@ -279330,8 +279993,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[10] = (S_String *){0};
 return result; }
 }
-static inline S_String *f350(uint64_t p0, S_String *p1) {
-S_MIR_FUNCTION(350)
+static inline S_String *f354(uint64_t p0, S_String *p1) {
+S_MIR_FUNCTION(354)
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[7]; (void)v;
 S_String *s[11]; (void)s;
@@ -279451,8 +280114,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[9] = (S_String *){0};
 return result; }
 }
-static inline S_String *f351(R23 p0, S_String *p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Array_i64 *p5, S_Array *p6, bool p7) {
-S_MIR_FUNCTION(351)
+static inline S_String *f355(R23 p0, S_String *p1, uint64_t p2, uint64_t p3, uint64_t p4, S_Array_i64 *p5, S_Array *p6, bool p7) {
+S_MIR_FUNCTION(355)
 R23 borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed5; (void)&borrowed5;
@@ -279598,7 +280261,7 @@ goto L43;
 S_MIR_LABEL(43);
 goto L44;
 S_MIR_LABEL(44);
-s[10] = f301(s[0], s[2], s[8], v[19]);
+s[10] = f305(s[0], s[2], s[8], v[19]);
 goto L45;
 S_MIR_LABEL(45);
 store_string(&s[0], (S_String *){0});
@@ -279664,7 +280327,7 @@ goto L65;
 S_MIR_LABEL(65);
 goto L66;
 S_MIR_LABEL(66);
-s[16] = f350(v[25], s[14]);
+s[16] = f354(v[25], s[14]);
 goto L67;
 S_MIR_LABEL(67);
 store_string(&s[14], (S_String *){0});
@@ -279698,7 +280361,7 @@ goto L78;
 S_MIR_LABEL(78);
 goto L79;
 S_MIR_LABEL(79);
-s[20] = f350(v[29], s[18]);
+s[20] = f354(v[29], s[18]);
 goto L80;
 S_MIR_LABEL(80);
 store_string(&s[18], (S_String *){0});
@@ -279791,7 +280454,7 @@ goto L115;
 S_MIR_LABEL(115);
 goto L116;
 S_MIR_LABEL(116);
-s[36] = f301(s[21], s[23], s[34], v[34]);
+s[36] = f305(s[21], s[23], s[34], v[34]);
 goto L117;
 S_MIR_LABEL(117);
 store_string(&s[21], (S_String *){0});
@@ -279890,7 +280553,7 @@ goto L152;
 S_MIR_LABEL(152);
 goto L153;
 S_MIR_LABEL(153);
-s[53] = f301(s[38], s[40], s[51], v[37]);
+s[53] = f305(s[38], s[40], s[51], v[37]);
 goto L154;
 S_MIR_LABEL(154);
 store_string(&s[38], (S_String *){0});
@@ -279910,8 +280573,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[53] = (S_String *){0};
 return result; }
 }
-static inline S_String *f352(S_Array *p0, uint64_t p1) {
-S_MIR_FUNCTION(352)
+static inline S_String *f356(S_Array *p0, uint64_t p1) {
+S_MIR_FUNCTION(356)
 S_Array *borrowed0; (void)&borrowed0;
 uint64_t v[4]; (void)v;
 S_Array *b[1]; (void)b;
@@ -279992,8 +280655,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline S_String *f353(uint64_t p0, S_Array *p1, bool p2) {
-S_MIR_FUNCTION(353)
+static inline S_String *f357(uint64_t p0, S_Array *p1, bool p2) {
+S_MIR_FUNCTION(357)
 S_Array *borrowed1; (void)&borrowed1;
 S_String *borrowed6; (void)&borrowed6;
 uint64_t v[5]; (void)v;
@@ -280119,8 +280782,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[10] = (S_String *){0};
 return result; }
 }
-static inline S_String *f354(uint64_t p0, S_String *p1) {
-S_MIR_FUNCTION(354)
+static inline S_String *f358(uint64_t p0, S_String *p1) {
+S_MIR_FUNCTION(358)
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[4]; (void)v;
 S_String *s[6]; (void)s;
@@ -280196,8 +280859,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline S_String *f355(S_String *p0, S_String *p1, S_Array_i64 *p2, uint64_t p3, R23 p4, bool p5) {
-S_MIR_FUNCTION(355)
+static inline S_String *f359(S_String *p0, S_String *p1, S_Array_i64 *p2, uint64_t p3, R23 p4, bool p5) {
+S_MIR_FUNCTION(359)
 S_String *borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_Array_i64 *borrowed2; (void)&borrowed2;
@@ -280450,7 +281113,7 @@ goto L84;
 S_MIR_LABEL(84);
 goto L85;
 S_MIR_LABEL(85);
-s[18] = f293(v[14], borrowed4);
+s[18] = f297(v[14], borrowed4);
 goto L86;
 S_MIR_LABEL(86);
 goto L87;
@@ -280996,7 +281659,7 @@ goto L286;
 S_MIR_LABEL(286);
 goto L287;
 S_MIR_LABEL(287);
-s[82] = f292(v[37]);
+s[82] = f296(v[37]);
 goto L288;
 S_MIR_LABEL(288);
 goto L289;
@@ -281285,7 +281948,7 @@ goto L391;
 S_MIR_LABEL(391);
 goto L392;
 S_MIR_LABEL(392);
-s[116] = f309(borrowed4, v[50]);
+s[116] = f313(borrowed4, v[50]);
 goto L393;
 S_MIR_LABEL(393);
 goto L394;
@@ -281399,7 +282062,7 @@ goto L429;
 S_MIR_LABEL(429);
 goto L430;
 S_MIR_LABEL(430);
-s[127] = f293(v[53], borrowed4);
+s[127] = f297(v[53], borrowed4);
 goto L431;
 S_MIR_LABEL(431);
 goto L432;
@@ -281493,8 +282156,8 @@ goto L463;
 S_MIR_LABEL(463);
 goto L369;
 }
-static inline S_String *f356(uint64_t p0, R23 p1) {
-S_MIR_FUNCTION(356)
+static inline S_String *f360(uint64_t p0, R23 p1) {
+S_MIR_FUNCTION(360)
 R23 borrowed1; (void)&borrowed1;
 S_String *borrowed21; (void)&borrowed21;
 S_String *borrowed25; (void)&borrowed25;
@@ -281636,7 +282299,7 @@ goto L46;
 S_MIR_LABEL(46);
 goto L47;
 S_MIR_LABEL(47);
-s[4] = f355(s[1], borrowed25, a[1], v[9], borrowed1, v[11]);
+s[4] = f359(s[1], borrowed25, a[1], v[9], borrowed1, v[11]);
 goto L48;
 S_MIR_LABEL(48);
 store_string(&s[1], (S_String *){0});
@@ -281656,8 +282319,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[4] = (S_String *){0};
 return result; }
 }
-static inline S_String *f357(R89 p0) {
-S_MIR_FUNCTION(357)
+static inline S_String *f361(R89 p0) {
+S_MIR_FUNCTION(361)
 R89 borrowed0; (void)&borrowed0;
 S_Array *borrowed6; (void)&borrowed6;
 S_Array *borrowed15; (void)&borrowed15;
@@ -281837,7 +282500,7 @@ goto L52;
 S_MIR_LABEL(52);
 goto L53;
 S_MIR_LABEL(53);
-v[21] = f360(b[1], v[19]);
+v[21] = f364(b[1], v[19]);
 goto L54;
 S_MIR_LABEL(54);
 v[22] = !v[21];
@@ -281877,7 +282540,7 @@ goto L67;
 S_MIR_LABEL(67);
 goto L68;
 S_MIR_LABEL(68);
-s[0] = f356(v[25], borrowed53);
+s[0] = f360(v[25], borrowed53);
 goto L69;
 S_MIR_LABEL(69);
 { S_Array *receiver = b[3]; b[3] = NULL;
@@ -282157,8 +282820,8 @@ goto L194;
 S_MIR_LABEL(194);
 goto L172;
 }
-static inline S_String *f358(R89 p0) {
-S_MIR_FUNCTION(358)
+static inline S_String *f362(R89 p0) {
+S_MIR_FUNCTION(362)
 R89 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Array *borrowed13; (void)&borrowed13;
@@ -282969,7 +283632,7 @@ goto L293;
 S_MIR_LABEL(293);
 goto L294;
 S_MIR_LABEL(294);
-s[7] = f293(v[157], borrowed181);
+s[7] = f297(v[157], borrowed181);
 goto L295;
 S_MIR_LABEL(295);
 goto L296;
@@ -283032,7 +283695,7 @@ goto L316;
 S_MIR_LABEL(316);
 goto L317;
 S_MIR_LABEL(317);
-s[10] = f293(v[159], borrowed181);
+s[10] = f297(v[159], borrowed181);
 goto L318;
 S_MIR_LABEL(318);
 goto L319;
@@ -283422,8 +284085,8 @@ goto L450;
 S_MIR_LABEL(450);
 goto L421;
 }
-static inline S_String *f359(R89 p0) {
-S_MIR_FUNCTION(359)
+static inline S_String *f363(R89 p0) {
+S_MIR_FUNCTION(363)
 R89 borrowed0; (void)&borrowed0;
 S_Array *borrowed6; (void)&borrowed6;
 S_Array *borrowed15; (void)&borrowed15;
@@ -283705,7 +284368,7 @@ goto L91;
 S_MIR_LABEL(91);
 goto L92;
 S_MIR_LABEL(92);
-s[8] = f355(s[2], s[6], borrowed58, v[25], borrowed64, v[27]);
+s[8] = f359(s[2], s[6], borrowed58, v[25], borrowed64, v[27]);
 goto L93;
 S_MIR_LABEL(93);
 store_string(&s[2], (S_String *){0});
@@ -283994,8 +284657,8 @@ goto L221;
 S_MIR_LABEL(221);
 goto L199;
 }
-static inline bool f360(S_Array *p0, uint64_t p1) {
-S_MIR_FUNCTION(360)
+static inline bool f364(S_Array *p0, uint64_t p1) {
+S_MIR_FUNCTION(364)
 S_Array *borrowed0; (void)&borrowed0;
 uint64_t v[14]; (void)v;
 #ifdef SIRIUS_ARC_AUDIT
@@ -284077,8 +284740,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 { bool result = v[12];
 return result; }
 }
-static inline S_String *f361(R114 p0, bool p1) {
-S_MIR_FUNCTION(361)
+static inline S_String *f365(R114 p0, bool p1) {
+S_MIR_FUNCTION(365)
 R114 borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed9; (void)&borrowed9;
 S_Array_i64 *borrowed39; (void)&borrowed39;
@@ -284212,7 +284875,7 @@ goto L39;
 S_MIR_LABEL(39);
 goto L40;
 S_MIR_LABEL(40);
-s[3] = f353(v[11], b[1], v[13]);
+s[3] = f357(v[11], b[1], v[13]);
 goto L41;
 S_MIR_LABEL(41);
 store_managed_array(&b[1], (S_Array *){0});
@@ -284479,8 +285142,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 s[28] = (S_String *){0};
 return result; }
 }
-static inline S_String *f362(S_Array *p0, S_Array_i64 *p1, uint64_t p2, bool p3, bool p4) {
-S_MIR_FUNCTION(362)
+static inline S_String *f366(S_Array *p0, S_Array_i64 *p1, uint64_t p2, bool p3, bool p4) {
+S_MIR_FUNCTION(366)
 S_Array *borrowed0; (void)&borrowed0;
 S_Array_i64 *borrowed1; (void)&borrowed1;
 uint64_t v[33]; (void)v;
@@ -284873,7 +285536,7 @@ goto L133;
 S_MIR_LABEL(133);
 goto L134;
 S_MIR_LABEL(134);
-s[38] = f361(r114[0], v[27]);
+s[38] = f365(r114[0], v[27]);
 goto L135;
 S_MIR_LABEL(135);
 store_R114(&r114[0], (R114 ){0});
@@ -285065,8 +285728,8 @@ goto L199;
 S_MIR_LABEL(199);
 goto L163;
 }
-static inline S_String *f363(R87 p0, R23 p1) {
-S_MIR_FUNCTION(363)
+static inline S_String *f367(R87 p0, R23 p1) {
+S_MIR_FUNCTION(367)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_Array *borrowed26; (void)&borrowed26;
@@ -285352,7 +286015,7 @@ goto L88;
 S_MIR_LABEL(88);
 goto L89;
 S_MIR_LABEL(89);
-s[17] = f309(borrowed1, v[16]);
+s[17] = f313(borrowed1, v[16]);
 goto L90;
 S_MIR_LABEL(90);
 goto L91;
@@ -285975,7 +286638,7 @@ goto L314;
 S_MIR_LABEL(314);
 goto L315;
 S_MIR_LABEL(315);
-s[67] = f352(borrowed26, v[70]);
+s[67] = f356(borrowed26, v[70]);
 goto L316;
 S_MIR_LABEL(316);
 goto L317;
@@ -286373,7 +287036,7 @@ goto L464;
 S_MIR_LABEL(464);
 goto L465;
 S_MIR_LABEL(465);
-s[110] = f361(r114[0], v[89]);
+s[110] = f365(r114[0], v[89]);
 goto L466;
 S_MIR_LABEL(466);
 store_R114(&r114[0], (R114 ){0});
@@ -287302,7 +287965,7 @@ goto L799;
 S_MIR_LABEL(799);
 goto L800;
 S_MIR_LABEL(800);
-s[199] = f362(borrowed26, borrowed29, v[151], v[153], v[155]);
+s[199] = f366(borrowed26, borrowed29, v[151], v[153], v[155]);
 goto L801;
 S_MIR_LABEL(801);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -287353,7 +288016,7 @@ goto L817;
 S_MIR_LABEL(817);
 goto L818;
 S_MIR_LABEL(818);
-s[201] = f362(borrowed26, borrowed29, v[157], v[159], v[161]);
+s[201] = f366(borrowed26, borrowed29, v[157], v[159], v[161]);
 goto L819;
 S_MIR_LABEL(819);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -287406,7 +288069,7 @@ goto L836;
 S_MIR_LABEL(836);
 goto L837;
 S_MIR_LABEL(837);
-s[203] = f362(borrowed26, borrowed29, v[163], v[165], v[167]);
+s[203] = f366(borrowed26, borrowed29, v[163], v[165], v[167]);
 goto L838;
 S_MIR_LABEL(838);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -287528,7 +288191,7 @@ goto L880;
 S_MIR_LABEL(880);
 goto L881;
 S_MIR_LABEL(881);
-s[208] = f288(borrowed1, v[185], s[206]);
+s[208] = f292(borrowed1, v[185], s[206]);
 goto L882;
 S_MIR_LABEL(882);
 store_string(&s[206], (S_String *){0});
@@ -287718,8 +288381,8 @@ goto L945;
 S_MIR_LABEL(945);
 goto L918;
 }
-static inline S_String *f364(R87 p0, R23 p1, S_Array *p2, S_Array_i64 *p3) {
-S_MIR_FUNCTION(364)
+static inline S_String *f368(R87 p0, R23 p1, S_Array *p2, S_Array_i64 *p3) {
+S_MIR_FUNCTION(368)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed1; (void)&borrowed1;
 S_Array *borrowed2; (void)&borrowed2;
@@ -289131,7 +289794,7 @@ goto L480;
 S_MIR_LABEL(480);
 goto L481;
 S_MIR_LABEL(481);
-s[26] = f309(borrowed1, v[322]);
+s[26] = f313(borrowed1, v[322]);
 goto L482;
 S_MIR_LABEL(482);
 goto L483;
@@ -289294,7 +289957,7 @@ goto L540;
 S_MIR_LABEL(540);
 goto L541;
 S_MIR_LABEL(541);
-s[41] = f309(borrowed1, v[341]);
+s[41] = f313(borrowed1, v[341]);
 goto L542;
 S_MIR_LABEL(542);
 goto L543;
@@ -290189,8 +290852,8 @@ goto L860;
 S_MIR_LABEL(860);
 goto L842;
 }
-static inline R353 f365(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R349 p4, R99 p5, bool p6, R130 p7, R351 p8, R133 p9, S_Dict *p10, S_String *p11, bool p12, bool p13, S_Array_i64 *p14) {
-S_MIR_FUNCTION(365)
+static inline R353 f369(R87 p0, uint64_t p1, R23 p2, S_Array *p3, R349 p4, R99 p5, bool p6, R130 p7, R351 p8, R133 p9, S_Dict *p10, S_String *p11, bool p12, bool p13, S_Array_i64 *p14) {
+S_MIR_FUNCTION(369)
 R87 borrowed0; (void)&borrowed0;
 R23 borrowed2; (void)&borrowed2;
 S_Array *borrowed3; (void)&borrowed3;
@@ -290653,7 +291316,7 @@ goto L94;
 S_MIR_LABEL(94);
 goto L95;
 S_MIR_LABEL(95);
-s[4] = f363(borrowed0, borrowed2);
+s[4] = f367(borrowed0, borrowed2);
 goto L96;
 S_MIR_LABEL(96);
 goto L97;
@@ -290723,7 +291386,7 @@ goto L121;
 S_MIR_LABEL(121);
 goto L122;
 S_MIR_LABEL(122);
-s[8] = f364(borrowed0, borrowed2, borrowed3, borrowed14);
+s[8] = f368(borrowed0, borrowed2, borrowed3, borrowed14);
 goto L123;
 S_MIR_LABEL(123);
 goto L124;
@@ -290816,7 +291479,7 @@ goto L155;
 S_MIR_LABEL(155);
 goto L156;
 S_MIR_LABEL(156);
-v[51] = f348(borrowed0, borrowed2);
+v[51] = f352(borrowed0, borrowed2);
 goto L157;
 S_MIR_LABEL(157);
 v[52] = v[51];
@@ -290859,7 +291522,7 @@ goto L171;
 S_MIR_LABEL(171);
 goto L172;
 S_MIR_LABEL(172);
-v[62] = f282(borrowed2, v[58], v[60]);
+v[62] = f286(borrowed2, v[58], v[60]);
 goto L173;
 S_MIR_LABEL(173);
 v[56] = v[62];
@@ -290900,7 +291563,7 @@ goto L187;
 S_MIR_LABEL(187);
 goto L188;
 S_MIR_LABEL(188);
-s[11] = f349(v[64], v[69]);
+s[11] = f353(v[64], v[69]);
 goto L189;
 S_MIR_LABEL(189);
 goto L190;
@@ -290926,7 +291589,7 @@ goto L198;
 S_MIR_LABEL(198);
 goto L199;
 S_MIR_LABEL(199);
-s[13] = f326(borrowed0, v[71], borrowed2);
+s[13] = f330(borrowed0, v[71], borrowed2);
 goto L200;
 S_MIR_LABEL(200);
 s[14] = s_string_from_bytes("\040\173\012", 3);
@@ -291002,7 +291665,7 @@ goto L229;
 S_MIR_LABEL(229);
 goto L230;
 S_MIR_LABEL(230);
-s[25] = f310(borrowed0, borrowed2, borrowed4, v[74]);
+s[25] = f314(borrowed0, borrowed2, borrowed4, v[74]);
 goto L231;
 S_MIR_LABEL(231);
 goto L232;
@@ -291126,7 +291789,7 @@ goto L273;
 S_MIR_LABEL(273);
 goto L274;
 S_MIR_LABEL(274);
-s[29] = f345(borrowed0, borrowed19);
+s[29] = f349(borrowed0, borrowed19);
 goto L275;
 S_MIR_LABEL(275);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -291249,7 +291912,7 @@ goto L318;
 S_MIR_LABEL(318);
 goto L319;
 S_MIR_LABEL(319);
-s[37] = f340(borrowed0, v[100], borrowed2, borrowed19, borrowed8);
+s[37] = f344(borrowed0, v[100], borrowed2, borrowed19, borrowed8);
 goto L320;
 S_MIR_LABEL(320);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -291403,7 +292066,7 @@ goto L375;
 S_MIR_LABEL(375);
 goto L376;
 S_MIR_LABEL(376);
-s[40] = f341(borrowed0, v[112], borrowed2, borrowed19, borrowed8, r128[0], v[115]);
+s[40] = f345(borrowed0, v[112], borrowed2, borrowed19, borrowed8, r128[0], v[115]);
 goto L377;
 S_MIR_LABEL(377);
 store_R128(&r128[0], (R128 ){0});
@@ -291643,7 +292306,7 @@ goto L461;
 S_MIR_LABEL(461);
 goto L462;
 S_MIR_LABEL(462);
-s[41] = f346(r131[0], v[155], v[157], a[7]);
+s[41] = f350(r131[0], v[155], v[157], a[7]);
 goto L463;
 S_MIR_LABEL(463);
 store_R131(&r131[0], (R131 ){0});
@@ -291987,7 +292650,7 @@ goto L581;
 S_MIR_LABEL(581);
 goto L582;
 S_MIR_LABEL(582);
-s[79] = f293(v[189], borrowed2);
+s[79] = f297(v[189], borrowed2);
 goto L583;
 S_MIR_LABEL(583);
 goto L584;
@@ -292006,7 +292669,7 @@ goto L589;
 S_MIR_LABEL(589);
 goto L590;
 S_MIR_LABEL(590);
-s[83] = f293(v[191], borrowed2);
+s[83] = f297(v[191], borrowed2);
 goto L591;
 S_MIR_LABEL(591);
 goto L592;
@@ -292141,7 +292804,7 @@ goto L643;
 S_MIR_LABEL(643);
 goto L644;
 S_MIR_LABEL(644);
-s[106] = f301(s[74], s[76], s[104], v[193]);
+s[106] = f305(s[74], s[76], s[104], v[193]);
 goto L645;
 S_MIR_LABEL(645);
 store_string(&s[74], (S_String *){0});
@@ -292188,7 +292851,7 @@ goto L660;
 S_MIR_LABEL(660);
 goto L661;
 S_MIR_LABEL(661);
-s[109] = f314(borrowed2, v[195], v[197], s[107]);
+s[109] = f318(borrowed2, v[195], v[197], s[107]);
 goto L662;
 S_MIR_LABEL(662);
 store_string(&s[107], (S_String *){0});
@@ -292406,7 +293069,7 @@ goto L735;
 S_MIR_LABEL(735);
 goto L736;
 S_MIR_LABEL(736);
-s[129] = f293(v[218], borrowed2);
+s[129] = f297(v[218], borrowed2);
 goto L737;
 S_MIR_LABEL(737);
 goto L738;
@@ -292510,7 +293173,7 @@ goto L776;
 S_MIR_LABEL(776);
 {
 S_String *taken575 = s[141]; s[141] = (S_String *){0};
-s[146] = f287(borrowed2, v[225], taken575);
+s[146] = f291(borrowed2, v[225], taken575);
 }
 goto L777;
 S_MIR_LABEL(777);
@@ -292521,7 +293184,7 @@ goto L779;
 S_MIR_LABEL(779);
 goto L780;
 S_MIR_LABEL(780);
-s[148] = f302(borrowed2, v[222], s[142], s[146], v[227]);
+s[148] = f306(borrowed2, v[222], s[142], s[146], v[227]);
 goto L781;
 S_MIR_LABEL(781);
 store_string(&s[142], (S_String *){0});
@@ -292618,7 +293281,7 @@ goto L814;
 S_MIR_LABEL(814);
 goto L815;
 S_MIR_LABEL(815);
-s[149] = f332(borrowed2, borrowed609, borrowed19, v[236], v[238], v[240], v[242], v[244]);
+s[149] = f336(borrowed2, borrowed609, borrowed19, v[236], v[238], v[240], v[242], v[244]);
 goto L816;
 S_MIR_LABEL(816);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -292672,7 +293335,7 @@ goto L834;
 S_MIR_LABEL(834);
 goto L835;
 S_MIR_LABEL(835);
-s[150] = f293(v[253], borrowed2);
+s[150] = f297(v[253], borrowed2);
 goto L836;
 S_MIR_LABEL(836);
 goto L837;
@@ -292810,7 +293473,7 @@ goto L889;
 S_MIR_LABEL(889);
 {
 S_String *taken680 = s[172]; s[172] = (S_String *){0};
-s[174] = f287(borrowed2, v[259], taken680);
+s[174] = f291(borrowed2, v[259], taken680);
 }
 goto L890;
 S_MIR_LABEL(890);
@@ -292877,7 +293540,7 @@ goto L912;
 S_MIR_LABEL(912);
 goto L913;
 S_MIR_LABEL(913);
-s[182] = f302(borrowed2, v[261], s[151], s[180], v[263]);
+s[182] = f306(borrowed2, v[261], s[151], s[180], v[263]);
 goto L914;
 S_MIR_LABEL(914);
 store_string(&s[151], (S_String *){0});
@@ -292990,7 +293653,7 @@ goto L953;
 S_MIR_LABEL(953);
 {
 S_String *taken730 = s[186]; s[186] = (S_String *){0};
-s[188] = f287(borrowed2, v[275], taken730);
+s[188] = f291(borrowed2, v[275], taken730);
 }
 goto L954;
 S_MIR_LABEL(954);
@@ -293001,7 +293664,7 @@ goto L956;
 S_MIR_LABEL(956);
 goto L957;
 S_MIR_LABEL(957);
-s[190] = f302(borrowed2, v[272], s[184], s[188], v[278]);
+s[190] = f306(borrowed2, v[272], s[184], s[188], v[278]);
 goto L958;
 S_MIR_LABEL(958);
 store_string(&s[184], (S_String *){0});
@@ -293104,7 +293767,7 @@ goto L993;
 S_MIR_LABEL(993);
 goto L994;
 S_MIR_LABEL(994);
-s[195] = f302(borrowed2, v[290], s[191], s[193], v[294]);
+s[195] = f306(borrowed2, v[290], s[191], s[193], v[294]);
 goto L995;
 S_MIR_LABEL(995);
 store_string(&s[191], (S_String *){0});
@@ -293146,7 +293809,7 @@ goto L1008;
 S_MIR_LABEL(1008);
 goto L1009;
 S_MIR_LABEL(1009);
-s[199] = f293(v[297], borrowed2);
+s[199] = f297(v[297], borrowed2);
 goto L1010;
 S_MIR_LABEL(1010);
 goto L1011;
@@ -293253,7 +293916,7 @@ goto L1047;
 S_MIR_LABEL(1047);
 {
 S_String *taken806 = s[206]; s[206] = (S_String *){0};
-s[208] = f287(borrowed2, v[307], taken806);
+s[208] = f291(borrowed2, v[307], taken806);
 }
 goto L1048;
 S_MIR_LABEL(1048);
@@ -293399,7 +294062,7 @@ goto L1097;
 S_MIR_LABEL(1097);
 goto L1098;
 S_MIR_LABEL(1098);
-s[222] = f293(v[320], borrowed2);
+s[222] = f297(v[320], borrowed2);
 goto L1099;
 S_MIR_LABEL(1099);
 goto L1100;
@@ -293574,7 +294237,7 @@ goto L1158;
 S_MIR_LABEL(1158);
 goto L1159;
 S_MIR_LABEL(1159);
-s[229] = f293(v[348], borrowed2);
+s[229] = f297(v[348], borrowed2);
 goto L1160;
 S_MIR_LABEL(1160);
 goto L1161;
@@ -293601,7 +294264,7 @@ goto L1168;
 S_MIR_LABEL(1168);
 goto L1169;
 S_MIR_LABEL(1169);
-s[234] = f302(borrowed2, v[345], s[226], s[232], v[350]);
+s[234] = f306(borrowed2, v[345], s[226], s[232], v[350]);
 goto L1170;
 S_MIR_LABEL(1170);
 store_string(&s[226], (S_String *){0});
@@ -293843,7 +294506,7 @@ goto L1253;
 S_MIR_LABEL(1253);
 goto L1254;
 S_MIR_LABEL(1254);
-s[252] = f329(borrowed957, borrowed19, v[367], v[369], a[13]);
+s[252] = f333(borrowed957, borrowed19, v[367], v[369], a[13]);
 goto L1255;
 S_MIR_LABEL(1255);
 goto L1256;
@@ -293957,7 +294620,7 @@ goto L1294;
 S_MIR_LABEL(1294);
 goto L1295;
 S_MIR_LABEL(1295);
-s[259] = f293(v[386], borrowed2);
+s[259] = f297(v[386], borrowed2);
 goto L1296;
 S_MIR_LABEL(1296);
 goto L1297;
@@ -294021,7 +294684,7 @@ goto L1317;
 S_MIR_LABEL(1317);
 goto L1318;
 S_MIR_LABEL(1318);
-s[269] = f301(s[263], s[265], s[267], v[389]);
+s[269] = f305(s[263], s[265], s[267], v[389]);
 goto L1319;
 S_MIR_LABEL(1319);
 store_string(&s[263], (S_String *){0});
@@ -294101,7 +294764,7 @@ goto L1347;
 S_MIR_LABEL(1347);
 goto L1348;
 S_MIR_LABEL(1348);
-s[276] = f329(borrowed1030, borrowed19, v[392], v[394], a[18]);
+s[276] = f333(borrowed1030, borrowed19, v[392], v[394], a[18]);
 goto L1349;
 S_MIR_LABEL(1349);
 store_array(&a[18], (S_Array_i64 *){0});
@@ -294114,7 +294777,7 @@ goto L1352;
 S_MIR_LABEL(1352);
 goto L1353;
 S_MIR_LABEL(1353);
-s[278] = f301(s[272], s[274], s[276], v[396]);
+s[278] = f305(s[272], s[274], s[276], v[396]);
 goto L1354;
 S_MIR_LABEL(1354);
 store_string(&s[272], (S_String *){0});
@@ -294228,7 +294891,7 @@ goto L1393;
 S_MIR_LABEL(1393);
 goto L1394;
 S_MIR_LABEL(1394);
-s[281] = f332(borrowed2, borrowed1060, borrowed19, v[405], v[407], v[409], v[411], v[413]);
+s[281] = f336(borrowed2, borrowed1060, borrowed19, v[405], v[407], v[409], v[411], v[413]);
 goto L1395;
 S_MIR_LABEL(1395);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -294267,7 +294930,7 @@ goto L1407;
 S_MIR_LABEL(1407);
 goto L1408;
 S_MIR_LABEL(1408);
-s[282] = f293(v[418], borrowed2);
+s[282] = f297(v[418], borrowed2);
 goto L1409;
 S_MIR_LABEL(1409);
 goto L1410;
@@ -294406,7 +295069,7 @@ goto L1461;
 S_MIR_LABEL(1461);
 {
 S_String *taken1093 = s[287]; s[287] = (S_String *){0};
-s[302] = f287(borrowed2, v[425], taken1093);
+s[302] = f291(borrowed2, v[425], taken1093);
 }
 goto L1462;
 S_MIR_LABEL(1462);
@@ -294417,7 +295080,7 @@ goto L1464;
 S_MIR_LABEL(1464);
 goto L1465;
 S_MIR_LABEL(1465);
-s[304] = f302(borrowed2, v[423], s[288], s[302], v[427]);
+s[304] = f306(borrowed2, v[423], s[288], s[302], v[427]);
 goto L1466;
 S_MIR_LABEL(1466);
 store_string(&s[288], (S_String *){0});
@@ -294491,7 +295154,7 @@ goto L1489;
 S_MIR_LABEL(1489);
 goto L1490;
 S_MIR_LABEL(1490);
-r348[0] = f280(borrowed2, v[434]);
+r348[0] = f284(borrowed2, v[434]);
 goto L1491;
 S_MIR_LABEL(1491);
 goto L1492;
@@ -294574,7 +295237,7 @@ goto L1521;
 S_MIR_LABEL(1521);
 goto L1522;
 S_MIR_LABEL(1522);
-s[315] = f317(borrowed2, retain_R348(r348[1]));
+s[315] = f321(borrowed2, retain_R348(r348[1]));
 goto L1523;
 S_MIR_LABEL(1523);
 goto L1524;
@@ -294627,7 +295290,7 @@ goto L1541;
 S_MIR_LABEL(1541);
 goto L1542;
 S_MIR_LABEL(1542);
-v[445] = f282(borrowed2, v[441], v[443]);
+v[445] = f286(borrowed2, v[441], v[443]);
 goto L1543;
 S_MIR_LABEL(1543);
 if (!v[445]) goto L8880;
@@ -294685,7 +295348,7 @@ goto L1564;
 S_MIR_LABEL(1564);
 goto L1565;
 S_MIR_LABEL(1565);
-s[326] = f283(borrowed2, v[448]);
+s[326] = f287(borrowed2, v[448]);
 goto L1566;
 S_MIR_LABEL(1566);
 goto L1567;
@@ -294748,7 +295411,7 @@ goto L1588;
 S_MIR_LABEL(1588);
 goto L1589;
 S_MIR_LABEL(1589);
-s[337] = f301(s[331], s[333], s[319], v[451]);
+s[337] = f305(s[331], s[333], s[319], v[451]);
 goto L1590;
 S_MIR_LABEL(1590);
 store_string(&s[331], (S_String *){0});
@@ -294785,7 +295448,7 @@ goto L1601;
 S_MIR_LABEL(1601);
 goto L1602;
 S_MIR_LABEL(1602);
-s[340] = f313(retain_R348(r348[1]), s[338]);
+s[340] = f317(retain_R348(r348[1]), s[338]);
 goto L1603;
 S_MIR_LABEL(1603);
 store_R348(&r348[1], (R348 ){0});
@@ -294853,7 +295516,7 @@ goto L1626;
 S_MIR_LABEL(1626);
 goto L1627;
 S_MIR_LABEL(1627);
-s[350] = f301(s[341], s[343], s[348], v[455]);
+s[350] = f305(s[341], s[343], s[348], v[455]);
 goto L1628;
 S_MIR_LABEL(1628);
 store_string(&s[341], (S_String *){0});
@@ -294921,7 +295584,7 @@ goto L1648;
 S_MIR_LABEL(1648);
 goto L1649;
 S_MIR_LABEL(1649);
-r348[8] = f280(borrowed2, v[461]);
+r348[8] = f284(borrowed2, v[461]);
 goto L1650;
 S_MIR_LABEL(1650);
 goto L1651;
@@ -295069,7 +295732,7 @@ goto L1701;
 S_MIR_LABEL(1701);
 goto L1702;
 S_MIR_LABEL(1702);
-s[355] = f293(v[479], borrowed2);
+s[355] = f297(v[479], borrowed2);
 goto L1703;
 S_MIR_LABEL(1703);
 goto L1704;
@@ -295153,7 +295816,7 @@ goto L1733;
 S_MIR_LABEL(1733);
 goto L1734;
 S_MIR_LABEL(1734);
-s[366] = f293(v[484], borrowed2);
+s[366] = f297(v[484], borrowed2);
 goto L1735;
 S_MIR_LABEL(1735);
 goto L1736;
@@ -295305,7 +295968,7 @@ goto L1790;
 S_MIR_LABEL(1790);
 goto L1791;
 S_MIR_LABEL(1791);
-s[384] = f288(borrowed2, v[496], s[381]);
+s[384] = f292(borrowed2, v[496], s[381]);
 goto L1792;
 S_MIR_LABEL(1792);
 s[385] = s_string_from_bytes("\073\012", 2);
@@ -295333,7 +295996,7 @@ goto L1802;
 S_MIR_LABEL(1802);
 goto L1803;
 S_MIR_LABEL(1803);
-s[390] = f293(v[498], borrowed2);
+s[390] = f297(v[498], borrowed2);
 goto L1804;
 S_MIR_LABEL(1804);
 goto L1805;
@@ -295407,7 +296070,7 @@ goto L1829;
 S_MIR_LABEL(1829);
 goto L1830;
 S_MIR_LABEL(1830);
-s[398] = f302(borrowed2, v[500], s[394], s[396], v[503]);
+s[398] = f306(borrowed2, v[500], s[394], s[396], v[503]);
 goto L1831;
 S_MIR_LABEL(1831);
 store_string(&s[394], (S_String *){0});
@@ -295641,7 +296304,7 @@ goto L1911;
 S_MIR_LABEL(1911);
 goto L1912;
 S_MIR_LABEL(1912);
-s[412] = f293(v[524], borrowed2);
+s[412] = f297(v[524], borrowed2);
 goto L1913;
 S_MIR_LABEL(1913);
 goto L1914;
@@ -295782,7 +296445,7 @@ goto L1964;
 S_MIR_LABEL(1964);
 goto L1965;
 S_MIR_LABEL(1965);
-v[534] = f282(borrowed2, v[530], v[532]);
+v[534] = f286(borrowed2, v[530], v[532]);
 goto L1966;
 S_MIR_LABEL(1966);
 if (!v[534]) goto L2020;
@@ -295864,7 +296527,7 @@ goto L1997;
 S_MIR_LABEL(1997);
 goto L1998;
 S_MIR_LABEL(1998);
-s[443] = f283(borrowed2, v[539]);
+s[443] = f287(borrowed2, v[539]);
 goto L1999;
 S_MIR_LABEL(1999);
 goto L2000;
@@ -295906,7 +296569,7 @@ goto L2012;
 S_MIR_LABEL(2012);
 goto L2013;
 S_MIR_LABEL(2013);
-s[448] = f301(s[429], s[431], s[446], v[541]);
+s[448] = f305(s[429], s[431], s[446], v[541]);
 goto L2014;
 S_MIR_LABEL(2014);
 store_string(&s[429], (S_String *){0});
@@ -295986,7 +296649,7 @@ goto L2043;
 S_MIR_LABEL(2043);
 goto L2044;
 S_MIR_LABEL(2044);
-s[461] = f317(borrowed2, retain_R348(r348[9]));
+s[461] = f321(borrowed2, retain_R348(r348[9]));
 goto L2045;
 S_MIR_LABEL(2045);
 goto L2046;
@@ -296025,7 +296688,7 @@ goto L2057;
 S_MIR_LABEL(2057);
 goto L2058;
 S_MIR_LABEL(2058);
-s[466] = f301(s[449], s[451], s[464], v[545]);
+s[466] = f305(s[449], s[451], s[464], v[545]);
 goto L2059;
 S_MIR_LABEL(2059);
 store_string(&s[449], (S_String *){0});
@@ -296064,7 +296727,7 @@ goto L2071;
 S_MIR_LABEL(2071);
 goto L2072;
 S_MIR_LABEL(2072);
-s[469] = f313(retain_R348(r348[9]), s[467]);
+s[469] = f317(retain_R348(r348[9]), s[467]);
 goto L2073;
 S_MIR_LABEL(2073);
 store_R348(&r348[9], (R348 ){0});
@@ -296156,7 +296819,7 @@ goto L2105;
 S_MIR_LABEL(2105);
 goto L2106;
 S_MIR_LABEL(2106);
-s[483] = f301(s[470], s[472], s[481], v[550]);
+s[483] = f305(s[470], s[472], s[481], v[550]);
 goto L2107;
 S_MIR_LABEL(2107);
 store_string(&s[470], (S_String *){0});
@@ -296220,7 +296883,7 @@ goto L2131;
 S_MIR_LABEL(2131);
 goto L2132;
 S_MIR_LABEL(2132);
-b[218] = f328(borrowed2, borrowed1593, borrowed19, a[21], a[24]);
+b[218] = f332(borrowed2, borrowed1593, borrowed19, a[21], a[24]);
 goto L2133;
 S_MIR_LABEL(2133);
 goto L2134;
@@ -296239,7 +296902,7 @@ goto L2139;
 S_MIR_LABEL(2139);
 goto L2140;
 S_MIR_LABEL(2140);
-s[485] = f293(v[552], borrowed2);
+s[485] = f297(v[552], borrowed2);
 goto L2141;
 S_MIR_LABEL(2141);
 goto L2142;
@@ -296313,7 +296976,7 @@ goto L2168;
 S_MIR_LABEL(2168);
 goto L2169;
 S_MIR_LABEL(2169);
-v[559] = f282(borrowed2, v[555], v[557]);
+v[559] = f286(borrowed2, v[555], v[557]);
 goto L2170;
 S_MIR_LABEL(2170);
 if (!v[559]) goto L2211;
@@ -296380,7 +297043,7 @@ goto L2195;
 S_MIR_LABEL(2195);
 goto L2196;
 S_MIR_LABEL(2196);
-s[504] = f283(borrowed2, v[563]);
+s[504] = f287(borrowed2, v[563]);
 goto L2197;
 S_MIR_LABEL(2197);
 goto L2198;
@@ -296468,7 +297131,7 @@ goto L2228;
 S_MIR_LABEL(2228);
 goto L2229;
 S_MIR_LABEL(2229);
-s[516] = f317(borrowed2, retain_R348(r348[9]));
+s[516] = f321(borrowed2, retain_R348(r348[9]));
 goto L2230;
 S_MIR_LABEL(2230);
 goto L2231;
@@ -296522,7 +297185,7 @@ goto L2247;
 S_MIR_LABEL(2247);
 goto L2248;
 S_MIR_LABEL(2248);
-s[522] = f313(retain_R348(r348[9]), s[520]);
+s[522] = f317(retain_R348(r348[9]), s[520]);
 goto L2249;
 S_MIR_LABEL(2249);
 store_R348(&r348[9], (R348 ){0});
@@ -296600,7 +297263,7 @@ goto L2275;
 S_MIR_LABEL(2275);
 goto L2276;
 S_MIR_LABEL(2276);
-s[526] = f293(v[576], borrowed2);
+s[526] = f297(v[576], borrowed2);
 goto L2277;
 S_MIR_LABEL(2277);
 goto L2278;
@@ -296664,7 +297327,7 @@ goto L2298;
 S_MIR_LABEL(2298);
 goto L2299;
 S_MIR_LABEL(2299);
-s[536] = f301(s[530], s[532], s[534], v[579]);
+s[536] = f305(s[530], s[532], s[534], v[579]);
 goto L2300;
 S_MIR_LABEL(2300);
 store_string(&s[530], (S_String *){0});
@@ -296741,7 +297404,7 @@ goto L2325;
 S_MIR_LABEL(2325);
 goto L2326;
 S_MIR_LABEL(2326);
-r348[22] = f280(borrowed2, v[586]);
+r348[22] = f284(borrowed2, v[586]);
 goto L2327;
 S_MIR_LABEL(2327);
 goto L2328;
@@ -297071,7 +297734,7 @@ goto L2445;
 S_MIR_LABEL(2445);
 goto L2446;
 S_MIR_LABEL(2446);
-s[564] = f332(borrowed2, borrowed1816, borrowed19, v[610], v[612], v[614], v[616], v[618]);
+s[564] = f336(borrowed2, borrowed1816, borrowed19, v[610], v[612], v[614], v[616], v[618]);
 goto L2447;
 S_MIR_LABEL(2447);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -297120,7 +297783,7 @@ goto L2463;
 S_MIR_LABEL(2463);
 goto L2464;
 S_MIR_LABEL(2464);
-r348[25] = f280(borrowed2, v[624]);
+r348[25] = f284(borrowed2, v[624]);
 goto L2465;
 S_MIR_LABEL(2465);
 goto L2466;
@@ -297316,7 +297979,7 @@ goto L2537;
 S_MIR_LABEL(2537);
 goto L2538;
 S_MIR_LABEL(2538);
-s[587] = f302(borrowed2, v[638], s[565], s[585], v[640]);
+s[587] = f306(borrowed2, v[638], s[565], s[585], v[640]);
 goto L2539;
 S_MIR_LABEL(2539);
 store_string(&s[565], (S_String *){0});
@@ -297393,7 +298056,7 @@ goto L2564;
 S_MIR_LABEL(2564);
 goto L2565;
 S_MIR_LABEL(2565);
-v[650] = f282(borrowed2, v[646], v[648]);
+v[650] = f286(borrowed2, v[646], v[648]);
 goto L2566;
 S_MIR_LABEL(2566);
 if (!v[650]) goto L2604;
@@ -297589,7 +298252,7 @@ goto L2637;
 S_MIR_LABEL(2637);
 goto L2638;
 S_MIR_LABEL(2638);
-s[621] = f293(v[658], borrowed2);
+s[621] = f297(v[658], borrowed2);
 goto L2639;
 S_MIR_LABEL(2639);
 goto L2640;
@@ -297639,7 +298302,7 @@ goto L2658;
 S_MIR_LABEL(2658);
 {
 S_String *taken1991 = s[632]; s[632] = (S_String *){0};
-s[634] = f287(borrowed2, v[661], taken1991);
+s[634] = f291(borrowed2, v[661], taken1991);
 }
 goto L2659;
 S_MIR_LABEL(2659);
@@ -297714,7 +298377,7 @@ goto L2684;
 S_MIR_LABEL(2684);
 goto L2685;
 S_MIR_LABEL(2685);
-s[642] = f302(borrowed2, v[663], s[565], s[640], v[665]);
+s[642] = f306(borrowed2, v[663], s[565], s[640], v[665]);
 goto L2686;
 S_MIR_LABEL(2686);
 store_string(&s[565], (S_String *){0});
@@ -297840,7 +298503,7 @@ goto L2730;
 S_MIR_LABEL(2730);
 goto L2731;
 S_MIR_LABEL(2731);
-s[660] = f302(borrowed2, v[667], s[565], s[658], v[672]);
+s[660] = f306(borrowed2, v[667], s[565], s[658], v[672]);
 goto L2732;
 S_MIR_LABEL(2732);
 store_string(&s[565], (S_String *){0});
@@ -297978,7 +298641,7 @@ goto L2781;
 S_MIR_LABEL(2781);
 {
 S_String *taken2067 = s[666]; s[666] = (S_String *){0};
-s[671] = f287(borrowed2, v[687], taken2067);
+s[671] = f291(borrowed2, v[687], taken2067);
 }
 goto L2782;
 S_MIR_LABEL(2782);
@@ -297989,7 +298652,7 @@ goto L2784;
 S_MIR_LABEL(2784);
 goto L2785;
 S_MIR_LABEL(2785);
-s[673] = f302(borrowed2, v[684], s[667], s[671], v[689]);
+s[673] = f306(borrowed2, v[684], s[667], s[671], v[689]);
 goto L2786;
 S_MIR_LABEL(2786);
 store_string(&s[667], (S_String *){0});
@@ -298081,7 +298744,7 @@ goto L2816;
 S_MIR_LABEL(2816);
 goto L2817;
 S_MIR_LABEL(2817);
-s[677] = f283(borrowed2, v[703]);
+s[677] = f287(borrowed2, v[703]);
 goto L2818;
 S_MIR_LABEL(2818);
 goto L2819;
@@ -298221,7 +298884,7 @@ goto L2871;
 S_MIR_LABEL(2871);
 goto L2872;
 S_MIR_LABEL(2872);
-s[697] = f302(borrowed2, v[709], s[693], s[692], v[712]);
+s[697] = f306(borrowed2, v[709], s[693], s[692], v[712]);
 goto L2873;
 S_MIR_LABEL(2873);
 store_string(&s[693], (S_String *){0});
@@ -298313,7 +298976,7 @@ goto L2903;
 S_MIR_LABEL(2903);
 goto L2904;
 S_MIR_LABEL(2904);
-s[701] = f283(borrowed2, v[726]);
+s[701] = f287(borrowed2, v[726]);
 goto L2905;
 S_MIR_LABEL(2905);
 goto L2906;
@@ -298520,7 +299183,7 @@ goto L2980;
 S_MIR_LABEL(2980);
 goto L2981;
 S_MIR_LABEL(2981);
-s[721] = f332(borrowed2, borrowed2222, borrowed19, v[739], v[741], v[743], v[745], v[747]);
+s[721] = f336(borrowed2, borrowed2222, borrowed19, v[739], v[741], v[743], v[745], v[747]);
 goto L2982;
 S_MIR_LABEL(2982);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -298553,7 +299216,7 @@ goto L2992;
 S_MIR_LABEL(2992);
 goto L2993;
 S_MIR_LABEL(2993);
-r348[29] = f280(borrowed2, v[750]);
+r348[29] = f284(borrowed2, v[750]);
 goto L2994;
 S_MIR_LABEL(2994);
 goto L2995;
@@ -298656,7 +299319,7 @@ goto L3030;
 S_MIR_LABEL(3030);
 goto L3031;
 S_MIR_LABEL(3031);
-s[725] = f283(borrowed2, v[765]);
+s[725] = f287(borrowed2, v[765]);
 goto L3032;
 S_MIR_LABEL(3032);
 s[726] = s_string_concat_many(3, (const S_String *const[]){s[722], s[723], s[725]});
@@ -298730,7 +299393,7 @@ goto L3058;
 S_MIR_LABEL(3058);
 goto L3059;
 S_MIR_LABEL(3059);
-v[778] = f282(borrowed2, v[774], v[776]);
+v[778] = f286(borrowed2, v[774], v[776]);
 goto L3060;
 S_MIR_LABEL(3060);
 v[772] = v[778];
@@ -298910,7 +299573,7 @@ goto L3126;
 S_MIR_LABEL(3126);
 goto L3127;
 S_MIR_LABEL(3127);
-s[747] = f302(borrowed2, v[795], s[743], s[742], v[798]);
+s[747] = f306(borrowed2, v[795], s[743], s[742], v[798]);
 goto L3128;
 S_MIR_LABEL(3128);
 store_string(&s[743], (S_String *){0});
@@ -299091,7 +299754,7 @@ goto L3191;
 S_MIR_LABEL(3191);
 goto L3192;
 S_MIR_LABEL(3192);
-s[760] = f293(v[816], borrowed2);
+s[760] = f297(v[816], borrowed2);
 goto L3193;
 S_MIR_LABEL(3193);
 goto L3194;
@@ -299140,7 +299803,7 @@ goto L3211;
 S_MIR_LABEL(3211);
 goto L3212;
 S_MIR_LABEL(3212);
-s[772] = f293(v[820], borrowed2);
+s[772] = f297(v[820], borrowed2);
 goto L3213;
 S_MIR_LABEL(3213);
 goto L3214;
@@ -299198,7 +299861,7 @@ goto L3231;
 S_MIR_LABEL(3231);
 goto L3232;
 S_MIR_LABEL(3232);
-s[776] = f293(v[822], borrowed2);
+s[776] = f297(v[822], borrowed2);
 goto L3233;
 S_MIR_LABEL(3233);
 s[777] = s_string_from_bytes("\165\160\144\141\164\145\144\040\075\040\163\157\141\137\141\160\160\145\156\144\137\122", 22);
@@ -299299,7 +299962,7 @@ goto L3268;
 S_MIR_LABEL(3268);
 goto L3269;
 S_MIR_LABEL(3269);
-s[789] = f288(borrowed2, v[828], s[787]);
+s[789] = f292(borrowed2, v[828], s[787]);
 goto L3270;
 S_MIR_LABEL(3270);
 store_string(&s[787], (S_String *){0});
@@ -299344,7 +300007,7 @@ goto L3286;
 S_MIR_LABEL(3286);
 goto L3287;
 S_MIR_LABEL(3287);
-s[796] = f293(v[833], borrowed2);
+s[796] = f297(v[833], borrowed2);
 goto L3288;
 S_MIR_LABEL(3288);
 goto L3289;
@@ -299415,7 +300078,7 @@ goto L3312;
 S_MIR_LABEL(3312);
 goto L3313;
 S_MIR_LABEL(3313);
-s[804] = f302(borrowed2, v[835], s[800], s[802], v[838]);
+s[804] = f306(borrowed2, v[835], s[800], s[802], v[838]);
 goto L3314;
 S_MIR_LABEL(3314);
 store_string(&s[800], (S_String *){0});
@@ -299592,7 +300255,7 @@ goto L3374;
 S_MIR_LABEL(3374);
 goto L3375;
 S_MIR_LABEL(3375);
-s[824] = f293(v[848], borrowed2);
+s[824] = f297(v[848], borrowed2);
 goto L3376;
 S_MIR_LABEL(3376);
 goto L3377;
@@ -299651,7 +300314,7 @@ goto L3395;
 S_MIR_LABEL(3395);
 goto L3396;
 S_MIR_LABEL(3396);
-s[834] = f301(s[828], s[830], s[832], v[851]);
+s[834] = f305(s[828], s[830], s[832], v[851]);
 goto L3397;
 S_MIR_LABEL(3397);
 store_string(&s[828], (S_String *){0});
@@ -299711,7 +300374,7 @@ goto L3416;
 S_MIR_LABEL(3416);
 goto L3417;
 S_MIR_LABEL(3417);
-r348[33] = f280(borrowed2, v[856]);
+r348[33] = f284(borrowed2, v[856]);
 goto L3418;
 S_MIR_LABEL(3418);
 goto L3419;
@@ -299734,7 +300397,7 @@ goto L3425;
 S_MIR_LABEL(3425);
 goto L3426;
 S_MIR_LABEL(3426);
-s[838] = f293(v[858], borrowed2);
+s[838] = f297(v[858], borrowed2);
 goto L3427;
 S_MIR_LABEL(3427);
 goto L3428;
@@ -299893,7 +300556,7 @@ goto L3483;
 S_MIR_LABEL(3483);
 goto L3484;
 S_MIR_LABEL(3484);
-s[861] = f301(s[855], s[857], s[859], v[870]);
+s[861] = f305(s[855], s[857], s[859], v[870]);
 goto L3485;
 S_MIR_LABEL(3485);
 store_string(&s[855], (S_String *){0});
@@ -300001,7 +300664,7 @@ goto L3522;
 S_MIR_LABEL(3522);
 goto L3523;
 S_MIR_LABEL(3523);
-s[872] = f293(v[876], borrowed2);
+s[872] = f297(v[876], borrowed2);
 goto L3524;
 S_MIR_LABEL(3524);
 goto L3525;
@@ -300034,7 +300697,7 @@ goto L3534;
 S_MIR_LABEL(3534);
 goto L3535;
 S_MIR_LABEL(3535);
-s[877] = f301(s[863], s[865], s[875], v[878]);
+s[877] = f305(s[863], s[865], s[875], v[878]);
 goto L3536;
 S_MIR_LABEL(3536);
 store_string(&s[863], (S_String *){0});
@@ -300109,7 +300772,7 @@ goto L3561;
 S_MIR_LABEL(3561);
 goto L3562;
 S_MIR_LABEL(3562);
-s[888] = f301(s[878], s[880], s[886], v[882]);
+s[888] = f305(s[878], s[880], s[886], v[882]);
 goto L3563;
 S_MIR_LABEL(3563);
 store_string(&s[878], (S_String *){0});
@@ -300188,7 +300851,7 @@ goto L3590;
 S_MIR_LABEL(3590);
 goto L3591;
 S_MIR_LABEL(3591);
-s[899] = f301(s[889], s[891], s[897], v[886]);
+s[899] = f305(s[889], s[891], s[897], v[886]);
 goto L3592;
 S_MIR_LABEL(3592);
 store_string(&s[889], (S_String *){0});
@@ -300384,7 +301047,7 @@ goto L3659;
 S_MIR_LABEL(3659);
 goto L3660;
 S_MIR_LABEL(3660);
-s[911] = f330(borrowed2, v[906], s[905], s[907], s[909], v[911]);
+s[911] = f334(borrowed2, v[906], s[905], s[907], s[909], v[911]);
 goto L3661;
 S_MIR_LABEL(3661);
 store_string(&s[905], (S_String *){0});
@@ -300445,7 +301108,7 @@ goto L3681;
 S_MIR_LABEL(3681);
 goto L3682;
 S_MIR_LABEL(3682);
-s[915] = f293(v[916], borrowed2);
+s[915] = f297(v[916], borrowed2);
 goto L3683;
 S_MIR_LABEL(3683);
 goto L3684;
@@ -300634,7 +301297,7 @@ goto L3746;
 S_MIR_LABEL(3746);
 goto L3747;
 S_MIR_LABEL(3747);
-s[926] = f325(v[935], b[399]);
+s[926] = f329(v[935], b[399]);
 goto L3748;
 S_MIR_LABEL(3748);
 store_managed_array(&b[399], (S_Array *){0});
@@ -300644,7 +301307,7 @@ goto L3750;
 S_MIR_LABEL(3750);
 {
 S_String *taken2815 = s[926]; s[926] = (S_String *){0};
-s[928] = f287(borrowed2, v[933], taken2815);
+s[928] = f291(borrowed2, v[933], taken2815);
 }
 goto L3751;
 S_MIR_LABEL(3751);
@@ -300655,7 +301318,7 @@ goto L3753;
 S_MIR_LABEL(3753);
 goto L3754;
 S_MIR_LABEL(3754);
-s[930] = f301(s[922], s[924], s[928], v[937]);
+s[930] = f305(s[922], s[924], s[928], v[937]);
 goto L3755;
 S_MIR_LABEL(3755);
 store_string(&s[922], (S_String *){0});
@@ -300717,7 +301380,7 @@ goto L3778;
 S_MIR_LABEL(3778);
 goto L3779;
 S_MIR_LABEL(3779);
-b[412] = f328(borrowed2, borrowed2831, borrowed19, a[36], a[37]);
+b[412] = f332(borrowed2, borrowed2831, borrowed19, a[36], a[37]);
 goto L3780;
 S_MIR_LABEL(3780);
 goto L3781;
@@ -300738,7 +301401,7 @@ goto L3787;
 S_MIR_LABEL(3787);
 goto L3788;
 S_MIR_LABEL(3788);
-s[932] = f293(v[939], borrowed2);
+s[932] = f297(v[939], borrowed2);
 goto L3789;
 S_MIR_LABEL(3789);
 goto L3790;
@@ -300757,7 +301420,7 @@ goto L3795;
 S_MIR_LABEL(3795);
 goto L3796;
 S_MIR_LABEL(3796);
-s[936] = f325(v[941], b[412]);
+s[936] = f329(v[941], b[412]);
 goto L3797;
 S_MIR_LABEL(3797);
 store_managed_array(&b[412], (S_Array *){0});
@@ -300865,7 +301528,7 @@ goto L3834;
 S_MIR_LABEL(3834);
 goto L3835;
 S_MIR_LABEL(3835);
-s[943] = f293(v[954], borrowed2);
+s[943] = f297(v[954], borrowed2);
 goto L3836;
 S_MIR_LABEL(3836);
 goto L3837;
@@ -300933,7 +301596,7 @@ goto L3859;
 S_MIR_LABEL(3859);
 goto L3860;
 S_MIR_LABEL(3860);
-s[951] = f302(borrowed2, v[956], s[947], s[949], v[959]);
+s[951] = f306(borrowed2, v[956], s[947], s[949], v[959]);
 goto L3861;
 S_MIR_LABEL(3861);
 store_string(&s[947], (S_String *){0});
@@ -301391,7 +302054,7 @@ goto L4019;
 S_MIR_LABEL(4019);
 goto L4020;
 S_MIR_LABEL(4020);
-s[991] = f327(borrowed2, v[998], s[985], v[1001], s[987], v[1004], s[989], v[1007]);
+s[991] = f331(borrowed2, v[998], s[985], v[1001], s[987], v[1004], s[989], v[1007]);
 goto L4021;
 S_MIR_LABEL(4021);
 store_string(&s[985], (S_String *){0});
@@ -301503,7 +302166,7 @@ goto L4061;
 S_MIR_LABEL(4061);
 {
 S_String *taken3032 = s[997]; s[997] = (S_String *){0};
-s[1002] = f287(borrowed2, v[1017], taken3032);
+s[1002] = f291(borrowed2, v[1017], taken3032);
 }
 goto L4062;
 S_MIR_LABEL(4062);
@@ -301514,7 +302177,7 @@ goto L4064;
 S_MIR_LABEL(4064);
 goto L4065;
 S_MIR_LABEL(4065);
-s[1004] = f302(borrowed2, v[1014], s[998], s[1002], v[1019]);
+s[1004] = f306(borrowed2, v[1014], s[998], s[1002], v[1019]);
 goto L4066;
 S_MIR_LABEL(4066);
 store_string(&s[998], (S_String *){0});
@@ -301622,7 +302285,7 @@ goto L4102;
 S_MIR_LABEL(4102);
 goto L4103;
 S_MIR_LABEL(4103);
-s[1005] = f331(borrowed2, borrowed0, borrowed19, v[1027], a[45], v[1029], v[1031], v[1033], a[48]);
+s[1005] = f335(borrowed2, borrowed0, borrowed19, v[1027], a[45], v[1029], v[1031], v[1033], a[48]);
 goto L4104;
 S_MIR_LABEL(4104);
 store_array(&a[45], (S_Array_i64 *){0});
@@ -301983,7 +302646,7 @@ goto L4236;
 S_MIR_LABEL(4236);
 goto L4237;
 S_MIR_LABEL(4237);
-s[1041] = f302(borrowed2, v[1062], s[1036], s[1039], v[1065]);
+s[1041] = f306(borrowed2, v[1062], s[1036], s[1039], v[1065]);
 goto L4238;
 S_MIR_LABEL(4238);
 store_string(&s[1036], (S_String *){0});
@@ -302025,7 +302688,7 @@ goto L4251;
 S_MIR_LABEL(4251);
 goto L4252;
 S_MIR_LABEL(4252);
-s[1045] = f293(v[1068], borrowed2);
+s[1045] = f297(v[1068], borrowed2);
 goto L4253;
 S_MIR_LABEL(4253);
 goto L4254;
@@ -302158,7 +302821,7 @@ goto L4302;
 S_MIR_LABEL(4302);
 {
 S_String *taken3224 = s[1055]; s[1055] = (S_String *){0};
-s[1060] = f287(borrowed2, v[1081], taken3224);
+s[1060] = f291(borrowed2, v[1081], taken3224);
 }
 goto L4303;
 S_MIR_LABEL(4303);
@@ -302169,7 +302832,7 @@ goto L4305;
 S_MIR_LABEL(4305);
 goto L4306;
 S_MIR_LABEL(4306);
-s[1062] = f302(borrowed2, v[1079], s[1053], s[1060], v[1083]);
+s[1062] = f306(borrowed2, v[1079], s[1053], s[1060], v[1083]);
 goto L4307;
 S_MIR_LABEL(4307);
 store_string(&s[1053], (S_String *){0});
@@ -302345,7 +303008,7 @@ goto L4365;
 S_MIR_LABEL(4365);
 goto L4366;
 S_MIR_LABEL(4366);
-s[1064] = f293(v[1104], borrowed2);
+s[1064] = f297(v[1104], borrowed2);
 goto L4367;
 S_MIR_LABEL(4367);
 s[1065] = s_string_from_bytes("\164\141\153\145\156", 5);
@@ -302405,7 +303068,7 @@ goto L4389;
 S_MIR_LABEL(4389);
 goto L4390;
 S_MIR_LABEL(4390);
-s[1079] = f293(v[1109], borrowed2);
+s[1079] = f297(v[1109], borrowed2);
 goto L4391;
 S_MIR_LABEL(4391);
 goto L4392;
@@ -302641,7 +303304,7 @@ goto L4474;
 S_MIR_LABEL(4474);
 {
 S_String *taken3336 = s[1084]; s[1084] = (S_String *){0};
-s[1091] = f287(borrowed2, v[1138], taken3336);
+s[1091] = f291(borrowed2, v[1138], taken3336);
 }
 goto L4475;
 S_MIR_LABEL(4475);
@@ -302778,7 +303441,7 @@ goto L4524;
 S_MIR_LABEL(4524);
 {
 S_String *taken3393 = s[1094]; s[1094] = (S_String *){0};
-s[1097] = f287(borrowed2, v[1156], taken3393);
+s[1097] = f291(borrowed2, v[1156], taken3393);
 }
 goto L4525;
 S_MIR_LABEL(4525);
@@ -302911,7 +303574,7 @@ goto L4574;
 S_MIR_LABEL(4574);
 goto L4575;
 S_MIR_LABEL(4575);
-s[1113] = f302(borrowed2, v[1160], s[1109], s[1108], v[1163]);
+s[1113] = f306(borrowed2, v[1160], s[1109], s[1108], v[1163]);
 goto L4576;
 S_MIR_LABEL(4576);
 store_string(&s[1109], (S_String *){0});
@@ -303090,7 +303753,7 @@ goto L4636;
 S_MIR_LABEL(4636);
 goto L4637;
 S_MIR_LABEL(4637);
-s[1127] = f293(v[1179], borrowed2);
+s[1127] = f297(v[1179], borrowed2);
 goto L4638;
 S_MIR_LABEL(4638);
 goto L4639;
@@ -303153,7 +303816,7 @@ goto L4659;
 S_MIR_LABEL(4659);
 goto L4660;
 S_MIR_LABEL(4660);
-s[1135] = f302(borrowed2, v[1181], s[1131], s[1133], v[1184]);
+s[1135] = f306(borrowed2, v[1181], s[1131], s[1133], v[1184]);
 goto L4661;
 S_MIR_LABEL(4661);
 store_string(&s[1131], (S_String *){0});
@@ -303257,7 +303920,7 @@ goto L4697;
 S_MIR_LABEL(4697);
 goto L4698;
 S_MIR_LABEL(4698);
-s[1147] = f302(borrowed2, v[1190], s[1138], s[1145], v[1193]);
+s[1147] = f306(borrowed2, v[1190], s[1138], s[1145], v[1193]);
 goto L4699;
 S_MIR_LABEL(4699);
 store_string(&s[1138], (S_String *){0});
@@ -303313,7 +303976,7 @@ goto L4718;
 S_MIR_LABEL(4718);
 {
 S_String *taken3557 = s[1148]; s[1148] = (S_String *){0};
-s[1150] = f287(borrowed2, v[1199], taken3557);
+s[1150] = f291(borrowed2, v[1199], taken3557);
 }
 goto L4719;
 S_MIR_LABEL(4719);
@@ -303400,7 +304063,7 @@ goto L4750;
 S_MIR_LABEL(4750);
 goto L4751;
 S_MIR_LABEL(4751);
-s[1163] = f302(borrowed2, v[1203], s[1138], s[1161], v[1205]);
+s[1163] = f306(borrowed2, v[1203], s[1138], s[1161], v[1205]);
 goto L4752;
 S_MIR_LABEL(4752);
 store_string(&s[1138], (S_String *){0});
@@ -303538,7 +304201,7 @@ goto L4798;
 S_MIR_LABEL(4798);
 goto L4799;
 S_MIR_LABEL(4799);
-s[1170] = f293(v[1217], borrowed2);
+s[1170] = f297(v[1217], borrowed2);
 goto L4800;
 S_MIR_LABEL(4800);
 s[1171] = s_string_from_bytes("\164\141\153\145\156\040\075\040", 8);
@@ -303587,7 +304250,7 @@ goto L4819;
 S_MIR_LABEL(4819);
 goto L4820;
 S_MIR_LABEL(4820);
-s[1179] = f293(v[1220], borrowed2);
+s[1179] = f297(v[1220], borrowed2);
 goto L4821;
 S_MIR_LABEL(4821);
 goto L4822;
@@ -303659,7 +304322,7 @@ goto L4845;
 S_MIR_LABEL(4845);
 goto L4846;
 S_MIR_LABEL(4846);
-s[1187] = f302(borrowed2, v[1222], s[1183], s[1185], v[1225]);
+s[1187] = f306(borrowed2, v[1222], s[1183], s[1185], v[1225]);
 goto L4847;
 S_MIR_LABEL(4847);
 store_string(&s[1183], (S_String *){0});
@@ -303801,7 +304464,7 @@ goto L4898;
 S_MIR_LABEL(4898);
 {
 S_String *taken3694 = s[1198]; s[1198] = (S_String *){0};
-s[1200] = f287(borrowed2, v[1234], taken3694);
+s[1200] = f291(borrowed2, v[1234], taken3694);
 }
 goto L4899;
 S_MIR_LABEL(4899);
@@ -303812,7 +304475,7 @@ goto L4901;
 S_MIR_LABEL(4901);
 goto L4902;
 S_MIR_LABEL(4902);
-s[1202] = f302(borrowed2, v[1231], s[1195], s[1200], v[1236]);
+s[1202] = f306(borrowed2, v[1231], s[1195], s[1200], v[1236]);
 goto L4903;
 S_MIR_LABEL(4903);
 store_string(&s[1195], (S_String *){0});
@@ -303950,7 +304613,7 @@ goto L4951;
 S_MIR_LABEL(4951);
 goto L4952;
 S_MIR_LABEL(4952);
-s[1215] = f302(borrowed2, v[1246], s[1203], s[1213], v[1251]);
+s[1215] = f306(borrowed2, v[1246], s[1203], s[1213], v[1251]);
 goto L4953;
 S_MIR_LABEL(4953);
 store_string(&s[1203], (S_String *){0});
@@ -304032,7 +304695,7 @@ goto L4981;
 S_MIR_LABEL(4981);
 goto L4982;
 S_MIR_LABEL(4982);
-s[1220] = f302(borrowed2, v[1259], s[1216], s[1218], v[1262]);
+s[1220] = f306(borrowed2, v[1259], s[1216], s[1218], v[1262]);
 goto L4983;
 S_MIR_LABEL(4983);
 store_string(&s[1216], (S_String *){0});
@@ -304143,7 +304806,7 @@ goto L5021;
 S_MIR_LABEL(5021);
 goto L5022;
 S_MIR_LABEL(5022);
-s[1229] = f302(borrowed2, v[1271], s[1221], s[1227], v[1275]);
+s[1229] = f306(borrowed2, v[1271], s[1221], s[1227], v[1275]);
 goto L5023;
 S_MIR_LABEL(5023);
 store_string(&s[1221], (S_String *){0});
@@ -304357,7 +305020,7 @@ goto L5096;
 S_MIR_LABEL(5096);
 goto L5097;
 S_MIR_LABEL(5097);
-s[1255] = f301(s[1241], s[1243], s[1253], v[1293]);
+s[1255] = f305(s[1241], s[1243], s[1253], v[1293]);
 goto L5098;
 S_MIR_LABEL(5098);
 store_string(&s[1241], (S_String *){0});
@@ -304496,7 +305159,7 @@ goto L5146;
 S_MIR_LABEL(5146);
 goto L5147;
 S_MIR_LABEL(5147);
-s[1268] = f302(borrowed2, v[1303], s[1256], s[1266], v[1308]);
+s[1268] = f306(borrowed2, v[1303], s[1256], s[1266], v[1308]);
 goto L5148;
 S_MIR_LABEL(5148);
 store_string(&s[1256], (S_String *){0});
@@ -304595,7 +305258,7 @@ goto L5182;
 S_MIR_LABEL(5182);
 goto L5183;
 S_MIR_LABEL(5183);
-s[1272] = f293(v[1320], borrowed2);
+s[1272] = f297(v[1320], borrowed2);
 goto L5184;
 S_MIR_LABEL(5184);
 goto L5185;
@@ -304662,7 +305325,7 @@ goto L5207;
 S_MIR_LABEL(5207);
 goto L5208;
 S_MIR_LABEL(5208);
-s[1280] = f293(v[1322], borrowed2);
+s[1280] = f297(v[1322], borrowed2);
 goto L5209;
 S_MIR_LABEL(5209);
 s[1281] = s_string_from_bytes("\040\164\141\153\145\156\040\075\040", 9);
@@ -304740,7 +305403,7 @@ goto L5237;
 S_MIR_LABEL(5237);
 goto L5238;
 S_MIR_LABEL(5238);
-s[1291] = f302(borrowed2, v[1324], s[1287], s[1289], v[1327]);
+s[1291] = f306(borrowed2, v[1324], s[1287], s[1289], v[1327]);
 goto L5239;
 S_MIR_LABEL(5239);
 store_string(&s[1287], (S_String *){0});
@@ -304837,7 +305500,7 @@ goto L5272;
 S_MIR_LABEL(5272);
 goto L5273;
 S_MIR_LABEL(5273);
-s[1301] = f293(v[1333], borrowed2);
+s[1301] = f297(v[1333], borrowed2);
 goto L5274;
 S_MIR_LABEL(5274);
 goto L5275;
@@ -304864,7 +305527,7 @@ goto L5282;
 S_MIR_LABEL(5282);
 goto L5283;
 S_MIR_LABEL(5283);
-s[1306] = f302(borrowed2, v[1330], s[1298], s[1304], v[1335]);
+s[1306] = f306(borrowed2, v[1330], s[1298], s[1304], v[1335]);
 goto L5284;
 S_MIR_LABEL(5284);
 store_string(&s[1298], (S_String *){0});
@@ -305031,7 +305694,7 @@ goto L5342;
 S_MIR_LABEL(5342);
 {
 S_String *taken4035 = s[1316]; s[1316] = (S_String *){0};
-s[1318] = f287(borrowed2, v[1349], taken4035);
+s[1318] = f291(borrowed2, v[1349], taken4035);
 }
 goto L5343;
 S_MIR_LABEL(5343);
@@ -305042,7 +305705,7 @@ goto L5345;
 S_MIR_LABEL(5345);
 goto L5346;
 S_MIR_LABEL(5346);
-s[1320] = f302(borrowed2, v[1346], s[1313], s[1318], v[1351]);
+s[1320] = f306(borrowed2, v[1346], s[1313], s[1318], v[1351]);
 goto L5347;
 S_MIR_LABEL(5347);
 store_string(&s[1313], (S_String *){0});
@@ -305130,7 +305793,7 @@ goto L5376;
 S_MIR_LABEL(5376);
 goto L5377;
 S_MIR_LABEL(5377);
-s[1329] = f293(v[1357], borrowed2);
+s[1329] = f297(v[1357], borrowed2);
 goto L5378;
 S_MIR_LABEL(5378);
 goto L5379;
@@ -305157,7 +305820,7 @@ goto L5386;
 S_MIR_LABEL(5386);
 goto L5387;
 S_MIR_LABEL(5387);
-s[1334] = f302(borrowed2, v[1354], s[1326], s[1332], v[1359]);
+s[1334] = f306(borrowed2, v[1354], s[1326], s[1332], v[1359]);
 goto L5388;
 S_MIR_LABEL(5388);
 store_string(&s[1326], (S_String *){0});
@@ -305289,7 +305952,7 @@ goto L5432;
 S_MIR_LABEL(5432);
 goto L5433;
 S_MIR_LABEL(5433);
-s[1347] = f301(s[1337], s[1336], s[1345], v[1369]);
+s[1347] = f305(s[1337], s[1336], s[1345], v[1369]);
 goto L5434;
 S_MIR_LABEL(5434);
 store_string(&s[1337], (S_String *){0});
@@ -305369,7 +306032,7 @@ goto L5461;
 S_MIR_LABEL(5461);
 goto L5462;
 S_MIR_LABEL(5462);
-s[1358] = f301(s[1348], s[1336], s[1356], v[1374]);
+s[1358] = f305(s[1348], s[1336], s[1356], v[1374]);
 goto L5463;
 S_MIR_LABEL(5463);
 store_string(&s[1348], (S_String *){0});
@@ -305449,7 +306112,7 @@ goto L5490;
 S_MIR_LABEL(5490);
 goto L5491;
 S_MIR_LABEL(5491);
-s[1369] = f301(s[1359], s[1336], s[1367], v[1379]);
+s[1369] = f305(s[1359], s[1336], s[1367], v[1379]);
 goto L5492;
 S_MIR_LABEL(5492);
 store_string(&s[1359], (S_String *){0});
@@ -305554,7 +306217,7 @@ goto L5531;
 S_MIR_LABEL(5531);
 goto L5532;
 S_MIR_LABEL(5532);
-s[1388] = f301(s[1382], s[1336], s[1386], v[1385]);
+s[1388] = f305(s[1382], s[1336], s[1386], v[1385]);
 goto L5533;
 S_MIR_LABEL(5533);
 store_string(&s[1382], (S_String *){0});
@@ -305589,7 +306252,7 @@ goto L5545;
 S_MIR_LABEL(5545);
 goto L5546;
 S_MIR_LABEL(5546);
-s[1398] = f301(s[1392], s[1336], s[1396], v[1387]);
+s[1398] = f305(s[1392], s[1336], s[1396], v[1387]);
 goto L5547;
 S_MIR_LABEL(5547);
 store_string(&s[1392], (S_String *){0});
@@ -305708,7 +306371,7 @@ goto L5588;
 S_MIR_LABEL(5588);
 goto L5589;
 S_MIR_LABEL(5589);
-s[1404] = f289(s[1402], retain_U42(u42[0]), v[1394]);
+s[1404] = f293(s[1402], retain_U42(u42[0]), v[1394]);
 goto L5590;
 S_MIR_LABEL(5590);
 store_string(&s[1402], (S_String *){0});
@@ -305849,7 +306512,7 @@ goto L5638;
 S_MIR_LABEL(5638);
 goto L5639;
 S_MIR_LABEL(5639);
-s[1423] = f301(s[1405], s[1407], s[1421], v[1406]);
+s[1423] = f305(s[1405], s[1407], s[1421], v[1406]);
 goto L5640;
 S_MIR_LABEL(5640);
 store_string(&s[1405], (S_String *){0});
@@ -306193,7 +306856,7 @@ goto L5750;
 S_MIR_LABEL(5750);
 goto L5751;
 S_MIR_LABEL(5751);
-s[1456] = f291(s[1442], borrowed11);
+s[1456] = f295(s[1442], borrowed11);
 goto L5752;
 S_MIR_LABEL(5752);
 goto L5753;
@@ -306273,7 +306936,7 @@ goto L5781;
 S_MIR_LABEL(5781);
 goto L5782;
 S_MIR_LABEL(5782);
-s[1471] = f301(s[1465], s[1467], s[1444], v[1440]);
+s[1471] = f305(s[1465], s[1467], s[1444], v[1440]);
 goto L5783;
 S_MIR_LABEL(5783);
 store_string(&s[1465], (S_String *){0});
@@ -306392,7 +307055,7 @@ goto L5823;
 S_MIR_LABEL(5823);
 goto L5824;
 S_MIR_LABEL(5824);
-s[1486] = f301(s[1472], s[1474], s[1484], v[1450]);
+s[1486] = f305(s[1472], s[1474], s[1484], v[1450]);
 goto L5825;
 S_MIR_LABEL(5825);
 store_string(&s[1472], (S_String *){0});
@@ -306605,7 +307268,7 @@ goto L5898;
 S_MIR_LABEL(5898);
 goto L5899;
 S_MIR_LABEL(5899);
-s[1507] = f301(s[1494], s[1496], s[1505], v[1464]);
+s[1507] = f305(s[1494], s[1496], s[1505], v[1464]);
 goto L5900;
 S_MIR_LABEL(5900);
 store_string(&s[1494], (S_String *){0});
@@ -307313,7 +307976,7 @@ goto L6144;
 S_MIR_LABEL(6144);
 goto L6145;
 S_MIR_LABEL(6145);
-s[1585] = f307(borrowed2, v[1515], s[1581], s[1583]);
+s[1585] = f311(borrowed2, v[1515], s[1581], s[1583]);
 goto L6146;
 S_MIR_LABEL(6146);
 store_string(&s[1581], (S_String *){0});
@@ -307784,7 +308447,7 @@ goto L6311;
 S_MIR_LABEL(6311);
 goto L6312;
 S_MIR_LABEL(6312);
-s[1633] = f293(v[1554], borrowed2);
+s[1633] = f297(v[1554], borrowed2);
 goto L6313;
 S_MIR_LABEL(6313);
 goto L6314;
@@ -307847,7 +308510,7 @@ goto L6334;
 S_MIR_LABEL(6334);
 goto L6335;
 S_MIR_LABEL(6335);
-s[1641] = f302(borrowed2, v[1556], s[1637], s[1639], v[1559]);
+s[1641] = f306(borrowed2, v[1556], s[1637], s[1639], v[1559]);
 goto L6336;
 S_MIR_LABEL(6336);
 store_string(&s[1637], (S_String *){0});
@@ -307964,7 +308627,7 @@ goto L6378;
 S_MIR_LABEL(6378);
 {
 S_String *taken4779 = s[1657]; s[1657] = (S_String *){0};
-s[1659] = f287(borrowed2, v[1570], taken4779);
+s[1659] = f291(borrowed2, v[1570], taken4779);
 }
 goto L6379;
 S_MIR_LABEL(6379);
@@ -308043,7 +308706,7 @@ goto L6405;
 S_MIR_LABEL(6405);
 goto L6406;
 S_MIR_LABEL(6406);
-s[1667] = f302(borrowed2, v[1573], s[1663], s[1665], v[1576]);
+s[1667] = f306(borrowed2, v[1573], s[1663], s[1665], v[1576]);
 goto L6407;
 S_MIR_LABEL(6407);
 store_string(&s[1663], (S_String *){0});
@@ -308154,7 +308817,7 @@ goto L6443;
 S_MIR_LABEL(6443);
 goto L6444;
 S_MIR_LABEL(6444);
-s[1670] = f293(v[1590], borrowed2);
+s[1670] = f297(v[1590], borrowed2);
 goto L6445;
 S_MIR_LABEL(6445);
 goto L6446;
@@ -308195,7 +308858,7 @@ goto L6460;
 S_MIR_LABEL(6460);
 {
 S_String *taken4841 = s[1674]; s[1674] = (S_String *){0};
-s[1678] = f321(borrowed2, v[1592], v[1594], taken4841, s[1676]);
+s[1678] = f325(borrowed2, v[1592], v[1594], taken4841, s[1676]);
 }
 goto L6461;
 S_MIR_LABEL(6461);
@@ -308258,7 +308921,7 @@ goto L6481;
 S_MIR_LABEL(6481);
 goto L6482;
 S_MIR_LABEL(6482);
-s[1685] = f293(v[1598], borrowed2);
+s[1685] = f297(v[1598], borrowed2);
 goto L6483;
 S_MIR_LABEL(6483);
 goto L6484;
@@ -308321,7 +308984,7 @@ goto L6504;
 S_MIR_LABEL(6504);
 goto L6505;
 S_MIR_LABEL(6505);
-s[1693] = f302(borrowed2, v[1600], s[1689], s[1691], v[1603]);
+s[1693] = f306(borrowed2, v[1600], s[1689], s[1691], v[1603]);
 goto L6506;
 S_MIR_LABEL(6506);
 store_string(&s[1689], (S_String *){0});
@@ -308405,7 +309068,7 @@ goto L6536;
 S_MIR_LABEL(6536);
 {
 S_String *taken4902 = s[1698]; s[1698] = (S_String *){0};
-s[1702] = f321(borrowed2, v[1608], v[1610], taken4902, s[1700]);
+s[1702] = f325(borrowed2, v[1608], v[1610], taken4902, s[1700]);
 }
 goto L6537;
 S_MIR_LABEL(6537);
@@ -308419,7 +309082,7 @@ goto L6540;
 S_MIR_LABEL(6540);
 goto L6541;
 S_MIR_LABEL(6541);
-s[1704] = f302(borrowed2, v[1605], s[1696], s[1702], v[1613]);
+s[1704] = f306(borrowed2, v[1605], s[1696], s[1702], v[1613]);
 goto L6542;
 S_MIR_LABEL(6542);
 store_string(&s[1696], (S_String *){0});
@@ -308792,7 +309455,7 @@ goto L6672;
 S_MIR_LABEL(6672);
 goto L6673;
 S_MIR_LABEL(6673);
-s[1739] = f333(s[1729], a[70]);
+s[1739] = f337(s[1729], a[70]);
 goto L6674;
 S_MIR_LABEL(6674);
 store_string(&s[1729], (S_String *){0});
@@ -309034,7 +309697,7 @@ goto L6760;
 S_MIR_LABEL(6760);
 goto L6761;
 S_MIR_LABEL(6761);
-s[1761] = f327(borrowed2, v[1664], s[1743], v[1666], s[1757], v[1669], s[1759], v[1672]);
+s[1761] = f331(borrowed2, v[1664], s[1743], v[1666], s[1757], v[1669], s[1759], v[1672]);
 goto L6762;
 S_MIR_LABEL(6762);
 store_string(&s[1743], (S_String *){0});
@@ -309171,7 +309834,7 @@ goto L6811;
 S_MIR_LABEL(6811);
 {
 S_String *taken5107 = s[1771]; s[1771] = (S_String *){0};
-s[1773] = f287(borrowed2, v[1681], taken5107);
+s[1773] = f291(borrowed2, v[1681], taken5107);
 }
 goto L6812;
 S_MIR_LABEL(6812);
@@ -309182,7 +309845,7 @@ goto L6814;
 S_MIR_LABEL(6814);
 goto L6815;
 S_MIR_LABEL(6815);
-s[1775] = f302(borrowed2, v[1678], s[1762], s[1773], v[1685]);
+s[1775] = f306(borrowed2, v[1678], s[1762], s[1773], v[1685]);
 goto L6816;
 S_MIR_LABEL(6816);
 store_string(&s[1762], (S_String *){0});
@@ -309439,7 +310102,7 @@ goto L6908;
 S_MIR_LABEL(6908);
 goto L6909;
 S_MIR_LABEL(6909);
-s[1795] = f327(borrowed2, v[1712], s[1776], v[1714], s[1791], v[1718], s[1793], v[1721]);
+s[1795] = f331(borrowed2, v[1712], s[1776], v[1714], s[1791], v[1718], s[1793], v[1721]);
 goto L6910;
 S_MIR_LABEL(6910);
 store_string(&s[1791], (S_String *){0});
@@ -309641,7 +310304,7 @@ goto L6981;
 S_MIR_LABEL(6981);
 {
 S_String *taken5242 = s[1813]; s[1813] = (S_String *){0};
-s[1815] = f287(borrowed2, v[1734], taken5242);
+s[1815] = f291(borrowed2, v[1734], taken5242);
 }
 goto L6982;
 S_MIR_LABEL(6982);
@@ -309652,7 +310315,7 @@ goto L6984;
 S_MIR_LABEL(6984);
 goto L6985;
 S_MIR_LABEL(6985);
-s[1817] = f302(borrowed2, v[1731], s[1804], s[1815], v[1738]);
+s[1817] = f306(borrowed2, v[1731], s[1804], s[1815], v[1738]);
 goto L6986;
 S_MIR_LABEL(6986);
 store_string(&s[1804], (S_String *){0});
@@ -309994,7 +310657,7 @@ goto L7096;
 S_MIR_LABEL(7096);
 goto L7097;
 S_MIR_LABEL(7097);
-s[1836] = f292(v[1768]);
+s[1836] = f296(v[1768]);
 goto L7098;
 S_MIR_LABEL(7098);
 goto L7099;
@@ -310263,7 +310926,7 @@ goto L7194;
 S_MIR_LABEL(7194);
 goto L7195;
 S_MIR_LABEL(7195);
-s[1860] = f292(v[1779]);
+s[1860] = f296(v[1779]);
 goto L7196;
 S_MIR_LABEL(7196);
 goto L7197;
@@ -310922,7 +311585,7 @@ goto L7435;
 S_MIR_LABEL(7435);
 goto L7436;
 S_MIR_LABEL(7436);
-s[1932] = f354(v[1817], s[1930]);
+s[1932] = f358(v[1817], s[1930]);
 goto L7437;
 S_MIR_LABEL(7437);
 store_string(&s[1930], (S_String *){0});
@@ -311041,7 +311704,7 @@ goto L7480;
 S_MIR_LABEL(7480);
 goto L7481;
 S_MIR_LABEL(7481);
-s[1947] = f302(borrowed2, v[1822], s[1943], s[1942], v[1825]);
+s[1947] = f306(borrowed2, v[1822], s[1943], s[1942], v[1825]);
 goto L7482;
 S_MIR_LABEL(7482);
 store_string(&s[1943], (S_String *){0});
@@ -311183,7 +311846,7 @@ goto L7529;
 S_MIR_LABEL(7529);
 goto L7530;
 S_MIR_LABEL(7530);
-s[1952] = f350(v[1845], s[1949]);
+s[1952] = f354(v[1845], s[1949]);
 goto L7531;
 S_MIR_LABEL(7531);
 store_string(&s[1949], (S_String *){0});
@@ -311231,7 +311894,7 @@ goto L7547;
 S_MIR_LABEL(7547);
 goto L7548;
 S_MIR_LABEL(7548);
-s[1954] = f353(v[1847], b[878], v[1849]);
+s[1954] = f357(v[1847], b[878], v[1849]);
 goto L7549;
 S_MIR_LABEL(7549);
 store_managed_array(&b[878], (S_Array *){0});
@@ -311273,7 +311936,7 @@ goto L7564;
 S_MIR_LABEL(7564);
 goto L7565;
 S_MIR_LABEL(7565);
-s[1961] = f301(s[1955], s[1957], s[1954], v[1853]);
+s[1961] = f305(s[1955], s[1957], s[1954], v[1853]);
 goto L7566;
 S_MIR_LABEL(7566);
 store_string(&s[1955], (S_String *){0});
@@ -312149,7 +312812,7 @@ goto L7879;
 S_MIR_LABEL(7879);
 goto L7880;
 S_MIR_LABEL(7880);
-s[2039] = f351(borrowed2, s[2037], v[1916], v[1919], v[1921], borrowed5860, borrowed19, v[1923]);
+s[2039] = f355(borrowed2, s[2037], v[1916], v[1919], v[1921], borrowed5860, borrowed19, v[1923]);
 goto L7881;
 S_MIR_LABEL(7881);
 store_string(&s[2037], (S_String *){0});
@@ -312433,7 +313096,7 @@ goto L7981;
 S_MIR_LABEL(7981);
 goto L7982;
 S_MIR_LABEL(7982);
-s[2060] = f351(borrowed2, s[2058], v[1949], v[1951], v[1953], borrowed5938, borrowed19, v[1955]);
+s[2060] = f355(borrowed2, s[2058], v[1949], v[1951], v[1953], borrowed5938, borrowed19, v[1955]);
 goto L7983;
 S_MIR_LABEL(7983);
 store_string(&s[2058], (S_String *){0});
@@ -312642,7 +313305,7 @@ goto L8057;
 S_MIR_LABEL(8057);
 goto L8058;
 S_MIR_LABEL(8058);
-s[2074] = f351(borrowed2, s[2072], v[1975], v[1977], v[1979], borrowed5998, borrowed19, v[1981]);
+s[2074] = f355(borrowed2, s[2072], v[1975], v[1977], v[1979], borrowed5998, borrowed19, v[1981]);
 goto L8059;
 S_MIR_LABEL(8059);
 store_string(&s[2072], (S_String *){0});
@@ -312851,7 +313514,7 @@ goto L8133;
 S_MIR_LABEL(8133);
 goto L8134;
 S_MIR_LABEL(8134);
-s[2088] = f351(borrowed2, s[2086], v[2001], v[2003], v[2005], borrowed6058, borrowed19, v[2007]);
+s[2088] = f355(borrowed2, s[2086], v[2001], v[2003], v[2005], borrowed6058, borrowed19, v[2007]);
 goto L8135;
 S_MIR_LABEL(8135);
 store_string(&s[2086], (S_String *){0});
@@ -313115,7 +313778,7 @@ goto L8223;
 S_MIR_LABEL(8223);
 goto L8224;
 S_MIR_LABEL(8224);
-s[2106] = f351(borrowed2, s[2101], v[2029], v[2031], v[2033], borrowed6124, borrowed19, v[2035]);
+s[2106] = f355(borrowed2, s[2101], v[2029], v[2031], v[2033], borrowed6124, borrowed19, v[2035]);
 goto L8225;
 S_MIR_LABEL(8225);
 store_string(&s[2101], (S_String *){0});
@@ -313987,7 +314650,7 @@ goto L8524;
 S_MIR_LABEL(8524);
 goto L8525;
 S_MIR_LABEL(8525);
-s[2198] = f343(borrowed0);
+s[2198] = f347(borrowed0);
 goto L8526;
 S_MIR_LABEL(8526);
 { S_Array *receiver = b[5]; b[5] = NULL;
@@ -314039,7 +314702,7 @@ goto L8542;
 S_MIR_LABEL(8542);
 goto L8543;
 S_MIR_LABEL(8543);
-s[2201] = f293(v[2089], borrowed2);
+s[2201] = f297(v[2089], borrowed2);
 goto L8544;
 S_MIR_LABEL(8544);
 goto L8545;
@@ -314128,7 +314791,7 @@ goto L8575;
 S_MIR_LABEL(8575);
 goto L8576;
 S_MIR_LABEL(8576);
-s[2212] = f293(v[2096], borrowed2);
+s[2212] = f297(v[2096], borrowed2);
 goto L8577;
 S_MIR_LABEL(8577);
 goto L8578;
@@ -314233,7 +314896,7 @@ goto L8613;
 S_MIR_LABEL(8613);
 goto L8614;
 S_MIR_LABEL(8614);
-s[2218] = f288(borrowed2, v[2107], s[2216]);
+s[2218] = f292(borrowed2, v[2107], s[2216]);
 goto L8615;
 S_MIR_LABEL(8615);
 store_string(&s[2216], (S_String *){0});
@@ -314304,7 +314967,7 @@ goto L8638;
 S_MIR_LABEL(8638);
 goto L8639;
 S_MIR_LABEL(8639);
-s[2221] = f299(borrowed2, borrowed6418);
+s[2221] = f303(borrowed2, borrowed6418);
 goto L8640;
 S_MIR_LABEL(8640);
 goto L8641;
@@ -314581,7 +315244,7 @@ goto L8765;
 S_MIR_LABEL(8765);
 goto L8766;
 S_MIR_LABEL(8766);
-s[2224] = f342(borrowed0, v[2121], borrowed2, borrowed19, borrowed8, r128[2], v[2124]);
+s[2224] = f346(borrowed0, v[2121], borrowed2, borrowed19, borrowed8, r128[2], v[2124]);
 goto L8767;
 S_MIR_LABEL(8767);
 store_R128(&r128[2], (R128 ){0});
@@ -315080,8 +315743,8 @@ goto L8944;
 S_MIR_LABEL(8944);
 goto L8624;
 }
-static inline R354 f366(R89 p0, S_String *p1) {
-S_MIR_FUNCTION(366)
+static inline R354 f370(R89 p0, S_String *p1) {
+S_MIR_FUNCTION(370)
 R89 borrowed0; (void)&borrowed0;
 S_String *borrowed1; (void)&borrowed1;
 S_Array *borrowed7; (void)&borrowed7;
@@ -315306,7 +315969,7 @@ goto L68;
 S_MIR_LABEL(68);
 goto L69;
 S_MIR_LABEL(69);
-s[10] = f291(s[0], borrowed1);
+s[10] = f295(s[0], borrowed1);
 goto L70;
 S_MIR_LABEL(70);
 store_string(&s[0], (S_String *){0});
@@ -315717,8 +316380,8 @@ goto L240;
 S_MIR_LABEL(240);
 goto L182;
 }
-static inline R347 f367(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5, bool p6, bool p7, bool p8) {
-S_MIR_FUNCTION(367)
+static inline R347 f371(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5, bool p6, bool p7, bool p8) {
+S_MIR_FUNCTION(371)
 S_Array *borrowed14; (void)&borrowed14;
 R23 borrowed20; (void)&borrowed20;
 S_String *borrowed85; (void)&borrowed85;
@@ -316589,7 +317252,7 @@ S_MIR_LABEL(256);
 store_string(&s[27], (S_String *){0});
 goto L257;
 S_MIR_LABEL(257);
-s[28] = f290();
+s[28] = f294();
 goto L258;
 S_MIR_LABEL(258);
 goto L259;
@@ -316652,7 +317315,7 @@ goto L278;
 S_MIR_LABEL(278);
 goto L279;
 S_MIR_LABEL(279);
-r354[2] = f366(borrowed203, s[27]);
+r354[2] = f370(borrowed203, s[27]);
 goto L280;
 S_MIR_LABEL(280);
 goto L281;
@@ -316801,7 +317464,7 @@ goto L330;
 S_MIR_LABEL(330);
 goto L331;
 S_MIR_LABEL(331);
-v[115] = f285(borrowed247, v[113]);
+v[115] = f289(borrowed247, v[113]);
 goto L332;
 S_MIR_LABEL(332);
 if (!v[115]) goto L335;
@@ -317033,7 +317696,7 @@ goto L415;
 S_MIR_LABEL(415);
 goto L416;
 S_MIR_LABEL(416);
-s[43] = f357(borrowed310);
+s[43] = f361(borrowed310);
 goto L417;
 S_MIR_LABEL(417);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -317069,7 +317732,7 @@ goto L429;
 S_MIR_LABEL(429);
 goto L430;
 S_MIR_LABEL(430);
-s[44] = f315(borrowed318, v[140], b[2]);
+s[44] = f319(borrowed318, v[140], b[2]);
 goto L431;
 S_MIR_LABEL(431);
 store_managed_array(&b[2], (S_Array *){0});
@@ -317097,7 +317760,7 @@ goto L439;
 S_MIR_LABEL(439);
 goto L440;
 S_MIR_LABEL(440);
-s[45] = f319(borrowed330);
+s[45] = f323(borrowed330);
 goto L441;
 S_MIR_LABEL(441);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -317133,7 +317796,7 @@ goto L452;
 S_MIR_LABEL(452);
 goto L453;
 S_MIR_LABEL(453);
-s[46] = f318(borrowed339, v[143]);
+s[46] = f322(borrowed339, v[143]);
 goto L454;
 S_MIR_LABEL(454);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -317163,7 +317826,7 @@ goto L463;
 S_MIR_LABEL(463);
 goto L464;
 S_MIR_LABEL(464);
-s[47] = f324(borrowed348, v[145]);
+s[47] = f328(borrowed348, v[145]);
 goto L465;
 S_MIR_LABEL(465);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -317259,7 +317922,7 @@ goto L498;
 S_MIR_LABEL(498);
 goto L499;
 S_MIR_LABEL(499);
-s[49] = f326(r87[5], v[155], borrowed381);
+s[49] = f330(r87[5], v[155], borrowed381);
 goto L500;
 S_MIR_LABEL(500);
 store_R87(&r87[5], (R87 ){0});
@@ -317302,7 +317965,7 @@ goto L513;
 S_MIR_LABEL(513);
 goto L514;
 S_MIR_LABEL(514);
-s[52] = f359(borrowed390);
+s[52] = f363(borrowed390);
 goto L515;
 S_MIR_LABEL(515);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -317325,7 +317988,7 @@ goto L521;
 S_MIR_LABEL(521);
 goto L522;
 S_MIR_LABEL(522);
-s[53] = f358(borrowed397);
+s[53] = f362(borrowed397);
 goto L523;
 S_MIR_LABEL(523);
 { S_Array *receiver = b[1]; b[1] = NULL;
@@ -317668,7 +318331,7 @@ goto L647;
 S_MIR_LABEL(647);
 goto L648;
 S_MIR_LABEL(648);
-r349[0] = f298(r87[8], borrowed486, b[79], v[173], r99[3], v[175]);
+r349[0] = f302(r87[8], borrowed486, b[79], v[173], r99[3], v[175]);
 goto L649;
 S_MIR_LABEL(649);
 store_managed_array(&b[79], (S_Array *){0});
@@ -318027,7 +318690,7 @@ goto L773;
 S_MIR_LABEL(773);
 goto L774;
 S_MIR_LABEL(774);
-r351[2] = f337(r87[8], borrowed568, r130[1]);
+r351[2] = f341(r87[8], borrowed568, r130[1]);
 goto L775;
 S_MIR_LABEL(775);
 goto L776;
@@ -318378,7 +319041,7 @@ goto L898;
 S_MIR_LABEL(898);
 goto L899;
 S_MIR_LABEL(899);
-r341[0] = f278(r87[8], b[71], borrowed638, v[194]);
+r341[0] = f282(r87[8], b[71], borrowed638, v[194]);
 goto L900;
 S_MIR_LABEL(900);
 goto L901;
@@ -318613,7 +319276,7 @@ goto L989;
 S_MIR_LABEL(989);
 goto L990;
 S_MIR_LABEL(990);
-r353[0] = f365(r87[8], v[199], borrowed675, b[71], r349[0], r99[3], v[201], r130[1], r351[1], r133[1], borrowed692, s[27], v[203], v[206], a[11]);
+r353[0] = f369(r87[8], v[199], borrowed675, b[71], r349[0], r99[3], v[201], r130[1], r351[1], r133[1], borrowed692, s[27], v[203], v[206], a[11]);
 goto L991;
 S_MIR_LABEL(991);
 store_R87(&r87[8], (R87 ){0});
@@ -319044,8 +319707,8 @@ goto L1147;
 S_MIR_LABEL(1147);
 goto L1100;
 }
-static inline R347 f368(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5) {
-S_MIR_FUNCTION(368)
+static inline R347 f372(R89 p0, bool p1, bool p2, bool p3, bool p4, bool p5) {
+S_MIR_FUNCTION(372)
 uint64_t v[21]; (void)v;
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
@@ -319125,7 +319788,7 @@ goto L24;
 S_MIR_LABEL(24);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f367(taken0, v[5], v[7], v[9], v[11], v[13], v[15], v[17], v[19]);
+r347[0] = f371(taken0, v[5], v[7], v[9], v[11], v[13], v[15], v[17], v[19]);
 }
 goto L25;
 S_MIR_LABEL(25);
@@ -319137,8 +319800,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f369(R89 p0) {
-S_MIR_FUNCTION(369)
+static inline R347 f373(R89 p0) {
+S_MIR_FUNCTION(373)
 uint64_t v[10]; (void)v;
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
@@ -319188,7 +319851,7 @@ goto L13;
 S_MIR_LABEL(13);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f368(taken0, v[0], v[2], v[4], v[6], v[8]);
+r347[0] = f372(taken0, v[0], v[2], v[4], v[6], v[8]);
 }
 goto L14;
 S_MIR_LABEL(14);
@@ -319200,8 +319863,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f370(R89 p0) {
-S_MIR_FUNCTION(370)
+static inline R347 f374(R89 p0) {
+S_MIR_FUNCTION(374)
 uint64_t v[10]; (void)v;
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
@@ -319251,7 +319914,7 @@ goto L13;
 S_MIR_LABEL(13);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f368(taken0, v[0], v[2], v[4], v[6], v[8]);
+r347[0] = f372(taken0, v[0], v[2], v[4], v[6], v[8]);
 }
 goto L14;
 S_MIR_LABEL(14);
@@ -319263,8 +319926,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f371(R89 p0) {
-S_MIR_FUNCTION(371)
+static inline R347 f375(R89 p0) {
+S_MIR_FUNCTION(375)
 uint64_t v[10]; (void)v;
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
@@ -319314,7 +319977,7 @@ goto L13;
 S_MIR_LABEL(13);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f368(taken0, v[0], v[2], v[4], v[6], v[8]);
+r347[0] = f372(taken0, v[0], v[2], v[4], v[6], v[8]);
 }
 goto L14;
 S_MIR_LABEL(14);
@@ -319326,8 +319989,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f372(R89 p0) {
-S_MIR_FUNCTION(372)
+static inline R347 f376(R89 p0) {
+S_MIR_FUNCTION(376)
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
 #ifdef SIRIUS_ARC_AUDIT
@@ -319351,7 +320014,7 @@ goto L3;
 S_MIR_LABEL(3);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f369(taken0);
+r347[0] = f373(taken0);
 }
 goto L4;
 S_MIR_LABEL(4);
@@ -319363,8 +320026,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f373(R89 p0) {
-S_MIR_FUNCTION(373)
+static inline R347 f377(R89 p0) {
+S_MIR_FUNCTION(377)
 uint64_t v[10]; (void)v;
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
@@ -319414,7 +320077,7 @@ goto L13;
 S_MIR_LABEL(13);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f368(taken0, v[0], v[2], v[4], v[6], v[8]);
+r347[0] = f372(taken0, v[0], v[2], v[4], v[6], v[8]);
 }
 goto L14;
 S_MIR_LABEL(14);
@@ -319426,8 +320089,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f374(R89 p0, bool p1) {
-S_MIR_FUNCTION(374)
+static inline R347 f378(R89 p0, bool p1) {
+S_MIR_FUNCTION(378)
 uint64_t v[11]; (void)v;
 R89 r89[3]; (void)r89;
 R347 r347[2]; (void)r347;
@@ -319480,7 +320143,7 @@ goto L14;
 S_MIR_LABEL(14);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f368(taken0, v[1], v[3], v[5], v[7], v[9]);
+r347[0] = f372(taken0, v[1], v[3], v[5], v[7], v[9]);
 }
 goto L15;
 S_MIR_LABEL(15);
@@ -319492,8 +320155,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f375(S_String *p0) {
-S_MIR_FUNCTION(375)
+static inline R347 f379(S_String *p0) {
+S_MIR_FUNCTION(379)
 S_String *borrowed0; (void)&borrowed0;
 S_String *s[2]; (void)s;
 R89 r89[2]; (void)r89;
@@ -319518,14 +320181,14 @@ goto L2;
 S_MIR_LABEL(2);
 goto L3;
 S_MIR_LABEL(3);
-r89[0] = f271(borrowed0);
+r89[0] = f275(borrowed0);
 goto L4;
 S_MIR_LABEL(4);
 goto L5;
 S_MIR_LABEL(5);
 {
 R89 taken3 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f369(taken3);
+r347[0] = f373(taken3);
 }
 goto L6;
 S_MIR_LABEL(6);
@@ -319537,8 +320200,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline R347 f376(R89 p0, S_String *p1, bool p2, bool p3, bool p4, bool p5, bool p6) {
-S_MIR_FUNCTION(376)
+static inline R347 f380(R89 p0, S_String *p1, bool p2, bool p3, bool p4, bool p5, bool p6) {
+S_MIR_FUNCTION(380)
 S_String *borrowed1; (void)&borrowed1;
 uint64_t v[60]; (void)v;
 S_String *s[12]; (void)s;
@@ -319871,7 +320534,7 @@ goto L112;
 S_MIR_LABEL(112);
 {
 R89 taken0 = r89[0]; r89[0] = (R89 ){0};
-r347[0] = f367(taken0, v[41], v[44], v[48], v[50], v[52], v[54], v[56], v[58]);
+r347[0] = f371(taken0, v[41], v[44], v[48], v[50], v[52], v[54], v[56], v[58]);
 }
 goto L113;
 S_MIR_LABEL(113);
@@ -319883,8 +320546,8 @@ if (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&audit_frame);
 r347[0] = (R347 ){0};
 return result; }
 }
-static inline uint64_t f377(void) {
-S_MIR_FUNCTION(377)
+static inline uint64_t f381(void) {
+S_MIR_FUNCTION(381)
 S_String *borrowed173; (void)&borrowed173;
 S_String *borrowed178; (void)&borrowed178;
 S_Array *borrowed184; (void)&borrowed184;
@@ -320541,7 +321204,7 @@ goto L207;
 S_MIR_LABEL(207);
 goto L208;
 S_MIR_LABEL(208);
-r310[0] = f250(s[21], s[23]);
+r310[0] = f254(s[21], s[23]);
 goto L209;
 S_MIR_LABEL(209);
 store_string(&s[21], (S_String *){0});
@@ -320891,7 +321554,7 @@ goto L327;
 S_MIR_LABEL(327);
 goto L328;
 S_MIR_LABEL(328);
-r310[1] = f250(s[44], s[46]);
+r310[1] = f254(s[44], s[46]);
 goto L329;
 S_MIR_LABEL(329);
 store_string(&s[44], (S_String *){0});
@@ -320967,7 +321630,7 @@ goto L354;
 S_MIR_LABEL(354);
 goto L355;
 S_MIR_LABEL(355);
-r89[0] = f273(r310[1]);
+r89[0] = f277(r310[1]);
 goto L356;
 S_MIR_LABEL(356);
 store_R310(&r310[1], (R310 ){0});
@@ -321020,7 +321683,7 @@ goto L375;
 S_MIR_LABEL(375);
 {
 R89 taken273 = r89[1]; r89[1] = (R89 ){0};
-r347[0] = f376(taken273, s[52], v[146], v[148], v[150], v[152], v[154]);
+r347[0] = f380(taken273, s[52], v[146], v[148], v[150], v[152], v[154]);
 }
 goto L376;
 S_MIR_LABEL(376);
@@ -321539,7 +322202,7 @@ goto L546;
 S_MIR_LABEL(546);
 goto L547;
 S_MIR_LABEL(547);
-r89[4] = f271(s[82]);
+r89[4] = f275(s[82]);
 goto L548;
 S_MIR_LABEL(548);
 store_string(&s[82], (S_String *){0});
@@ -321578,7 +322241,7 @@ goto L562;
 S_MIR_LABEL(562);
 {
 R89 taken412 = r89[4]; r89[4] = (R89 ){0};
-r347[1] = f376(taken412, s[84], v[219], v[221], v[223], v[225], v[227]);
+r347[1] = f380(taken412, s[84], v[219], v[221], v[223], v[225], v[227]);
 }
 goto L563;
 S_MIR_LABEL(563);
@@ -321795,4 +322458,4 @@ goto L635;
 S_MIR_LABEL(635);
 goto L621;
 }
-int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f377()); }
+int main(int argc, char **argv) { s_rewrite_init(argc, argv); return (int)signed_value(f381()); }

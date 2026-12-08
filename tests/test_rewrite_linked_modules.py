@@ -72,10 +72,10 @@ def main() -> None:
         # signatures from a retired module, including inferred function values.
         cases.append(({
             'First': 'export def wrap(x)\n\treturn [x]\n',
-            'Plain': 'def decorate(x: i64)\n\treturn x + 3\nexport def operation()\n\treturn decorate\nexport def value(x: i64)\n\treturn decorate(x)\n',
+            'Plain': 'import First alias F\ndef decorate(x: i64)\n\treturn x + 3\nexport def operation()\n\treturn decorate\nexport def value(x: i64)\n\treturn F.wrap(decorate(x))[!0]\n',
             'Last': 'import Plain alias P\ndef helper(x: i64)\n\treturn P.value(x)\nexport def late(x)\n\tlet f = P.operation()\n\treturn helper(f(x))\n',
-            'Main': 'import First alias F\nimport Plain alias P\nimport Last alias L\ndef main() -> i64\n\tprint(F.wrap("ok")[!0])\n\tprint(P.value(4))\n\tprint(L.late(5))\n\treturn 0\n',
-        }, b'ok\n7\n11\n'))
+            'Main': 'import First alias F\nimport Plain alias P\nimport Last alias L\ndef main() -> i64\n\tprint(F.wrap("ok")[!0])\n\tprint(F.wrap(9)[!0])\n\tprint(P.value(4))\n\tprint(L.late(5))\n\treturn 0\n',
+        }, b'ok\n9\n7\n11\n'))
         # Bootstrap smoke: compile the real lexer with R1, using no CLI I/O.
         cases.append(({
             'lexer': (SOURCE / 'lexer.sirius').read_text(encoding='utf-8'),

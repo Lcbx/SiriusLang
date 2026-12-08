@@ -300,16 +300,108 @@ splitting the new cases into a separate driver and correcting its missing
 synthetic import resolved the test issues. Windows, interpreter execution and
 GCC sanitizer validation of the large semantic driver were not tested.
 
+## Ninth slice: local ordinary result cache
+
+The prior retirement timing regression was investigated independently of
+removing the callback-result query. A controlled experiment used the exact
+same non-audited Clang 17 `-O0` compiler binary, with a temporary C hook that
+skipped the retirement function when `SIRIUS_BENCH_KEEP_ENVIRONMENTS` was set.
+The 64-module fixture was run on one CPU, with one warmup and nine alternating
+measured repetitions per variant. CPU time is user plus system time from GNU
+time, not inferred from allocation counters.
+
+| Variant | Median wall s | Median CPU s | RSS KiB |
+| --- | ---: | ---: | ---: |
+| Query removal only | 1.184 | 1.17 | 18,016 |
+| Previous compiler (retirement) | 1.225 | 1.21 | 16,612 |
+| Same binary, keep environments | 1.238 | 1.23 | 17,964 |
+| Same binary, release environments | 1.214 | 1.20 | 16,608 |
+| Experimental module range index | 1.236 | 1.23 | 16,512 |
+
+Every variant generated identical C. The controlled comparison does not
+reproduce the earlier 11–13% retirement slowdown. This is not proof of no
+regression on all graphs. A module-range index replacing the location
+dictionary was discarded: it reduced peak bytes by about 1.5% but did not
+reduce dictionary clones or measured time. The remaining copies instead come
+from the growing result-signature cache.
+
+The controlled [raw samples](../benchmarks/memory/declaration-retirement-control-clang17.json)
+record the temporary instrumentation. To reproduce the toggle from the
+preceding declaration-lifetimes archive, insert `#include <stdlib.h>` and add
+`if (getenv("SIRIUS_BENCH_KEEP_ENVIRONMENTS")) return p0;` at entry of the generated
+`f214(R267 p0, uint64_t p1)` definition. The source graph and generated C for
+that revision identify this function as `release_completed_environment`;
+its caller transfers ownership of `p0`, so the early return transfers it
+unchanged. This is a measurement-only, non-audited build, not a production
+compiler change. Use `ordinary_modules_fixture(root, 64, 32)` from the timing
+runner and pin alternating runs of the same executable with `taskset`. Do
+not apply the generated-C hook to other revisions without checking the ABI.
+
+Ordinary-only modules now store pending markers and inferred types in an
+`Array[i64]` indexed by declaration ID relative to the module base. Their
+parameter types are already concrete, so these jobs need no string cache
+key. The ordinary module's exports are fully typed before retirement; its
+scratch cache can be released with its declaration environment. Generic
+children, and ordinary results in retained mixed/template environments,
+continue using the persistent dictionary. A standalone caller registering a
+second environment before retiring the first uses the persistent cache for
+the second rather than overwriting the first scratch range. The existing
+transaction snapshots preserve rollback of both stores, the type table and
+the generic budget.
+
+Matched Clang 17 `-O0 -DSIRIUS_MEMORY_PROFILE -DSIRIUS_OWNERSHIP_PROFILE`
+compilers on the 64-module fixture give:
+
+| Counter | Before | After |
+| --- | ---: | ---: |
+| Dictionary clones | 64 | 0 |
+| Dictionary entries copied | 64,512 | 0 |
+| Integer array clones | 6,147 | 6,211 |
+| Integer array cells copied | 6,723 | 8,771 |
+| String creations | 1,930,321 | 1,924,177 |
+| Allocation calls | 2,747,536 | 2,674,888 |
+| Peak requested heap bytes | 13,208,495 | 12,982,555 |
+| Live requested bytes on exit | 0 | 0 |
+
+The new cache replaces the accumulated dictionary copies by one 32-cell
+array snapshot per module; it does not eliminate rollback snapshots. These
+process-wide counts use both profiling flags, which can affect allocation
+sizes; compare only matched builds. The [raw profiles](../benchmarks/memory/local-result-cache-64x32-profile-clang17.json)
+include the discarded range experiment and are reconciled by the existing
+profile parsers. Generated C hashes agree across all variants. The ordinary
+scalar cache and environment release are independent of the still-retained
+source graph and declaration-location dictionary.
+
+Seven alternating CPU-pinned runs of the non-profiled compilers show modest
+wall-time differences: 64 modules / 2,048 ordinary inferred functions,
+1.21 s to 1.18 s (CPU 1.21 s to 1.16 s, peak RSS 16,776 to 16,252 KiB);
+512 ordinary forward dependencies, 0.13 s to 0.12 s; 96 generic call sites,
+0.06 s to 0.07 s. The last difference is one GNU time measurement increment
+and remains a possible regression, not evidence of a universal speedup.
+All variants emit identical C and the runner checks the native result.
+Raw measurements: [many modules](../benchmarks/memory/local-result-cache-64x32-clang17.json),
+[forwarding chain](../benchmarks/memory/local-result-cache-forward512-clang17.json),
+[generic calls](../benchmarks/memory/local-result-cache-generic-clang17.json).
+The timing runner now records CPU time in addition to wall time and RSS.
+Five alternating compilations of the exact preceding compiler source graph
+measure 5.114 s to 5.100 s wall time (CPU 5.09 s to 5.08 s, RSS 37,160 to
+36,852 KiB). The emitted C is byte-identical. See [self-compilation samples](../benchmarks/memory/local-result-cache-self-clang17.json).
+
+The local scratch cache is valid until a module is published. A retired
+ordinary module's old unresolved declarations should not be rechecked through
+that resolver; later imports use the published concrete signatures. Persistent
+results from imported generic calls survive retirement. Regression coverage
+exercises this path, earlier snapshots, and failed ordinary batches that had
+already resolved a generic dependency and interned a new type.
+
 ## Next slice: checked-instance reuse
 
-- Investigate the measured compilation-time cost of environment retirement
-  before extending that mechanism.
 - Result-only checks still retry body prefixes after unresolved dependencies and
   bodies are checked again for lowering. Investigate reuse of compact checked
   instances and, if measured necessary, resume at the blocked node instead of
   retrying the prefix. Avoid retaining module-sized arrays for each instance.
-- Investigate releasing ordinary-only scalar cache entries and source graph
-  data independently if memory profiles justify the changes. Do not introduce
+- Investigate releasing obsolete declaration locations and source graph data
+  independently if memory profiles justify the changes. Do not introduce
   general compile-time reflection as a substitute for ordinary generic typing.
 
 ## First-slice validation and compiler cost

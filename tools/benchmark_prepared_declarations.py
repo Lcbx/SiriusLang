@@ -122,20 +122,21 @@ def main():
             expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
         report['sources'] = {path.name: digest(path) for path in sorted(root.glob('*.sirius'))}
         for name, compiler in zip(('reference', 'prepared'), compilers):
-            report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], peak_rss_kib=[]))
+            report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], cpu_seconds=[], peak_rss_kib=[]))
         for i in range(a.repeats + 1):
             for index in ((0, 1) if i % 2 == 0 else (1, 0)):
                 row = report['rows'][index]
                 generated = root / (row['variant'] + '.c')
                 generated.unlink(missing_ok=True)
                 timing = root / 'timing.txt'
-                checked_run(['/usr/bin/time', '-f', '%e %M', '-o', timing, compilers[index], '--compile-modules', root, 'Main', generated])
+                checked_run(['/usr/bin/time', '-f', '%e %U %S %M', '-o', timing, compilers[index], '--compile-modules', root, 'Main', generated])
                 sha = digest(generated)
                 assert row.get('generated_sha256', sha) == sha, 'nondeterministic output'
                 row['generated_sha256'] = sha
                 if i:
-                    seconds, rss = timing.read_text().split()
+                    seconds, user, system, rss = timing.read_text().split()
                     row['seconds'].append(float(seconds))
+                    row['cpu_seconds'].append(float(user) + float(system))
                     row['peak_rss_kib'].append(int(rss))
         for row in report['rows']:
             generated = root / (row['variant'] + '.c')
@@ -144,6 +145,7 @@ def main():
             checked_run([cc, '-std=c11', '-O0', '-I', runtime, generated, runtime / 'sirius_rewrite_runtime.c', *link_flags(cc), '-o', binary])
             assert normalize_newlines(checked_run([binary]).stdout) == expected
             row['median_seconds'] = statistics.median(row['seconds'])
+            row['median_cpu_seconds'] = statistics.median(row['cpu_seconds'])
             row['median_peak_rss_kib'] = statistics.median(row['peak_rss_kib'])
             print(row['variant'], row['median_seconds'], row['median_peak_rss_kib'])
         report['identical_generated_c'] = report['rows'][0]['generated_sha256'] == report['rows'][1]['generated_sha256']

@@ -101,6 +101,11 @@ def main() -> i64
 		return 24
 	if ordinary.declarations.signatures[!0].result != IR.NO_TYPE or len(ordinary_resolver.results) != 0
 		return 25
+	if ordinary_bad.resolver.local_base != 50 or len(ordinary_bad.resolver.local_results) != 2 or len(ordinary_resolver.local_results) != 2
+		return 34
+	for i in 0..2
+		if ordinary_bad.resolver.local_results[!i] != IR.NO_TYPE or ordinary_resolver.local_results[!i] != IR.NO_TYPE
+			return 34
 	# A blocked body can resolve a child that interns a fresh descriptor,
 	# then fail while resolving a sibling. Neither child nor active parent
 	# may escape the transaction; retrying the original resolver must work.

@@ -919,7 +919,12 @@ generic templates or omitted ordinary results and reuses it with the current
 append-only type table. Once an ordinary-only module has been checked, lowered
 and exported, its resolver environment payload is released. Modules with
 templates retain their defining namespace for late specialization. Stable
-slot IDs and scalar cached results remain; the source graph still owns parsed
+slot IDs and persistent result keys remain. An ordinary-only module uses a
+local array indexed by declaration ID for omitted result signatures and active
+resolution markers; that array is discarded with the environment after its
+concrete exports have been published. Generic results (including those demanded
+by the ordinary module) and results needed by retained template environments
+stay in the persistent signature cache. The source graph still owns parsed
 modules independently. Semantic call requests carry effective argument types
 and source origins; the reachable MIR worklist uses these requests after
 pruning to assign concrete function IDs.

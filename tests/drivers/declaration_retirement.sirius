@@ -6,6 +6,14 @@ def live_environment(resolver: Semantic.ResultResolver, index: i64) -> bool
 	let environment = resolver.environments[!index] else return false
 	return true
 
+def all_values(values: Array[i64], count: i64, expected: i64) -> bool
+	if len(values) != count
+		return false
+	for value in values
+		if value != expected
+			return false
+	return true
+
 def main() -> i64
 	let good_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn wrap(true)\n"
 	let good_parsed = Semantic.prepare_constants(Parser.parse(good_source), Dict[string, i64]())
@@ -19,19 +27,45 @@ def main() -> i64
 	let kept = Semantic.release_completed_environment(good_batch.resolver, 90)
 	if not live_environment(kept, 0)
 		return 2
-	let plain_source = "export def ordinary(x: i64)\n\treturn [x]\ndef forward(x: i64)\n\treturn ordinary(x)\n"
+	# A failed ordinary-only batch must roll back both its local results and
+	# any generic signatures/types resolved in a previously retained module.
+	let foreign = Semantic.External("G.wrap", good.declarations.signatures[!0], 90)
+	let bad_source = "import Good alias G\n\ndef first()\n\treturn G.wrap(\"new\")\ndef later()\n\treturn missing\n"
+	let bad_parsed = Semantic.prepare_constants(Parser.parse(bad_source), Dict[string, i64]())
+	let bad = Semantic.prepare_declarations(bad_parsed, good_batch.checked.type_table, [foreign], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let bad_resolver = Semantic.register_results(kept, "Bad", bad_parsed, bad.declarations, 95)
+	let rejected = Semantic.check_resolving(bad_parsed, bad.table, bad.declarations, -1, [], bad_resolver, 95)
+	if rejected.checked.error == "" or not all_values(rejected.resolver.local_results, 2, IR.NO_TYPE) or rejected.resolver.generic_count != kept.generic_count or rejected.resolver.results != kept.results
+		return 14
+	if len(rejected.checked.type_table.entries) != len(bad.table.entries) or not all_values(bad_resolver.local_results, 2, IR.NO_TYPE)
+		return 15
+	let plain_source = "import Good alias G\nexport def ordinary(x: i64)\n\treturn [x]\ndef forward(x: i64)\n\treturn ordinary(x)\ndef via_generic(x: i64)\n\treturn G.wrap(x)\n"
 	let plain_parsed = Semantic.prepare_constants(Parser.parse(plain_source), Dict[string, i64]())
-	let plain = Semantic.prepare_declarations(plain_parsed, good_batch.checked.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let plain = Semantic.prepare_declarations(plain_parsed, good_batch.checked.type_table, [foreign], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let plain_resolver = Semantic.register_results(kept, "Plain", plain_parsed, plain.declarations, 100)
 	let plain_checked = Semantic.check_resolving(plain_parsed, plain.table, plain.declarations, -1, [], plain_resolver, 100)
 	if plain_checked.checked.error != "" or not live_environment(plain_checked.resolver, 1)
 		return 3
+	let array_type = plain_checked.checked.signatures[!0].result
+	if plain_resolver.local_base != 100 or not all_values(plain_resolver.local_results, 3, IR.NO_TYPE)
+		return 9
+	if not all_values(plain_checked.resolver.local_results, 3, array_type) or plain_checked.resolver.generic_count != kept.generic_count + 1
+		return 10
+	# The generic child belongs to a different, retained environment and its
+	# result must survive retirement of this ordinary scratch cache.
+	let generic_key = Semantic.specialization_key(90, [IR.TYPE_I64])
+	if (plain_checked.resolver.results.get(generic_key) or IR.NO_TYPE) != array_type
+		return 11
 	let retired = Semantic.release_completed_environment(plain_checked.resolver, 100)
 	if not live_environment(retired, 0) or live_environment(retired, 1) or not live_environment(plain_checked.resolver, 1)
 		return 4
 	let ordinary_key = Semantic.specialization_key(100, [IR.TYPE_I64])
-	if (retired.results.get(ordinary_key) or IR.NO_TYPE) != plain_checked.checked.signatures[!0].result or retired.generic_count != kept.generic_count
+	if (retired.results.get(ordinary_key) or IR.NO_TYPE) != IR.NO_TYPE or retired.generic_count != plain_checked.resolver.generic_count
 		return 5
+	if retired.local_base != -1 or len(retired.local_results) != 0 or plain_checked.resolver.local_base != 100 or plain_checked.resolver.local_results[!0] != array_type
+		return 12
+	if (retired.results.get(generic_key) or IR.NO_TYPE) != array_type or len(retired.results) != len(plain_checked.resolver.results)
+		return 13
 	let exported = Semantic.External("P.ordinary", plain_checked.checked.signatures[!0], 100)
 	let last_source = "import Plain alias P\ndef helper(x: i64)\n\treturn P.ordinary(x)\ndef template(x)\n\treturn helper(x)\n"
 	let last_parsed = Semantic.prepare_constants(Parser.parse(last_source), Dict[string, i64]())
