@@ -1,6 +1,6 @@
 # Callback result type construction
 
-The initial `Fn.result_type(binding)` query is compile-time only. In a local
+Historical benchmark: this initial `Fn.result_type(binding)` query was compile-time only and has since been removed in favor of named generics. In a local
 ordinary-array constructor it projects the result type of a concrete `Fn`
 signature. No callback invocation or sample input is needed. The generic
 return-rule mechanism now constructs an interned array descriptor from the

@@ -914,9 +914,13 @@ instances reuse the existing defining-module/argument-ID specialization cache.
 `ElementwiseCall` or callback-specific type query is needed.
 
 Module declaration preparation is separate from checking concrete bodies.
-The linker retains one immutable declaration environment for each module with
+The linker registers one immutable declaration environment for each module with
 generic templates or omitted ordinary results and reuses it with the current
-append-only type table. Semantic call requests carry effective argument types
+append-only type table. Once an ordinary-only module has been checked, lowered
+and exported, its resolver environment payload is released. Modules with
+templates retain their defining namespace for late specialization. Stable
+slot IDs and scalar cached results remain; the source graph still owns parsed
+modules independently. Semantic call requests carry effective argument types
 and source origins; the reachable MIR worklist uses these requests after
 pruning to assign concrete function IDs.
 
@@ -929,10 +933,8 @@ signatures avoid rechecking completed dependencies. There is no native checker
 nesting limit. The inferred generic and reachable MIR budgets remain independent
 128-instance limits. The resolver publishes updated types and results only on
 success; an error rolls back the transaction. Bodies are still checked again
-for lowering. Multiple missing dependencies may repeat a body prefix, and
-prepared environments can still outlive their ordinary inferred functions.
-The provisional `Array[Fn.result_type(callback)]()` and capacity form remain
-supported without runtime type values. See [specialization assessment](generics.md).
+for lowering. Multiple missing dependencies may repeat a body prefix.
+Named generic parameters replace the removed provisional callback-result query. See [specialization assessment](generics.md).
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
 

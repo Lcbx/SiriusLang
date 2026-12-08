@@ -499,7 +499,8 @@ reference spelling is callback-first. The ordinary generic library
 `Std.FunctionalCore.map(values, callback)` accepts scalar `Fn` values and
 constructs its own typed result, including for empty inputs, using named type
 parameters (`Array[T]`, `Fn[T, R]` and `Array[R]`). The provisional
-`Fn.result_type(callback)` query is no longer needed for library mapping.
+`Fn.result_type(callback)` query has been removed; named generic parameters
+express the required type relationships.
 Broader type-query syntax remains open under D26. Broadcasting
 and fusion of library loops remain targets; the renamed intrinsic is retained
 as a reference, and `map` is an ordinary identifier.

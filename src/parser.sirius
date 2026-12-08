@@ -712,12 +712,6 @@ def annotation(p: State) -> State
 	var result = p
 	if matches(result, "Fn")
 		result.index += 1
-		if matches(result, ".")
-			result.index += 1
-			result = expect(result, "result_type")
-			result = expect(result, "(")
-			result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "function binding")
-			return expect(result, ")")
 		result = expect(result, "[")
 		result = annotation(result)
 		while result.error == "" and matches(result, ",")

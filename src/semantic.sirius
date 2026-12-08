@@ -26,7 +26,7 @@ export rec Preparation(table: IR.TypeTable, declarations: Declarations, error: s
 # A negative active marker is distinct from a concrete canonical type ID.
 export rec ResultEnvironment(module_name: string, parsed: Parser.State, declarations: Declarations, base: i64)
 export rec DeclarationLocation(environment: i64, generic: bool)
-export rec ResultResolver(environments: Array[ResultEnvironment], locations: Dict[i64, DeclarationLocation], results: Dict[string, i64], generic_count: i64)
+export rec ResultResolver(environments: Array[Optional[ResultEnvironment]], locations: Dict[i64, DeclarationLocation], results: Dict[string, i64], generic_count: i64)
 let RESOLVING_RESULT = -2
 export let SPECIALIZATION_LIMIT = 128
 # A blocked body check supplies the concrete dependency instead of entering
@@ -54,7 +54,24 @@ export def register_results(resolver: ResultResolver, module_name: string, parse
 			result.locations = result.locations.insert(base + local, DeclarationLocation(environment, generic))
 			needed = true
 	if needed
-		result.environments = result.environments.append(ResultEnvironment(module_name, parsed, declarations, base))
+		result.environments = result.environments.append(ResultEnvironment?(ResultEnvironment(module_name, parsed, declarations, base)))
+	return result
+
+# Only the just-completed ordinary module can be retired. Generic templates
+# still need their defining namespace for later demands and MIR lowering.
+# Keep slot indices and scalar cache entries stable for existing locations.
+export def release_completed_environment(resolver: ResultResolver, base: i64) -> ResultResolver
+	let last = len(resolver.environments) - 1
+	if last < 0
+		return resolver
+	let environment = resolver.environments[!last] else return resolver
+	if environment.base != base
+		return resolver
+	for local in 0..len(environment.parsed.functions)
+		if generic_signature(environment.declarations.signatures[!local])
+			return resolver
+	var result = resolver
+	result.environments[!last] = ResultEnvironment?()
 	return result
 
 export def specialization_key(template: i64, arguments: Array[i64]) -> string
@@ -454,26 +471,6 @@ def context_for(parsed: Parser.State, expression: i64, expected: i64, table: IR.
 			argument = item.right
 	return result
 
-# The initial type query is intentionally restricted to the element type of
-# a local ordinary-array constructor. Parser.annotation has verified its
-# syntax; normal type resolution still rejects it in nonlocal annotations.
-def callback_array_token(parsed: Parser.State, token: i64) -> i64
-	if token < 0 or token + 8 >= len(parsed.tokens)
-		return -1
-	if name_matches(parsed, token, "Array") and name_matches(parsed, token + 1, "[") and name_matches(parsed, token + 2, "Fn") and name_matches(parsed, token + 3, ".") and name_matches(parsed, token + 4, "result_type") and name_matches(parsed, token + 5, "(") and name_matches(parsed, token + 7, ")") and name_matches(parsed, token + 8, "]")
-		return token + 6
-	return -1
-
-def resolve_array_constructor(parsed: Parser.State, token: i64, table: IR.TypeTable, records: Dict[string, i64], bindings: Dict[string, Binding], types: Array[i64], node_base: i64) -> ResolvedType
-	let callback = callback_array_token(parsed, token)
-	if callback < 0
-		return resolve_type(parsed, token, table, records)
-	let binding = bindings.get(name(parsed, callback)) or Binding(-1, false, -1)
-	if binding.node < 0 or not IR.is_function(table, types[!binding.node - node_base])
-		return ResolvedType(table, IR.NO_TYPE, token)
-	let array = IR.intern_array(table, table.entries[!types[!binding.node - node_base]].payload)
-	return ResolvedType(array.table, array.id, token + 9)
-
 def has_constant(parsed: Parser.State, target: string) -> bool
 	let value = parsed.constant_values.get(target) else return false
 	return true
@@ -719,6 +716,7 @@ def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, a
 	let location = resolver.locations.get(target) or DeclarationLocation(-1, false)
 	if location.environment < 0
 		return ResultResolution(table, resolver, IR.NO_TYPE, "missing result declaration environment", no_demand())
+	let environment = resolver.environments[!location.environment] else return ResultResolution(table, resolver, IR.NO_TYPE, "missing result declaration environment", no_demand())
 	if location.generic and resolver.generic_count >= SPECIALIZATION_LIMIT
 		return ResultResolution(table, resolver, IR.NO_TYPE, "generic result resolution limit exceeded", no_demand())
 	let demand = ResultDemand(target, arguments)
@@ -752,7 +750,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 		while depth > 0
 			let job = jobs[!depth - 1]
 			let location = pending.locations[!job.demand.target]
-			let environment = pending.environments[!location.environment]
+			let environment = pending.environments[!location.environment]!
 			let local = job.demand.target - environment.base
 			if (pending.results.get(job.key) or IR.NO_TYPE) != RESOLVING_RESULT
 				pending.results = pending.results.insert(job.key, RESOLVING_RESULT)
@@ -777,7 +775,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 				while depth > 1
 					depth -= 1
 					let parent = jobs[!depth - 1]
-					let owner = pending.environments[!pending.locations[!parent.demand.target].environment]
+					let owner = pending.environments[!pending.locations[!parent.demand.target].environment]!
 					let signature = owner.declarations.signatures[!parent.demand.target - owner.base]
 					error = owner.module_name + "." + signature.name + ":" + str(parent.line) + ": " + error
 				return ResultBatch(table, resolver, error, root.demand.target)
@@ -1147,7 +1145,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.ArrayCapacity
-				let resolved = resolve_array_constructor(parsed, node.token, type_table, body_types, bindings, types, node_base)
+				let resolved = resolve_type(parsed, node.token, type_table, body_types)
 				type_table = resolved.table
 				type = resolved.type
 				if not IR.is_array(type_table, type) or IR.is_soa(type_table, type) or types[!node.left - node_base] != integer
@@ -1155,7 +1153,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 			Parser.ArrayLiteral
 				var element = integer
 				if name_matches(parsed, node.token, "Array") or name_matches(parsed, node.token, "SoA")
-					let resolved = resolve_array_constructor(parsed, node.token, type_table, body_types, bindings, types, node_base)
+					let resolved = resolve_type(parsed, node.token, type_table, body_types)
 					type_table = resolved.table
 					type = resolved.type
 					element = IR.array_element(type_table, type)

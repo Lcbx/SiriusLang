@@ -67,6 +67,15 @@ def main() -> None:
             'Lib': 'export def clear(items) -> i64\n\tvar copy = items\n\tcopy = []\n\tprint(len(items))\n\treturn len(copy)\n',
             'Main': 'import Lib alias L\ndef main() -> i64\n\tprint(L.clear([1, 2]))\n\tprint(L.clear(["a"]))\n\treturn 0\n',
         }, b'2\n0\n1\n0\n'))
+        # Ordinary-only environments are retired between generic modules.
+        # Late specialization still sees private helpers and exported concrete
+        # signatures from a retired module, including inferred function values.
+        cases.append(({
+            'First': 'export def wrap(x)\n\treturn [x]\n',
+            'Plain': 'def decorate(x: i64)\n\treturn x + 3\nexport def operation()\n\treturn decorate\nexport def value(x: i64)\n\treturn decorate(x)\n',
+            'Last': 'import Plain alias P\ndef helper(x: i64)\n\treturn P.value(x)\nexport def late(x)\n\tlet f = P.operation()\n\treturn helper(f(x))\n',
+            'Main': 'import First alias F\nimport Plain alias P\nimport Last alias L\ndef main() -> i64\n\tprint(F.wrap("ok")[!0])\n\tprint(P.value(4))\n\tprint(L.late(5))\n\treturn 0\n',
+        }, b'ok\n7\n11\n'))
         # Bootstrap smoke: compile the real lexer with R1, using no CLI I/O.
         cases.append(({
             'lexer': (SOURCE / 'lexer.sirius').read_text(encoding='utf-8'),

@@ -39,6 +39,22 @@ def ordinary_fixture(root, count, forwarding=False):
     return f'{count * (count + 1) // 2}\n'.encode()
 
 
+def ordinary_modules_fixture(root, modules, count):
+    # Each module has private declarations and ordinary inferred results;
+    # no late specialization requires retaining its prepared namespace.
+    source = ''.join(f'import Library{m} alias L{m}\n' for m in range(modules))
+    source += 'def main() -> i64\n\tvar total = 0\n'
+    for m in range(modules):
+        library = ''.join(f'rec Private{i}(value: i64)\n' for i in range(count))
+        library += ''.join(f'export def ordinary_{i}(x: i64)\n\treturn Private{i}(x).value + {i}\n'
+                           for i in range(count))
+        (root / f'Library{m}.sirius').write_text(library, encoding='utf-8')
+        source += ''.join(f'\ttotal += L{m}.ordinary_{i}(1)\n' for i in range(count))
+    source += '\tprint(total)\n\treturn 0\n'
+    (root / 'Main.sirius').write_text(source, encoding='utf-8')
+    return f'{modules * count * (count + 1) // 2}\n'.encode()
+
+
 def fixture(root, instances, unused, calls_per_instance=1, infer_result=False):
     # These unused templates have nontrivial signatures but no emitted bodies.
     # Replay of a module's preparation scales with the whole declaration set.
@@ -81,21 +97,30 @@ def main():
     p.add_argument('--infer-result', action='store_true', help='omit the blind template result annotation')
     p.add_argument('--ordinary-functions', type=int, default=0,
                    help='instead benchmark this many ordinary inferred functions')
+    p.add_argument('--ordinary-modules', type=int, default=1,
+                   help='spread ordinary functions (per module) across independent modules with private records')
     p.add_argument('--forwarding', action='store_true', help='make the ordinary functions a forward dependency chain')
     p.add_argument('--repeats', type=int, default=7)
     p.add_argument('--json', type=Path, required=True)
     a = p.parse_args()
     if not 1 <= a.instances <= 64 or a.unused < 0 or a.repeats < 1 or a.calls_per_instance < 1 or a.ordinary_functions < 0:
         p.error('invalid dimensions (128-specialization limit)')
+    if a.ordinary_modules < 1 or (a.ordinary_modules != 1 and (not a.ordinary_functions or a.forwarding)):
+        p.error('--ordinary-modules > 1 requires independent ordinary functions')
     if a.forwarding and not a.ordinary_functions:
         p.error('--forwarding requires --ordinary-functions')
     cc = require_cc(a.cc)
     compilers = [a.reference.resolve(), a.compiler.resolve()]
-    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, forwarding=a.forwarding, repeats=a.repeats, rows=[])
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, repeats=a.repeats, rows=[])
     with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
         root = Path(td)
-        expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding) if a.ordinary_functions else fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
-        report['sources'] = {name: digest(root / name) for name in ('Main.sirius', 'Library.sirius')}
+        if a.ordinary_modules > 1:
+            expected = ordinary_modules_fixture(root, a.ordinary_modules, a.ordinary_functions)
+        elif a.ordinary_functions:
+            expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding)
+        else:
+            expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
+        report['sources'] = {path.name: digest(path) for path in sorted(root.glob('*.sirius'))}
         for name, compiler in zip(('reference', 'prepared'), compilers):
             report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], peak_rss_kib=[]))
         for i in range(a.repeats + 1):

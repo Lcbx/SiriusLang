@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile-time callback result projection and ordinary library mapping."""
+"""Named generic result construction and ordinary library mapping."""
 import os
 import shutil
 import sys
@@ -41,15 +41,15 @@ def forward(values, callback)
 def first(values, callback)
 	return forward(values, callback)[!0]
 
-def empty(callback)
-	return Array[Fn.result_type(callback)]()
+def empty[T, R](callback: Fn[T, R]) -> Array[R]
+	return Array[R]()
 
-def typed_empty(callback: Fn[i64, bool])
-	return Array[Fn.result_type(callback)].with_capacity(2)
+def typed_empty[R](callback: Fn[i64, R]) -> Array[R]
+	return Array[R].with_capacity(2)
 
-def through_alias(callback)
+def through_alias[R](callback: Fn[i64, R]) -> Array[R]
 	let f = callback
-	var result = Array[Fn.result_type(f)]()
+	var result = Array[R]()
 	result = result.append(f(-1))
 	return result
 
@@ -73,7 +73,7 @@ BODY = '''def main() -> i64
 	print(len(typed_empty(negative)))
 	print(through_alias(negative)[!0])
 	let alias = negative
-	var direct = Array[Fn.result_type(alias)].with_capacity(1)
+	var direct = typed_empty(alias)
 	direct = direct.append(true)
 	print(direct[!0])
 	print(a[!0])
@@ -127,7 +127,7 @@ export extern C def widen(x: i64) -> f64
         assert compile_source().returncode == 0
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(extra=('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-        # No concrete Fn query or explicit bool array in this graph. Both
+        # No explicit bool array in this graph. Both
         # inferred generic and fully annotated wrappers use the ordinary
         # concrete checker to instantiate the imported named signature.
         source.write_text("""import Std.FunctionalCore alias F
@@ -155,11 +155,10 @@ def main() -> i64
         native(expected=b'true\ntrue\n')
         for body in ('let a = empty(1)', 'let a = F.map([1], 1)',
                      'let a = F.map([1.0], negative)',
-                     'let a = Array[Fn.result_type(missing)]()',
-                     'let f = 1\n\tlet a = Array[Fn.result_type(f)].with_capacity(1)',
-                     'let f = negative\n\tlet a = Array[Fn.result_type(f)]().append(1)',
-                     'let f = negative\n\tlet a = Array[Fn.result_type(f)].with_capacity(1.0)',
-                     'let f = negative\n\tlet a = Array[Fn.result_type(f())]()'):
+                     'let f = negative\n\tlet a = Array[Fn.result_type(f)]()',
+                     'let f = negative\n\tlet a = Array[Fn.result_type(f)].with_capacity(1)',
+                     'let a = typed_empty(negative).append(1)',
+                     'let a = Array[bool].with_capacity(1.0)'):
             source.write_text(FUNCTIONS + 'def main() -> i64\n\t' + body + '\n\treturn 0\n')
             result = compile_source()
             assert result.returncode == 1 and not generated.exists(), (body, result)

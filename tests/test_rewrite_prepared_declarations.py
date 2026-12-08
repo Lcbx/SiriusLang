@@ -13,7 +13,8 @@ from project_paths import ROOT, executable_path, normalize_newlines
 from test_support import run_command
 
 
-def main():
+def main(drivers=(('prepared_declarations', b'prepared declarations preserved\n'),
+                  ('declaration_retirement', b'declaration environments retired\n'))):
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -21,18 +22,19 @@ def main():
         root = Path(td)
         for name in ('lexer', 'parser', 'semantic', 'ir'):
             shutil.copyfile(ROOT / 'src' / (name + '.sirius'), root / (name + '.sirius'))
-        shutil.copyfile(ROOT / 'tests/drivers/prepared_declarations.sirius', root / 'Main.sirius')
-        generated, binary = root / 'driver.c', executable_path(root / 'driver')
-        result = run_command([compiler, '--compile-modules', root, 'Main', generated], capture_output=True, timeout=90)
-        assert result.returncode == 0, result
-        flags = ARC_FLAGS
-        if os.environ.get('SIRIUS_TEST_SANITIZERS'):
-            flags += ('-fsanitize=address,undefined', '-fno-omit-frame-pointer')
-        compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
-        with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
-            result = run_command([binary], capture_output=True, timeout=120)
-        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'prepared declarations preserved\n', b''), result
-    print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, typed requests, result cache rollback, ARC')
+        for driver, expected in drivers:
+            shutil.copyfile(ROOT / 'tests/drivers' / (driver + '.sirius'), root / 'Main.sirius')
+            generated, binary = root / 'driver.c', executable_path(root / 'driver')
+            result = run_command([compiler, '--compile-modules', root, 'Main', generated], capture_output=True, timeout=90)
+            assert result.returncode == 0, result
+            flags = ARC_FLAGS
+            if os.environ.get('SIRIUS_TEST_SANITIZERS'):
+                flags += ('-fsanitize=address,undefined', '-fno-omit-frame-pointer')
+            compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
+            with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
+                result = run_command([binary], capture_output=True, timeout=120)
+            assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
+    print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, typed requests, result cache rollback, environment retirement, ARC')
 
 
 if __name__ == '__main__':

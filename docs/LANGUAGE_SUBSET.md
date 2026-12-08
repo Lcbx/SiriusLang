@@ -102,14 +102,9 @@ export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
 	return result
 ```
 
-The older provisional `Fn.result_type(name)` compile-time type query is retained for compatibility, but is no longer required by library `map`. It is supported
-as the direct element type in local ordinary-array constructors
-(`Array[Fn.result_type(name)]()` and `.with_capacity(n)`). The name must refer
-to an in-scope function-valued binding; its signature is inspected without
-invoking or evaluating the callback. Inferred function results can construct
-an array of the projected type, including through generic forwarding and
-imports. This is not a runtime type value, arbitrary expression query,
-or general dependent annotation facility. Callback signatures remain scalar.
+The provisional `Fn.result_type` query has been removed. Use named type
+parameters to express the callback result type in constructors and annotations.
+Callback signatures remain scalar.
 Import the provisional module under an explicit source root. Its unary `map`
 uses normal sequential traversal and does not yet implement N-ary broadcasting
 or fusion. See `python tests/test_rewrite_callback_result.py` and
@@ -236,7 +231,7 @@ Generated C is deterministic, and managed values retain ARC and CoW semantics.
 See [`tests/test_rewrite_generics.py`](../tests/test_rewrite_generics.py) and
 [`tests/test_rewrite_inferred_generics.py`](../tests/test_rewrite_inferred_generics.py).
 The standalone semantic interface uses the same concrete result resolver.
-The provisional `Fn.result_type` query remains supported. `main` requires
+`main` requires
 `main() -> i64`. Generic specialization in the two-argument single-file CLI,
 source-to-source re-exports and some constructor/type forms remain deferred.
 Modules must form an acyclic graph. See

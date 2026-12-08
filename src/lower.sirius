@@ -1100,6 +1100,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 		public_constructors = public_constructors.insert(unit.name, unit_constructors)
 		if is_entry
 			entry = lowered.entry
+		resolver = Semantic.release_completed_environment(resolver, base)
 
 	# Requests carry concrete signature information from semantic checking.
 	# Preserve definition-order numbering and the old reachability policy:
@@ -1113,7 +1114,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 		let job = pending.get(cursor) or Pending(-1, [], IR.NO_TYPE)
 		var requests = dependencies.get(cursor) or Array[LinkedRequest]()
 		if job.template >= 0
-			let environment = resolver.environments[!resolver.locations[!job.template].environment]
+			let environment = resolver.environments[!resolver.locations[!job.template].environment]!
 			let local_id = job.template - environment.base
 			let resolved = Semantic.check_resolving(environment.parsed, table, environment.declarations, local_id, job.arguments, resolver, environment.base)
 			let checked = resolved.checked

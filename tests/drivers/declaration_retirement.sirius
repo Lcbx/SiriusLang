@@ -1,0 +1,52 @@
+import parser alias Parser
+import semantic alias Semantic
+import ir alias IR
+
+def live_environment(resolver: Semantic.ResultResolver, index: i64) -> bool
+	let environment = resolver.environments[!index] else return false
+	return true
+
+def main() -> i64
+	let good_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn wrap(true)\n"
+	let good_parsed = Semantic.prepare_constants(Parser.parse(good_source), Dict[string, i64]())
+	let good = Semantic.prepare_declarations(good_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let good_resolver = Semantic.register_results(Semantic.empty_resolver(), "Good", good_parsed, good.declarations, 90)
+	let good_batch = Semantic.check_resolving(good_parsed, good.table, good.declarations, -1, [], good_resolver, 90)
+	if good_batch.checked.error != "" or good_batch.resolver.generic_count != 1
+		return 1
+	# Retire only successful ordinary-only modules, preserving value snapshots,
+	# result IDs and template environments on either side of the retired slot.
+	let kept = Semantic.release_completed_environment(good_batch.resolver, 90)
+	if not live_environment(kept, 0)
+		return 2
+	let plain_source = "export def ordinary(x: i64)\n\treturn [x]\ndef forward(x: i64)\n\treturn ordinary(x)\n"
+	let plain_parsed = Semantic.prepare_constants(Parser.parse(plain_source), Dict[string, i64]())
+	let plain = Semantic.prepare_declarations(plain_parsed, good_batch.checked.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let plain_resolver = Semantic.register_results(kept, "Plain", plain_parsed, plain.declarations, 100)
+	let plain_checked = Semantic.check_resolving(plain_parsed, plain.table, plain.declarations, -1, [], plain_resolver, 100)
+	if plain_checked.checked.error != "" or not live_environment(plain_checked.resolver, 1)
+		return 3
+	let retired = Semantic.release_completed_environment(plain_checked.resolver, 100)
+	if not live_environment(retired, 0) or live_environment(retired, 1) or not live_environment(plain_checked.resolver, 1)
+		return 4
+	let ordinary_key = Semantic.specialization_key(100, [IR.TYPE_I64])
+	if (retired.results.get(ordinary_key) or IR.NO_TYPE) != plain_checked.checked.signatures[!0].result or retired.generic_count != kept.generic_count
+		return 5
+	let exported = Semantic.External("P.ordinary", plain_checked.checked.signatures[!0], 100)
+	let last_source = "import Plain alias P\ndef helper(x: i64)\n\treturn P.ordinary(x)\ndef template(x)\n\treturn helper(x)\n"
+	let last_parsed = Semantic.prepare_constants(Parser.parse(last_source), Dict[string, i64]())
+	let last = Semantic.prepare_declarations(last_parsed, plain_checked.checked.type_table, [exported], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let last_resolver = Semantic.register_results(retired, "Last", last_parsed, last.declarations, 110)
+	let last_checked = Semantic.check_resolving(last_parsed, last.table, last.declarations, -1, [], last_resolver, 110)
+	if last_checked.checked.error != ""
+		eprint(last_checked.checked.error)
+		return 6
+	let last_kept = Semantic.release_completed_environment(last_checked.resolver, 110)
+	if not live_environment(last_kept, 0) or live_environment(last_kept, 1) or not live_environment(last_kept, 2)
+		return 7
+	let old_template = Semantic.check_resolving(good_parsed, last_checked.checked.type_table, good.declarations, 0, [IR.TYPE_I64], last_kept, 90)
+	let new_template = Semantic.check_resolving(last_parsed, old_template.checked.type_table, last.declarations, 1, [IR.TYPE_I64], old_template.resolver, 110)
+	if old_template.checked.error != "" or new_template.checked.error != "" or new_template.checked.signatures[!1].result != plain_checked.checked.signatures[!0].result
+		return 8
+	print("declaration environments retired")
+	return 0
