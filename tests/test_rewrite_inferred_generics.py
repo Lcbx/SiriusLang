@@ -418,33 +418,124 @@ def second(x)
     return recurse(x, n - 1)
 """, 'Main': 'import Lib alias L\ndef main() -> i64\n    return L.recurse(1, 2)\n'}, 'recursive inference requires -> annotation'),
     ({'Lib': 'export def recurse(x)\n    return recurse([x])\n',
-      'Main': 'import Lib alias L\ndef main() -> i64\n    return L.recurse(1)\n'}, 'generic result resolution depth limit exceeded'),
+      'Main': 'import Lib alias L\ndef main() -> i64\n    return L.recurse(1)\n'}, 'generic result resolution limit exceeded'),
     ({'Lib': 'export def unused(x)\n    return missing\n',
       'Main': 'import Lib alias L\ndef main() -> i64\n    if false\n        return L.unused(1)\n    return 0\n'}, 'Lib.unused:2: unknown name: missing'),
 ])
 
 
-# Depth is an implementation guard on recursive checking, not the number
-# of independent instances. An annotation breaks a deep inference chain.
+# The iterative resolver handles deep dependencies without native checker
+# recursion. Generic instances still consume the independent instance budget.
 def inference_chain(count, anchor=None):
     body = ''
     for i in range(count):
-        target = f'f{i + 1}(x)' if i + 1 < count else 'x'
+        target = f'forward_{i + 1}(x)' if i + 1 < count else 'x'
         annotation = ' -> i64' if i == anchor else ''
-        body += f'def f{i}(x){annotation}\n    return {target}\n'
-    return body + 'def main() -> i64\n    print(f0(7))\n    return 0\n'
+        body += f'def forward_{i}(x){annotation}\n    return {target}\n'
+    return body + 'def main() -> i64\n    print(forward_0(7))\n    return 0\n'
 
 
 VALID.extend([
     ({'Main': inference_chain(16)}, b'7\n', 17),
+    ({'Main': inference_chain(128)}, b'7\n', 129),
     ({'Main': inference_chain(24, anchor=12)}, b'7\n', 25),
 ])
 INVALID.extend([
-    ({'Main': inference_chain(17)}, 'generic result resolution depth limit exceeded'),
+    ({'Main': inference_chain(129)}, 'generic result resolution limit exceeded'),
     ({'Main': ''.join(f'def instance_{i}(x)\n    return x\n' for i in range(129))
       + 'def main() -> i64\n' + ''.join(f'    let x{i} = instance_{i}(1)\n' for i in range(129))
       + '    return 0\n'}, 'generic result resolution limit exceeded'),
 ])
+
+
+# Ordinary inferred functions use the same checker as generic instances.
+# Cover forward calls, private declarations, function values, native map,
+# inferred-to-generic forwarding and concrete signatures exported to callers.
+VALID.extend([
+    ({'Lib': """rec Private(value: i64)
+export def apply(x: i64)
+    let f = callback
+    return f(x)
+export def callback(x: i64)
+    return Private(x + 1).value
+export def make(x: i64)
+    return wrap(x, true)
+def wrap(x, flag)
+    return Dict[i64, bool]().insert(x, flag)
+export def mapped(xs: Array[i64])
+    return map_intrinsic(callback, xs)
+export def get_callback()
+    return callback
+""", 'Main': """import Lib alias L
+def main() -> i64
+    let f = L.callback
+    let g = L.get_callback()
+    print(L.apply(4))
+    print(f(5))
+    print(g(6))
+    print(L.make(8)[!8])
+    print(L.mapped([8, 9])[!1])
+    return 0
+"""}, b'5\n6\n7\ntrue\n10\n', 7),
+    ({'Main': """def inferred(x: i64)
+    return anchor(x)
+def anchor(x: i64) -> i64
+    if x == 0
+        return 42
+    return inferred(x - 1)
+def main() -> i64
+    print(inferred(4))
+    return 0
+"""}, b'42\n', 3),
+    # Ordinary inferred signatures must not consume the generic limit.
+    ({'Main': ''.join(f'def ordinary_{i}()\n    return {i}\n' for i in range(129))
+      + 'def identity(x)\n    return x\ndef main() -> i64\n    print(identity(ordinary_128()))\n    return 0\n'}, b'128\n', 131),
+])
+INVALID.extend([
+    ({'Main': 'def unused(x: i64)\n    return missing\ndef main() -> i64\n    return 0\n'}, 'unknown name: missing'),
+    ({'Main': 'def a(x: i64)\n    return b(x)\ndef b(x: i64)\n    return a(x)\ndef main() -> i64\n    return 0\n'}, 'recursive inference requires -> annotation'),
+    ({'Main': 'def first()\n    return second\ndef second()\n    return first\ndef main() -> i64\n    return 0\n'}, 'recursive inference requires -> annotation'),
+    ({'Main': 'def a(x: i64)\n    return generic(x)\ndef generic(x)\n    return a(x)\ndef main() -> i64\n    return 0\n'}, 'recursive inference requires -> annotation'),
+    ({'Main': 'def wrong(x: bool)\n    if x\n        return 1\n    return "text"\ndef main() -> i64\n    return 0\n'}, 'return type mismatch'),
+])
+
+
+# Ordinary inferred signatures are not bounded by the generic limit.
+def ordinary_chain(count, anchor=None):
+    return re.sub(r'^(def forward_\d+)\(x\)', r'\1(x: i64)', inference_chain(count, anchor), flags=re.MULTILINE)
+
+
+VALID.extend([
+    ({'Main': ordinary_chain(16)}, b'7\n', 17),
+    ({'Main': ordinary_chain(512)}, b'7\n', 513),
+    ({'Main': ordinary_chain(24, anchor=12)}, b'7\n', 25),
+])
+# Exercise a deep cycle, both with and without a concrete result anchor.
+def cyclic_chain(count, anchor=None):
+    body = ''
+    for i in range(count):
+        annotation = ' -> i64' if i == anchor else ''
+        body += f'def chain_{i}(x: i64){annotation}\n    if x == 0\n        return 7\n    return chain_{(i+1) % count}(x-1)\n'
+    return body + 'def main() -> i64\n    print(chain_0(60))\n    return 0\n'
+
+VALID.append(({'Main': cyclic_chain(64, anchor=40)}, b'7\n', 65))
+INVALID.append(({'Main': cyclic_chain(64)}, 'recursive inference requires -> annotation'))
+# A function reference can suspend a body, not only a direct call. Multiple
+# missing dependencies must be retried in order and share cached results.
+VALID.append(({'Main': """def start(x: i64)
+    let f = left
+    let g = right
+    return f(x) + g(x)
+def left(x: i64)
+    return leaf(x)
+def right(x: i64)
+    return leaf(x) + 1
+def leaf(x: i64)
+    return x * 2
+def main() -> i64
+    print(start(3))
+    return 0
+"""}, b'13\n', 5))
 
 
 def run(*args):

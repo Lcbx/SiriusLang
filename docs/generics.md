@@ -7,14 +7,14 @@ signature environments (`semantic.sirius`, `lower.sirius`), ordinary concrete
 body checking, a specialization cache keyed by defining declaration and
 argument type IDs, and a bounded MIR specialization worklist. Preserve these.
 
-The architectural problem is ordering: the semantic checker needs the type of
-an expression before lowering, but the specialization worklist discovers and
-checks concrete instances only after lowering. The old `inferred_expression`
-and `inferred_result` therefore implement a second, restricted expression/type
-checker. Its projection rules are not general enough to express independent
-type relationships, multiple constructed types, arbitrary local computation or
-result-dependent recursion. Extending them with more string-based operations
-would increase maintenance burden.
+The original architectural problem was ordering: the semantic checker needs
+the type of an expression before lowering, but the old specialization
+worklist discovered and checked concrete instances only after lowering. The
+old `inferred_expression` and `inferred_result` therefore implemented a
+second, restricted expression/type checker (now removed). Its projection rules
+were not general enough to express independent type relationships, multiple
+constructed types, arbitrary local computation or result-dependent recursion.
+Extending them would have increased maintenance burden.
 
 ## First slice: explicit signature relationships
 
@@ -36,26 +36,25 @@ bindings, return context and type namespace are concrete; the concrete
 signature is published only on successful checking, for MIR lowering.
 
 `Std.FunctionalCore.map` now uses `Array[R]`. The provisional callback result
-query is retained for compatibility. A small transitional adapter maps named
-results expressible in the **existing** single-parameter projection grammar to
-legacy forwarding rules. It does not participate in checking concrete named
-calls. Named functions require explicit return annotations and argument-inferred
+query is retained for compatibility. A small transitional adapter initially
+mapped named results to legacy forwarding rules; it has since been removed.
+Named generic functions require explicit return annotations and argument-inferred
 variables; generic function references, explicit type argument calls, generic
 records, contextual inference of an empty argument from other arguments and
 managed `Fn` signatures are deferred.
 
 ## Second slice: reuse prepared module declarations
 
-`prepare_module` collects records, enum/union labels, constructors, resolved
-function signatures, import targets, parameter types and legacy result rules.
+`prepare_declarations` (formerly `prepare_module`) collects records, enum/union
+labels, constructors, function signatures, import targets and parameter types.
 `check_prepared` consumes that immutable declaration environment and a current
 canonical type table. It checks ordinary bodies or a selected specialization;
 only the selected body's concrete bindings and published signature differ.
 
 Previously the MIR worklist called `check_specialization`, which replayed
 module-wide declaration preparation for every instance. It now stores a
-`Declarations` value once per module containing templates. Modules without
-such templates need no retained semantic environment. The cached environment
+`Declarations` value once per module containing templates. At this stage,
+modules without templates needed no retained semantic environment. The cached environment
 contains type IDs, not a historic `TypeTable` or checked syntax arena; the
 current table is passed explicitly to every check. IDs remain stable as new
 descriptors are appended. Error snapshots and original declaration visibility
@@ -83,10 +82,9 @@ pruning behavior and the 128-instance limit remain unchanged.
 This moves dependency **discovery** into semantic checking, not the full
 resolution of inferred result types. The worklist still checks each requested
 body and lowers it before scheduling its further reachable dependencies.
-No `ResultRule` or projection syntax has been removed. The next step is a
-semantic resolver for concrete signatures, capable of pausing or recursively
-checking an instance whose result is needed by its caller. Avoid retaining
-entire module-sized checked arenas unnecessarily; measure memory as well as
+This stage did not remove `ResultRule`. The subsequent resolver handles
+concrete signatures by recursively checking an instance whose result is needed
+by its caller. Avoid retaining entire module-sized checked arenas unnecessarily; measure memory as well as
 compilation time before choosing a cache policy.
 
 ## Fourth slice: demand-driven generic result signatures
@@ -107,8 +105,8 @@ Generic bodies with omitted results are checked lazily at instantiation rather
 than rejected during declaration preparation for lacking a symbolic rule.
 Calls encountered in checked but later-pruned code still need a result type.
 
-The result resolver is bounded to 128 distinct inferred signatures and 16
-nested uncached requests. The latter is a temporary native-stack guard:
+The generic result resolver is bounded to 128 distinct inferred generic
+signatures and 16 nested uncached requests. The latter is a temporary native-stack guard:
 unbounded polymorphic recursion exhausted the large concrete-checker frames
 before reaching the worklist's instance limit. Explicit result annotations
 can break deep inference chains. The existing reachable MIR worklist retains
@@ -116,20 +114,66 @@ its independent 128-instance limit.
 
 Only signatures are cached: reachable inferred instances are checked again
 for MIR lowering. This intentionally avoids retaining whole checked module
-arenas. Legacy projection inference still runs during declaration preparation
-for fully parameter-annotated functions with omitted results and for the
-standalone API; the named-signature adapter and provisional callback query
-remain. Direct linked generic calls no longer depend on their projected result.
+arenas. At this stage, legacy projection inference still ran for fully annotated
+parameters and the standalone API; direct linked generic calls no longer
+depended on it.
 
-## Next slice: complete the migration
+## Fifth slice: unified result inference
 
-- Resolve omitted results of fully parameter-annotated functions (including
-  function references) with the concrete checker and prepare signatures before
-  exporting them. Remove the symbolic shadow checker, projection rules and
-  compatibility adapter once this path has equivalent coverage.
-- Investigate compact checked-instance storage or an explicit suspended checker
-  worklist. Measure repeated checking, active stack usage and retained arenas
-  before replacing the signature-only cache or lifting the nesting guard.
+Declaration preparation now collects signatures without attempting to infer
+body-derived results. Modules register declaration locations for both generic
+templates and ordinary functions whose result is omitted. Before a module's
+ordinary body check and export, all omitted ordinary results are resolved using
+the concrete checker and published into a separate concrete signature table.
+References to inferred functions (including named intrinsic-map callbacks) use
+the same resolver. The prepared declaration environment remains immutable;
+only generic locations are removed as template placeholders by the linker.
+The standalone semantic interface registers its own local environment and uses
+the same path.
+
+The resolver caches ordinary and generic signatures by global declaration and
+canonical arguments. Ordinary results are eagerly validated, even if never
+called, and do not count toward the 128 inferred-generic-signature limit.
+Generic bodies remain lazy, and inferred call sites in checked but pruned
+branches are still validated. `ResultRule`, string projection paths, the
+symbolic expression checker and named-signature compatibility adapter have
+been deleted. The provisional `Fn.result_type` constructor syntax remains
+independent of this change.
+
+This extends the temporary 16-level native-stack guard to ordinary inference,
+so deep forward chains formerly resolved by symbolic fixed-point inference may
+now require explicit annotations. Recursive inference also requires an
+annotated anchor. Ordinary inferred bodies are checked once for result
+resolution and again for lowering. Prepared environments for modules with
+ordinary inferred results remain retained for the duration of linking, even
+if the module has no templates. These are implementation limitations, not
+intended language restrictions.
+
+## Sixth slice: compact result checks and iterative dependencies
+
+Selected result-only checks visit only the selected function's source interval.
+Type/reference indexing and rewritten syntax storage are local to that interval;
+parameter bindings are local rather than cloning the declaration-wide map.
+Result-only attempts return the inferred ID without copying the signature table.
+The normal lowering interface still uses module-global node indices.
+
+A missing signature returns a concrete `ResultDemand` to a depth-first worklist.
+The worklist marks active keys, resolves the dependency, then retries the blocked
+body with the cached result. It preserves the former depth-first dependency order,
+including type interning before a blocked call and contextual error reporting.
+No separate expression checker, symbolic type rules, or speculative global
+fixed-point sweeps are necessary. Failed walks discard tentative type-table and
+result-cache updates. The 16-level native-stack guard has been removed; the
+128-instance generic budget continues to bound polymorphic recursion. Ordinary
+inferred chains of 512 functions and generic chains of 128 instances are covered.
+
+## Next slice: checked-instance reuse
+
+- Result-only checks still retry body prefixes after unresolved dependencies and
+  bodies are checked again for lowering. Investigate reuse of compact checked
+  instances and, if measured necessary, resume at the blocked node instead of
+  retrying the prefix. Avoid retaining module-sized arrays for each instance.
+- Release prepared environments that no longer serve generic templates.
 - Retire the provisional callback type query separately once coverage is
   migrated to named signatures. Do not introduce general compile-time reflection
   as a substitute for ordinary generic type checking.
@@ -268,3 +312,125 @@ checkpoints; both unchanged allocation budgets, independent generation-2
 bootstrap and compiler-process ARC audit pass. The runaway inference test
 produces a depth diagnostic with a 4 MiB process stack. Windows, interpreter
 execution and GCC sanitizers for the large semantic driver were not tested.
+
+## Unified result inference measurements
+
+Matched Clang 17 `-O0` compiler builds from the preceding result-resolver
+archive and the current bootstrap. Seven alternating measured runs after
+warm-up using `tools/benchmark_prepared_declarations.py --infer-result` for
+96 generic call sites (48 inferred and 48 named instances, 80 unused templates).
+Use `--ordinary-functions 128 --unused 0` or `--ordinary-functions 512 --unused 0`
+for the ordinary workloads; each calls that many independent, fully
+parameter-annotated functions with omitted integer result annotations.
+Generated C is byte-identical across versions and both native results are
+checked. GNU time has 10 ms resolution.
+
+| Workload | Previous | Unified | Peak RSS before / after |
+| --- | ---: | ---: | ---: |
+| 96 generic call sites | 0.05 s | 0.05 s | 5,220 / 5,184 KiB |
+| 128 ordinary inferred functions | 0.03 s | 0.05 s | 4,804 / 4,864 KiB |
+| 512 ordinary inferred functions | 0.14 s | 0.40 s | 6,344 / 6,644 KiB |
+| Previous compiler source graph | 3.697 s | 3.521 s | 37,720 / 37,244 KiB |
+
+The self-compilation sample uses five alternating runs after warm-up and
+produces byte-identical C. There is no demonstrated general speedup. The
+ordinary workload exposes a substantial scaling regression: each omitted
+ordinary result now runs a concrete selected-body check, including
+module-sized node-index arrays, before the ordinary body pass. The 512-function
+case is about 2.9 times slower. This is an architectural migration, not a
+performance optimization. Resolve the stack guard and avoid repeated
+module-sized body checks before considering this implementation mature.
+Raw samples: [generic](../benchmarks/memory/unified-results-generic-clang17.json),
+[128 ordinary](../benchmarks/memory/unified-results-ordinary128-clang17.json),
+[512 ordinary](../benchmarks/memory/unified-results-ordinary512-clang17.json),
+[self-compilation](../benchmarks/memory/unified-results-self-clang17.json).
+
+All 104 regression scripts passed with Clang. The expanded inference suite
+passes 35 ARC-audited valid and 28 invalid cases under Clang and GCC; standalone
+ordinary inferred function references and managed results are also covered.
+The prepared-declaration driver passes Clang ASan/UBSan and exact ARC
+checkpoints. The independent generation-2 bootstrap, full compiler-process ARC
+audit and both unchanged allocation budgets pass. A 17-function ordinary
+forwarding chain compiles with the preceding compiler but now receives a depth
+diagnostic (also with a 4 MiB process stack); an annotated anchor permits a
+longer chain. Windows, interpreter execution and GCC sanitizer validation of
+the large semantic driver were not tested.
+
+## Sixth-slice validation and compiler cost
+
+The primary regression in the previous slice came from visiting and populating
+module-sized semantic arrays for each inferred signature. The body-local
+experiment isolates this cost without changing dependency scheduling. See the
+paired measurements below.
+
+Ownership-profile runs of the two committed compiler C sources, each built
+with Clang 17 `-O0 -DSIRIUS_OWNERSHIP_PROFILE -DS_DICT_PROFILE`, confirm
+that the regression is in semantic storage traffic. The workload is the
+same 512 independent ordinary functions used by the timing runner; both
+profiled compilers emit identical C. Counters are process-wide, not exclusive
+semantic-phase measurements.
+
+| Counter | Unified | Iterative/body-local |
+| --- | ---: | ---: |
+| Allocator calls | 2,085,844 | 645,848 |
+| Generic arrays created | 296,598 | 34,966 |
+| Generic array cells copied | 262,656 | 512 |
+| Integer array retains | 3,348,262 | 209,702 |
+| Dictionary entries copied | 524,288 | 130,816 |
+| Strings created | 345,916 | 345,916 |
+
+Raw counters: [512 ordinary](../benchmarks/memory/iterative-results-ordinary512-profile-clang17.json).
+For reproduction, generate the ordinary fixture using
+`tools/benchmark_prepared_declarations.py`'s `ordinary_fixture`, compile each
+version's `bootstrap/compiler.c` with the above defines and its matching
+runtime, and run `--compile-modules <fixture-directory> Main <output.c>`.
+
+The remaining 130,816 dictionary entries are exactly the sum of the first
+511 integers: result-cache snapshots still impose one CoW copy per
+independently resolved ordinary signature. This should be investigated as a
+separate transaction-boundary optimization if larger modules demonstrate a
+need. The dependency scheduler retries a blocked body from its start; it is
+not a resumable per-node continuation, so many uncached dependencies in one
+large body can still repeat significant work.
+
+Seven alternating runs with Clang 17 `-O0` compiler builds (GNU time, 10 ms
+resolution) compare the previous unified resolver and the new implementation.
+All timed outputs are byte-identical across each pair; generated programs
+are built and executed once per variant by the timing runner.
+
+| Workload | Previous unified | Iterative/body-local |
+| --- | ---: | ---: |
+| 128 independent ordinary functions | 0.05 s | 0.03 s |
+| 512 independent ordinary functions | 0.40 s | 0.14 s |
+| 1,024 independent ordinary functions | 1.32 s | 0.32 s |
+| 96 generic call sites | 0.04 s | 0.04 s |
+
+A separate matched comparison against the older symbolic implementation
+measures 0.15 s for both variants on the 512 independent functions. On a
+512-function forward chain (`--ordinary-functions 512 --forwarding`), the
+symbolic fixed-point solver takes 0.85 s, whereas the new dependency worklist
+takes 0.09 s. The previous unified resolver rejects the chain. A separate
+512-function fixture compiled with the new resolver under a 4 MiB process
+stack and executed correctly.
+
+Raw timings: [128](../benchmarks/memory/iterative-results-ordinary128-clang17.json),
+[512](../benchmarks/memory/iterative-results-ordinary512-clang17.json),
+[1024](../benchmarks/memory/iterative-results-ordinary1024-clang17.json),
+[old symbolic comparison](../benchmarks/memory/iterative-results-symbolic512-clang17.json),
+[forward chain](../benchmarks/memory/iterative-results-forward512-clang17.json),
+[generic](../benchmarks/memory/iterative-results-generic-clang17.json).
+
+All 104 regression scripts passed with Clang. The expanded inference suite
+passes 39 ARC-audited valid and 28 invalid programs with both Clang and GCC.
+The prepared-declaration driver (including failure after resolving a sibling
+and interning new types) passes Clang ASan/UBSan and exact ARC checkpoints.
+Both original allocation budgets, independent generation-2 bootstrap and
+compiler-process ARC audit pass. Windows, interpreter execution and GCC
+sanitizers for the large semantic driver were not tested.
+
+Five alternating self-compilation runs (compiling the previous unified
+compiler's source graph) give 3.324 s / 35.71 MiB for the baseline and
+3.390 s / 36.01 MiB for the new resolver. Output remains byte-identical.
+The small increase (2.0% wall time and 0.8% peak RSS) does not establish a
+significant regression, but the specialized inference improvement is not a
+general compiler speedup. [Raw self-compilation samples](../benchmarks/memory/iterative-results-self-clang17.json).

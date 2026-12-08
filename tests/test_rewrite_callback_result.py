@@ -127,9 +127,9 @@ export extern C def widen(x: i64) -> f64
         assert compile_source().returncode == 0
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(extra=('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-        # No concrete Fn query or explicit bool array in this graph. The
-        # caller must materialize the missing Array[bool] descriptor from
-        # the imported named signature (legacy forwarding adapter), before body checking.
+        # No concrete Fn query or explicit bool array in this graph. Both
+        # inferred generic and fully annotated wrappers use the ordinary
+        # concrete checker to instantiate the imported named signature.
         source.write_text("""import Std.FunctionalCore alias F
 
 def negative(x: i64) -> bool
@@ -138,14 +138,21 @@ def negative(x: i64) -> bool
 def forward(values, callback)
 	return F.map(values, callback)
 
+def named(values)
+	return F.map(values, negative)
+
+def fixed(values: Array[i64])
+	return named(values)
+
 def main() -> i64
 	print(forward([1, -1], negative)[!1])
+	print(fixed([1, -1])[!1])
 	return 0
 """)
         result = compile_source()
         assert result.returncode == 0, result
         assert 's_map_' not in generated.read_text()
-        native(expected=b'true\n')
+        native(expected=b'true\ntrue\n')
         for body in ('let a = empty(1)', 'let a = F.map([1], 1)',
                      'let a = F.map([1.0], negative)',
                      'let a = Array[Fn.result_type(missing)]()',

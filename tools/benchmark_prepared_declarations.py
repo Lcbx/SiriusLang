@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare repeated generic instantiation with and without declaration replay.
+"""Compare generic instantiation or ordinary omitted-result resolution.
 
 Uses GNU time for independent child RSS measurements. Both compilers must
 support named generics. This is a compilation benchmark, not a native loop
@@ -20,6 +20,23 @@ from project_paths import ROOT, executable_path, normalize_newlines
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def ordinary_fixture(root, count, forwarding=False):
+    if forwarding:
+        library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn '
+                          + (f'ordinary_{i+1}(x)' if i+1 < count else 'x') + '\n'
+                          for i in range(count))
+        (root / 'Library.sirius').write_text(library, encoding='utf-8')
+        (root / 'Main.sirius').write_text('import Library alias L\ndef main() -> i64\n\tprint(L.ordinary_0(7))\n\treturn 0\n', encoding='utf-8')
+        return b'7\n'
+    library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn x + {i}\n' for i in range(count))
+    (root / 'Library.sirius').write_text(library, encoding='utf-8')
+    source = 'import Library alias L\ndef main() -> i64\n\tvar total = 0\n'
+    source += ''.join(f'\ttotal += L.ordinary_{i}(1)\n' for i in range(count))
+    source += '\tprint(total)\n\treturn 0\n'
+    (root / 'Main.sirius').write_text(source, encoding='utf-8')
+    return f'{count * (count + 1) // 2}\n'.encode()
 
 
 def fixture(root, instances, unused, calls_per_instance=1, infer_result=False):
@@ -62,17 +79,22 @@ def main():
     p.add_argument('--calls-per-instance', type=int, default=1,
                    help='repeat calls without increasing the specialization count')
     p.add_argument('--infer-result', action='store_true', help='omit the blind template result annotation')
+    p.add_argument('--ordinary-functions', type=int, default=0,
+                   help='instead benchmark this many ordinary inferred functions')
+    p.add_argument('--forwarding', action='store_true', help='make the ordinary functions a forward dependency chain')
     p.add_argument('--repeats', type=int, default=7)
     p.add_argument('--json', type=Path, required=True)
     a = p.parse_args()
-    if not 1 <= a.instances <= 64 or a.unused < 0 or a.repeats < 1 or a.calls_per_instance < 1:
+    if not 1 <= a.instances <= 64 or a.unused < 0 or a.repeats < 1 or a.calls_per_instance < 1 or a.ordinary_functions < 0:
         p.error('invalid dimensions (128-specialization limit)')
+    if a.forwarding and not a.ordinary_functions:
+        p.error('--forwarding requires --ordinary-functions')
     cc = require_cc(a.cc)
     compilers = [a.reference.resolve(), a.compiler.resolve()]
-    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, repeats=a.repeats, rows=[])
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, forwarding=a.forwarding, repeats=a.repeats, rows=[])
     with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
         root = Path(td)
-        expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
+        expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding) if a.ordinary_functions else fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
         report['sources'] = {name: digest(root / name) for name in ('Main.sirius', 'Library.sirius')}
         for name, compiler in zip(('reference', 'prepared'), compilers):
             report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], peak_rss_kib=[]))

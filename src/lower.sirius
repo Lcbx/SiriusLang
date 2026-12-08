@@ -1037,7 +1037,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 				imported_constants = imported_constants.insert(imported.alias + "." + member.name, member.value)
 		let prepared = Semantic.prepare_constants(unit.parsed, imported_constants)
 		let is_entry = unit.name == graph.units[!len(graph.units) - 1].name
-		let declaration = Semantic.prepare_declarations(prepared, table, external, types, constructors, enum_labels, is_entry, true)
+		let declaration = Semantic.prepare_declarations(prepared, table, external, types, constructors, enum_labels, is_entry)
 		if declaration.error != ""
 			return IR.plain_module(functions, -1, declaration.table, unit.name + ": " + declaration.error, declaration.line)
 		let base = len(functions)
@@ -1108,12 +1108,12 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var instances = Dict[string, i64]()
 	var cursor = 0
 	var count = 0
-	let has_templates = len(resolver.templates) != 0
-	while has_templates and cursor < len(functions)
+	let has_requests = len(dependencies) != 0
+	while has_requests and cursor < len(functions)
 		let job = pending.get(cursor) or Pending(-1, [], IR.NO_TYPE)
 		var requests = dependencies.get(cursor) or Array[LinkedRequest]()
 		if job.template >= 0
-			let environment = resolver.environments[!resolver.templates[!job.template].environment]
+			let environment = resolver.environments[!resolver.locations[!job.template].environment]
 			let local_id = job.template - environment.base
 			let resolved = Semantic.check_resolving(environment.parsed, table, environment.declarations, local_id, job.arguments, resolver, environment.base)
 			let checked = resolved.checked
@@ -1170,7 +1170,7 @@ export def lower_graph(graph: Modules.Graph) -> IR.Module
 	var remap = Array[i64]()
 	var compact = Array[IR.Function]()
 	for id in 0..len(functions)
-		if (resolver.templates.get(id) or Semantic.TemplateLocation(-1, false)).environment >= 0
+		if (resolver.locations.get(id) or Semantic.DeclarationLocation(-1, false)).generic
 			remap = remap.append(-1)
 		else
 			remap = remap.append(len(compact))

@@ -42,6 +42,8 @@ def main() -> None:
 		('def a(text: string, n: i64) -> string\n\tif n == 0\n\t\treturn text\n\treturn b(text + "a", n - 1)\ndef b(text: string, n: i64) -> string\n\tif n == 0\n\t\treturn text\n\treturn a(text + "b", n - 1)\ndef main() -> i64\n\tprint(a("", 5))\n\treturn 0\n', b'ababa\n'),
 		('def guard(text: string, ready: bool) -> string\n\tready else return text + " no"\n\treturn text + " yes"\ndef main() -> i64\n\tprint(guard("ok", false))\n\tprint(guard("ok", true))\n\treturn 0\n', b'ok no\nok yes\n'),
 		('def first() -> string\n\tprint(1)\n\treturn "a"\ndef second() -> string\n\tprint(2)\n\treturn "b"\ndef main() -> i64\n\tprint(f"${first()}${second()}")\n\treturn 0\n', b'1\n2\nab\n'),
+		('def main() -> i64\n\tlet f = twice\n\tprint(f(21))\n\treturn 0\ndef twice(x: i64)\n\treturn x * 2\n', b'42\n'),
+		('def forward(x: string)\n\treturn [x, x]\ndef main() -> i64\n\tprint(forward("ok")[!1])\n\treturn 0\n', b'ok\n'),
 	]
 	invalid = [
 		'def main() -> i64\n\treturn wrong(true)\ndef wrong(x: i64) -> i64\n\treturn x\n',
@@ -50,6 +52,7 @@ def main() -> None:
 		'def main() -> i64\n\treturn 0\ndef wrong() -> string\n\tprint("missing")\n',
 		'def main() -> i64\n\treturn 0\ndef wrong() -> string\n\treturn 3\n',
 		'def main() -> i64\n\treturn 0\ndef wrong(x: i64) -> i64\n\tx += 1\n\treturn x\n',
+		'def invalid(x: i64)\n\treturn missing\ndef main() -> i64\n\treturn 0\n',
 	]
 	with tempfile.TemporaryDirectory() as directory:
 		root = Path(directory)

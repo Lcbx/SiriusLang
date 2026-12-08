@@ -915,24 +915,24 @@ instances reuse the existing defining-module/argument-ID specialization cache.
 
 Module declaration preparation is separate from checking concrete bodies.
 The linker retains one immutable declaration environment for each module with
-generic templates, and reuses it with the current append-only type table for
-every selected instance. The environment contains no previous table or checked
-arena. Ordinary modules do not retain this environment after lowering. The
-MIR specialization worklist still discovers dependencies and performs ID
-remapping; call-result inference is unchanged.
+generic templates or omitted ordinary results and reuses it with the current
+append-only type table. Semantic call requests carry effective argument types
+and source origins; the reachable MIR worklist uses these requests after
+pruning to assign concrete function IDs.
 
-The older body-derived return rules still describe a parameter projection
-(record fields, indexed values, `$result` of a function signature and `$array`
-construction). A limited adapter exposes named results expressible in these
-existing rules to unannotated forwarding functions. Concrete named calls never
-rely on the adapter. The provisional `Array[Fn.result_type(callback)]()` and
-capacity form remain supported for existing source, without runtime type values.
-The next specialization redesign should replace the separate body-derived
-rule engine with dependency-driven concrete body checking, not expand the
-projection language. Preserve the canonical descriptor table, module-local
-resolution, ordinary checker and specialization cache. See
-[previous callback projection validation](../benchmarks/numerics/callback-result.md)
-and [named specialization assessment](generics.md).
+Omitted ordinary and generic results are inferred with the concrete checker,
+not a second symbolic rule engine. A result-only attempt uses function-local
+node, type, reference and parameter storage. An unresolved dependency suspends
+the attempt; an explicit depth-first worklist resolves it and retries only
+that body. Active signatures detect recursive inference cycles, while cached
+signatures avoid rechecking completed dependencies. There is no native checker
+nesting limit. The inferred generic and reachable MIR budgets remain independent
+128-instance limits. The resolver publishes updated types and results only on
+success; an error rolls back the transaction. Bodies are still checked again
+for lowering. Multiple missing dependencies may repeat a body prefix, and
+prepared environments can still outlive their ordinary inferred functions.
+The provisional `Array[Fn.result_type(callback)]()` and capacity form remain
+supported without runtime type values. See [specialization assessment](generics.md).
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
 

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "repeats": 5,
+  "source_archive": "sirius-result-resolver.zip",
+  "rows": [
+    {
+      "variant": "reference",
+      "compiler_sha256": "497c5685bfa391a84e2bb2f5c11453e708f432dacf15d3c6e07a1e57071f696b",
+      "seconds": [
+        3.619554587998209,
+        3.6211824969996087,
+        3.851054611001018,
+        3.8479592579988093,
+        3.6965288770006737
+      ],
+      "peak_rss_kib": [
+        37820,
+        37752,
+        37692,
+        37696,
+        37720
+      ],
+      "generated_sha256": "361a05b9aef57ef6057b79e3403e29485fef3d2df622c42278f117ebe1cda284",
+      "median_seconds": 3.6965288770006737,
+      "median_peak_rss_kib": 37720
+    },
+    {
+      "variant": "unified",
+      "compiler_sha256": "685abad5d0024bd3b6f05588eef8d162da13bfaaced2eeb61920d53c81d8d19e",
+      "seconds": [
+        3.444454118000067,
+        3.521300940999936,
+        3.6558677190005255,
+        3.5975318340006197,
+        3.5095131079997373
+      ],
+      "peak_rss_kib": [
+        37364,
+        37152,
+        37148,
+        37244,
+        37412
+      ],
+      "generated_sha256": "361a05b9aef57ef6057b79e3403e29485fef3d2df622c42278f117ebe1cda284",
+      "median_seconds": 3.521300940999936,
+      "median_peak_rss_kib": 37244
+    }
+  ],
+  "identical_generated_c": true
+}

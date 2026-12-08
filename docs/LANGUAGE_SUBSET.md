@@ -110,9 +110,6 @@ invoking or evaluating the callback. Inferred function results can construct
 an array of the projected type, including through generic forwarding and
 imports. This is not a runtime type value, arbitrary expression query,
 or general dependent annotation facility. Callback signatures remain scalar.
-The existing return inference only follows supported expression rules: for
-example, a wrapper calling `F.map(values, named_function)` may still require
-an explicit return annotation, while forwarding a callback parameter works.
 Import the provisional module under an explicit source root. Its unary `map`
 uses normal sequential traversal and does not yet implement N-ary broadcasting
 or fusion. See `python tests/test_rewrite_callback_result.py` and
@@ -213,34 +210,32 @@ function values, generic records and inference of empty untyped array arguments
 from other arguments are not implemented. See
 [`tests/test_rewrite_named_generics.py`](../tests/test_rewrite_named_generics.py).
 
-For linked generic functions without a return annotation, the concrete checker
-infers the result from the first checked return expression. Later returns
-must be compatible with that type and receive its contextual typing. An
-untyped empty array in the first return still requires an annotation or a
-typed constructor. The result can depend on multiple independent argument
-types, local computation, checked or optional indexing, aggregate construction
-and calls to other templates. Generic bodies are checked in their defining
-module, including private helpers and types. Unused templates are parsed and
-their declarations validated, but their bodies need not be type-correct until
+For functions without a return annotation, the concrete checker infers the
+result from the first checked return expression. Later returns must be
+compatible with that type and receive its contextual typing. An untyped empty
+array in the first return still requires an annotation or a typed constructor.
+The result can depend on multiple independent argument types, local
+computation, aggregate construction, indexing and other function calls.
+Concrete ordinary functions have their results resolved before module body
+checking and export, even if they are unused. This includes functions used
+as first-class values. Generic bodies are checked in their defining module,
+including private helpers and types. Unused templates are parsed and their
+declarations validated, but their bodies need not be type-correct until
 instantiated. An inferred call is resolved even if its enclosing branch will
 subsequently be pruned from MIR.
 
 Concrete results are cached by defining declaration and canonical argument
 types. An unresolved recursive inference cycle requires an explicit return
-annotation; annotated calls can be used as recursion anchors. A temporary
-native-checker limit of 16 nested uncached result resolutions prevents stack
-exhaustion. The result cache and reachable MIR specialization worklist each
-have a 128-instance limit. The linker removes unused templates before IR
-verification and C emission. Generated C is deterministic, and managed
-values retain ARC and CoW semantics. See
-[`tests/test_rewrite_generics.py`](../tests/test_rewrite_generics.py) and
+annotation; annotated calls can be used as recursion anchors. The result
+resolver uses an explicit dependency worklist without a native checker nesting
+limit. Deep acyclic forwarding chains do not require annotations. The inferred
+generic result cache and reachable MIR specialization worklist each have a
+128-instance limit; ordinary inferred signatures do not consume either limit.
+The linker removes unused templates before IR verification and C emission.
+Generated C is deterministic, and managed values retain ARC and CoW semantics.
+See [`tests/test_rewrite_generics.py`](../tests/test_rewrite_generics.py) and
 [`tests/test_rewrite_inferred_generics.py`](../tests/test_rewrite_inferred_generics.py).
-
-Concrete (fully parameter-annotated) functions with omitted return annotations
-and the standalone semantic interface still use the older restricted symbolic
-return inference: literals, parameter/field/element projections, selected
-operators and forwarding rules. Such functions cannot yet forward arbitrary
-new concrete generic result expressions without an explicit return annotation.
+The standalone semantic interface uses the same concrete result resolver.
 The provisional `Fn.result_type` query remains supported. `main` requires
 `main() -> i64`. Generic specialization in the two-argument single-file CLI,
 source-to-source re-exports and some constructor/type forms remain deferred.

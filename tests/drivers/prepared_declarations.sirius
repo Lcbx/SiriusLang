@@ -7,7 +7,7 @@ import ir alias IR
 def main() -> i64
 	let source = "let STEP = 7\nrec Private(value: i64)\ndef box[T](value: T) -> Array[T]\n\tlet p = Private(STEP)\n\treturn Array[T]().append(value)\ndef tail(animal) -> f64\n\treturn animal.tail_length\ndef identity(x)\n\treturn x\n"
 	let parsed = Semantic.prepare_constants(Parser.parse(source), Dict[string, i64]())
-	let prepared = Semantic.prepare_module(parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let prepared = Semantic.prepare_declarations(parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	if prepared.error != "" or len(prepared.declarations.signatures) != 3
 		return 1
 	let declarations = prepared.declarations
@@ -43,7 +43,7 @@ def main() -> i64
 	# first, and a local function reference uses its template signature ID.
 	let call_source = "rec N(value: i64)\nrec S(text: string)\nlet U = N | S\ndef tag(ignored, value: U) -> i64\n\treturn U.index(value)\ndef recur(value, n: i64) -> i64\n\tif n > 0\n\t\treturn recur(value, n - 1)\n\treturn 0\ndef main() -> i64\n\tlet x = tag(\"ok\", N(1))\n\treturn recur(x, 2)\n"
 	let call_parsed = Semantic.prepare_constants(Parser.parse(call_source), Dict[string, i64]())
-	let call_prepared = Semantic.prepare_module(call_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), true)
+	let call_prepared = Semantic.prepare_declarations(call_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), true)
 	if call_prepared.error != ""
 		return 11
 	let call_checked = Semantic.check_prepared(call_parsed, call_prepared.table, call_prepared.declarations, -1, [])
@@ -72,7 +72,7 @@ def main() -> i64
 	# resolver. Repeated calls and the later lowering check share the keys.
 	let demand_source = "def wrap(value)\n\treturn [value]\ndef relay(value)\n\treturn wrap(value)\ndef good() -> i64\n\tlet a = relay(true)\n\tlet b = relay(false)\n\treturn len(a) + len(b)\ndef bad() -> i64\n\tlet a = relay(7)\n\treturn missing\n"
 	let demand_parsed = Semantic.prepare_constants(Parser.parse(demand_source), Dict[string, i64]())
-	let demand = Semantic.prepare_declarations(demand_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false, true)
+	let demand = Semantic.prepare_declarations(demand_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	if demand.error != ""
 		return 18
 	let resolver = Semantic.register_results(Semantic.empty_resolver(), "Demand", demand_parsed, demand.declarations, 40)
@@ -90,5 +90,29 @@ def main() -> i64
 	let rechecked = Semantic.check_resolving(demand_parsed, resolved.checked.type_table, demand.declarations, 1, [IR.TYPE_BOOL], resolved.resolver, 40)
 	if rechecked.checked.error != "" or rechecked.checked.signatures[!1].result != type or len(rechecked.resolver.results) != 2
 		return 23
+	# A successful ordinary result must not escape a failed module check.
+	# The generic-instance budget counts only inferred generic signatures.
+	let ordinary_source = "def first()\n\treturn [true]\ndef later()\n\treturn missing\n"
+	let ordinary_parsed = Semantic.prepare_constants(Parser.parse(ordinary_source), Dict[string, i64]())
+	let ordinary = Semantic.prepare_declarations(ordinary_parsed, identity.type_table, [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let ordinary_resolver = Semantic.register_results(Semantic.empty_resolver(), "Ordinary", ordinary_parsed, ordinary.declarations, 50)
+	let ordinary_bad = Semantic.check_resolving(ordinary_parsed, ordinary.table, ordinary.declarations, -1, [], ordinary_resolver, 50)
+	if ordinary_bad.checked.error == "" or len(ordinary_bad.resolver.results) != 0 or ordinary_bad.resolver.generic_count != 0 or len(ordinary_bad.checked.requests) != 0
+		return 24
+	if ordinary.declarations.signatures[!0].result != IR.NO_TYPE or len(ordinary_resolver.results) != 0
+		return 25
+	# A blocked body can resolve a child that interns a fresh descriptor,
+	# then fail while resolving a sibling. Neither child nor active parent
+	# may escape the transaction; retrying the original resolver must work.
+	let walk_source = "def wrap(value)\n\treturn [value]\ndef invalid(value)\n\treturn missing\ndef broken(value)\n\tlet xs = wrap([value])\n\treturn invalid(xs)\ndef entry() -> i64\n\treturn broken(true)\ndef valid() -> i64\n\treturn len(wrap([true]))\n"
+	let walk_parsed = Semantic.prepare_constants(Parser.parse(walk_source), Dict[string, i64]())
+	let walk = Semantic.prepare_declarations(walk_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let walk_resolver = Semantic.register_results(Semantic.empty_resolver(), "Walk", walk_parsed, walk.declarations, 60)
+	let walk_bad = Semantic.check_resolving(walk_parsed, walk.table, walk.declarations, 3, [], walk_resolver, 60)
+	if not walk_bad.checked.error.starts_with("Walk.broken:7: Walk.invalid:4: unknown name: missing") or len(walk_bad.resolver.results) != 0 or walk_bad.resolver.generic_count != 0 or len(walk_bad.checked.type_table.entries) != len(walk.table.entries)
+		return 26
+	let walk_good = Semantic.check_resolving(walk_parsed, walk.table, walk.declarations, 4, [], walk_bad.resolver, 60)
+	if walk_good.checked.error != "" or len(walk_good.resolver.results) != 1 or walk_good.resolver.generic_count != 1 or len(walk_resolver.results) != 0
+		return 27
 	print("prepared declarations preserved")
 	return 0

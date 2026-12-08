@@ -2,13 +2,6 @@ import parser alias Parser
 import ir alias IR
 import lexer alias Lex
 
-# A result_parameter >= 0 identifies the argument supplying an inferred
-# result. result_path is a series of record fields or indexed lookups; the
-# empty string denotes [!index]; "$result" denotes a function result.
-# "$array" constructs an ordinary array of the projected type.
-# Neither spelling is a valid record field name.
-# Resolve the path against concrete argument types at each call site, before
-# checking an instantiated body. Annotations keep result_parameter == -1.
 export enum PatternKind
 	FixedType
 	TypeVariable
@@ -19,7 +12,7 @@ export enum PatternKind
 	DictPattern
 	FunctionPattern
 export rec TypePattern(kind: PatternKind, value: i64, end: i64)
-export rec Signature(name: string, parameters: Array[i64], result: i64, result_parameter: i64, result_path: Array[string], patterns: Array[TypePattern])
+export rec Signature(name: string, parameters: Array[i64], result: i64, patterns: Array[TypePattern])
 export rec External(name: string, signature: Signature, function_id: i64)
 export rec Constructor(type: i64, parameters: Array[IR.RecordField])
 export rec Conversion(type: i64, tag: i64)
@@ -32,25 +25,32 @@ export rec Preparation(table: IR.TypeTable, declarations: Declarations, error: s
 # Demand-driven results are keyed by global declaration and effective arguments.
 # A negative active marker is distinct from a concrete canonical type ID.
 export rec ResultEnvironment(module_name: string, parsed: Parser.State, declarations: Declarations, base: i64)
-export rec TemplateLocation(environment: i64, infer_result: bool)
-export rec ResultResolver(environments: Array[ResultEnvironment], templates: Dict[i64, TemplateLocation], results: Dict[string, i64])
+export rec DeclarationLocation(environment: i64, generic: bool)
+export rec ResultResolver(environments: Array[ResultEnvironment], locations: Dict[i64, DeclarationLocation], results: Dict[string, i64], generic_count: i64)
 let RESOLVING_RESULT = -2
 export let SPECIALIZATION_LIMIT = 128
-# Bound native recursive checker frames independently of total instances.
-let RESULT_DEPTH_LIMIT = 16
-export rec ResolvedCheck(checked: Checked, resolver: ResultResolver)
-rec ResultResolution(table: IR.TypeTable, resolver: ResultResolver, result: i64, error: string)
+# A blocked body check supplies the concrete dependency instead of entering
+# another native checker frame. Its tentative types remain private to the
+# result-resolution transaction until every dependency succeeds.
+export rec ResultDemand(target: i64, arguments: Array[i64])
+export rec ResolvedCheck(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64)
+rec ResultResolution(table: IR.TypeTable, resolver: ResultResolver, result: i64, error: string, demand: ResultDemand)
+rec ResultJob(demand: ResultDemand, key: string, line: i64)
+
+def no_demand() -> ResultDemand
+	return ResultDemand(-1, [])
 
 export def empty_resolver() -> ResultResolver
-	return ResultResolver([], Dict[i64, TemplateLocation](), Dict[string, i64]())
+	return ResultResolver([], Dict[i64, DeclarationLocation](), Dict[string, i64](), 0)
 
 export def register_results(resolver: ResultResolver, module_name: string, parsed: Parser.State, declarations: Declarations, base: i64) -> ResultResolver
 	var result = resolver
 	let environment = len(result.environments)
 	var needed = false
 	for local in 0..len(parsed.functions)
-		if generic_signature(declarations.signatures[!local])
-			result.templates = result.templates.insert(base + local, TemplateLocation(environment, parsed.functions[!local].result < 0))
+		let generic = generic_signature(declarations.signatures[!local])
+		if generic or parsed.functions[!local].result < 0
+			result.locations = result.locations.insert(base + local, DeclarationLocation(environment, generic))
 			needed = true
 	if needed
 		result.environments = result.environments.append(ResultEnvironment(module_name, parsed, declarations, base))
@@ -453,119 +453,6 @@ def context_for(parsed: Parser.State, expression: i64, expected: i64, table: IR.
 			argument = item.right
 	return result
 
-# Inferred results may be projections of a parameter. A path of field names
-# and indexed lookups is independent of the caller's concrete type layout;
-# projection resolution uses the canonical type table, not field positions.
-# Unknown/invalid operations are rejected when the concrete call is checked.
-rec ResultRule(type: i64, parameter: i64, path: Array[string])
-
-# Transitional adapter for the old body-derived return inference. It only
-# expresses patterns already representable by that engine; concrete named
-# calls always instantiate their complete declared signature independently.
-rec PatternProjection(found: bool, path: Array[string])
-
-def variable_projection(patterns: Array[TypePattern], root: i64, variable: i64, path: Array[string]) -> PatternProjection
-	let pattern = patterns[!root]
-	if pattern.kind == TypeVariable()
-		return PatternProjection(pattern.value == variable, path)
-	if pattern.kind == ArrayPattern() or pattern.kind == SoAPattern()
-		return variable_projection(patterns, root + 1, variable, path.append(""))
-	if pattern.kind == DictPattern()
-		return variable_projection(patterns, patterns[!root + 1].end, variable, path.append(""))
-	if pattern.kind == FunctionPattern()
-		var cursor = root + 1
-		while patterns[!cursor].end < pattern.end
-			cursor = patterns[!cursor].end
-		return variable_projection(patterns, cursor, variable, path.append("$result"))
-	return PatternProjection(false, [])
-
-def legacy_pattern_rule(patterns: Array[TypePattern], result: i64, parameters: i64) -> ResultRule
-	var root = result
-	var arrays = 0
-	while patterns[!root].kind == ArrayPattern()
-		arrays += 1
-		root += 1
-	if patterns[!root].kind != TypeVariable()
-		return ResultRule(IR.NO_TYPE, -1, [])
-	let variable = patterns[!root].value
-	var cursor = 0
-	for position in 0..parameters
-		let projection = variable_projection(patterns, cursor, variable, [])
-		if projection.found
-			var path = projection.path
-			for i in 0..arrays
-				path = path.append("$array")
-			return ResultRule(IR.NO_TYPE, position, path)
-		cursor = patterns[!cursor].end
-	return ResultRule(IR.NO_TYPE, -1, [])
-
-# One projection step is shared by read-only inference and materialization.
-def projection_step(table: IR.TypeTable, current: i64, step: string) -> i64
-	if step == "$result"
-		if not IR.is_function(table, current)
-			return IR.NO_TYPE
-		return table.entries[!current].payload
-	if step == "$array"
-		return IR.find_array(table, current)
-	if step == ""
-		if IR.is_array(table, current)
-			return IR.array_element(table, current)
-		if IR.is_dict(table, current)
-			return IR.dict_value(table, current)
-		return IR.NO_TYPE
-	let column = IR.is_soa(table, current)
-	var base = current
-	if column
-		base = IR.array_element(table, current)
-	let index = IR.field_index(table, base, step)
-	if index < 0
-		return IR.NO_TYPE
-	let field = table.entries[!base].fields[!index].type
-	if column
-		return IR.find_array(table, field)
-	return field
-
-def projected_result(table: IR.TypeTable, type: i64, path: Array[string]) -> i64
-	var current = type
-	for step in path
-		current = projection_step(table, current, step)
-		if current == IR.NO_TYPE
-			return current
-	return current
-
-# Construct descriptors only when a result rule is instantiated. The rule
-# itself contains no caller-specific type IDs for constructed types.
-def materialize_projection(table: IR.TypeTable, type: i64, path: Array[string]) -> IR.InternedType
-	var result = table
-	var current = type
-	for step in path
-		if step == "$array"
-			let array = IR.intern_array(result, current)
-			result = array.table
-			current = array.id
-		else
-			current = projection_step(result, current, step)
-		if current == IR.NO_TYPE
-			break
-	return IR.InternedType(result, current)
-
-def append_projection(table: IR.TypeTable, rule: ResultRule, path: Array[string]) -> ResultRule
-	if rule.parameter >= 0 or rule.type != IR.NO_TYPE
-		var combined = rule.path
-		for step in path
-			combined = combined.append(step)
-		if rule.parameter >= 0
-			return ResultRule(IR.NO_TYPE, rule.parameter, combined)
-		let concrete = projected_result(table, rule.type, combined)
-		if concrete != IR.NO_TYPE
-			return ResultRule(concrete, -1, [])
-		# An array descriptor may not yet exist. Defer construction to the
-		# signature resolver instead of requiring a dummy array literal.
-		for step in combined
-			if step == "$array"
-				return ResultRule(rule.type, -1, combined)
-	return ResultRule(IR.NO_TYPE, -1, [])
-
 # The initial type query is intentionally restricted to the element type of
 # a local ordinary-array constructor. Parser.annotation has verified its
 # syntax; normal type resolution still rejects it in nonlocal annotations.
@@ -576,191 +463,24 @@ def callback_array_token(parsed: Parser.State, token: i64) -> i64
 		return token + 6
 	return -1
 
-def resolve_array_constructor(parsed: Parser.State, token: i64, table: IR.TypeTable, records: Dict[string, i64], bindings: Dict[string, Binding], types: Array[i64]) -> ResolvedType
+def resolve_array_constructor(parsed: Parser.State, token: i64, table: IR.TypeTable, records: Dict[string, i64], bindings: Dict[string, Binding], types: Array[i64], node_base: i64) -> ResolvedType
 	let callback = callback_array_token(parsed, token)
 	if callback < 0
 		return resolve_type(parsed, token, table, records)
 	let binding = bindings.get(name(parsed, callback)) or Binding(-1, false, -1)
-	if binding.node < 0 or not IR.is_function(table, types[!binding.node])
+	if binding.node < 0 or not IR.is_function(table, types[!binding.node - node_base])
 		return ResolvedType(table, IR.NO_TYPE, token)
-	let array = IR.intern_array(table, table.entries[!types[!binding.node]].payload)
+	let array = IR.intern_array(table, table.entries[!types[!binding.node - node_base]].payload)
 	return ResolvedType(array.table, array.id, token + 9)
 
-def constant_rule(parsed: Parser.State, target: string) -> ResultRule
-	let value = parsed.constant_values.get(target) else return ResultRule(IR.NO_TYPE, -1, [])
-	return ResultRule(IR.TYPE_I64, -1, [])
-
-def known_rule_type(table: IR.TypeTable, rule: ResultRule, parameters: Array[i64]) -> i64
-	if rule.parameter >= 0 and rule.parameter < len(parameters)
-		return projected_result(table, parameters[!rule.parameter], rule.path)
-	return projected_result(table, rule.type, rule.path)
-
-def inferred_expression(parsed: Parser.State, expression: i64, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, locals: Dict[string, ResultRule], parameters: Array[i64]) -> ResultRule
-	if expression < 0
-		return ResultRule(IR.NO_TYPE, -1, [])
-	let node = parsed.nodes[!expression]
-	if Parser.kind_is(node.kind, Parser.FloatLiteral())
-		return ResultRule(IR.TYPE_F64, -1, [])
-	if Parser.kind_is(node.kind, Parser.NumericConvert())
-		if name_matches(parsed, node.token, "f64")
-			return ResultRule(IR.TYPE_F64, -1, [])
-		return ResultRule(IR.TYPE_I64, -1, [])
-	if Parser.kind_is(node.kind, Parser.IntegerLiteral()) or Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(node.kind, Parser.EnumIndex())
-		return ResultRule(IR.TYPE_I64, -1, [])
-	if Parser.kind_is(node.kind, Parser.BooleanLiteral()) or Parser.kind_is(node.kind, Parser.Compare()) or Parser.kind_is(node.kind, Parser.Not()) or Parser.kind_is(node.kind, Parser.StringStarts()) or Parser.kind_is(node.kind, Parser.StringEnds())
-		return ResultRule(IR.TYPE_BOOL, -1, [])
-	if Parser.kind_is(node.kind, Parser.StringLiteral()) or Parser.kind_is(node.kind, Parser.StringPart()) or Parser.kind_is(node.kind, Parser.StringConvert()) or Parser.kind_is(node.kind, Parser.StringJoin())
-		return ResultRule(IR.TYPE_STRING, -1, [])
-	# Recognize homogeneous numeric literals and explicit empty numeric arrays.
-	if Parser.kind_is(node.kind, Parser.ArrayLiteral()) or Parser.kind_is(node.kind, Parser.ArrayCapacity())
-		let callback = callback_array_token(parsed, node.token)
-		if callback >= 0
-			let rule = locals.get(name(parsed, callback)) or ResultRule(IR.NO_TYPE, -1, [])
-			return append_projection(table, rule, ["$result", "$array"])
-		if name_matches(parsed, node.token, "Array") and name_matches(parsed, node.token + 3, "]")
-			if name_matches(parsed, node.token + 2, "i64")
-				return ResultRule(IR.find_array(table, IR.TYPE_I64), -1, [])
-			if name_matches(parsed, node.token + 2, "f64")
-				return ResultRule(IR.find_array(table, IR.TYPE_F64), -1, [])
-		if name_matches(parsed, node.token, "[") and node.right > 0
-			var argument = node.left
-			var element = IR.NO_TYPE
-			while argument >= 0
-				let item = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
-				let cell = known_rule_type(table, item, parameters)
-				if (cell != IR.TYPE_I64 and cell != IR.TYPE_F64) or (element != IR.NO_TYPE and cell != element)
-					return ResultRule(IR.NO_TYPE, -1, [])
-				element = cell
-				argument = parsed.nodes[!argument].right
-			return ResultRule(IR.find_array(table, element), -1, [])
-		return ResultRule(IR.NO_TYPE, -1, [])
-	if Parser.kind_is(node.kind, Parser.Arguments())
-		return ResultRule(IR.find_array(table, IR.TYPE_STRING), -1, [])
-	if Parser.kind_is(node.kind, Parser.ReadText())
-		return ResultRule(IR.find_optional(table, IR.TYPE_STRING), -1, [])
-	if Parser.kind_is(node.kind, Parser.WriteText())
-		return ResultRule(IR.TYPE_BOOL, -1, [])
-	if Parser.kind_is(node.kind, Parser.BitAnd()) or Parser.kind_is(node.kind, Parser.BitOr()) or Parser.kind_is(node.kind, Parser.ShiftLeft()) or Parser.kind_is(node.kind, Parser.ShiftRight())
-		return ResultRule(IR.TYPE_I64, -1, [])
-	if Parser.kind_is(node.kind, Parser.Negate())
-		let operand = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
-		if operand.parameter >= 0 or operand.type != IR.NO_TYPE
-			return operand
-		return ResultRule(IR.TYPE_I64, -1, [])
-	if Parser.kind_is(node.kind, Parser.Add()) or Parser.kind_is(node.kind, Parser.Subtract()) or Parser.kind_is(node.kind, Parser.Multiply()) or Parser.kind_is(node.kind, Parser.Divide()) or Parser.kind_is(node.kind, Parser.Remainder())
-		let left = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
-		let right = inferred_expression(parsed, node.right, signatures, functions, table, locals, parameters)
-		let lt = known_rule_type(table, left, parameters)
-		let rt = known_rule_type(table, right, parameters)
-		if IR.has_kind(table, lt, IR.Array()) or IR.has_kind(table, rt, IR.Array())
-			if IR.has_kind(table, lt, IR.Array())
-				return left
-			return right
-		if (lt == IR.TYPE_I64 or lt == IR.TYPE_F64) and right.parameter >= 0 and rt == IR.NO_TYPE
-			return right
-		if left.parameter >= 0 or left.type != IR.NO_TYPE
-			return left
-		if right.parameter >= 0 or right.type != IR.NO_TYPE
-			return right
-		if not Parser.kind_is(node.kind, Parser.Add())
-			return ResultRule(IR.TYPE_I64, -1, [])
-		return left
-	if Parser.kind_is(node.kind, Parser.Variable())
-		let target = name(parsed, node.token)
-		let rule = locals.get(target) else return constant_rule(parsed, target)
-		return rule
-	if Parser.kind_is(node.kind, Parser.QualifiedConstant())
-		let receiver = name(parsed, node.left)
-		let rule = locals.get(receiver) else return constant_rule(parsed, receiver + "." + name(parsed, node.token))
-		return append_projection(table, rule, [name(parsed, node.token)])
-	if Parser.kind_is(node.kind, Parser.ArrayRead())
-		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
-		return append_projection(table, base, [""])
-	if Parser.kind_is(node.kind, Parser.FieldRead())
-		let base = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
-		return append_projection(table, base, [name(parsed, node.token)])
-	if Parser.kind_is(node.kind, Parser.MapCall())
-		let target = functions.get(call_name(parsed, expression)) or -1
-		if target >= 0
-			return ResultRule(IR.find_array(table, signatures[!target].result), -1, [])
-		return ResultRule(IR.NO_TYPE, -1, [])
-	if Parser.kind_is(node.kind, Parser.Call())
-		let called = call_name(parsed, expression)
-		let intrinsic = IR.intrinsic_named(called)
-		if intrinsic != IR.InvalidIntrinsic()
-			var argument_types = Array[i64]()
-			var argument = node.left
-			while argument >= 0
-				let rule = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
-				argument_types = argument_types.append(known_rule_type(table, rule, parameters))
-				argument = parsed.nodes[!argument].right
-			return ResultRule(IR.intrinsic_type(table, intrinsic, argument_types), -1, [])
-		let local = locals.get(called) or ResultRule(IR.NO_TYPE, -2, [])
-		if local.parameter != -2
-			return append_projection(table, local, ["$result"])
-		let target = functions.get(called) or -1
-		if target >= 0
-			let signature = signatures[!target]
-			if signature.result != IR.NO_TYPE
-				return ResultRule(signature.result, -1, [])
-			if signature.result_parameter >= 0 and signature.result_parameter < node.right
-				var argument = node.left
-				var position = node.right
-				while argument >= 0
-					position -= 1
-					if position == signature.result_parameter
-						let rule = inferred_expression(parsed, parsed.nodes[!argument].left, signatures, functions, table, locals, parameters)
-						return append_projection(table, rule, signature.result_path)
-					argument = parsed.nodes[!argument].right
-	return ResultRule(IR.NO_TYPE, -1, [])
-
-# Resolve binding types in statement order. Scope snapshots mirror the
-# checker's If/Else/EndIf and loop scopes; no inferred rule crosses a branch
-# or loop boundary. Assignment preserves the declared/inferred binding type;
-# an unannotated mutable initializer is therefore a valid type rule too.
-def inferred_result(parsed: Parser.State, function: Parser.Function, signatures: Array[Signature], functions: Dict[string, i64], table: IR.TypeTable, parameters: Array[i64]) -> ResultRule
-	var locals = Dict[string, ResultRule]()
-	for position in 0..len(function.parameters)
-		let parameter = parsed.nodes[!function.parameters[!position]]
-		locals = locals.insert(name(parsed, parameter.token), ResultRule(IR.NO_TYPE, position, []))
-	var scopes = Array[Dict[string, ResultRule]]()
-	var depth = 0
-	for i in function.start..function.end
-		let node = parsed.nodes[!i]
-		if Parser.kind_is(node.kind, Parser.Return())
-			return inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
-		if Parser.kind_is(node.kind, Parser.Binding()) or Parser.kind_is(node.kind, Parser.MutableBinding())
-			var rule = ResultRule(IR.NO_TYPE, -1, [])
-			# An annotation can change an aggregate's representation through
-			# contextual injection/rewrapping. Do not reuse the source's rule.
-			if node.right < 0
-				rule = inferred_expression(parsed, node.left, signatures, functions, table, locals, parameters)
-			locals = locals.insert(name(parsed, node.token), rule)
-		elif Parser.kind_is(node.kind, Parser.MatchBind())
-			locals = locals.insert(name(parsed, node.token), ResultRule(IR.NO_TYPE, -1, []))
-		elif Parser.kind_is(node.kind, Parser.If()) or Parser.kind_is(node.kind, Parser.While()) or Parser.kind_is(node.kind, Parser.RangeBinding()) or Parser.kind_is(node.kind, Parser.ArrayIndex())
-			if depth == len(scopes)
-				scopes = scopes.append(locals)
-			else
-				scopes[!depth] = locals
-			depth += 1
-			if Parser.kind_is(node.kind, Parser.RangeBinding()) or Parser.kind_is(node.kind, Parser.ArrayIndex())
-				locals = locals.insert(name(parsed, node.token), ResultRule(IR.NO_TYPE, -1, []))
-		elif Parser.kind_is(node.kind, Parser.ArrayElement())
-			locals = locals.insert(name(parsed, node.token), ResultRule(IR.NO_TYPE, -1, []))
-		elif Parser.kind_is(node.kind, Parser.Else())
-			if depth > 0
-				locals = scopes[!depth - 1]
-		elif Parser.kind_is(node.kind, Parser.EndIf()) or Parser.kind_is(node.kind, Parser.EndWhile())
-			if depth > 0
-				depth -= 1
-				locals = scopes[!depth]
-	return ResultRule(IR.NO_TYPE, -1, [])
+def has_constant(parsed: Parser.State, target: string) -> bool
+	let value = parsed.constant_values.get(target) else return false
+	return true
 
 # Concrete compilation checks only non-generic bodies. A selected specialization
 # checks one function under its concrete parameter types, retaining the same
 # source-local type/constructor visibility and external signature environment.
-export def prepare_declarations(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool, demand: bool) -> Preparation
+export def prepare_declarations(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool) -> Preparation
 	var type_table = IR.intern_optional(initial_table, IR.TYPE_STRING).table
 	var record_types = imported_types
 	var constructors = imported_constructors
@@ -955,11 +675,7 @@ export def prepare_declarations(parsed: Parser.State, initial_table: IR.TypeTabl
 		if error != ""
 			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), error, parsed.tokens[!function.token].line)
 		functions = functions.insert(target, len(signatures))
-		if named and result == IR.NO_TYPE
-			let rule = legacy_pattern_rule(patterns, pattern_cursor, len(parameters))
-			signatures = signatures.append(Signature(target, parameters, result, rule.parameter, rule.path, patterns))
-		else
-			signatures = signatures.append(Signature(target, parameters, result, -1, [], patterns))
+		signatures = signatures.append(Signature(target, parameters, result, patterns))
 	if needs_main and (functions.get("main") or -1) < 0
 		return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "missing main function", 1)
 	for item in external
@@ -976,75 +692,92 @@ export def prepare_declarations(parsed: Parser.State, initial_table: IR.TypeTabl
 		type_table = IR.intern_array(type_table, IR.TYPE_F64).table
 	if has_map
 		type_table = IR.intern_array(type_table, IR.TYPE_BOOL).table
-	# Resolve body-derived return rules after all names are collected, allowing
-	# imported forwarding calls and forward local signatures. A bounded fixed
-	# point handles local forwarding chains; cycles without an anchor are errors.
-	for pass in 0..len(parsed.functions) + 1
-		var progress = false
-		for fid in 0..len(parsed.functions)
-			let function = parsed.functions[!fid]
-			if function.result >= 0 or signatures[!fid].result != IR.NO_TYPE or signatures[!fid].result_parameter >= 0
-				continue
-			let rule = inferred_result(parsed, function, signatures, functions, type_table, signatures[!fid].parameters)
-			if rule.type != IR.NO_TYPE or rule.parameter >= 0
-				var result = rule.type
-				if rule.parameter >= 0 and signatures[!fid].parameters[!rule.parameter] != IR.NO_TYPE
-					let projected = materialize_projection(type_table, signatures[!fid].parameters[!rule.parameter], rule.path)
-					type_table = projected.table
-					result = projected.id
-				elif rule.parameter < 0 and len(rule.path) != 0
-					let projected = materialize_projection(type_table, rule.type, rule.path)
-					type_table = projected.table
-					result = projected.id
-				if result == IR.NO_TYPE and (rule.parameter < 0 or signatures[!fid].parameters[!rule.parameter] != IR.NO_TYPE)
-					if demand and generic_signature(signatures[!fid])
-						continue
-					return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "invalid inferred result projection", parsed.tokens[!function.token].line)
-				signatures[!fid] = Signature(signatures[!fid].name, signatures[!fid].parameters, result, rule.parameter, rule.path, signatures[!fid].patterns)
-				progress = true
-		if not progress
-			break
-	for fid in 0..len(parsed.functions)
-		let function = parsed.functions[!fid]
-		if function.result < 0 and signatures[!fid].result == IR.NO_TYPE and signatures[!fid].result_parameter < 0 and not (demand and generic_signature(signatures[!fid]))
-			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "cannot infer function result; add -> annotation", parsed.tokens[!function.token].line)
 	return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types), "", 0)
 
-# The legacy standalone semantic interface remains available during migration.
-export def prepare_module(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool) -> Preparation
-	return prepare_declarations(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, needs_main, false)
+def global_target(reference: i64, local_count: i64, external_targets: Array[i64], base: i64) -> i64
+	if reference < local_count
+		return base + reference
+	return external_targets[!reference - local_count]
 
-# Register an unresolved instance before descending, so recursive calls cannot
-# repeatedly re-enter the checker. Explicitly annotated calls never need this.
-def resolve_generic_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, arguments: Array[i64], resolution_depth: i64) -> ResultResolution
+# Function values and intrinsic-map callbacks need the concrete result even
+# when no direct call has yet been checked.
+def concrete_result(table: IR.TypeTable, resolver: ResultResolver, signature: Signature, target: i64, deferred: bool) -> ResultResolution
+	if signature.result != IR.NO_TYPE or generic_signature(signature)
+		return ResultResolution(table, resolver, signature.result, "", no_demand())
+	return request_result(table, resolver, target, signature.parameters, deferred)
+
+# Cache lookup is shared by ordinary checks and result-only attempts. The
+# latter never recurse: a missing signature suspends the attempt at its call.
+def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, arguments: Array[i64], deferred: bool) -> ResultResolution
 	let key = specialization_key(target, arguments)
 	let cached = resolver.results.get(key) or IR.NO_TYPE
 	if cached == RESOLVING_RESULT
-		return ResultResolution(table, resolver, IR.NO_TYPE, "cannot infer function result: recursive inference requires -> annotation")
+		return ResultResolution(table, resolver, IR.NO_TYPE, "cannot infer function result: recursive inference requires -> annotation", no_demand())
 	if cached != IR.NO_TYPE
-		return ResultResolution(table, resolver, cached, "")
-	if len(resolver.results) >= SPECIALIZATION_LIMIT
-		return ResultResolution(table, resolver, IR.NO_TYPE, "generic result resolution limit exceeded")
-	if resolution_depth >= RESULT_DEPTH_LIMIT
-		return ResultResolution(table, resolver, IR.NO_TYPE, "generic result resolution depth limit exceeded; add -> annotation")
-	let environment = resolver.environments[!resolver.templates[!target].environment]
-	let local = target - environment.base
+		return ResultResolution(table, resolver, cached, "", no_demand())
+	let location = resolver.locations.get(target) or DeclarationLocation(-1, false)
+	if location.environment < 0
+		return ResultResolution(table, resolver, IR.NO_TYPE, "missing result declaration environment", no_demand())
+	if location.generic and resolver.generic_count >= SPECIALIZATION_LIMIT
+		return ResultResolution(table, resolver, IR.NO_TYPE, "generic result resolution limit exceeded", no_demand())
+	let demand = ResultDemand(target, arguments)
+	if deferred
+		return ResultResolution(table, resolver, IR.NO_TYPE, "pending result dependency", demand)
+	return resolve_uncached(table, resolver, demand, key)
+
+# The dependency worklist is depth first, preserving the old check order and
+# canonical type interning. Retry only the blocked body, not the whole module.
+# Active markers detect cycles; the instance budget bounds polymorphic growth.
+# No native checker recursion occurs between jobs. On failure discard the
+# entire transaction (including any signatures resolved earlier in this walk).
+def resolve_uncached(table: IR.TypeTable, resolver: ResultResolver, demand: ResultDemand, key: string) -> ResultResolution
 	var pending = resolver
-	pending.results = pending.results.insert(key, RESOLVING_RESULT)
-	let resolved = check_at_depth(environment.parsed, table, environment.declarations, local, arguments, pending, environment.base, resolution_depth + 1)
-	let checked = resolved.checked
-	if checked.error != ""
-		return ResultResolution(table, resolver, IR.NO_TYPE, environment.module_name + "." + checked.signatures[!local].name + ":" + str(checked.line) + ": " + checked.error)
-	let result = checked.signatures[!local].result
-	var completed = resolved.resolver
-	completed.results = completed.results.insert(key, result)
-	return ResultResolution(checked.type_table, completed, result, "")
+	var current = table
+	var jobs = [ResultJob(demand, key, 0)]
+	var depth = 1
+	while depth > 0
+		let job = jobs[!depth - 1]
+		let location = pending.locations[!job.demand.target]
+		let environment = pending.environments[!location.environment]
+		let local = job.demand.target - environment.base
+		if (pending.results.get(job.key) or IR.NO_TYPE) != RESOLVING_RESULT
+			pending.results = pending.results.insert(job.key, RESOLVING_RESULT)
+			if location.generic
+				pending.generic_count += 1
+		let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true)
+		let checked = attempt.checked
+		if attempt.demand.target >= 0
+			# Types used in the blocked argument list may have just been interned.
+			current = checked.type_table
+			jobs[!depth - 1] = ResultJob(job.demand, job.key, checked.line)
+			let child = ResultJob(attempt.demand, specialization_key(attempt.demand.target, attempt.demand.arguments), 0)
+			if depth == len(jobs)
+				jobs = jobs.append(child)
+			else
+				jobs[!depth] = child
+			depth += 1
+			continue
+		if checked.error != ""
+			var error = environment.module_name + "." + checked.signatures[!local].name + ":" + str(checked.line) + ": " + checked.error
+			# Retain the contextual diagnostic of the former recursive resolver.
+			while depth > 1
+				depth -= 1
+				let parent = jobs[!depth - 1]
+				let owner = pending.environments[!pending.locations[!parent.demand.target].environment]
+				let signature = owner.declarations.signatures[!parent.demand.target - owner.base]
+				error = owner.module_name + "." + signature.name + ":" + str(parent.line) + ": " + error
+			return ResultResolution(table, resolver, IR.NO_TYPE, error, no_demand())
+		current = checked.type_table
+		pending.results = pending.results.insert(job.key, attempt.result)
+		depth -= 1
+	return ResultResolution(current, pending, pending.results[!key], "", no_demand())
 
 # Prepared declarations contain only stable type IDs and defining-module
 # namespaces. The caller supplies the current append-only type table, not a
 # saved table snapshot from before other modules or instances were checked.
-def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, resolution_depth: i64) -> ResolvedCheck
+def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool) -> ResolvedCheck
 	var resolver = initial_resolver
+	var demand = no_demand()
 	var type_table = initial_table
 	var signatures = declarations.signatures
 	let external_targets = declarations.external_targets
@@ -1069,18 +802,20 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 	var body_types = record_types
 	var instance_parameters = Array[i64]()
 	var instance_result = IR.NO_TYPE
-	let infer_selected = selected >= 0 and (resolver.templates.get(base + selected) or TemplateLocation(-1, false)).infer_result
+	let infer_selected = selected >= 0 and parsed.functions[!selected].result < 0
 	if selected >= 0
+		# Only the selected parameters are read; do not clone the module-wide map.
+		parameter_types = Dict[i64, i64]()
 		let signature = signatures[!selected]
 		let function = parsed.functions[!selected]
 		let line = parsed.tokens[!function.token].line
 		if len(selected_types) != len(signature.parameters)
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument count mismatch: " + signature.name, line), initial_resolver)
+			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument count mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 		for position in 0..len(signature.parameters)
 			let declared = signature.parameters[!position]
 			let actual = selected_types[!position]
 			if not IR.runtime_type(type_table, actual) or (declared != IR.NO_TYPE and not IR.compatible(type_table, actual, declared))
-				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver)
+				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 			var concrete = declared
 			if concrete == IR.NO_TYPE
 				concrete = actual
@@ -1090,7 +825,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 		if len(signature.patterns) != 0
 			let instance = instantiate_signature(type_table, signature.patterns, instance_parameters)
 			if not instance.valid
-				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver)
+				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 			type_table = instance.table
 			instance_result = instance.result
 			let variables = type_parameters(parsed, function, record_types)
@@ -1098,12 +833,8 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				body_types = body_types.insert(key, instance.bindings.get(variables.names[!key]) or IR.NO_TYPE)
 		elif infer_selected
 			instance_result = IR.NO_TYPE
-		elif signature.result_parameter >= 0
-			let projected = materialize_projection(type_table, instance_parameters[!signature.result_parameter], signature.result_path)
-			type_table = projected.table
-			instance_result = projected.id
 		if instance_result == IR.NO_TYPE and not infer_selected
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "invalid inferred result projection: " + signature.name, line), initial_resolver)
+			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "unresolved function result: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 	# Seed expected types for expression trees that need context before their
 	# children are checked (notably arrays with mixed union alternatives).
 	var contexts = Dict[i64, i64]()
@@ -1116,11 +847,16 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 	# target binding is already checked but the RHS is not. Only array
 	# literals currently consume this context.
 	var assignment_contexts = Dict[i64, i64]()
-	for fid in 0..len(parsed.functions)
+	var first_function = 0
+	var last_function = len(parsed.functions)
+	if selected >= 0
+		first_function = selected
+		last_function = selected + 1
+	for fid in first_function..last_function
+		if (selected >= 0 and selected != fid) or (selected < 0 and generic_signature(signatures[!fid]))
+			continue
 		let function = parsed.functions[!fid]
 		for id in function.start..function.end
-			if (selected >= 0 and selected != fid) or (selected < 0 and generic_signature(signatures[!fid]))
-				continue
 			let node = parsed.nodes[!id]
 			if Parser.kind_is(node.kind, Parser.Return())
 				var expected = signatures[!fid].result
@@ -1170,7 +906,17 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 	let text = IR.TYPE_STRING
 	let optional = IR.find_optional(type_table, IR.TYPE_I64)
 	var function_id = 0
-	for i in 0..len(parsed.nodes)
+	var node_base = 0
+	var node_end = len(parsed.nodes)
+	# Result-only checks never expose their node arrays to lowering.
+	if result_only
+		function_id = selected
+		node_base = parsed.functions[!selected].start
+		node_end = parsed.functions[!selected].end
+		resolved_nodes = []
+		for i in node_base..node_end
+			resolved_nodes = resolved_nodes.append(parsed.nodes[!i])
+	for i in node_base..node_end
 		while i >= parsed.functions[!function_id].end
 			function_id += 1
 		if i == parsed.functions[!function_id].start
@@ -1187,20 +933,20 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 			let target = name(parsed, assignment.token)
 			let binding = bindings.get(target) or Binding(-1, false, -1)
 			var assignment_error = ""
-			if binding.node < 0 and constant_rule(parsed, target).type != integer
+			if binding.node < 0 and not has_constant(parsed, target)
 				assignment_error = "unknown name: " + target
 			elif not binding.mutable
 				assignment_error = "cannot assign to immutable binding: " + target
 			if assignment_error != ""
-				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], assignment_error, parsed.tokens[!assignment.token].line), initial_resolver)
-			contexts = context_for(parsed, assignment.left, types[!binding.node], type_table, contexts)
+				return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], assignment_error, parsed.tokens[!assignment.token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+			contexts = context_for(parsed, assignment.left, types[!binding.node - node_base], type_table, contexts)
 		let node = parsed.nodes[!i]
 		var reference = -1
 		var type = IR.NO_TYPE
 		var error = ""
 		match node.kind
 			Parser.MatchCase
-				let subject = types[!node.left]
+				let subject = types[!node.left - node_base]
 				let label = name(parsed, node.token)
 				let qualifier_token = parsed.match_qualifiers.get(i) or -1
 				type = boolean
@@ -1259,8 +1005,8 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				var fields = Array[i64]()
 				for case_id in group.left..group.right + 1
 					let test = parsed.nodes[!case_id]
-					let subject = types[!test.left]
-					let payload = IR.union_payload(type_table, subject, references[!case_id])
+					let subject = types[!test.left - node_base]
+					let payload = IR.union_payload(type_table, subject, references[!case_id - node_base])
 					let declared = constructors.get(match_constructor_name(parsed, case_id)) or Constructor(IR.NO_TYPE, [])
 					if payload == IR.NO_TYPE or node.left < 0 or node.left >= len(declared.parameters)
 						error = "invalid match payload binding"
@@ -1313,22 +1059,22 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					reference = IR.union_index(type_table, type, name(parsed, node.right))
 					if reference < 0
 						error = "unknown union alternative"
-					elif not IR.compatible(type_table, types[!node.left], IR.union_payload(type_table, type, reference))
+					elif not IR.compatible(type_table, types[!node.left - node_base], IR.union_payload(type_table, type, reference))
 						error = "union payload type mismatch"
 			Parser.EnumIndex
 				let enum_type = record_types.get(type_member_name(parsed, i, node.token)) or IR.NO_TYPE
 				type = integer
 				if not IR.is_enum(type_table, enum_type) and not IR.is_union(type_table, enum_type)
 					error = "enum/union index requires enum or union type"
-				elif node.left >= 0 and Parser.kind_is(parsed.nodes[!node.left].kind, Parser.QualifiedConstant()) and references[!node.left] < -1
+				elif node.left >= 0 and Parser.kind_is(parsed.nodes[!node.left].kind, Parser.QualifiedConstant()) and references[!node.left - node_base] < -1
 					# The qualified operand was resolved as a label, not a value.
-					reference = references[!node.left]
-					resolved_nodes[!i] = Parser.Node(Parser.EnumIndex(), -1, -1, node.token, node.scope)
+					reference = references[!node.left - node_base]
+					resolved_nodes[!i - node_base] = Parser.Node(Parser.EnumIndex(), -1, -1, node.token, node.scope)
 				elif node.left >= 0
-					if IR.is_union(type_table, enum_type) and IR.is_record(type_table, types[!node.left]) and not Parser.kind_is(parsed.nodes[!node.left].kind, Parser.Call())
+					if IR.is_union(type_table, enum_type) and IR.is_record(type_table, types[!node.left - node_base]) and not Parser.kind_is(parsed.nodes[!node.left].kind, Parser.Call())
 						error = "union index requires tagged value or direct constructor"
 					else
-						let accepted = accept_value(parsed, type_table, node.left, types[!node.left], enum_type, conversions, "enum index requires matching enum value")
+						let accepted = accept_value(parsed, type_table, node.left, types[!node.left - node_base], enum_type, conversions, "enum index requires matching enum value")
 						conversions = accepted.conversions
 						error = accepted.error
 				else
@@ -1336,7 +1082,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					let binding = bindings.get(target) or Binding(-1, false, -1)
 					if binding.node >= 0
 						reference = binding.node
-						if types[!reference] != enum_type
+						if types[!reference - node_base] != enum_type
 							error = "enum index requires matching enum value"
 					else
 						var index = IR.enum_index(type_table, enum_type, target)
@@ -1356,7 +1102,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					type_table = optional.table
 					type = optional.id
 					if node.left >= 0
-						let accepted = accept_value(parsed, type_table, node.left, types[!node.left], resolved.type, conversions, "optional payload type mismatch")
+						let accepted = accept_value(parsed, type_table, node.left, types[!node.left - node_base], resolved.type, conversions, "optional payload type mismatch")
 						conversions = accepted.conversions
 						error = accepted.error
 			Parser.DictLiteral
@@ -1368,34 +1114,34 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 			Parser.DictPair
 				type = -1
 			Parser.DictGet
-				let source = types[!node.left]
+				let source = types[!node.left - node_base]
 				if not IR.is_dict(type_table, source)
 					error = "get requires dictionary"
-				elif types[!node.right] != IR.dict_key(type_table, source)
+				elif types[!node.right - node_base] != IR.dict_key(type_table, source)
 					error = "dictionary key type mismatch"
 				else
 					let interned = IR.intern_optional(type_table, IR.dict_value(type_table, source))
 					type_table = interned.table
 					type = interned.id
 			Parser.DictInsert
-				type = types[!node.left]
+				type = types[!node.left - node_base]
 				let pair = parsed.nodes[!node.right]
-				if not IR.is_dict(type_table, type) or types[!pair.left] != IR.dict_key(type_table, type)
+				if not IR.is_dict(type_table, type) or types[!pair.left - node_base] != IR.dict_key(type_table, type)
 					error = "dictionary insert type mismatch"
 				else
-					let accepted = accept_value(parsed, type_table, pair.right, types[!pair.right], IR.dict_value(type_table, type), conversions, "dictionary insert type mismatch")
+					let accepted = accept_value(parsed, type_table, pair.right, types[!pair.right - node_base], IR.dict_value(type_table, type), conversions, "dictionary insert type mismatch")
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.ArrayCapacity
-				let resolved = resolve_array_constructor(parsed, node.token, type_table, body_types, bindings, types)
+				let resolved = resolve_array_constructor(parsed, node.token, type_table, body_types, bindings, types, node_base)
 				type_table = resolved.table
 				type = resolved.type
-				if not IR.is_array(type_table, type) or IR.is_soa(type_table, type) or types[!node.left] != integer
+				if not IR.is_array(type_table, type) or IR.is_soa(type_table, type) or types[!node.left - node_base] != integer
 					error = "array capacity requires ordinary array type and i64 capacity"
 			Parser.ArrayLiteral
 				var element = integer
 				if name_matches(parsed, node.token, "Array") or name_matches(parsed, node.token, "SoA")
-					let resolved = resolve_array_constructor(parsed, node.token, type_table, body_types, bindings, types)
+					let resolved = resolve_array_constructor(parsed, node.token, type_table, body_types, bindings, types, node_base)
 					type_table = resolved.table
 					type = resolved.type
 					element = IR.array_element(type_table, type)
@@ -1410,7 +1156,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					elif node.right == 0
 						error = "empty array literal requires an array context or Array[T]()"
 					else
-						element = types[!parsed.nodes[!node.left].left]
+						element = types[!parsed.nodes[!node.left].left - node_base]
 						if IR.runtime_type(type_table, element)
 							let interned = IR.intern_array(type_table, element)
 							type_table = interned.table
@@ -1422,44 +1168,44 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					let item = parsed.nodes[!arg].left
 					# Untyped literals must stay homogeneous; do not infer a union
 					# context merely because the first element is already tagged.
-					if (contexts.get(i) or IR.NO_TYPE) == IR.NO_TYPE and types[!item] != element
+					if (contexts.get(i) or IR.NO_TYPE) == IR.NO_TYPE and types[!item - node_base] != element
 						error = "array element type mismatch"
 					else
-						let accepted = accept_value(parsed, type_table, item, types[!item], element, conversions, "array element type mismatch")
+						let accepted = accept_value(parsed, type_table, item, types[!item - node_base], element, conversions, "array element type mismatch")
 						conversions = accepted.conversions
 						if accepted.error != ""
 							error = accepted.error
 					arg = parsed.nodes[!arg].right
 			Parser.ArrayRead | Parser.ArrayGet
-				let source = types[!node.left]
-				let receiver = resolved_nodes[!node.left]
+				let source = types[!node.left - node_base]
+				let receiver = resolved_nodes[!node.left - node_base]
 				if Parser.kind_is(receiver.kind, Parser.ColumnReceiver())
-					type = IR.soa_field_type(type_table, types[!receiver.left], references[!node.left])
-					if types[!node.right] != integer or not Parser.kind_is(node.kind, Parser.ArrayRead())
+					type = IR.soa_field_type(type_table, types[!receiver.left - node_base], references[!node.left - node_base])
+					if types[!node.right - node_base] != integer or not Parser.kind_is(node.kind, Parser.ArrayRead())
 						error = "SoA column read requires a checked i64 index"
 				elif IR.is_dict(type_table, source)
 					type = IR.dict_value(type_table, source)
-					if types[!node.right] != IR.dict_key(type_table, source)
+					if types[!node.right - node_base] != IR.dict_key(type_table, source)
 						error = "dictionary key type mismatch"
 				else
 					type = IR.array_element(type_table, source)
-					if type == IR.NO_TYPE or types[!node.right] != integer
+					if type == IR.NO_TYPE or types[!node.right - node_base] != integer
 						error = "checked array read requires array and i64 index"
 				if error == "" and Parser.kind_is(node.kind, Parser.ArrayGet())
 					let interned = IR.intern_optional(type_table, type)
 					type_table = interned.table
 					type = interned.id
 			Parser.ArrayAppend
-				type = types[!node.left]
+				type = types[!node.left - node_base]
 				if not IR.is_array(type_table, type)
 					error = "append element type mismatch"
 				else
-					let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.array_element(type_table, type), conversions, "append element type mismatch")
+					let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], IR.array_element(type_table, type), conversions, "append element type mismatch")
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.ArrayIndex
 				type = integer
-				if types[!node.left] != integer or types[!node.right] != integer
+				if types[!node.left - node_base] != integer or types[!node.right - node_base] != integer
 					error = "array iteration requires i64 bounds"
 				if depth == len(scopes)
 					scopes = scopes.append(bindings)
@@ -1467,19 +1213,19 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					scopes[!depth] = bindings
 				depth += 1
 			Parser.ArrayElement
-				let iterable = types[!node.left]
+				let iterable = types[!node.left - node_base]
 				if IR.is_dict(type_table, iterable)
 					type = IR.dict_key(type_table, iterable)
 				else
 					type = IR.array_element(type_table, iterable)
-				if type == IR.NO_TYPE or types[!node.right] != integer
+				if type == IR.NO_TYPE or types[!node.right - node_base] != integer
 					error = "iteration requires array or dictionary and i64 index"
 				bindings = bindings.insert(name(parsed, node.token), Binding(i, false, depth - 1))
 			Parser.Zero
 				type = integer
 			Parser.ArrayTarget
 				if node.left >= 0
-					type = types[!node.left]
+					type = types[!node.left - node_base]
 				else
 					let target = name(parsed, node.token)
 					let binding = bindings.get(target) or Binding(-1, false, -1)
@@ -1489,26 +1235,26 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					elif not binding.mutable
 						error = "cannot assign to immutable binding: " + target
 					else
-						type = types[!reference]
-				if node.left >= 0 and Parser.kind_is(resolved_nodes[!node.left].kind, Parser.ColumnReceiver())
-					let receiver = resolved_nodes[!node.left]
-					type = IR.soa_field_type(type_table, types[!receiver.left], references[!node.left])
-					if types[!node.right] != integer
+						type = types[!reference - node_base]
+				if node.left >= 0 and Parser.kind_is(resolved_nodes[!node.left - node_base].kind, Parser.ColumnReceiver())
+					let receiver = resolved_nodes[!node.left - node_base]
+					type = IR.soa_field_type(type_table, types[!receiver.left - node_base], references[!node.left - node_base])
+					if types[!node.right - node_base] != integer
 						error = "SoA column assignment requires a checked i64 index"
-				elif not IR.is_array(type_table, type) or types[!node.right] != integer
+				elif not IR.is_array(type_table, type) or types[!node.right - node_base] != integer
 					error = "indexed assignment requires array and i64 index"
 			Parser.ArraySet
-				var expected = IR.array_element(type_table, types[!node.left])
-				let target = resolved_nodes[!node.left]
-				if target.left >= 0 and Parser.kind_is(resolved_nodes[!target.left].kind, Parser.ColumnReceiver())
-					expected = types[!node.left]
-				let accepted = accept_value(parsed, type_table, node.right, types[!node.right], expected, conversions, "array assignment type mismatch")
+				var expected = IR.array_element(type_table, types[!node.left - node_base])
+				let target = resolved_nodes[!node.left - node_base]
+				if target.left >= 0 and Parser.kind_is(resolved_nodes[!target.left - node_base].kind, Parser.ColumnReceiver())
+					expected = types[!node.left - node_base]
+				let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], expected, conversions, "array assignment type mismatch")
 				conversions = accepted.conversions
 				error = accepted.error
 			Parser.ColumnReceiver
 				error = "unexpected internal column receiver"
 			Parser.FieldRead
-				let source = types[!node.left]
+				let source = types[!node.left - node_base]
 				if IR.is_soa(type_table, source)
 					# Checked cell access keeps its fused path. Other uses produce
 					# an owned ordinary array sharing the column buffer.
@@ -1516,7 +1262,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					if reference < 0
 						error = "unknown SoA column: " + name(parsed, node.token)
 					elif checked_column_receivers.get(i) or false
-						resolved_nodes[!i] = Parser.Node(Parser.ColumnReceiver(), node.left, -1, node.token, node.scope)
+						resolved_nodes[!i - node_base] = Parser.Node(Parser.ColumnReceiver(), node.left, -1, node.token, node.scope)
 					else
 						type = IR.find_array(type_table, IR.soa_field_type(type_table, source, reference))
 				else
@@ -1528,11 +1274,11 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 			Parser.ArrayFieldUpdate
 				# The parser emits a reverse writeback for each path component.
 				# A column projection has no intermediate value to write back.
-				let child = resolved_nodes[!node.right]
+				let child = resolved_nodes[!node.right - node_base]
 				if Parser.kind_is(child.kind, Parser.ColumnReceiver()) and child.left == node.left and child.token == node.token
 					type = IR.NO_TYPE
 				else
-					type = types[!node.left]
+					type = types[!node.left - node_base]
 					var field_owner = type
 					if IR.is_soa(type_table, type)
 						field_owner = IR.array_element(type_table, type)
@@ -1540,14 +1286,14 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					if reference < 0
 						error = "unknown record field: " + name(parsed, node.token)
 					else
-						let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.set_field_type(type_table, type, reference), conversions, "assignment type mismatch")
+						let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], IR.set_field_type(type_table, type, reference), conversions, "assignment type mismatch")
 						conversions = accepted.conversions
 						error = accepted.error
 			Parser.FieldAssign
 				let base = parsed.nodes[!node.left]
 				let target = name(parsed, base.token)
 				let binding = bindings.get(target) or Binding(-1, false, -1)
-				type = types[!node.left]
+				type = types[!node.left - node_base]
 				var field_owner = type
 				if IR.is_soa(type_table, type)
 					field_owner = IR.array_element(type_table, type)
@@ -1557,7 +1303,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				elif reference < 0
 					error = "unknown record field: " + name(parsed, node.token)
 				else
-					let accepted = accept_value(parsed, type_table, node.right, types[!node.right], IR.set_field_type(type_table, type, reference), conversions, "assignment type mismatch")
+					let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], IR.set_field_type(type_table, type, reference), conversions, "assignment type mismatch")
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.Parameter
@@ -1567,7 +1313,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					error = "duplicate parameter: " + target
 				bindings = bindings.insert(target, Binding(i, false, depth))
 			Parser.Argument
-				type = types[!node.left]
+				type = types[!node.left - node_base]
 			Parser.MapCall
 				let target = call_name(parsed, i)
 				reference = functions.get(target) or -1
@@ -1575,7 +1321,13 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					error = "map_intrinsic requires a visible named scalar function: " + target
 				else
 					let signature = signatures[!reference]
-					if generic_signature(signature) or not IR.foreign_scalar(signature.result)
+					let resolved = concrete_result(type_table, resolver, signature, global_target(reference, len(parsed.functions), external_targets, base), result_only)
+					type_table = resolved.table
+					resolver = resolved.resolver
+					demand = resolved.demand
+					if resolved.error != ""
+						error = resolved.error
+					elif generic_signature(signature) or not IR.foreign_scalar(resolved.result)
 						error = "map_intrinsic requires a concrete scalar callback: " + target
 					elif node.right != len(signature.parameters) or node.right == 0
 						error = "map_intrinsic argument count mismatch: " + target
@@ -1585,7 +1337,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 						var has_array = false
 						while argument >= 0
 							position -= 1
-							let actual = types[!parsed.nodes[!argument].left]
+							let actual = types[!parsed.nodes[!argument].left - node_base]
 							let expected = signature.parameters[!position]
 							if not IR.foreign_scalar(expected) or IR.numeric_cell_type(type_table, actual) != expected
 								error = "map scalar argument type mismatch: " + target
@@ -1595,7 +1347,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 						if not has_array and error == ""
 							error = "map_intrinsic requires at least one array"
 						if error == ""
-							type = IR.find_array(type_table, signature.result)
+							type = IR.find_array(type_table, resolved.result)
 			Parser.Call
 				let target = call_name(parsed, i)
 				let intrinsic = IR.intrinsic_named(target)
@@ -1603,13 +1355,13 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					var argument_types = Array[i64]()
 					var argument = node.left
 					while argument >= 0
-						argument_types = argument_types.append(types[!parsed.nodes[!argument].left])
+						argument_types = argument_types.append(types[!parsed.nodes[!argument].left - node_base])
 						argument = parsed.nodes[!argument].right
 					type = IR.intrinsic_type(type_table, intrinsic, argument_types)
 					if type == IR.NO_TYPE
 						error = "invalid intrinsic argument types or count: " + target
 					else
-						resolved_nodes[!i] = Parser.Node(Parser.IntrinsicCall(), node.left, node.right, node.token, node.scope)
+						resolved_nodes[!i - node_base] = Parser.Node(Parser.IntrinsicCall(), node.left, node.right, node.token, node.scope)
 				else
 					reference = functions.get(target) or -1
 					let constructor = constructors.get(target) or Constructor(IR.NO_TYPE, [])
@@ -1617,7 +1369,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 					var demand_target = -1
 					let local = bindings.get(target) or Binding(-1, false, -1)
 					if local.node >= 0
-						let local_type = types[!local.node]
+						let local_type = types[!local.node - node_base]
 						if not IR.is_function(type_table, local_type)
 							error = "local value is not callable: " + target
 						else
@@ -1625,7 +1377,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 							type = descriptor.payload
 							for field in descriptor.fields
 								parameters = parameters.append(field.type)
-							resolved_nodes[!i] = Parser.Node(Parser.FunctionInvoke(), node.left, node.right, node.token, node.scope)
+							resolved_nodes[!i - node_base] = Parser.Node(Parser.FunctionInvoke(), node.left, node.right, node.token, node.scope)
 							reference = -1
 					elif constructor.type != IR.NO_TYPE
 						type = constructor.type
@@ -1641,12 +1393,8 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 						let signature = signatures[!reference]
 						type = signature.result
 						parameters = signature.parameters
-						if len(resolver.templates) != 0 and generic_signature(signature)
-							var global = base + reference
-							if reference >= len(parsed.functions)
-								global = external_targets[!reference - len(parsed.functions)]
-							if (resolver.templates.get(global) or TemplateLocation(-1, false)).infer_result
-								demand_target = global
+						if type == IR.NO_TYPE and len(signature.patterns) == 0
+							demand_target = global_target(reference, len(parsed.functions), external_targets, base)
 						if len(signature.patterns) != 0 and node.right == len(parameters)
 							var actual = Array[i64]()
 							for position in 0..node.right
@@ -1655,7 +1403,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 							var position = node.right
 							while argument >= 0
 								position -= 1
-								actual[!position] = types[!parsed.nodes[!argument].left]
+								actual[!position] = types[!parsed.nodes[!argument].left - node_base]
 								argument = parsed.nodes[!argument].right
 							let instance = instantiate_signature(type_table, signature.patterns, actual)
 							if not instance.valid
@@ -1675,19 +1423,10 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 								parameter -= 1
 								let item = parsed.nodes[!argument].left
 								if parameters[!parameter] != IR.NO_TYPE
-									let accepted = accept_value(parsed, type_table, item, types[!item], parameters[!parameter], conversions, "argument type mismatch: " + target)
+									let accepted = accept_value(parsed, type_table, item, types[!item - node_base], parameters[!parameter], conversions, "argument type mismatch: " + target)
 									conversions = accepted.conversions
 									if accepted.error != ""
 										error = accepted.error
-								if demand_target < 0 and reference >= 0 and len(signatures[!reference].patterns) == 0 and signatures[!reference].result_parameter == parameter
-									var base_type = types[!item]
-									if parameters[!parameter] != IR.NO_TYPE
-										base_type = parameters[!parameter]
-									let projected = materialize_projection(type_table, base_type, signatures[!reference].result_path)
-									type_table = projected.table
-									type = projected.id
-									if type == IR.NO_TYPE
-										error = "invalid inferred result projection: " + target
 								argument = parsed.nodes[!argument].right
 					if local.node >= 0 and error == ""
 						reference = local.node
@@ -1701,24 +1440,32 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 							position -= 1
 							let item = parsed.nodes[!argument].left
 							let conversion = conversions.get(item) or Conversion(IR.NO_TYPE, -1)
-							var actual = types[!item]
+							var actual = types[!item - node_base]
 							if conversion.type != IR.NO_TYPE
 								actual = conversion.type
 							arguments[!position] = actual
 							argument = parsed.nodes[!argument].right
 						if demand_target >= 0
-							let resolved = resolve_generic_result(type_table, resolver, demand_target, arguments, resolution_depth)
+							let resolved = request_result(type_table, resolver, demand_target, arguments, result_only)
 							type_table = resolved.table
 							resolver = resolved.resolver
+							demand = resolved.demand
 							type = resolved.result
 							error = resolved.error
 						if error == ""
 							requests = requests.append(SpecializationRequest(function_id, i - parsed.functions[!function_id].start, reference, arguments, type))
+					elif error == "" and demand_target >= 0
+						let resolved = request_result(type_table, resolver, demand_target, parameters, result_only)
+						type_table = resolved.table
+						resolver = resolved.resolver
+						demand = resolved.demand
+						type = resolved.result
+						error = resolved.error
 			Parser.Return
 				type = signatures[!function_id].result
 				if selected >= 0
 					if infer_selected and instance_result == IR.NO_TYPE
-						instance_result = types[!node.left]
+						instance_result = types[!node.left - node_base]
 						# Once the first result is known, later returns receive the
 						# same contextual array/union typing as annotated returns.
 						for later in i + 1..parsed.functions[!function_id].end
@@ -1726,11 +1473,11 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 							if Parser.kind_is(candidate.kind, Parser.Return())
 								contexts = context_for(parsed, candidate.left, instance_result, type_table, contexts)
 					type = instance_result
-				let accepted = accept_value(parsed, type_table, node.left, types[!node.left], type, conversions, "return type mismatch")
+				let accepted = accept_value(parsed, type_table, node.left, types[!node.left - node_base], type, conversions, "return type mismatch")
 				conversions = accepted.conversions
 				error = accepted.error
 			Parser.OptionalUnwrap | Parser.OptionalExit
-				let input = types[!node.left]
+				let input = types[!node.left - node_base]
 				type = IR.optional_payload(type_table, input)
 				if type == IR.NO_TYPE
 					error = "unwrapping requires Optional[T]"
@@ -1738,38 +1485,38 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				type = IR.find_array(type_table, text)
 			Parser.ReadText
 				type = IR.find_optional(type_table, text)
-				if types[!node.left] != text
+				if types[!node.left - node_base] != text
 					error = "read_text requires string path"
 			Parser.WriteText
 				type = boolean
-				if types[!node.left] != text or types[!node.right] != text
+				if types[!node.left - node_base] != text or types[!node.right - node_base] != text
 					error = "write_text requires string path and text"
 			Parser.StringJoin
 				type = text
-				let operand = types[!node.right]
-				if types[!node.left] != text or not IR.is_array(type_table, operand) or IR.array_element(type_table, operand) != text
+				let operand = types[!node.right - node_base]
+				if types[!node.left - node_base] != text or not IR.is_array(type_table, operand) or IR.array_element(type_table, operand) != text
 					error = "join requires string separator and Array[string]"
 			Parser.StringByteAt | Parser.StringFind
 				type = optional
 				var argument = text
 				if Parser.kind_is(node.kind, Parser.StringByteAt())
 					argument = integer
-				if types[!node.left] != text or types[!node.right] != argument
+				if types[!node.left - node_base] != text or types[!node.right - node_base] != argument
 					error = "invalid string lookup operands"
 			Parser.SliceBounds
-				if types[!node.left] != integer or types[!node.right] != integer
+				if types[!node.left - node_base] != integer or types[!node.right - node_base] != integer
 					error = "slice bounds must be i64"
 			Parser.StringSlice
 				type = text
-				if types[!node.left] != text
+				if types[!node.left - node_base] != text
 					error = "slice requires string"
 			Parser.StringStarts | Parser.StringEnds
 				type = boolean
-				if types[!node.left] != text or types[!node.right] != text
+				if types[!node.left - node_base] != text or types[!node.right - node_base] != text
 					error = "string predicate requires strings"
 			Parser.RangeBinding
 				type = integer
-				if types[!node.left] != integer or types[!node.right] != integer
+				if types[!node.left - node_base] != integer or types[!node.right - node_base] != integer
 					error = "range bounds must be i64"
 				if depth == len(scopes)
 					scopes = scopes.append(bindings)
@@ -1789,33 +1536,40 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				let binding = bindings.get(target) or Binding(-1, false, -1)
 				reference = binding.node
 				if reference < 0
-					if constant_rule(parsed, target).type == integer
+					if has_constant(parsed, target)
 						if Parser.kind_is(node.kind, Parser.Variable())
-							resolved_nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
+							resolved_nodes[!i - node_base] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
 						else
 							error = "cannot assign to immutable binding: " + target
 					elif Parser.kind_is(node.kind, Parser.Variable()) and (functions.get(target) or -1) >= 0
 						reference = functions.get(target) or -1
 						let signature = signatures[!reference]
-						let interned = IR.intern_function(type_table, signature.parameters, signature.result)
-						type_table = interned.table
-						type = interned.id
-						if type == IR.NO_TYPE
-							error = "function value requires concrete scalar signature: " + target
+						let resolved = concrete_result(type_table, resolver, signature, global_target(reference, len(parsed.functions), external_targets, base), result_only)
+						type_table = resolved.table
+						resolver = resolved.resolver
+						demand = resolved.demand
+						if resolved.error != ""
+							error = resolved.error
 						else
-							resolved_nodes[!i] = Parser.Node(Parser.FunctionReference(), -1, -1, node.token, node.scope)
+							let interned = IR.intern_function(type_table, signature.parameters, resolved.result)
+							type_table = interned.table
+							type = interned.id
+							if type == IR.NO_TYPE
+								error = "function value requires concrete scalar signature: " + target
+							else
+								resolved_nodes[!i - node_base] = Parser.Node(Parser.FunctionReference(), -1, -1, node.token, node.scope)
 					else
 						error = "unknown name: " + target
 				else
-					type = types[!reference]
+					type = types[!reference - node_base]
 					if Parser.kind_is(node.kind, Parser.FieldTarget()) and not binding.mutable
 						error = "cannot assign to immutable binding: " + target
 					if Parser.kind_is(node.kind, Parser.Assign())
 						if not binding.mutable
 							error = "cannot assign to immutable binding: " + target
 						else
-							let accepted = accept_value(parsed, type_table, node.left, types[!node.left], type, conversions, "assignment type mismatch")
+							let accepted = accept_value(parsed, type_table, node.left, types[!node.left - node_base], type, conversions, "assignment type mismatch")
 							conversions = accepted.conversions
 							error = accepted.error
 			Parser.Binding | Parser.MutableBinding
@@ -1823,7 +1577,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				let existing = bindings.get(target) or Binding(-1, false, -1)
 				if existing.node >= 0 and existing.depth == depth
 					error = "duplicate binding: " + target
-				type = types[!node.left]
+				type = types[!node.left - node_base]
 				if node.right >= 0
 					let resolved = resolve_type(parsed, node.right, type_table, body_types)
 					type_table = resolved.table
@@ -1841,23 +1595,23 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				let member = name(parsed, node.token)
 				let binding = bindings.get(receiver) or Binding(-1, false, -1)
 				if binding.node >= 0
-					let source = types[!binding.node]
+					let source = types[!binding.node - node_base]
 					if IR.is_soa(type_table, source)
 						reference = IR.field_index(type_table, IR.array_element(type_table, source), member)
 						if reference < 0
 							error = "unknown SoA column: " + member
 						elif checked_column_receivers.get(i) or false
-							resolved_nodes[!i] = Parser.Node(Parser.ColumnReceiver(), binding.node, -1, node.token, node.scope)
+							resolved_nodes[!i - node_base] = Parser.Node(Parser.ColumnReceiver(), binding.node, -1, node.token, node.scope)
 						else
 							type = IR.find_array(type_table, IR.soa_field_type(type_table, source, reference))
-							resolved_nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
+							resolved_nodes[!i - node_base] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 					else
 						reference = IR.field_index(type_table, source, member)
 						if reference < 0
 							error = "unknown record field: " + member
 						else
 							type = type_table.entries[!source].fields[!reference].type
-							resolved_nodes[!i] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
+							resolved_nodes[!i - node_base] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 				else
 					let target = receiver + "." + member
 					# A direct argument to .index can be a module-qualified label.
@@ -1885,23 +1639,30 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 									reference = -tag - 2
 									# The parent emits the index constant. Keep the operand
 									# as a non-executing argument marker in checked syntax.
-									resolved_nodes[!i] = Parser.Node(Parser.Argument(), -1, -1, node.token, node.scope)
+									resolved_nodes[!i - node_base] = Parser.Node(Parser.Argument(), -1, -1, node.token, node.scope)
 					if not label_context
-						if constant_rule(parsed, target).type != integer
+						if not has_constant(parsed, target)
 							reference = functions.get(target) or -1
 							if reference < 0
 								error = "unknown or private constant: " + target
 							else
 								let signature = signatures[!reference]
-								let interned = IR.intern_function(type_table, signature.parameters, signature.result)
-								type_table = interned.table
-								type = interned.id
-								if type == IR.NO_TYPE
-									error = "function value requires concrete scalar signature: " + target
+								let resolved = concrete_result(type_table, resolver, signature, global_target(reference, len(parsed.functions), external_targets, base), result_only)
+								type_table = resolved.table
+								resolver = resolved.resolver
+								demand = resolved.demand
+								if resolved.error != ""
+									error = resolved.error
 								else
-									resolved_nodes[!i] = Parser.Node(Parser.FunctionReference(), -1, -1, node.token, node.scope)
+									let interned = IR.intern_function(type_table, signature.parameters, resolved.result)
+									type_table = interned.table
+									type = interned.id
+									if type == IR.NO_TYPE
+										error = "function value requires concrete scalar signature: " + target
+									else
+										resolved_nodes[!i - node_base] = Parser.Node(Parser.FunctionReference(), -1, -1, node.token, node.scope)
 						else
-							resolved_nodes[!i] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
+							resolved_nodes[!i - node_base] = Parser.Node(Parser.ConstantInteger(), parsed.constant_values.get(target) or 0, -1, node.token, node.scope)
 							type = integer
 			Parser.FloatLiteral
 				type = IR.TYPE_F64
@@ -1911,7 +1672,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				type = integer
 				if name_matches(parsed, node.token, "f64")
 					type = IR.TYPE_F64
-				let input = types[!node.left]
+				let input = types[!node.left - node_base]
 				if input != integer and input != IR.TYPE_F64
 					error = "numeric conversion requires i64 or f64"
 			Parser.IntegerLiteral | Parser.ConstantInteger
@@ -1922,11 +1683,11 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				type = text
 			Parser.Length
 				type = integer
-				if types[!node.left] != text and not IR.is_array(type_table, types[!node.left]) and not IR.is_dict(type_table, types[!node.left])
+				if types[!node.left - node_base] != text and not IR.is_array(type_table, types[!node.left - node_base]) and not IR.is_dict(type_table, types[!node.left - node_base])
 					error = "len requires string, array or dictionary"
 			Parser.StringConvert
 				type = text
-				let source = types[!node.left]
+				let source = types[!node.left - node_base]
 				if IR.is_function(type_table, source)
 					error = "str(function) is not supported"
 				elif IR.is_enum(type_table, source)
@@ -1936,8 +1697,8 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				elif IR.is_optional(type_table, source) and source != optional
 					error = "str(Optional[T]) is currently supported only for i64"
 			Parser.Add
-				let left = types[!node.left]
-				let right = types[!node.right]
+				let left = types[!node.left - node_base]
+				let right = types[!node.right - node_base]
 				if left == text and right == text
 					type = text
 				else
@@ -1946,25 +1707,25 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 						error = "invalid addition operands"
 			Parser.Not
 				type = boolean
-				if types[!node.left] != boolean
+				if types[!node.left - node_base] != boolean
 					error = "not requires bool"
 			Parser.OrStart
 				type = boolean
-				if IR.is_optional(type_table, types[!node.left])
-					type = IR.optional_payload(type_table, types[!node.left])
-				elif types[!node.left] != boolean
+				if IR.is_optional(type_table, types[!node.left - node_base])
+					type = IR.optional_payload(type_table, types[!node.left - node_base])
+				elif types[!node.left - node_base] != boolean
 					error = "or requires bool or Optional[T]"
 			Parser.AndStart
 				type = boolean
-				if types[!node.left] != boolean
+				if types[!node.left - node_base] != boolean
 					error = "logical operator requires bool"
 			Parser.LogicalEnd
-				type = types[!node.left]
-				let accepted = accept_value(parsed, type_table, node.right, types[!node.right], type, conversions, "logical/default operand type mismatch")
+				type = types[!node.left - node_base]
+				let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], type, conversions, "logical/default operand type mismatch")
 				conversions = accepted.conversions
 				error = accepted.error
 			Parser.Print | Parser.Eprint
-				type = types[!node.left]
+				type = types[!node.left - node_base]
 				if IR.is_optional(type_table, type)
 					error = "printing Optional requires unwrapping or a default"
 				elif IR.is_function(type_table, type)
@@ -1974,7 +1735,7 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 				elif IR.is_record(type_table, type) or IR.is_array(type_table, type)
 					error = "printing aggregates is not yet supported"
 			Parser.If | Parser.While
-				if types[!node.left] != boolean
+				if types[!node.left - node_base] != boolean
 					error = "condition must be bool"
 				if depth == len(scopes)
 					scopes = scopes.append(bindings)
@@ -1991,27 +1752,27 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 			Parser.Compare
 				type = boolean
 				let op = name(parsed, node.token)
-				let left = types[!node.left]
-				if (IR.has_function_types(type_table) and IR.contains_function(type_table, left)) or IR.is_array(type_table, left) or left != types[!node.right] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
+				let left = types[!node.left - node_base]
+				if (IR.has_function_types(type_table) and IR.contains_function(type_table, left)) or IR.is_array(type_table, left) or left != types[!node.right - node_base] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
 					error = "invalid comparison operands"
 			Parser.Negate
-				type = IR.numeric_negation_type(type_table, types[!node.left])
+				type = IR.numeric_negation_type(type_table, types[!node.left - node_base])
 				if type == IR.NO_TYPE
 					error = "expected numeric operand"
 			Parser.Subtract | Parser.Multiply | Parser.Divide | Parser.Remainder
-				type = IR.numeric_arithmetic_type(type_table, types[!node.left], types[!node.right])
+				type = IR.numeric_arithmetic_type(type_table, types[!node.left - node_base], types[!node.right - node_base])
 				if Parser.kind_is(node.kind, Parser.Remainder()) and IR.numeric_cell_type(type_table, type) == IR.TYPE_F64
 					type = IR.NO_TYPE
 				if type == IR.NO_TYPE
 					error = "invalid integer arithmetic operands"
 			Parser.BitAnd | Parser.BitOr | Parser.ShiftLeft | Parser.ShiftRight
 				type = integer
-				if types[!node.left] != integer
+				if types[!node.left - node_base] != integer
 					error = "expected i64 operand"
-				if node.right >= 0 and types[!node.right] != integer
+				if node.right >= 0 and types[!node.right - node_base] != integer
 					error = "expected i64 operand"
 		if error != ""
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], error, parsed.tokens[!node.token].line), initial_resolver)
+			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], error, parsed.tokens[!node.token].line), initial_resolver, demand, IR.NO_TYPE)
 		let method_id = collection_methods.get(i) or -1
 		if method_id >= 0
 			let method = parsed.nodes[!method_id]
@@ -2026,18 +1787,40 @@ def check_at_depth(parsed: Parser.State, initial_table: IR.TypeTable, declaratio
 	# Publish a concrete signature only with the checked body, for lowering.
 	if selected >= 0
 		if instance_result == IR.NO_TYPE
-			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "cannot infer function result; add -> annotation", parsed.tokens[!parsed.functions[!selected].token].line), initial_resolver)
-		let template = signatures[!selected]
-		signatures[!selected] = Signature(template.name, instance_parameters, instance_result, -1, [], [])
+			return ResolvedCheck(Checked(parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "cannot infer function result; add -> annotation", parsed.tokens[!parsed.functions[!selected].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+		if not result_only
+			let template = signatures[!selected]
+			signatures[!selected] = Signature(template.name, instance_parameters, instance_result, [])
 	var resolved_parsed = parsed
-	resolved_parsed.nodes = resolved_nodes
-	return ResolvedCheck(Checked(resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver)
+	if not result_only
+		resolved_parsed.nodes = resolved_nodes
+	return ResolvedCheck(Checked(resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver, no_demand(), instance_result)
 
 export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64) -> ResolvedCheck
-	return check_at_depth(parsed, initial_table, declarations, selected, selected_types, initial_resolver, base, 0)
+	var table = initial_table
+	var resolver = initial_resolver
+	var concrete = declarations
+	# Ordinary functions must be checked even when unused. Resolve their
+	# omitted results before checking the whole module, without instantiating
+	# unused templates. The original declaration environment stays immutable.
+	if selected < 0
+		for id in 0..len(parsed.functions)
+			let signature = declarations.signatures[!id]
+			if signature.result == IR.NO_TYPE and not generic_signature(signature)
+				let resolved = request_result(table, resolver, base + id, signature.parameters, false)
+				if resolved.error != ""
+					return ResolvedCheck(Checked(parsed, initial_table, declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), declarations.external_targets, declarations.record_types, declarations.constructors, [], resolved.error, parsed.tokens[!parsed.functions[!id].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+				table = resolved.table
+				resolver = resolved.resolver
+				concrete.signatures[!id] = Signature(signature.name, signature.parameters, resolved.result, signature.patterns)
+	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false)
+	if checked.checked.error != ""
+		return ResolvedCheck(checked.checked, initial_resolver, no_demand(), IR.NO_TYPE)
+	return checked
 
 export def check_prepared(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64]) -> Checked
-	return check_resolving(parsed, initial_table, declarations, selected, selected_types, empty_resolver(), 0).checked
+	let resolver = register_results(empty_resolver(), "source", parsed, declarations, 0)
+	return check_resolving(parsed, initial_table, declarations, selected, selected_types, resolver, 0).checked
 
 # Preserve the explicit single-file entry point and rejection of imports.
 # A generic template is identified by one or more omitted parameter types.
@@ -2048,7 +1831,7 @@ export def generic_signature(signature: Signature) -> bool
 	return false
 
 export def check_module(parsed: Parser.State, initial_table: IR.TypeTable, external: Array[External], imported_types: Dict[string, i64], imported_constructors: Dict[string, Constructor], imported_enum_labels: Dict[string, i64], needs_main: bool) -> Checked
-	let prepared = prepare_module(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, needs_main)
+	let prepared = prepare_declarations(parsed, initial_table, external, imported_types, imported_constructors, imported_enum_labels, needs_main)
 	if prepared.error != ""
 		return Checked(parsed, prepared.table, prepared.declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), prepared.declarations.external_targets, prepared.declarations.record_types, prepared.declarations.constructors, [], prepared.error, prepared.line)
 	return check_prepared(parsed, prepared.table, prepared.declarations, -1, [])
