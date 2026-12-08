@@ -538,6 +538,44 @@ def main() -> i64
 """}, b'13\n', 5))
 
 
+# Cached ordinary bodies finish in dependency order, but their conversions,
+# match fields and generic requests must be published in source order. The
+# annotated function between them must still be checked normally.
+VALID.append(({'Main': """rec Word(text: string)
+rec Number(value: i64)
+let U = Word | Number
+def forward(flag: bool)
+    return consume(choose(flag)[!0]) + tag(0, Word("x"))
+def explicit(x: i64) -> i64
+    return tag(x, Number(x))
+def choose(flag: bool)
+    if flag
+        let values: Array[U] = [Word("first")]
+        return values
+    return [Number(7), Word("last")]
+def consume(item: U)
+    match item
+        Word(text)
+            return len(text)
+        Number(value)
+            return value
+def tag(ignored, item: U) -> i64
+    return U.index(item)
+def main() -> i64
+    print(forward(true))
+    print(forward(false))
+    print(explicit(9))
+    return 0
+"""}, b'5\n7\n1\n', 6))
+INVALID.append(({'Main': """def inferred()
+    return [true]
+def annotated() -> i64
+    return "wrong"
+def main() -> i64
+    return 0
+"""}, 'return type mismatch'))
+
+
 def run(*args):
     return run_command([str(arg) for arg in args], capture_output=True, timeout=100)
 

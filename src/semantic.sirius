@@ -37,8 +37,14 @@ export let SPECIALIZATION_LIMIT = 128
 export rec ResultDemand(target: i64, arguments: Array[i64])
 export rec ResolvedCheck(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64)
 rec ResultResolution(table: IR.TypeTable, resolver: ResultResolver, result: i64, error: string, demand: ResultDemand)
-rec ResultBatch(table: IR.TypeTable, resolver: ResultResolver, error: string, failed_target: i64)
+# One module-local arena receives successful ordinary body facts. It never
+# retains an instance's type-table snapshot or a second parsed module.
+rec BodyFacts(ready: Array[bool], nodes: Array[Parser.Node], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], requests: Dict[i64, Array[SpecializationRequest]])
+rec ResultBatch(table: IR.TypeTable, resolver: ResultResolver, error: string, failed_target: i64, bodies: BodyFacts)
 rec ResultJob(demand: ResultDemand, key: string, line: i64)
+
+def empty_body_facts() -> BodyFacts
+	return BodyFacts([], [], [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), Dict[i64, Array[SpecializationRequest]]())
 
 def no_demand() -> ResultDemand
 	return ResultDemand(-1, [])
@@ -768,7 +774,7 @@ def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, a
 	let demand = ResultDemand(target, arguments)
 	if deferred
 		return ResultResolution(table, resolver, IR.NO_TYPE, "pending result dependency", demand)
-	let batch = resolve_jobs(table, resolver, [ResultJob(demand, key, 0)])
+	let batch = resolve_jobs(table, resolver, [ResultJob(demand, key, 0)], -1)
 	if batch.error != ""
 		return ResultResolution(table, resolver, IR.NO_TYPE, batch.error, no_demand())
 	return ResultResolution(batch.table, batch.resolver, cached_result(batch.resolver, target, key), "", no_demand())
@@ -778,7 +784,20 @@ def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, a
 # Active markers detect cycles; the instance budget bounds polymorphic growth.
 # No native checker recursion occurs between jobs. On failure discard the
 # entire transaction (including any signatures resolved earlier in this walk).
-def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[ResultJob]) -> ResultBatch
+def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[ResultJob], reuse_base: i64) -> ResultBatch
+	let empty = empty_body_facts()
+	var bodies = empty
+	if reuse_base >= 0
+		let module = resolver.environments[!resolver.locations[!roots[!0].demand.target].environment]!
+		bodies.nodes = module.parsed.nodes
+		bodies.ready = Array[bool].with_capacity(len(module.parsed.functions))
+		for function in module.parsed.functions
+			bodies.ready = bodies.ready.append(false)
+		bodies.references = Array[i64].with_capacity(len(bodies.nodes))
+		bodies.types = Array[i64].with_capacity(len(bodies.nodes))
+		for i in 0..len(bodies.nodes)
+			bodies.references = bodies.references.append(-1)
+			bodies.types = bodies.types.append(IR.NO_TYPE)
 	var pending = resolver
 	var current = table
 	# All ordinary roots share one transaction. Keep the original snapshot
@@ -802,7 +821,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 				pending = cache_result(pending, job.demand.target, job.key, RESOLVING_RESULT)
 				if location.generic
 					pending.generic_count += 1
-			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true)
+			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true, empty)
 			let checked = attempt.checked
 			if attempt.demand.target >= 0
 				# Types used in the blocked argument list may have just been interned.
@@ -824,16 +843,36 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 					let owner = pending.environments[!pending.locations[!parent.demand.target].environment]!
 					let signature = owner.declarations.signatures[!parent.demand.target - owner.base]
 					error = owner.module_name + "." + signature.name + ":" + str(parent.line) + ": " + error
-				return ResultBatch(table, resolver, error, root.demand.target)
+				return ResultBatch(table, resolver, error, root.demand.target, empty)
 			current = checked.type_table
 			pending = cache_result(pending, job.demand.target, job.key, attempt.result)
+			# Ordinary bodies in the current module are consumed by its next check.
+			# Do not retain generic bodies or environments across module boundaries.
+			if reuse_base >= 0 and environment.base == reuse_base and not location.generic
+				let start = environment.parsed.functions[!local].start
+				for offset in 0..len(checked.references)
+					let i = start + offset
+					let node = checked.parsed.nodes[!offset]
+					if node != environment.parsed.nodes[!i]
+						bodies.nodes[!i] = node
+					bodies.references[!i] = checked.references[!offset]
+					bodies.types[!i] = checked.types[!offset]
+				for key in checked.constructor_calls
+					bodies.constructor_calls = bodies.constructor_calls.insert(key, checked.constructor_calls[!key])
+				for key in checked.match_fields
+					bodies.match_fields = bodies.match_fields.insert(key, checked.match_fields[!key])
+				for key in checked.conversions
+					bodies.conversions = bodies.conversions.insert(key, checked.conversions[!key])
+				if len(checked.requests) != 0
+					bodies.requests = bodies.requests.insert(local, checked.requests)
+				bodies.ready[!local] = true
 			depth -= 1
-	return ResultBatch(current, pending, "", -1)
+	return ResultBatch(current, pending, "", -1, bodies)
 
 # Prepared declarations contain only stable type IDs and defining-module
 # namespaces. The caller supplies the current append-only type table, not a
 # saved table snapshot from before other modules or instances were checked.
-def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool) -> ResolvedCheck
+def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool, cached_bodies: BodyFacts) -> ResolvedCheck
 	var resolver = initial_resolver
 	var demand = no_demand()
 	var type_table = initial_table
@@ -853,6 +892,14 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	var references = Array[i64]()
 	var types = Array[i64]()
 	var requests = Array[SpecializationRequest]()
+	let reuse = len(cached_bodies.ready) != 0
+	if reuse
+		resolved_nodes = cached_bodies.nodes
+		references = cached_bodies.references
+		types = cached_bodies.types
+		constructor_calls = cached_bodies.constructor_calls
+		match_fields = cached_bodies.match_fields
+		conversions = cached_bodies.conversions
 	# The signature table above remains the template environment throughout
 	# body checking. Only the selected body's parameter bindings, return
 	# context and local type namespace become concrete. Recursive calls use
@@ -911,6 +958,8 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		first_function = selected
 		last_function = selected + 1
 	for fid in first_function..last_function
+		if reuse and cached_bodies.ready[!fid]
+			continue
 		if (selected >= 0 and selected != fid) or (selected < 0 and generic_signature(signatures[!fid]))
 			continue
 		let function = parsed.functions[!fid]
@@ -966,7 +1015,8 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	var function_id = 0
 	var node_base = 0
 	var node_end = len(parsed.nodes)
-	# Result-only checks never expose their node arrays to lowering.
+	# Result-only checks use a body-local window; successful facts can later
+	# be assembled into the ordinary full-module representation.
 	if result_only
 		function_id = selected
 		node_base = parsed.functions[!selected].start
@@ -974,16 +1024,26 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		resolved_nodes = []
 		for i in node_base..node_end
 			resolved_nodes = resolved_nodes.append(parsed.nodes[!i])
+	var cached_end = -1
 	for i in node_base..node_end
+		if i < cached_end
+			continue
 		while i >= parsed.functions[!function_id].end
 			function_id += 1
 		if i == parsed.functions[!function_id].start
+			if reuse and cached_bodies.ready[!function_id]
+				let calls = cached_bodies.requests.get(function_id) or Array[SpecializationRequest]()
+				for request in calls
+					requests = requests.append(request)
+				cached_end = parsed.functions[!function_id].end
+				continue
 			bindings = Dict[string, Binding]()
 			scopes = Array[Dict[string, Binding]]()
 			depth = 0
 		if (selected >= 0 and selected != function_id) or (selected < 0 and generic_signature(signatures[!function_id]))
-			references = references.append(-1)
-			types = types.append(IR.NO_TYPE)
+			if not reuse
+				references = references.append(-1)
+				types = types.append(IR.NO_TYPE)
 			continue
 		let assignment_id = assignment_contexts.get(i) or -1
 		if assignment_id >= 0
@@ -1840,8 +1900,12 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				let pair = parsed.nodes[!method.right]
 				contexts = context_for(parsed, pair.left, IR.dict_key(type_table, type), type_table, contexts)
 				contexts = context_for(parsed, pair.right, IR.dict_value(type_table, type), type_table, contexts)
-		references = references.append(reference)
-		types = types.append(type)
+		if reuse
+			references[!i] = reference
+			types[!i] = type
+		else
+			references = references.append(reference)
+			types = types.append(type)
 	# Publish a concrete signature only with the checked body, for lowering.
 	if selected >= 0
 		if instance_result == IR.NO_TYPE
@@ -1850,14 +1914,14 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 			let template = signatures[!selected]
 			signatures[!selected] = Signature(template.name, instance_parameters, instance_result, [])
 	var resolved_parsed = parsed
-	if not result_only
-		resolved_parsed.nodes = resolved_nodes
+	resolved_parsed.nodes = resolved_nodes
 	return ResolvedCheck(Checked(resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver, no_demand(), instance_result)
 
 export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64) -> ResolvedCheck
 	var table = initial_table
 	var resolver = initial_resolver
 	var concrete = declarations
+	var bodies = empty_body_facts()
 	# Ordinary functions must be checked even when unused. Resolve their
 	# omitted results before checking the whole module, without instantiating
 	# unused templates. The original declaration environment stays immutable.
@@ -1869,16 +1933,17 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 				let target = base + id
 				roots = roots.append(ResultJob(ResultDemand(target, signature.parameters), result_key(resolver, target, signature.parameters), 0))
 		if len(roots) != 0
-			let batch = resolve_jobs(table, resolver, roots)
+			let batch = resolve_jobs(table, resolver, roots, base)
 			if batch.error != ""
 				return ResolvedCheck(Checked(parsed, initial_table, declarations.signatures, [], [], Dict[i64, Constructor](), Dict[i64, Array[i64]](), Dict[i64, Conversion](), declarations.external_targets, declarations.record_types, declarations.constructors, [], batch.error, parsed.tokens[!parsed.functions[!batch.failed_target - base].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
 			table = batch.table
 			resolver = batch.resolver
+			bodies = batch.bodies
 			for root in roots
 				let id = root.demand.target - base
 				let signature = declarations.signatures[!id]
 				concrete.signatures[!id] = Signature(signature.name, signature.parameters, cached_result(resolver, root.demand.target, root.key), signature.patterns)
-	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false)
+	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false, bodies)
 	if checked.checked.error != ""
 		return ResolvedCheck(checked.checked, initial_resolver, no_demand(), IR.NO_TYPE)
 	return checked

@@ -394,12 +394,111 @@ results from imported generic calls survive retirement. Regression coverage
 exercises this path, earlier snapshots, and failed ordinary batches that had
 already resolved a generic dependency and interned a new type.
 
-## Next slice: checked-instance reuse
+## Tenth slice: reusing ordinary checked facts
 
-- Result-only checks still retry body prefixes after unresolved dependencies and
-  bodies are checked again for lowering. Investigate reuse of compact checked
-  instances and, if measured necessary, resume at the blocked node instead of
-  retrying the prefix. Avoid retaining module-sized arrays for each instance.
+A successful result-only attempt already computes all body-local lowering
+facts. Rechecking an ordinary body after its signature is inferred repeats
+its context preparation, name lookup, expression typing, node rewrites and
+conversion bookkeeping. Reusing the result-only check is safe only when its
+source/declaration identity, canonical type IDs and effective signature are
+unchanged. The result-resolution transaction already provides that boundary.
+
+Two implementations were measured with Clang 17 `-O0` compiler builds:
+
+- A dictionary of per-function compact body records retained all successful
+  ordinary attempts until the final module check. This increased peak RSS
+  for the 512-function fixture (6,460 to 6,784 KiB) without a timing benefit.
+  The experiment was discarded.
+- The retained implementation transfers successful ordinary attempts into one
+  module-local checked arena, sized once for the module. It retains rewritten
+  nodes only through the usual copy-on-write parsed-node array and aggregates
+  type/reference arrays, constructor/match facts and conversions. Requests
+  are grouped by caller and replayed in source order, not dependency order.
+  Ready bits skip completed intervals in the subsequent module check; annotated
+  bodies and previously resolved signatures without checked facts follow the
+  existing checker. A failed batch discards the arena along with its tentative
+  type/signature updates. No checked arena is added to the persistent resolver.
+
+The selected result-only attempt still uses body-local arrays. Only one
+module-sized arena is assembled, rather than one per function; the final
+module check passes it to the existing lowering path. Generic dependencies
+remain signature-only, even when resolved during this batch. The implementation
+is deliberately limited to the currently checked module, so large retained
+mixed/template environments do not accumulate checked bodies.
+
+Matched timings (five or seven alternating measured runs after warm-up,
+10 ms timer resolution) and native-output checks:
+
+| Workload | Reference | Per-body experiment | Shared arena |
+| --- | ---: | ---: | ---: |
+| 512 independent functions | 140–150 ms | 150 ms | 140 ms |
+| 64 modules x 32 ordinary functions | 840–880 ms | 820 ms | 830 ms |
+| 512-function forwarding chain | 90 ms | 90 ms | 90 ms |
+| 96 generic call sites, inferred blind results | 40–50 ms | 40 ms | 50 ms |
+| 128 functions x 32 additional statements | 370–420 ms | 450 ms | 360 ms |
+
+Each matched pair emits byte-identical C. Samples were taken in separate runs,
+so compare each candidate with its own paired baseline, not the two candidate
+medians directly. The larger-body timing samples were noisy; these results do
+not establish a general compilation speedup. The shared arena's peak RSS on
+512 functions is 6,472 KiB versus 6,464 KiB reference.
+
+Matched `-O0 -DSIRIUS_MEMORY_PROFILE -DSIRIUS_OWNERSHIP_PROFILE` builds show
+less allocation work while keeping requested peak heap approximately unchanged
+or lower:
+
+| Workload | Allocation calls before / after | Peak requested bytes before / after |
+| --- | ---: | ---: |
+| 512 functions | 509,405 / 500,740 | 3,100,304 / 3,100,303 |
+| 64 x 32 modules/functions | 2,674,888 / 2,601,046 | 12,982,546 / 12,982,545 |
+| 128 x 32 statements | 792,777 / 740,594 | 6,655,995 / 6,408,186 |
+
+All memory ledgers report zero live bytes on exit. On the many-module fixture
+64 empty dictionary clones appear, but the result cache still has no
+accumulating dictionary-entry copies. The shared-arena approach is retained
+for avoiding duplicated semantic work, with 1.7–6.6% fewer allocation calls
+on the measured fixtures and no established peak-heap regression. Raw samples:
+[512 ordinary](../benchmarks/memory/checked-facts-arena-ordinary512-clang17.json),
+[many modules](../benchmarks/memory/checked-facts-arena-modules64x32-clang17.json),
+[forwarding](../benchmarks/memory/checked-facts-arena-forward512-clang17.json),
+[generic](../benchmarks/memory/checked-facts-arena-generic-clang17.json),
+[larger bodies](../benchmarks/memory/checked-facts-arena-body128x32-clang17.json),
+[allocation profiles](../benchmarks/memory/checked-facts-arena-profile-clang17.json).
+Discarded experiment samples have the `checked-facts-per-body-` prefix in
+`benchmarks/memory/`. Reproduce the timing comparisons with
+`tools/benchmark_prepared_declarations.py`, supplying `--ordinary-functions 128
+--body-steps 32` for the larger-body fixture. The optional profile compiler
+arguments accept matched builds using the above profiling flags and reconcile
+allocation and memory totals separately from timing.
+
+Five alternating CPU-pinned compilations of the exact preceding compiler
+source graph, after the regression runs finished, measure 3.515 s to 3.741 s
+wall time (CPU 3.50 s to 3.72 s), and 37,196 to 37,408 KiB peak RSS.
+The generated C is byte-identical. This is a 6.4% wall-time regression in
+that sample, despite the allocation savings on inferred-body workloads.
+See [self-compilation measurements](../benchmarks/memory/checked-facts-arena-self-clang17.json).
+An earlier concurrent sample was discarded due to test-build contention.
+The added cache-mode tests in the common checker are a candidate cost, not
+an established attribution. Retain the checked-fact reuse for now, but
+investigate the no-inference path before expanding the cache.
+
+All 104 regression scripts passed, including both unchanged allocation
+budgets, the independent generation-2 bootstrap, full compiler ARC audit,
+and the expanded 40 valid/29 invalid inference suite. The declaration
+rollback drivers pass Clang ASan/UBSan with exact ARC reconciliation. A new
+mixed annotated/inferred native case checks union conversions, match fields,
+contextual array returns and generic request order, with byte-identical C
+against the reference for all ownership policies, Clang sanitizers and a GCC
+native run. Full GCC compiler testing and Windows were not run.
+
+## Next slice: compact generic lowering
+
+- Generic instances still recheck selected bodies and allocate full-module
+  placeholder arrays for lowering. Measure this independently before retaining
+  generic checked instances across modules. Compact selected-body lowering
+  should not require any persistent arena or change canonical type IDs.
+- Unresolved dependencies may still cause body-prefix retries. Investigate
+  resumable checking only if measurements establish a material cost.
 - Investigate releasing obsolete declaration locations and source graph data
   independently if memory profiles justify the changes. Do not introduce
   general compile-time reflection as a substitute for ordinary generic typing.

@@ -937,8 +937,14 @@ that body. Active signatures detect recursive inference cycles, while cached
 signatures avoid rechecking completed dependencies. There is no native checker
 nesting limit. The inferred generic and reachable MIR budgets remain independent
 128-instance limits. The resolver publishes updated types and results only on
-success; an error rolls back the transaction. Bodies are still checked again
-for lowering. Multiple missing dependencies may repeat a body prefix.
+success; an error rolls back the transaction. Successful ordinary result
+checks contribute their node rewrites, types, references, conversions,
+constructor/match facts and call requests to one module-local checked arena.
+The ordinary module check skips those completed bodies and fills the remaining
+body intervals, preserving source-order requests for lowering. This arena
+is temporary, not a persistent instance or type-table cache. Generic bodies
+are still checked again for lowering. Multiple missing dependencies may repeat
+a body prefix.
 Named generic parameters replace the removed provisional callback-result query. See [specialization assessment](generics.md).
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.

@@ -22,7 +22,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def ordinary_fixture(root, count, forwarding=False):
+def ordinary_fixture(root, count, forwarding=False, body_steps=0):
     if forwarding:
         library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn '
                           + (f'ordinary_{i+1}(x)' if i+1 < count else 'x') + '\n'
@@ -30,13 +30,17 @@ def ordinary_fixture(root, count, forwarding=False):
         (root / 'Library.sirius').write_text(library, encoding='utf-8')
         (root / 'Main.sirius').write_text('import Library alias L\ndef main() -> i64\n\tprint(L.ordinary_0(7))\n\treturn 0\n', encoding='utf-8')
         return b'7\n'
-    library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn x + {i}\n' for i in range(count))
+    if body_steps:
+        body = '\tvar value = x\n' + ''.join(f'\tvalue += {j}\n' for j in range(1, body_steps + 1))
+        library = ''.join(f'export def ordinary_{i}(x: i64)\n' + body + f'\treturn value + {i}\n' for i in range(count))
+    else:
+        library = ''.join(f'export def ordinary_{i}(x: i64)\n\treturn x + {i}\n' for i in range(count))
     (root / 'Library.sirius').write_text(library, encoding='utf-8')
     source = 'import Library alias L\ndef main() -> i64\n\tvar total = 0\n'
     source += ''.join(f'\ttotal += L.ordinary_{i}(1)\n' for i in range(count))
     source += '\tprint(total)\n\treturn 0\n'
     (root / 'Main.sirius').write_text(source, encoding='utf-8')
-    return f'{count * (count + 1) // 2}\n'.encode()
+    return f'{count * (count + 1) // 2 + count * body_steps * (body_steps + 1) // 2}\n'.encode()
 
 
 def ordinary_modules_fixture(root, modules, count):
@@ -90,6 +94,8 @@ def main():
     p.add_argument('--reference', type=Path, required=True)
     p.add_argument('--compiler', type=Path, required=True)
     p.add_argument('--cc', default='clang')
+    p.add_argument('--profile-reference', type=Path, help='optional reference compiler built with memory and ownership profiling')
+    p.add_argument('--profile-compiler', type=Path, help='optional candidate compiler built with the same profiling flags')
     p.add_argument('--instances', type=int, default=48, help='two specializations per record type')
     p.add_argument('--unused', type=int, default=80)
     p.add_argument('--calls-per-instance', type=int, default=1,
@@ -99,6 +105,7 @@ def main():
                    help='instead benchmark this many ordinary inferred functions')
     p.add_argument('--ordinary-modules', type=int, default=1,
                    help='spread ordinary functions (per module) across independent modules with private records')
+    p.add_argument('--body-steps', type=int, default=0, help='extra arithmetic statements in each independent ordinary function')
     p.add_argument('--forwarding', action='store_true', help='make the ordinary functions a forward dependency chain')
     p.add_argument('--repeats', type=int, default=7)
     p.add_argument('--json', type=Path, required=True)
@@ -109,15 +116,19 @@ def main():
         p.error('--ordinary-modules > 1 requires independent ordinary functions')
     if a.forwarding and not a.ordinary_functions:
         p.error('--forwarding requires --ordinary-functions')
+    if a.body_steps < 0 or (a.body_steps and (not a.ordinary_functions or a.ordinary_modules != 1 or a.forwarding)):
+        p.error('--body-steps requires independent ordinary functions in one module')
+    if bool(a.profile_reference) != bool(a.profile_compiler):
+        p.error('supply both profiled compilers or neither')
     cc = require_cc(a.cc)
     compilers = [a.reference.resolve(), a.compiler.resolve()]
-    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, repeats=a.repeats, rows=[])
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, body_steps=a.body_steps, repeats=a.repeats, rows=[])
     with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
         root = Path(td)
         if a.ordinary_modules > 1:
             expected = ordinary_modules_fixture(root, a.ordinary_modules, a.ordinary_functions)
         elif a.ordinary_functions:
-            expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding)
+            expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding, a.body_steps)
         else:
             expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
         report['sources'] = {path.name: digest(path) for path in sorted(root.glob('*.sirius'))}
@@ -149,6 +160,17 @@ def main():
             row['median_peak_rss_kib'] = statistics.median(row['peak_rss_kib'])
             print(row['variant'], row['median_seconds'], row['median_peak_rss_kib'])
         report['identical_generated_c'] = report['rows'][0]['generated_sha256'] == report['rows'][1]['generated_sha256']
+        if a.profile_reference:
+            from benchmark_rewrite_memory import parse_memory
+            from benchmark_rewrite_ownership import parse_profile
+            for row, compiler in zip(report['rows'], (a.profile_reference, a.profile_compiler)):
+                generated = root / 'profile.c'
+                result = checked_run([compiler.resolve(), '--compile-modules', root, 'Main', generated])
+                assert not result.stdout and digest(generated) == row['generated_sha256']
+                memory, ownership = parse_memory(result.stderr)
+                counts = parse_profile(ownership)
+                assert sum(m['allocs'] for k, m in memory['kinds'].items() if not k.startswith('map_')) == counts['alloc_calls']
+                row['profile'] = dict(compiler_sha256=digest(compiler), memory=memory, ownership=counts)
     a.json.parent.mkdir(parents=True, exist_ok=True)
     a.json.write_text(json.dumps(report, indent=2) + '\n')
 

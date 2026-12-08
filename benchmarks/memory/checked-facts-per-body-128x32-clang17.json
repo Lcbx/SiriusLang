@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cc": "clang version 17.0.0 (https://github.com/swiftlang/llvm-project.git 10999b6d034fe318f3d56c83bddb6572593a8bb0)",
+  "instances": 48,
+  "unused_templates": 80,
+  "calls_per_instance": 1,
+  "infer_result": false,
+  "ordinary_functions": 128,
+  "ordinary_modules": 1,
+  "forwarding": false,
+  "body_steps": 32,
+  "repeats": 7,
+  "rows": [
+    {
+      "variant": "reference",
+      "compiler_sha256": "a661ccc63efe2e494aebed5a6bdc15a927119ac9847ab0e4628328db419bbe9d",
+      "seconds": [
+        0.39,
+        0.42,
+        0.44,
+        0.37,
+        0.49,
+        0.45,
+        0.42
+      ],
+      "cpu_seconds": [
+        0.39,
+        0.4,
+        0.43,
+        0.36,
+        0.48,
+        0.44,
+        0.42
+      ],
+      "peak_rss_kib": [
+        9448,
+        9464,
+        9460,
+        9448,
+        9436,
+        9452,
+        9532
+      ],
+      "generated_sha256": "5cc6bf21fa14da00c8c1d2bd433550762478903f8061bb1c4b390199d3892d8e",
+      "median_seconds": 0.42,
+      "median_cpu_seconds": 0.42,
+      "median_peak_rss_kib": 9452
+    },
+    {
+      "variant": "prepared",
+      "compiler_sha256": "f4a37c5d0607cf4c7878ef9a4cbd6388d634ca1d89a18c29b0aadbc0159d29a3",
+      "seconds": [
+        0.39,
+        0.46,
+        0.37,
+        0.46,
+        0.45,
+        0.37,
+        0.45
+      ],
+      "cpu_seconds": [
+        0.39,
+        0.46,
+        0.36,
+        0.45,
+        0.44,
+        0.37,
+        0.45
+      ],
+      "peak_rss_kib": [
+        9612,
+        9560,
+        9520,
+        9528,
+        9520,
+        9524,
+        9520
+      ],
+      "generated_sha256": "5cc6bf21fa14da00c8c1d2bd433550762478903f8061bb1c4b390199d3892d8e",
+      "median_seconds": 0.45,
+      "median_cpu_seconds": 0.44,
+      "median_peak_rss_kib": 9524
+    }
+  ],
+  "sources": {
+    "Library.sirius": "b6d7761a9dd2292e8360551d96dac23dd0b7143b6083e86a2e5443fb4cfd3823",
+    "Main.sirius": "ab5ee88ed0eb3b20e99edc4f20c4d07e79a227bf6156683200e005dbb54e91a6"
+  },
+  "identical_generated_c": true
+}
