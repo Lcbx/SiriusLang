@@ -236,7 +236,7 @@ def factorial(n, acc = 1)
 - Evaluation is strict (eager).
 - Higher-order functions (`map`, `reduce`, `filter`, and similar) specialize statically. Passing a lambda does not require heap allocation; implementation strategies are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Functions and lambdas are first-class values with concrete function types `Fn[parameters..., return]`, determined by parameter types and return type, not by implementation identity. Every `Fn` is pure (see Callback purity below). Lambda parameter types are specialized from a contextual `Fn` type where one exists; otherwise annotate them.
-- The implemented subset supports named noncapturing function values with concrete `i64`, `f64` and `bool` parameter/result signatures, including C externals. Managed signatures and lambda syntax are not implemented.
+- Function references do not require scalar signatures; parameters and results are ordinary supported value types. See the [implemented subset](docs/LANGUAGE_SUBSET.md#noncapturing-function-values) for current syntax and restrictions.
 - **Two kinds of function value (proposed, D2).**
   - A *function reference* is a named function or a noncapturing lambda. It is an unowned reference and can be stored in records and arrays, returned, and passed anywhere an `Fn` is expected.
   - A *scoped closure* is a lambda or nested `def` that reads surrounding local bindings. Captures are taken **by value**: the closure sees a snapshot of the captured bindings at the point it is formed, so no aliasing is possible. A scoped closure may only be passed as an argument to a parameter of type `Fn` (and forwarded onward as such an argument). It cannot be stored in a record, array, or `var`, returned, or converted to a function reference; the compiler rejects those uses statically. The rule is a property of the program, not of an optimization.
@@ -496,7 +496,7 @@ resolved named scalar function (including imported functions and C externals),
 concrete `i64`, `f64` or `bool` signatures, and at least one rank-one ordinary
 array. Scalar and singleton broadcasting follow the arithmetic rules. The
 reference spelling is callback-first. The ordinary generic library
-`Std.FunctionalCore.map(values, callback)` accepts scalar `Fn` values and
+`Std.FunctionalCore.map(values, callback)` accepts concrete `Fn` values and
 constructs its own typed result, including for empty inputs, using named type
 parameters (`Array[T]`, `Fn[T, R]` and `Array[R]`). The provisional
 `Fn.result_type(callback)` query has been removed; named generic parameters

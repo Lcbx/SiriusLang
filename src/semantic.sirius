@@ -1738,7 +1738,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 							type_table = interned.table
 							type = interned.id
 							if type == IR.NO_TYPE
-								error = "function value requires concrete scalar signature: " + target
+								error = "function value requires concrete signature: " + target
 							else
 								resolved_nodes[!i - node_base] = Parser.Node(Parser.FunctionReference(), -1, -1, node.token, node.scope)
 					else
@@ -1840,7 +1840,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 									type_table = interned.table
 									type = interned.id
 									if type == IR.NO_TYPE
-										error = "function value requires concrete scalar signature: " + target
+										error = "function value requires concrete signature: " + target
 									else
 										resolved_nodes[!i - node_base] = Parser.Node(Parser.FunctionReference(), -1, -1, node.token, node.scope)
 						else

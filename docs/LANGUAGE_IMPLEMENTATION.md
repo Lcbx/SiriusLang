@@ -850,8 +850,8 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 ### Functional lowering and library representations
 
-Implemented scalar `Fn` descriptors are canonical ordered parameter/result
-signatures. A function reference is a non-owning 64-bit module-local function
+`Fn` descriptors are canonical ordered parameter/result signatures over
+supported concrete runtime types. A function reference is a non-owning 64-bit module-local function
 identifier. Typed `FunctionRef` and `Invoke` MIR validate signature and
 argument compatibility; a C11 switch dispatcher for each invoked signature
 uses only verified address-taken functions. The module verifier checks purity
@@ -864,8 +864,21 @@ propagates references through copies, rewrites known invocations to direct
 calls, and caches specialized callee clones by original function plus known
 argument identities. Recursive instances reuse the cache. A 64-clone / 8192
 instruction bound retains ordinary dispatch when exhausted. The original
-functions remain valid dynamic fallbacks. Managed signatures are not yet
-admitted to `Fn`, so dynamic calls require no new ownership convention.
+functions remain valid dynamic fallbacks. `Invoke` borrows its arguments and
+returns an owned result. Each dispatcher case adapts to the selected target's
+inferred convention: borrowed operands pass through, while owned operands are
+retained before the call. `store_value` handles result initialization and
+replacement. Ownership conventions are not part of `Fn` identity; known
+invocations become ordinary `Call` instructions before ownership inference
+and can transfer last-use arguments. No dynamic transfer is currently inferred.
+
+MIR loan auditing captures each ownership-bearing argument at the original
+`Invoke` site. The dispatcher supplies read-only views of the selected target's
+borrowed tokens in parameter order, and checks and frees the original tokens
+before returning (before the caller can overwrite an operand with its result).
+ARC and slot verification continue to use ordinary operand reads and an owned
+destination. Escape reporting conservatively marks both borrowed and owned call
+exposure for managed dynamic operands.
 
 Named generic signatures carry a flat, prefix-ordered arena of type patterns.
 Fixed leaves are canonical type IDs; variable leaves are declaration-local

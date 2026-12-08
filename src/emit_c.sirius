@@ -1223,13 +1223,20 @@ def loan_before(function: IR.Function, id: i64, table: IR.TypeTable, names: Arra
 			if IR.borrow_owner(function.borrows, slot) < 0
 				owner = loan_cell(layout, slot)
 			lines = lines.append("loan_capture_logical(&loan_tokens[" + str(index) + "], " + cell + ", " + cell + ", " + audit_scanner(table, function.types[!slot]) + ", " + loan_probe(function, slot) + ", " + owner + ", NULL, NULL, " + loan_scope(slot) + ");\n")
-		lines = lines.append("LoanCall loan_outgoing = {" + str(step.site.target) + ", " + str(len(args)) + ", loan_tokens};\nloan_call_begin(&loan_outgoing);\n")
+		var target = step.site.target
+		if target < 0
+			target = 0
+		lines = lines.append("LoanCall loan_outgoing = {" + str(target) + ", " + str(len(args)) + ", loan_tokens};\n")
+		if step.site.target >= 0
+			lines = lines.append("loan_call_begin(&loan_outgoing);\n")
 	return "".join(lines)
 
 def loan_after(function: IR.Function, id: i64, table: IR.TypeTable, names: Array[string], layout: LoanLayout, step: IR.LoanStep, pc: i64) -> string
 	if step.site.dst >= 0
 		return loan_location(id, "L" + str(pc) + " logical definition " + str(step.site.dst) + " from slot " + str(step.site.source)) + loan_definition(function, table, names, layout, step.site)
 	if len(step.site.arguments) != 0
+		if step.site.target < 0
+			return "}\n"
 		return loan_location(id, "L" + str(pc) + " return from call") + "loan_call_end(&loan_outgoing); }\n"
 	return ""
 
@@ -1517,7 +1524,7 @@ def intrinsic_array_helpers(module: IR.Module) -> string
 
 # Word handles never encode C pointers. Generate typed dispatch only for
 # used signatures and only for verified address-taken functions.
-def function_dispatch(module: IR.Module) -> string
+def function_dispatch(module: IR.Module, loan_audit: bool) -> string
 	if not IR.has_function_types(module.type_table)
 		return ""
 	var targets = Dict[i64, Array[i64]]()
@@ -1546,19 +1553,52 @@ def function_dispatch(module: IR.Module) -> string
 		let descriptor = table.entries[!type]
 		var parameters = ["uint64_t target"]
 		var arguments = Array[string]()
+		var owning = false
 		for position in 0..len(descriptor.fields)
 			let name = "a" + str(position)
-			parameters = parameters.append(c_type(descriptor.fields[!position].type, table) + name)
+			let parameter = descriptor.fields[!position].type
+			parameters = parameters.append(c_type(parameter, table) + name)
 			arguments = arguments.append(name)
+			if IR.ownership_type(table, parameter)
+				owning = true
+		if loan_audit and owning
+			parameters = parameters.append("LoanCall *caller")
 		lines = lines.append("static inline " + c_type(descriptor.payload, table) + "s_invoke_" + str(type) + "(" + ", ".join(parameters) + ") { switch (target) {\n")
 		let entries = targets.get(type) or Array[i64]()
 		for target in entries
-			lines = lines.append("case " + str(target) + ": return f" + str(target) + "(" + ", ".join(arguments) + ");\n")
+			let callee = module.functions[!target]
+			var actual = Array[string]()
+			var borrowed = Array[string]()
+			var token = 0
+			for position in 0..len(arguments)
+				let parameter = descriptor.fields[!position].type
+				var value = arguments[!position]
+				if IR.borrow_owner(callee.borrows, position) < 0
+					value = retain_value(table, parameter, value)
+				elif loan_audit and IR.ownership_type(table, parameter)
+					borrowed = borrowed.append("caller->tokens[" + str(token) + "]")
+				actual = actual.append(value)
+				if IR.ownership_type(table, parameter)
+					token += 1
+			let call = "f" + str(target) + "(" + ", ".join(actual) + ")"
+			if loan_audit and owning
+				lines = lines.append("case " + str(target) + ": { ")
+				if len(borrowed) != 0
+					# Read-only views of the original caller's tokens, in the
+					# selected target's borrowed-parameter order. Free only originals.
+					lines = lines.append("LoanProbe forwarded[] = {" + ", ".join(borrowed) + "}; LoanCall frame = {" + str(target) + ", " + str(len(borrowed)) + ", forwarded}; loan_call_begin(&frame); ")
+				# Validate before returning: storing the result may replace an
+				# argument's owning cell, even though Invoke itself only borrows.
+				lines = lines.append(c_type(descriptor.payload, table) + "result = " + call + "; loan_call_end(caller); return result; }\n")
+			else
+				lines = lines.append("case " + str(target) + ": return " + call + ";\n")
 		# An invocation without any reference of this signature can occur in
 		# an unused function. Suppress unused parameter warnings in that case.
 		lines = lines.append("default: ")
 		for argument in arguments
 			lines = lines.append("(void)" + argument + "; ")
+		if loan_audit and owning
+			lines = lines.append("(void)caller; ")
 		lines = lines.append("s_panic(\"invalid function value\"); } }\n")
 	return "".join(lines)
 
@@ -2465,7 +2505,10 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				for input in inputs
 					arguments = arguments.append(names[!input])
 				let type = function.types[!inputs[!0]]
-				lines = lines.append(names[!dst] + " = s_invoke_" + str(type) + "(" + ", ".join(arguments) + ");\n")
+				if auditing and len(audit.steps[!index].site.arguments) != 0
+					arguments = arguments.append("&loan_outgoing")
+				let call = "s_invoke_" + str(type) + "(" + ", ".join(arguments) + ")"
+				lines = lines.append(store_value(table, function.types[!dst], names[!dst], call, initialize))
 			IR.ElementwiseCall(dst, target, inputs)
 				var arguments = Array[string]()
 				for input in inputs
@@ -2693,7 +2736,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	for id in 0..len(prepared.module.functions)
 		lines = lines.append(declaration(prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
 	lines = lines.append(map_array_helpers(prepared.module))
-	lines = lines.append(function_dispatch(prepared.module))
+	lines = lines.append(function_dispatch(prepared.module, loan_audit))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
 	# across function emission; completed rows are no longer consulted.
 	let signatures = IR.call_signatures(prepared.module.functions)

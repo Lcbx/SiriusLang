@@ -13,7 +13,7 @@ This reference describes the active native compiler, not the full [language desi
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
-| Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing scalar `Fn` values, transitive purity checks, bounded callback specialization | Managed callback signatures, generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
+| Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing `Fn` values with concrete runtime signatures, transitive purity checks, bounded callback specialization | Generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 | C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
 
@@ -76,13 +76,14 @@ Map fusion and intrinsic map buffer reuse remain unimplemented. The previous int
 ## Noncapturing function values
 
 `Fn[parameters..., result]` is structural: `Fn[i64]` denotes a zero-argument
-function returning `i64`. Each parameter and result currently must be `i64`,
-`f64` or `bool`. A concrete named Sirius function or scalar C external can be
+function returning `i64`. Parameters and results may be any supported concrete
+Sirius runtime type, including managed aggregates and other `Fn` values. A
+concrete named Sirius function or scalar C external can be
 referenced without calling it (`let f = twice`, or `let f = Alias.twice`).
 The value can be passed, returned, assigned to a mutable binding or stored
 in an aggregate. Invoke it through a local name (`f(x)`); invoking an arbitrary
 expression directly is not supported. Function equality and formatting are
-not supported. Generic named function references, managed signatures and lambda
+not supported. Generic named function references and lambda
 syntax are deferred. Function values must be pure, including all reachable
 Sirius callees; foreign purity is trusted.
 
@@ -104,7 +105,8 @@ export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
 
 The provisional `Fn.result_type` query has been removed. Use named type
 parameters to express the callback result type in constructors and annotations.
-Callback signatures remain scalar.
+Managed callback arguments and results are supported; the C external and
+`map_intrinsic` signatures remain scalar.
 Import the provisional module under an explicit source root. Its unary `map`
 uses normal sequential traversal and does not yet implement N-ary broadcasting
 or fusion. See `python tests/test_rewrite_callback_result.py` and
@@ -193,7 +195,7 @@ export def pair[T](first: T, second: T) -> Array[T]
 ```
 
 Type variables are inferred from concrete arguments, including nested `Array`,
-`SoA`, `Dict`, `Optional` and scalar `Fn` patterns. Repeated variables must
+`SoA`, `Dict`, `Optional` and `Fn` patterns. Repeated variables must
 agree on canonical type identity. Type parameters may occur in local type
 annotations and existing typed constructors. They do not escape the defining
 function or become runtime values. Named generic functions require an explicit

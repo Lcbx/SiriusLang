@@ -14,7 +14,7 @@ def main() -> i64
 	if IR.intern_function(table, [i], i).id != f or len(IR.intern_function(table, [i], i).table.entries) != len(table.entries)
 		return 1
 	let wrong = IR.intern_function(table, [b], i)
-	if wrong.id == f or IR.intern_function(table, [IR.TYPE_STRING], i).id != IR.NO_TYPE
+	if wrong.id == f or IR.intern_function(table, [IR.NO_TYPE], i).id != IR.NO_TYPE
 		return 2
 	let good = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [i], i, [i])
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1)]
@@ -56,4 +56,46 @@ def main() -> i64
 	let direct: IR.Instruction = IR.Call(2, 1, [1], IR.NoTransfer())
 	if optimized.functions[!2].body.instructions[!0] != dynamic or optimized.functions[!3].body.instructions[!0] != direct
 		return 14
+	# A managed signature still denotes a non-owning handle. The descriptor
+	# must refer only to earlier canonical type IDs, even when nested.
+	let text = IR.TYPE_STRING
+	let managed = IR.intern_function(table, [text], text)
+	let mf = managed.id
+	if mf < 0 or IR.ownership_type(managed.table, mf) or IR.has_managed_children(managed.table, mf)
+		return 15
+	if IR.intern_function(managed.table, [text], text).id != mf or IR.verify_types(managed.table) != ""
+		return 16
+	var malformed = managed.table
+	malformed.entries[!mf].payload = mf
+	if IR.verify_types(malformed) == ""
+		return 17
+	malformed = managed.table
+	malformed.entries[!mf].fields[!0].type = mf + 1
+	if IR.verify_types(malformed) == ""
+		return 18
+	malformed = managed.table
+	malformed.entries[!mf].managed = true
+	if IR.verify_types(malformed) == ""
+		return 19
+	let identity = IR.owned_function("text_identity", IR.plain_program([IR.Return(0)], 1, "", 0), [text], text, [text])
+	let invalid: Array[IR.Instruction] = [IR.StringConstant(0, "kept"), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0]), IR.Return(2)]
+	if IR.verify_module(module(invalid, [text, mf, i], identity, managed.table)) == ""
+		return 20
+	let mismatch: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0]), IR.Constant(3, 0), IR.Return(3)]
+	if IR.verify_module(module(mismatch, [i, mf, text, i], identity, managed.table)) == ""
+		return 21
+	# Dynamic Invoke may overwrite an owned operand. A result store must
+	# happen only after the argument has been used and the loan audit ends.
+	let callee = IR.owned_function("text_append", IR.plain_program([IR.StringConstant(1, "!"), IR.StringConcat(2, 0, 1), IR.Return(2)], 3, "", 0), [text], text, [text, text, text])
+	let replace = IR.owned_function("replace", IR.plain_program([IR.Invoke(1, [0, 1]), IR.Return(1)], 2, "", 0), [mf, text], text, [mf, text])
+	# Repeated definitions deliberately prevent callback specialization.
+	let entry: Array[IR.Instruction] = [IR.StringConstant(0, "changed"), IR.FunctionRef(1, 1), IR.FunctionRef(1, 1), IR.Call(2, 2, [1, 0], IR.NoTransfer()), IR.Output(2, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
+	var dynamic_module = module(entry, [text, mf, text, i], callee, managed.table)
+	dynamic_module.functions = dynamic_module.functions.append(replace)
+	if IR.verify_module(dynamic_module) != ""
+		return 22
+	let generated = Emit.emit_mode(dynamic_module, true, false, false, true, false)
+	if generated.error != ""
+		return 23
+	print(generated.code)
 	return 0

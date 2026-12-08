@@ -35,17 +35,17 @@ export def has_kind(table: TypeTable, id: i64, kind: TypeKind) -> bool
 	return valid_type(table, id) and table.entries[!id].kind == kind
 
 # Noncapturing function values are canonical by signature, not identity.
-# Ordered fields hold parameters; payload is the result. The initial ABI
-# admits only flat numerical/boolean parameters and results.
+# Ordered fields hold parameters; payload is the result. The handle is
+# non-owning even when the signature contains managed types.
 export def is_function(table: TypeTable, id: i64) -> bool
 	return has_kind(table, id, FunctionType())
 
 export def intern_function(table: TypeTable, parameters: Array[i64], result: i64) -> InternedType
-	if not foreign_scalar(result)
+	if not runtime_type(table, result)
 		return InternedType(table, NO_TYPE)
 	var fields = Array[RecordField]()
 	for parameter in parameters
-		if not foreign_scalar(parameter)
+		if not runtime_type(table, parameter)
 			return InternedType(table, NO_TYPE)
 		fields = fields.append(RecordField("", parameter))
 	for id in PRIMITIVE_TYPE_COUNT..len(table.entries)
@@ -536,10 +536,10 @@ export def verify_types(table: TypeTable) -> string
 					if is_enum(table, previous) and equal_enum_fields(table.entries[!previous].fields, descriptor.fields)
 						return "noncanonical enum type"
 			FunctionType
-				if descriptor.key != NO_TYPE or not foreign_scalar(descriptor.payload)
+				if descriptor.key != NO_TYPE or descriptor.payload < 0 or descriptor.payload >= id
 					return "invalid function result type"
 				for field in descriptor.fields
-					if field.name != "" or not foreign_scalar(field.type)
+					if field.name != "" or field.type < 0 or field.type >= id
 						return "invalid function parameter type"
 				for previous in PRIMITIVE_TYPE_COUNT..id
 					if is_function(table, previous) and table.entries[!previous].payload == descriptor.payload and equal_enum_fields(table.entries[!previous].fields, descriptor.fields)
@@ -608,10 +608,12 @@ export rec Constant(dst: i64, value: i64)
 export rec NumericConvert(dst: i64, input: i64)
 export rec ElementwiseIntrinsic(dst: i64, kind: IntrinsicKind, arguments: Array[i64])
 export rec ElementwiseCall(dst: i64, function: i64, arguments: Array[i64])
-# Scalar native call in a typed Sirius adapter; operands are values, not loans.
+# A verified noncapturing module-local handle.
 export rec FunctionRef(dst: i64, function: i64)
-# The first input is the function value; the remaining inputs are its arguments.
+# The first input is the function value; remaining inputs are borrowed by
+# the dispatcher. Results are owned. Only a known direct Call can transfer.
 export rec Invoke(dst: i64, inputs: Array[i64])
+# Scalar native call in a typed Sirius adapter; operands are values, not loans.
 export rec ForeignCall(dst: i64, symbol: string, arguments: Array[i64])
 
 export def foreign_scalar(type: i64) -> bool
@@ -4966,7 +4968,7 @@ export rec LoanExit(source: i64, slot: i64)
 export rec LoanStep(reads: Array[i64], writes: Array[i64], exits: Array[LoanExit], site: LoanSite, next: i64, other: i64)
 export rec LoanAuditPlan(tracked: Array[bool], steps: Array[LoanStep], error: string)
 
-def loan_site(instruction: Instruction, functions: Array[CallSignature]) -> LoanSite
+def loan_site(instruction: Instruction, functions: Array[CallSignature], types: Array[i64], table: TypeTable) -> LoanSite
 	match instruction
 		BorrowCopy(dst, source)
 			return LoanSite(dst, source, [], -1, [])
@@ -4980,7 +4982,16 @@ def loan_site(instruction: Instruction, functions: Array[CallSignature]) -> Loan
 				if borrow_owner(functions[!target].borrows, position) >= 0
 					inputs = inputs.append(LoanArgument(position, arguments[!position]))
 			return LoanSite(-1, -1, [], target, inputs)
-		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | ColumnProject | ColumnRead | ColumnSet | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Constant | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | FunctionRef | Invoke
+		Invoke(dst, arguments)
+			# Dynamic dispatch selects the borrowed subset at runtime. Capture
+			# every ownership-bearing operand at the caller, independently of C.
+			var inputs = Array[LoanArgument]()
+			for position in 1..len(arguments)
+				let slot = arguments[!position]
+				if ownership_type(table, types[!slot])
+					inputs = inputs.append(LoanArgument(position - 1, slot))
+			return LoanSite(-1, -1, [], -1, inputs)
+		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | ColumnProject | ColumnRead | ColumnSet | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | SetField | Constant | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | FunctionRef
 			return LoanSite(-1, -1, [], -1, [])
 
 # Only used by explicit loan-audit emission. Do not retain or redecode full
@@ -5000,7 +5011,7 @@ export def loan_audit_plan(function: Function, functions: Array[CallSignature], 
 			any = true
 	var sites = Array[LoanSite]()
 	for instruction in body.instructions
-		let site = loan_site(instruction, functions)
+		let site = loan_site(instruction, functions, function.types, table)
 		for argument in site.arguments
 			tracked[!argument.slot] = true
 			any = true

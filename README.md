@@ -58,9 +58,9 @@ The second command compiles the compiler's own source graph. The single-file CLI
 
 Rank-one numerical arrays support scalar and singleton broadcasting, bounded expression fusion and guarded buffer reuse. Explicit `SoA[Record]` has independently counted columns and zero-copy projections; ordinary `Array` remains row-oriented. `Dict` is unordered; `OrderedDict` is not implemented.
 
-Linked modules support named generics and blind structural specialization. Named noncapturing scalar `Fn` values enable ordinary generic `map` in [`Std.FunctionalCore`](stdlib/Std/FunctionalCore.sirius); `map_intrinsic` remains a broadcasting reference. The library uses an explicit source root.
+Linked modules support named generics and blind structural specialization. Named noncapturing `Fn` values enable ordinary generic `map` in [`Std.FunctionalCore`](stdlib/Std/FunctionalCore.sirius); `map_intrinsic` remains a broadcasting reference. The library uses an explicit source root.
 
-Important gaps include MIR interpretation, multidimensional arrays, managed callback signatures, general generics and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
+Important gaps include MIR interpretation, multidimensional arrays, generic function references, general generics and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
 
 ## Repository map
 

@@ -110,7 +110,7 @@ INVALID_CALLS = [
     ('let x = U.tail_length(NoTail(1))', 'unknown record field'),
     ('let x = U.tail_length(WrongTail(1))', 'return type mismatch'),
     ('let x = F.map([1.0], widen)', 'generic argument type mismatch'),
-    ('let x = U.identity', 'function value requires concrete scalar signature'),
+    ('let x = U.identity', 'function value requires concrete signature'),
     ('let x = U.identity(1, 2)', 'argument count mismatch'),
     ('let x: T = 1', 'unknown type'),
 ]

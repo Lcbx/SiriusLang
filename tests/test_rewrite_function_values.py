@@ -153,7 +153,7 @@ def main() -> i64
         assert result.returncode == 0, result
         native(b'2\n4\n3.5\n14\n0\n')
         for body in ('let a = twice\n\tlet b = a()', 'let a = twice\n\tlet b = a(1.0)',
-                     'let a: Fn[f64, f64] = twice', 'let a = effect', 'let a = managed',
+                     'let a: Fn[f64, f64] = twice', 'let a = effect', 'let a = managed\n\tlet b = a(1)',
                      'let a = twice\n\tlet b = a == a', 'let a = [twice]\n\tlet b = a == a',
                      'let a = Box(twice)\n\tlet b = a == a'):
             source.write_text(FUNCTIONS + 'def main() -> i64\n\t' + body + '\n\treturn 0\n')
@@ -175,7 +175,9 @@ def main() -> i64
         verifier = cache.rewrite_driver('rewrite-function-values-ir', DRIVERS / 'function_values_ir.sirius', extra_modules=MODULES)
         result = run_command([verifier], capture_output=True, timeout=30)
         assert result.returncode == 0, result
-        print('PASS scalar Fn values, callback specialization, generic library loops, ownership and invalid inputs')
+        generated.write_bytes(result.stdout)
+        native(b'changed!\n')
+        print('PASS scalar Fn values, callback specialization, generic library loops, ownership and invalid inputs; managed MIR verifier and overwrite')
 
 
 if __name__ == '__main__':
