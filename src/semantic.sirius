@@ -142,6 +142,15 @@ def cache_result(resolver: ResultResolver, target: i64, key: string, value: i64)
 
 rec Binding(node: i64, mutable: bool, depth: i64)
 
+# A retry can resume at the blocked node, whose prefix has completed. These
+# are body-local facts and lexical/context state, never a type-table or
+# resolver snapshot. The dependency transaction supplies the grown table.
+rec BodyContinuation(nodes: Array[Parser.Node], references: Array[i64], types: Array[i64], constructor_calls: Dict[i64, Constructor], match_coverage: Dict[i64, Array[bool]], match_fields: Dict[i64, Array[i64]], conversions: Dict[i64, Conversion], requests: Array[SpecializationRequest], contexts: Dict[i64, i64], collection_methods: Dict[i64, i64], checked_column_receivers: Dict[i64, bool], assignment_contexts: Dict[i64, i64], bindings: Dict[string, Binding], scopes: Array[Dict[string, Binding]], depth: i64, instance_result: i64)
+rec BodyAttempt(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64, continuation: Array[BodyContinuation])
+
+def finished_body(checked: Checked, resolver: ResultResolver, demand: ResultDemand, result: i64) -> BodyAttempt
+	return BodyAttempt(checked, resolver, demand, result, [])
+
 def name(parsed: Parser.State, token_id: i64) -> string
 	let token = parsed.tokens[!token_id]
 	return parsed.source.slice(token.start, token.end)
@@ -782,7 +791,7 @@ def request_result(table: IR.TypeTable, resolver: ResultResolver, target: i64, a
 	let demand = ResultDemand(target, arguments)
 	if deferred
 		return ResultResolution(table, resolver, IR.NO_TYPE, "pending result dependency", demand)
-	let batch = resolve_jobs(table, resolver, [ResultJob(demand, key, 0)], -1)
+	let batch = resolve_jobs(table, resolver, [ResultJob(demand, key, -1)], -1)
 	if batch.error != ""
 		return ResultResolution(table, resolver, IR.NO_TYPE, batch.error, no_demand())
 	return ResultResolution(batch.table, batch.resolver, cached_result(batch.resolver, target, key), "", no_demand())
@@ -812,6 +821,8 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 	# for rollback, not a fresh cache snapshot for every independent root.
 	# A root may already have been resolved as an earlier root's dependency.
 	var jobs = Array[ResultJob]()
+	var suspended = Array[BodyContinuation]()
+	var suspended_depth = 0
 	for root in roots
 		if cached_result(pending, root.demand.target, root.key) != IR.NO_TYPE
 			continue
@@ -829,13 +840,22 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 				pending = cache_result(pending, job.demand.target, job.key, RESOLVING_RESULT)
 				if location.generic
 					pending.generic_count += 1
-			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true, empty)
+			var resume = Array[BodyContinuation]()
+			if suspended_depth == depth
+				resume = suspended
+				suspended = []
+				suspended_depth = 0
+			# Save only after a repeated suspension, and only one active body.
+			let attempt = check_bodies(environment.parsed, current, environment.declarations, local, job.demand.arguments, pending, environment.base, true, empty, resume, suspended_depth == 0 and job.line >= 0)
 			let checked = attempt.checked
 			if attempt.demand.target >= 0
 				# Types used in the blocked argument list may have just been interned.
 				current = checked.type_table
+				if len(attempt.continuation) != 0
+					suspended = attempt.continuation
+					suspended_depth = depth
 				jobs[!depth - 1] = ResultJob(job.demand, job.key, checked.line)
-				let child = ResultJob(attempt.demand, result_key(pending, attempt.demand.target, attempt.demand.arguments), 0)
+				let child = ResultJob(attempt.demand, result_key(pending, attempt.demand.target, attempt.demand.arguments), -1)
 				if depth == len(jobs)
 					jobs = jobs.append(child)
 				else
@@ -880,7 +900,7 @@ def resolve_jobs(table: IR.TypeTable, resolver: ResultResolver, roots: Array[Res
 # Prepared declarations contain only stable type IDs and defining-module
 # namespaces. The caller supplies the current append-only type table, not a
 # saved table snapshot from before other modules or instances were checked.
-def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool, cached_bodies: BodyFacts) -> ResolvedCheck
+def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64, result_only: bool, cached_bodies: BodyFacts, resume: Array[BodyContinuation], allow_suspend: bool) -> BodyAttempt
 	var resolver = initial_resolver
 	var demand = no_demand()
 	var type_table = initial_table
@@ -923,12 +943,12 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		let function = parsed.functions[!selected]
 		let line = parsed.tokens[!function.token].line
 		if len(selected_types) != len(signature.parameters)
-			return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument count mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+			return finished_body(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument count mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 		for position in 0..len(signature.parameters)
 			let declared = signature.parameters[!position]
 			let actual = selected_types[!position]
 			if not IR.runtime_type(type_table, actual) or (declared != IR.NO_TYPE and not IR.compatible(type_table, actual, declared))
-				return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return finished_body(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 			var concrete = declared
 			if concrete == IR.NO_TYPE
 				concrete = actual
@@ -938,7 +958,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		if len(signature.patterns) != 0
 			let instance = instantiate_signature(type_table, signature.patterns, instance_parameters)
 			if not instance.valid
-				return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return finished_body(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "generic argument type mismatch: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 			type_table = instance.table
 			instance_result = instance.result
 			let variables = type_parameters(parsed, function, record_types)
@@ -947,7 +967,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		elif infer_selected
 			instance_result = IR.NO_TYPE
 		if instance_result == IR.NO_TYPE and not infer_selected
-			return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "unresolved function result: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
+			return finished_body(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "unresolved function result: " + signature.name, line), initial_resolver, no_demand(), IR.NO_TYPE)
 	# Seed expected types for expression trees that need context before their
 	# children are checked (notably arrays with mixed union alternatives).
 	var contexts = Dict[i64, i64]()
@@ -965,6 +985,8 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	if selected >= 0
 		first_function = selected
 		last_function = selected + 1
+	if len(resume) != 0
+		first_function = last_function
 	for fid in first_function..last_function
 		if reuse and cached_bodies.ready[!fid]
 			continue
@@ -1029,11 +1051,32 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		function_id = selected
 		node_base = parsed.functions[!selected].start
 		node_end = parsed.functions[!selected].end
-		resolved_nodes = []
-		for i in node_base..node_end
-			resolved_nodes = resolved_nodes.append(parsed.nodes[!i])
+		if len(resume) == 0
+			resolved_nodes = []
+			for i in node_base..node_end
+				resolved_nodes = resolved_nodes.append(parsed.nodes[!i])
+	var first_node = node_base
+	if len(resume) != 0
+		let saved = resume[!0]
+		resolved_nodes = saved.nodes
+		references = saved.references
+		types = saved.types
+		constructor_calls = saved.constructor_calls
+		match_coverage = saved.match_coverage
+		match_fields = saved.match_fields
+		conversions = saved.conversions
+		requests = saved.requests
+		contexts = saved.contexts
+		collection_methods = saved.collection_methods
+		checked_column_receivers = saved.checked_column_receivers
+		assignment_contexts = saved.assignment_contexts
+		bindings = saved.bindings
+		scopes = saved.scopes
+		depth = saved.depth
+		instance_result = saved.instance_result
+		first_node += len(references)
 	var cached_end = -1
-	for i in node_base..node_end
+	for i in first_node..node_end
 		if i < cached_end
 			continue
 		while i >= parsed.functions[!function_id].end
@@ -1064,7 +1107,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 			elif not binding.mutable
 				assignment_error = "cannot assign to immutable binding: " + target
 			if assignment_error != ""
-				return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], assignment_error, parsed.tokens[!assignment.token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+				return finished_body(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], assignment_error, parsed.tokens[!assignment.token].line), initial_resolver, no_demand(), IR.NO_TYPE)
 			contexts = context_for(parsed, assignment.left, types[!binding.node - node_base], type_table, contexts)
 		let node = parsed.nodes[!i]
 		var reference = -1
@@ -1898,7 +1941,14 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				if node.right >= 0 and types[!node.right - node_base] != integer
 					error = "expected i64 operand"
 		if error != ""
-			return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], error, parsed.tokens[!node.token].line), initial_resolver, demand, IR.NO_TYPE)
+			let failed = Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], error, parsed.tokens[!node.token].line)
+			if demand.target >= 0 and allow_suspend
+				# Only call/map/function-reference nodes can suspend. They have
+				# not appended a type/reference or changed lexical bindings;
+				# argument conversion updates are idempotent on the retry.
+				let saved = BodyContinuation(resolved_nodes, references, types, constructor_calls, match_coverage, match_fields, conversions, requests, contexts, collection_methods, checked_column_receivers, assignment_contexts, bindings, scopes, depth, instance_result)
+				return BodyAttempt(failed, initial_resolver, demand, IR.NO_TYPE, [saved])
+			return finished_body(failed, initial_resolver, demand, IR.NO_TYPE)
 		let method_id = collection_methods.get(i) or -1
 		if method_id >= 0
 			let method = parsed.nodes[!method_id]
@@ -1919,14 +1969,14 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 	var signature_base = 0
 	if selected >= 0
 		if instance_result == IR.NO_TYPE
-			return ResolvedCheck(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "cannot infer function result; add -> annotation", parsed.tokens[!parsed.functions[!selected].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
+			return finished_body(Checked(0, 0, parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, [], "cannot infer function result; add -> annotation", parsed.tokens[!parsed.functions[!selected].token].line), initial_resolver, no_demand(), IR.NO_TYPE)
 		if not result_only
 			let template = signatures[!selected]
 			signatures = [Signature(template.name, instance_parameters, instance_result, [])]
 			signature_base = selected
 	var resolved_parsed = parsed
 	resolved_parsed.nodes = resolved_nodes
-	return ResolvedCheck(Checked(node_base, signature_base, resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver, no_demand(), instance_result)
+	return finished_body(Checked(node_base, signature_base, resolved_parsed, type_table, signatures, references, types, constructor_calls, match_fields, conversions, external_targets, record_types, constructors, requests, "", 0), resolver, no_demand(), instance_result)
 
 export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64], initial_resolver: ResultResolver, base: i64) -> ResolvedCheck
 	var table = initial_table
@@ -1942,7 +1992,7 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 			let signature = declarations.signatures[!id]
 			if signature.result == IR.NO_TYPE and not generic_signature(signature)
 				let target = base + id
-				roots = roots.append(ResultJob(ResultDemand(target, signature.parameters), result_key(resolver, target, signature.parameters), 0))
+				roots = roots.append(ResultJob(ResultDemand(target, signature.parameters), result_key(resolver, target, signature.parameters), -1))
 		if len(roots) != 0
 			let batch = resolve_jobs(table, resolver, roots, base)
 			if batch.error != ""
@@ -1954,10 +2004,10 @@ export def check_resolving(parsed: Parser.State, initial_table: IR.TypeTable, de
 				let id = root.demand.target - base
 				let signature = declarations.signatures[!id]
 				concrete.signatures[!id] = Signature(signature.name, signature.parameters, cached_result(resolver, root.demand.target, root.key), signature.patterns)
-	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false, bodies)
+	let checked = check_bodies(parsed, table, concrete, selected, selected_types, resolver, base, false, bodies, [], false)
 	if checked.checked.error != ""
 		return ResolvedCheck(checked.checked, initial_resolver, no_demand(), IR.NO_TYPE)
-	return checked
+	return ResolvedCheck(checked.checked, checked.resolver, checked.demand, checked.result)
 
 export def check_prepared(parsed: Parser.State, initial_table: IR.TypeTable, declarations: Declarations, selected: i64, selected_types: Array[i64]) -> Checked
 	let resolver = register_results(empty_resolver(), "source", parsed, declarations, 0)

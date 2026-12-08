@@ -576,6 +576,105 @@ def main() -> i64
 """}, 'return type mismatch'))
 
 
+# Three suspensions in one inferred body: preserve a return-derived union
+# context, nested lexical scopes, managed values, function
+# references, generic requests and conversions across the resumed prefix.
+VALID.append(({'Main': """rec Word(text: string)
+rec Number(value: i64)
+let U = Word | Number
+def root(flag: bool)
+    let initial: Array[U] = [Word("old")]
+    if flag
+        return initial
+    var values = initial
+    let n = first(2)
+    if n > 0
+        let transform = second
+        let wrapped = wrap(transform(n))
+        values = values.append(Number(third(wrapped[!0])))
+    return values
+def first(x: i64)
+    return x + 1
+def second(x: i64)
+    return x * 2
+def wrap(x)
+    return [x]
+def third(x: i64)
+    return x + 4
+def main() -> i64
+    let first = root(true)
+    let result = root(false)
+    print(len(first))
+    print(len(result))
+    match result[!1]
+        Word(text)
+            print(text)
+        Number(value)
+            print(value)
+    return 0
+"""}, b'1\n2\n10\n', 6))
+# A suspended parent may have a child with its own multiple dependencies;
+# only the parent retains a continuation. A later invalid child reports the
+# same contextual source location rather than leaking tentative signatures.
+INVALID.append(({'Main': """def root(x: i64)
+    let a = first(x)
+    let b = second(a)
+    return bad(b)
+def first(x: i64)
+    return x + 1
+def second(x: i64)
+    return inner_a(x) + inner_b(x)
+def inner_a(x: i64)
+    return x + 2
+def inner_b(x: i64)
+    return x + 3
+def bad(x: i64)
+    return missing
+def main() -> i64
+    return root(1)
+"""}, 'Main.root:4: Main.bad:14: unknown name: missing'))
+# Late generic requests use the same worklist, even when the ordinary
+# result roots are already done. Each leaf interns a larger array type.
+VALID.append(({'Main': """def root(x)
+    let a = leaf(x)
+    let b = leaf([a])
+    return len(leaf([b]))
+def leaf(x)
+    return [x]
+def main() -> i64
+    print(root(3))
+    return 0
+"""}, b'1\n', 5))
+
+
+# Suspend inside a match alternative, then at an intrinsic-map callback.
+# Coverage, payload bindings and conversions must survive both resumes.
+VALID.append(({'Main': """rec Word(text: string)
+rec Number(value: i64)
+let U = Word | Number
+def root(item: U)
+    var total = first(1)
+    match item
+        Word(text)
+            total += second(len(text))
+            let values = map_intrinsic(third, [total, 2])
+            total += values[!0]
+        Number(value)
+            total += value
+    return total
+def first(x: i64)
+    return x + 1
+def second(x: i64)
+    return x * 2
+def third(x: i64)
+    return x + 1
+def main() -> i64
+    print(root(Word("abc")))
+    print(root(Number(7)))
+    return 0
+"""}, b'17\n9\n', 5))
+
+
 def run(*args):
     return run_command([str(arg) for arg in args], capture_output=True, timeout=100)
 

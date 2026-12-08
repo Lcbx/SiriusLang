@@ -43,6 +43,7 @@ single-threaded like the existing diagnostic counters.
 - `benchmark_rewrite_empty_arrays.py`: compare lazy generic payload and i64 sentinel independently.
 - `benchmark_rewrite_mir_lifetimes.py`, `profile_rewrite_heap_peak.py`, `profile_rewrite_clone_sites.py`, `profile_rewrite_emission.py`: isolate compiler lifetime, cloning and emission costs.
 - `benchmark_prepared_declarations.py`: compare semantic inference and specialization on matched compiler hosts. See [specialization](../../docs/generics.md).
+- `profile_result_retries.py`: temporary worklist probe for repeated prefix/prepass visits and resumption. Run on a preserved fixture using the matching host/source revision, separately from timing or allocation profiling.
 - `benchmark_rewrite_flow_capacity.py`: historical generated-C experiment; requires revision-specific function and slot coordinates.
 
 Scratch churn and retained peak are distinct; shared accumulation is dominated by CoW copies. Reopen allocation experiments only when new attribution shows a substantial cost.

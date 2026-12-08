@@ -44,6 +44,29 @@ def ordinary_fixture(root, count, forwarding=False, body_steps=0, annotated_resu
     return f'{count * (count + 1) // 2 + count * body_steps * (body_steps + 1) // 2}\n'.encode()
 
 
+
+def dependency_fixture(root, count, fanout, body_steps=0, dependencies_first=False):
+    """Independent roots with distinct unresolved ordinary callees.
+
+    Callee-first is a no-retry control with identical function bodies. The
+    functions are still inferred in both variants, unlike an annotated control.
+    """
+    roots, leaves = [], []
+    for i in range(count):
+        body = f'export def ordinary_{i}(x: i64)\n\tvar value = x\n'
+        body += ''.join(f'\tvalue += {j}\n' for j in range(1, body_steps + 1))
+        for j in range(fanout):
+            target = f'leaf_{i}_{j}'
+            body += f'\tvalue += {target}(x)\n'
+            leaves.append(f'def {target}(x: i64)\n\treturn x + {j}\n')
+        roots.append(body + '\treturn value\n')
+    (root / 'Library.sirius').write_text(''.join(leaves + roots if dependencies_first else roots + leaves), encoding='utf-8')
+    source = 'import Library alias L\ndef main() -> i64\n\tvar total = 0\n'
+    source += ''.join(f'\ttotal += L.ordinary_{i}(1)\n' for i in range(count))
+    (root / 'Main.sirius').write_text(source + '\tprint(total)\n\treturn 0\n', encoding='utf-8')
+    return f'{count * (1 + body_steps * (body_steps + 1) // 2 + fanout * (fanout + 1) // 2)}\n'.encode()
+
+
 def ordinary_modules_fixture(root, modules, count, annotated_results=False):
     result = " -> i64" if annotated_results else ""
     # Each module has private declarations and ordinary functions;
@@ -111,7 +134,12 @@ def main():
     p.add_argument('--annotated-results', action='store_true',
                    help='explicit i64 results in the ordinary fixture (no result inference)')
     p.add_argument('--forwarding', action='store_true', help='make the ordinary functions a forward dependency chain')
+    p.add_argument('--dependency-fanout', type=int, default=0,
+                   help='distinct inferred callees per ordinary root')
+    p.add_argument('--dependencies-first', action='store_true',
+                   help='declare callees first (no-retry control for --dependency-fanout)')
     p.add_argument('--repeats', type=int, default=7)
+    p.add_argument('--fixture-dir', type=Path, help='save generated source files in a new directory')
     p.add_argument('--json', type=Path, required=True)
     a = p.parse_args()
     if not 1 <= a.instances <= 64 or a.unused < 0 or a.repeats < 1 or a.calls_per_instance < 1 or a.ordinary_functions < 0:
@@ -124,20 +152,32 @@ def main():
         p.error('--forwarding requires --ordinary-functions')
     if a.body_steps < 0 or (a.body_steps and (not a.ordinary_functions or a.ordinary_modules != 1 or a.forwarding)):
         p.error('--body-steps requires independent ordinary functions in one module')
+    if a.dependency_fanout < 0 or (a.dependency_fanout and (not a.ordinary_functions or a.ordinary_modules != 1 or a.forwarding or a.annotated_results)):
+        p.error('--dependency-fanout requires inferred ordinary roots in one module')
+    if a.dependencies_first and not a.dependency_fanout:
+        p.error('--dependencies-first requires --dependency-fanout')
     if bool(a.profile_reference) != bool(a.profile_compiler):
         p.error('supply both profiled compilers or neither')
+    if a.fixture_dir and a.fixture_dir.exists():
+        p.error('--fixture-dir must be a new directory')
     cc = require_cc(a.cc)
     compilers = [a.reference.resolve(), a.compiler.resolve()]
-    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, body_steps=a.body_steps, annotated_results=a.annotated_results, repeats=a.repeats, rows=[])
+    report = dict(schema=1, platform=platform.platform(), cc=checked_run([cc, '--version']).stdout.decode().splitlines()[0], instances=a.instances, unused_templates=a.unused, calls_per_instance=a.calls_per_instance, infer_result=a.infer_result, ordinary_functions=a.ordinary_functions, ordinary_modules=a.ordinary_modules, forwarding=a.forwarding, body_steps=a.body_steps, annotated_results=a.annotated_results, dependency_fanout=a.dependency_fanout, dependencies_first=a.dependencies_first, repeats=a.repeats, rows=[])
     with tempfile.TemporaryDirectory(prefix='declaration-replay-') as td:
         root = Path(td)
         if a.ordinary_modules > 1:
             expected = ordinary_modules_fixture(root, a.ordinary_modules, a.ordinary_functions, a.annotated_results)
+        elif a.dependency_fanout:
+            expected = dependency_fixture(root, a.ordinary_functions, a.dependency_fanout, a.body_steps, a.dependencies_first)
         elif a.ordinary_functions:
             expected = ordinary_fixture(root, a.ordinary_functions, a.forwarding, a.body_steps, a.annotated_results)
         else:
             expected = fixture(root, a.instances, a.unused, a.calls_per_instance, a.infer_result)
         report['sources'] = {path.name: digest(path) for path in sorted(root.glob('*.sirius'))}
+        if a.fixture_dir:
+            a.fixture_dir.mkdir(parents=True)
+            for path in root.glob('*.sirius'):
+                (a.fixture_dir / path.name).write_bytes(path.read_bytes())
         for name, compiler in zip(('reference', 'prepared'), compilers):
             report['rows'].append(dict(variant=name, compiler_sha256=digest(compiler), seconds=[], cpu_seconds=[], peak_rss_kib=[]))
         for i in range(a.repeats + 1):

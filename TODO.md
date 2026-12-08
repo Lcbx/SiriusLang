@@ -5,7 +5,7 @@ The compiler is independently self-hosted on Linux. See [design](LANGUAGE_DESIGN
 ## Current priority: specialization
 
 - [ ] Investigate any reproducible self-compilation slowdown after ordinary checked-fact reuse. An initial matched comparison did not reproduce it; use larger samples and stage attribution before modifying the shared checker.
-- [ ] Investigate repeated body-prefix retries, obsolete declaration locations and retained source-graph data only with evidence of a material cost. Avoid a second type checker or compile-time reflection as a workaround. See [specialization](docs/generics.md).
+- [ ] Investigate the remaining CoW of type/reference arrays when resuming a body, obsolete declaration locations and retained source-graph data only with evidence of a material cost. Bounded resumption already avoids most repeated prefix checking; do not retain a stack of full body snapshots without a measured need. Avoid a second type checker or compile-time reflection as a workaround. See [specialization](docs/generics.md).
 
 ## Correctness and promotion gates
 

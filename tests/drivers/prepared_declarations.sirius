@@ -172,5 +172,18 @@ def main() -> i64
 	let repeat_batch = Semantic.check_resolving(good_parsed, good_batch.checked.type_table, good.declarations, -1, [], good_batch.resolver, 90)
 	if repeat_batch.checked.error != "" or len(repeat_batch.resolver.results) != 4 or repeat_batch.resolver.generic_count != 1 or len(repeat_batch.checked.type_table.entries) != len(good_batch.checked.type_table.entries)
 		return 33
+	# A generic parent suspends twice, then resumes and fails on a later
+	# dependency. Its retained body and all tentative signatures must roll
+	# back, including interned types and earlier successful children.
+	let retry_source = "def wrap(value)\n\treturn [value]\ndef bad(value)\n\treturn missing\ndef broken(value)\n\tlet xs = wrap(value)\n\tlet ys = wrap(xs)\n\treturn bad(ys)\ndef entry() -> i64\n\treturn broken(true)\ndef valid() -> i64\n\treturn len(wrap(true))\n"
+	let retry_parsed = Semantic.prepare_constants(Parser.parse(retry_source), Dict[string, i64]())
+	let retry = Semantic.prepare_declarations(retry_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let retry_resolver = Semantic.register_results(Semantic.empty_resolver(), "Retry", retry_parsed, retry.declarations, 100)
+	let retry_bad = Semantic.check_resolving(retry_parsed, retry.table, retry.declarations, 3, [], retry_resolver, 100)
+	if not retry_bad.checked.error.starts_with("Retry.broken:8: Retry.bad:4: unknown name: missing") or len(retry_bad.resolver.results) != 0 or retry_bad.resolver.generic_count != 0 or len(retry_bad.checked.type_table.entries) != len(retry.table.entries) or len(retry_bad.checked.requests) != 0
+		return 43
+	let retry_good = Semantic.check_resolving(retry_parsed, retry.table, retry.declarations, 4, [], retry_bad.resolver, 100)
+	if retry_good.checked.error != "" or len(retry_good.resolver.results) != 1 or retry_good.resolver.generic_count != 1 or len(retry_resolver.results) != 0
+		return 44
 	print("prepared declarations preserved")
 	return 0

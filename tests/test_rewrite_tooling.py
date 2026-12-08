@@ -11,7 +11,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_support import build_runtime, run_list
 from build_support import BuildCache, compiler_override, link_flags, register_compiler, require_cc
-from benchmark_prepared_declarations import ordinary_fixture, ordinary_modules_fixture
+from benchmark_prepared_declarations import dependency_fixture, ordinary_fixture, ordinary_modules_fixture
+from profile_result_retries import instrument_semantic, summarize
 from benchmark_rewrite_slot_promotion import pe_stack_reserve, windows_constrained_stack
 from project_paths import ROOT
 from rewrite_paths import ENTRY, MODULES, DRIVERS
@@ -232,6 +233,43 @@ def test_annotated_benchmark(root):
     print('PASS ordinary benchmark fixtures: annotated and inferred bodies agree')
 
 
+def test_dependency_benchmark(root):
+    caller, callee = root / 'caller-first', root / 'callee-first'
+    caller.mkdir()
+    callee.mkdir()
+    assert dependency_fixture(caller, 3, 4, 2) == b'42\n'
+    assert dependency_fixture(callee, 3, 4, 2, True) == b'42\n'
+    assert (caller / 'Main.sirius').read_bytes() == (callee / 'Main.sirius').read_bytes()
+    # Split complete declarations (export belongs to the following function).
+    def bodies(path):
+        import re
+        return sorted(re.findall(r'(?m)^(?:export )?def .*\n(?:\t.*\n)+', path.read_text()))
+    assert bodies(caller / 'Library.sirius') == bodies(callee / 'Library.sirius')
+    assert len(bodies(caller / 'Library.sirius')) == 15
+    assert (caller / 'Library.sirius').read_bytes() != (callee / 'Library.sirius').read_bytes()
+    print('PASS fan-out fixture: caller-first and callee-first have identical bodies')
+
+
+def test_retry_trace():
+    original = (ROOT / 'src/semantic.sirius').read_text(encoding='utf-8')
+    assert instrument_semantic(original).count('RESULT_ATTEMPT ') == 1
+    rejects(ValueError, lambda: instrument_semantic('unexpected checker'))
+    # One discarded prefix of two nodes, then one saved prefix of five.
+    rows = (b'RESULT_ATTEMPT 0 2 9 1 0 0\n'
+            b'RESULT_ATTEMPT 1 4 4 -1 0 0\n'
+            b'RESULT_ATTEMPT 0 5 9 2 0 0\n'
+            b'RESULT_ATTEMPT 2 4 4 -1 0 0\n'
+            b'RESULT_ATTEMPT 0 9 9 -1 5 1\n')
+    result = summarize(rows)
+    assert result == dict(attempts=5, completed=3, blocked=2, resumed=1,
+                          completed_body_nodes=17, prefix_node_visits=19,
+                          prepass_node_visits=26, replayed_prefix_nodes=2,
+                          replayed_prepass_nodes=9), result
+    rejects(ValueError, lambda: summarize(b'RESULT_ATTEMPT 0 2 9 1 8 1\n'))
+    rejects(ValueError, lambda: summarize(b'invalid output\n'))
+    print('PASS result-retry trace: restart and resumed prefix counts')
+
+
 def main():
     for script, args in ((ROOT / 'tools/test_all.py', ['--list']),
                          (ROOT / 'tests/test_rewrite_layout.py', [])):
@@ -243,6 +281,8 @@ def main():
         root = Path(td)
         test_fresh_output(root)
         test_annotated_benchmark(root)
+        test_dependency_benchmark(root)
+        test_retry_trace()
         test_windows_stack_probe(root)
         test_goldens(root)
         test_selection(root, cc)

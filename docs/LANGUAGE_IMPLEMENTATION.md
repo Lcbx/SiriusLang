@@ -907,7 +907,10 @@ storage. `Checked.node_base` maps absolute source IDs to checked-array offsets
 without rebasing syntax operands, scopes, fact maps or specialization requests.
 The full-module checker uses base zero. An unresolved dependency suspends
 the attempt; an explicit depth-first worklist resolves it and retries only
-that body. Active signatures detect recursive inference cycles, while cached
+that body. Repeated suspensions can resume from one transaction-local body
+checkpoint, retaining lexical and semantic prefix facts but not a type-table
+or resolver snapshot. The first suspension and nested jobs while a checkpoint
+is occupied replay normally. Active signatures detect recursive inference cycles, while cached
 signatures avoid rechecking completed dependencies. There is no native checker
 nesting limit. The inferred generic and reachable MIR budgets remain independent
 128-instance limits. The resolver publishes updated types and results only on
@@ -920,8 +923,8 @@ is temporary, not a persistent instance or type-table cache. Generic bodies
 are still checked again for lowering, but only within their selected node
 interval. The selected concrete signature is also body-local. The declaration
 table and defining-module metadata remain module-wide during checking; this
-does not eliminate all module-size-dependent work. Multiple
-missing dependencies may repeat a body prefix.
+does not eliminate all module-size-dependent work. Bounded resumption reduces
+repeated prefix work without retaining a full chain of suspended bodies.
 Named generic parameters replace the removed provisional callback-result query. See [specialization assessment](generics.md).
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
