@@ -51,6 +51,23 @@ export def trap_context(item: Item, context: Item) -> Item
 export def trap_zip(left: string, right: i64) -> Item
 	let empty = Array[Item]()
 	return empty[!0]
+export def square(index: i64) -> i64
+	return index * index
+export def make_item(index: i64) -> Item
+	return Item(str(index), [index])
+export def trap_generate(index: i64) -> Item
+	let empty = Array[Item]()
+	return empty[!0]
+export def indexed(index: i64, item: Item) -> Item
+	return Item(str(index) + item.text, item.values.append(index))
+export def trap_indexed(index: i64, item: Item) -> Item
+	let empty = Array[Item]()
+	return empty[!0]
+export def trap_after_first(item: Item) -> bool
+	if len(item.values) == 1
+		let empty = Array[i64]()
+		return empty[!0] == 0
+	return len(item.values) == 2
 export def impure(item: Item) -> bool
 	print(item.text)
 	return true
@@ -114,10 +131,50 @@ BODY = '''def main() -> i64
 	print(other[!0].values[!0])
 	print(len(F.zip_with(Array[string](), [1], C.trap_zip)))
 	print(len(F.zip_with(["x"], Array[i64](), C.trap_zip)))
+	print(F.generate(4, C.square)[!3])
+	var generated = F.generate(3, C.make_item)
+	print(len(generated))
+	print(generated[!2].text)
+	generated[!0].values[!0] = 99
+	print(generated[!1].values[!0])
+	print(len(F.generate(0, C.trap_generate)))
+	print(len(F.generate(-2, C.trap_generate)))
+	var indexed = F.map_indexed(input, C.indexed)
+	print(indexed[!2].text)
+	print(indexed[!2].values[!2])
+	indexed[!0].values[!0] = 77
+	print(input[!0].values[!0])
+	print(len(F.map_indexed(empty, C.trap_indexed)))
+	print(F.count_if(input, predicate))
+	print(F.count_if(empty, C.trap_predicate))
+	print(F.count_if([-1, 0, 2, 3], C.positive))
+	print(F.find_index(input, C.selected))
+	print(F.find_index(input, C.rejected))
+	print(F.find_index(empty, C.trap_predicate))
+	print(F.find_index([-2, 0, 5, 6], C.positive))
+	print(F.any(input, predicate))
+	print(F.any(input, C.rejected))
+	print(F.any(empty, C.trap_predicate))
+	print(F.all(input, C.accepted))
+	print(F.all(input, C.selected))
+	print(F.all(empty, C.trap_predicate))
+	let true_first = [C.Item("first", [1,2]), C.Item("trap", [1])]
+	let false_first = [C.Item("first", [1,2,3]), C.Item("trap", [1])]
+	print(F.any(true_first, C.trap_after_first))
+	print(F.find_index(true_first, C.trap_after_first))
+	print(F.all(false_first, C.trap_after_first))
 	return 0
 '''
-EXPECTED = b'2\n3\n123\n12\n2\nac\n1\n0\n3\n0\nstart123\nseed\nc\nseed\n4\n1\n3\nc\nseed\nseed\nseed\n1\nseed\n1\n12\n123\nprefixb\n2\n9\n9\n0\n2\ny2\n1\n1\n0\n0\n'
+EXPECTED = b'2\n3\n123\n12\n2\nac\n1\n0\n3\n0\nstart123\nseed\nc\nseed\n4\n1\n3\nc\nseed\nseed\nseed\n1\nseed\n1\n12\n123\nprefixb\n2\n9\n9\n0\n2\ny2\n1\n1\n0\n0\n' + b'9\n3\n2\n1\n0\n0\n2c\n2\n1\n0\n2\n0\n2\n0\n-1\n-1\n2\ntrue\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\n0\nfalse\n'
 INVALID = (
+    ('F.generate(2, C.selected)', 'generic argument type mismatch'),
+    ('F.generate("bad", C.square)', 'argument type mismatch'),
+    ('F.map_indexed([1], C.indexed)', 'generic argument type mismatch'),
+    ('F.map_indexed([1], C.square)', 'generic argument type mismatch'),
+    ('F.count_if([1], C.square)', 'generic argument type mismatch'),
+    ('F.find_index([1], C.selected)', 'generic argument type mismatch'),
+    ('F.any([1], C.square)', 'generic argument type mismatch'),
+    ('F.all([C.Item("a", [1])], C.impure)', None),
     ('F.filter([1], C.selected)', 'generic argument type mismatch'),
     ('F.filter([C.Item("a", [1])], C.impure)', None),
     ('F.filter([C.Item("a", [1])], C.collect)', 'generic argument type mismatch'),

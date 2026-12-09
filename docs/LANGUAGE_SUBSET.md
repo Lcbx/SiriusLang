@@ -108,7 +108,8 @@ parameters to express the callback result type in constructors and annotations.
 Managed callback arguments and results are supported; the C external and
 `map_intrinsic` signatures remain scalar.
 Import the provisional module under an explicit source root. It also provides
-`filter`, `fold`, `scan`, `map_with_context` and `zip_with` as ordinary named
+`filter`, `fold`, `scan`, `map_with_context`, `zip_with`, `generate`,
+`map_indexed`, `count_if`, `find_index`, `any` and `all` as ordinary named
 generic functions. See the [library reference](../stdlib/README.md) for their
 ordering and empty-input contracts. Library transforms use sequential traversal,
 not N-ary broadcasting or fusion. See `python tests/test_rewrite_functional_core.py`,

@@ -59,3 +59,42 @@ export def zip_with[L, R, O](left: Array[L], right: Array[R], callback: Fn[L, R,
 	for i in 0..count
 		result = result.append(callback(left[!i], right[!i]))
 	return result
+
+# Nonpositive counts produce an empty array, as in the historical helper.
+export def generate[R](count: i64, callback: Fn[i64, R]) -> Array[R]
+	if count <= 0
+		return Array[R]()
+	var result = Array[R].with_capacity(count)
+	for i in 0..count
+		result = result.append(callback(i))
+	return result
+
+# Index first, matching the historical callback convention.
+export def map_indexed[T, R](values: Array[T], callback: Fn[i64, T, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(i, values[!i]))
+	return result
+
+export def count_if[T](values: Array[T], predicate: Fn[T, bool]) -> i64
+	var count = 0
+	for i in 0..len(values)
+		if predicate(values[!i])
+			count += 1
+	return count
+
+# Return the first matching zero-based index, or -1.
+export def find_index[T](values: Array[T], predicate: Fn[T, bool]) -> i64
+	for i in 0..len(values)
+		if predicate(values[!i])
+			return i
+	return -1
+
+export def any[T](values: Array[T], predicate: Fn[T, bool]) -> bool
+	return find_index(values, predicate) >= 0
+
+export def all[T](values: Array[T], predicate: Fn[T, bool]) -> bool
+	for i in 0..len(values)
+		if not predicate(values[!i])
+			return false
+	return true
