@@ -16,3 +16,46 @@ export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
 	for i in 0..len(values)
 		result = result.append(callback(values[!i]))
 	return result
+
+# Preserve input order without reserving space for rejected elements.
+export def filter[T](values: Array[T], predicate: Fn[T, bool]) -> Array[T]
+	var result = Array[T]()
+	for i in 0..len(values)
+		let value = values[!i]
+		if predicate(value)
+			result = result.append(value)
+	return result
+
+# Left fold; accumulator and input element types can differ.
+export def fold[T, A](values: Array[T], initial: A, callback: Fn[A, T, A]) -> A
+	var result = initial
+	for i in 0..len(values)
+		result = callback(result, values[!i])
+	return result
+
+# Inclusive of the initial state, even for empty input.
+export def scan[T, A](values: Array[T], initial: A, callback: Fn[A, T, A]) -> Array[A]
+	var result = Array[A].with_capacity(len(values) + 1)
+	var accumulated = initial
+	result = result.append(accumulated)
+	for i in 0..len(values)
+		accumulated = callback(accumulated, values[!i])
+		result = result.append(accumulated)
+	return result
+
+# Explicit context instead of a capturing closure.
+export def map_with_context[T, C, R](values: Array[T], context: C, callback: Fn[T, C, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(values[!i], context))
+	return result
+
+# Match the historical helper: stop at the shorter input.
+export def zip_with[L, R, O](left: Array[L], right: Array[R], callback: Fn[L, R, O]) -> Array[O]
+	var count = len(left)
+	if len(right) < count
+		count = len(right)
+	var result = Array[O].with_capacity(count)
+	for i in 0..count
+		result = result.append(callback(left[!i], right[!i]))
+	return result

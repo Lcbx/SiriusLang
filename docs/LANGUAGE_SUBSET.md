@@ -107,9 +107,12 @@ The provisional `Fn.result_type` query has been removed. Use named type
 parameters to express the callback result type in constructors and annotations.
 Managed callback arguments and results are supported; the C external and
 `map_intrinsic` signatures remain scalar.
-Import the provisional module under an explicit source root. Its unary `map`
-uses normal sequential traversal and does not yet implement N-ary broadcasting
-or fusion. See `python tests/test_rewrite_callback_result.py` and
+Import the provisional module under an explicit source root. It also provides
+`filter`, `fold`, `scan`, `map_with_context` and `zip_with` as ordinary named
+generic functions. See the [library reference](../stdlib/README.md) for their
+ordering and empty-input contracts. Library transforms use sequential traversal,
+not N-ary broadcasting or fusion. See `python tests/test_rewrite_functional_core.py`,
+`python tests/test_rewrite_callback_result.py` and
 `python tests/test_rewrite_function_values.py`.
 
 ## Source modules and specialization

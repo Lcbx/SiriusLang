@@ -2,10 +2,12 @@
 
 The compiler is independently self-hosted on Linux. See [design](LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBSET.md) and [implementation](docs/LANGUAGE_IMPLEMENTATION.md) for semantics and current capabilities. This backlog lists remaining work, not completed milestones.
 
-## Current priority: specialization
+## Current priorities
 
 - [ ] Investigate any reproducible self-compilation slowdown after ordinary checked-fact reuse. An initial matched comparison did not reproduce it; use larger samples and stage attribution before modifying the shared checker.
 - [ ] Investigate obsolete declaration-location metadata or remaining template/source-graph retention only with new evidence of a material cost. Processed ordinary units are released during lowering; the loader still parses the complete graph first. Bounded resumption already avoids most repeated prefix checking; do not retain a stack of full body snapshots without a measured need. Avoid a second type checker or compile-time reflection as a workaround. See [specialization](docs/generics.md).
+
+- [ ] Port remaining straightforward functional helpers (`generate`, indexed mapping and predicates), then assess aggregate-returning helpers such as `partition` against current generic record syntax. Keep historical `Std.Functional` as a reference until its API is fully ported.
 
 ## Correctness and promotion gates
 
