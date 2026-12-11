@@ -88,8 +88,8 @@ FLOAT_FUSION_KERNEL = re.compile(
     r'#endif\nreturn out;\n#else\n')
 
 
-# A complete aggregate is transferred into and out of the wrapper. The
-# independently verified MIR branch does not model its native transient hole.
+# Historical wrapper envelope: retained only to compare preceding compiler
+# output in benchmark and audit tooling. Current emission has no column kernel.
 _COLUMN_ARG = r'(?:p\d+|taken\d+|s_array_i64_retain\(p\d+\))'
 COLUMN_KERNEL = re.compile(
     r'^#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\) && !defined\(SIRIUS_COLUMN_RETAIN_REFERENCE\)\n'

@@ -131,14 +131,14 @@ def main():
         # Two regions in transform, one in transform_record, two in two, one each in repeated,
         # branch, effect, dead, separated. The escaping t is not fused.
         expected_kernels = 10
-        expected_columns = 3
+        expected_columns = 0
         for policy in POLICIES:
             text = emit(*policy)
             assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': expected_kernels, 'excluded_column_kernels': expected_columns}, (policy, exclusion_counts(text))
             assert scalar_reference(text)[1] == expected_kernels + expected_columns
             execute(text, audit)
             execute(text, audit + reference)
-            execute(text, audit + ('-DSIRIUS_COLUMN_RETAIN_REFERENCE',))
+            execute(text, audit + ('-DSIRIUS_FIELD_RETAIN_REFERENCE',))
             execute(text, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',))
         text = emit('--reuse-slots')
         assert check_slots(emit('--slot-audit'), text)['excluded_fused_kernels'] == expected_kernels

@@ -624,7 +624,7 @@ export rec TagAny(dst: i64, input: i64, tags: Array[i64])
 export rec UnionField(dst: i64, input: i64, tag: i64, field: i64, take_input: bool)
 # Each alternative selects its own canonical payload field; types must agree.
 export rec UnionFields(dst: i64, input: i64, tags: Array[i64], fields: Array[i64], take_input: bool)
-export rec Trap()
+export rec Trap(message: string)
 
 # Constant uses the binary64 bit pattern for a typed f64 destination.
 export rec Constant(dst: i64, value: i64)
@@ -4631,9 +4631,9 @@ def region_candidate(function: Function, array: i64) -> bool
 			return true
 	return false
 
-# Wrap a self-column transformation in a normal owned aggregate call. The
-# wrapper reference is ordinary MIR: no partially initialized aggregate is
-# introduced. The native backend can transfer the field inside this boundary.
+# Outline a self-field transformation as an owned aggregate call. Ordinary
+# consuming decomposition transfers the numeric field and reconstructs its
+# siblings. A single-column SoA additionally preserves the previous extent.
 rec ColumnRegion(projection: i64, replacement: i64, receiver: i64, arguments: Array[i64], helper: Function)
 
 def no_column_region() -> ColumnRegion
@@ -4669,7 +4669,7 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 		if region.arguments[!position] == projected
 			selected = position
 			break
-		if region.helper.parameters[!position] != TYPE_I64
+		if region.helper.parameters[!position] != array_element(table, region.helper.result)
 			return no_column_region()
 	if selected < 0
 		return no_column_region()
@@ -4729,9 +4729,52 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 			inputs = inputs.append(len(parameters))
 			parameters = parameters.append(region.helper.parameters[!position])
 			arguments = arguments.append(region.arguments[!position])
-	let code: Array[Instruction] = [ReadField(column, 0, field, false), Call(output, target, inputs, NoTransfer()), SetField(0, field, output, false), Return(0)]
-	let types = parameters.append(array).append(array)
-	let helper = owned_function("column_region", plain_program(code, len(types), "", function.body.line), parameters, aggregate, types)
+	var types = parameters.append(array).append(array)
+	var code = Array[Instruction]()
+	let descriptors = storage_fields(table, aggregate)
+	# A dependency-closed numeric region with exactly one array argument
+	# preserves its extent: every array operation broadcasts only scalars
+	# or arrays derived from that same extent (including empty arrays).
+	# Independent array arguments may expand a singleton, so save its length
+	# before consuming the receiver and check after the numeric call.
+	var check_extent = false
+	if is_soa(table, aggregate) and len(descriptors) == 1
+		for position in 0..column
+			if position != selected and region.helper.parameters[!position] == array
+				check_extent = true
+	var expected = -1
+	if check_extent
+		expected = len(types)
+		types = types.append(TYPE_I64)
+		code = code.append(ArrayLength(expected, 0, [field]))
+	var fields = Array[i64]()
+	var takes = Array[i64]()
+	for j in 0..len(descriptors)
+		let type = descriptors[!j].type
+		if j == field
+			fields = fields.append(output)
+		else
+			let sibling = len(types)
+			types = types.append(type)
+			fields = fields.append(sibling)
+			code = code.append(ReadField(sibling, 0, j, false))
+		if has_managed_children(table, type)
+			takes = takes.append(j)
+	code = code.append(ReadField(column, 0, field, true))
+	code = code.append(Call(output, target, inputs, TransferPositions([selected])))
+	if check_extent
+		let actual = len(types)
+		let mismatch = actual + 1
+		types = types.append(TYPE_I64).append(TYPE_BOOL)
+		code = code.append(ArrayLength(actual, output, []))
+		code = code.append(Compare(mismatch, expected, actual, "!="))
+		code = code.append(Branch(mismatch, len(code) + 2))
+		code = code.append(Trap("SoA column length mismatch"))
+	let restored = len(types)
+	types = types.append(aggregate)
+	code = code.append(MakeRecord(restored, aggregate, fields, TransferPositions(takes)))
+	code = code.append(Return(restored))
+	let helper = owned_function("field_region", plain_program(code, len(types), "", function.body.line), parameters, aggregate, types)
 	return ColumnRegion(projection, replacement, receiver, arguments, helper)
 
 rec RegionFunction(function: Function, helpers: Array[Function])
@@ -4789,9 +4832,7 @@ def outline_function_regions(function: Function, signatures: Array[CallSignature
 			if region.start < 0
 				continue
 			let target = base + len(helpers)
-			var column = no_column_region()
-			if cell == TYPE_I64
-				column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
+			let column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
 			for pc in region.start..cursor
 				result.body.instructions[!pc] = Nop()
 			helpers = helpers.append(region.helper)
@@ -5601,8 +5642,8 @@ export def remap_instruction(instruction: Instruction, slots: Array[i64], target
 			return UnionField(slots[!dst - base], slots[!input - base], tag, field, take_input)
 		UnionFields(dst, input, tags, fields, take_input)
 			return UnionFields(slots[!dst - base], slots[!input - base], tags, fields, take_input)
-		Trap
-			return Trap()
+		Trap(message)
+			return Trap(message)
 		MakeOptional(dst, input, take_input)
 			var source = -1
 			if input >= 0

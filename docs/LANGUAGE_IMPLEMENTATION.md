@@ -779,9 +779,9 @@ its original root is cleared; other owned credits are released at exit.
 No capacity or logical length changes are needed. Unsuccessful checks use
 fresh allocation. `SIRIUS_ARRAY_FRESH_RESULT` forces fresh allocation without
 changing the inferred ABI. This preference can add retain/release work at
-shared call sites; eligible integer aggregate-array self-transformations use the private
-column-region helper described below. Floating array-field self-transformations still
-retain their projected array and do not have a consuming wrapper.
+shared call sites; eligible integer and floating aggregate-array self-transformations use the
+consuming field-region helper described below. Single-column floating SoA
+retains the checked projection/replacement path.
 Allocation failures are not promised to occur at identical sites.
 
 The native fused branch registers the actual output cell and original owned
@@ -822,32 +822,46 @@ Outlining may delay input credit reclamation or add a call in the reference
 path. Outlined integer and floating helpers use the same guarded result reuse as
 whole-function kernels.
 
-**Consuming array-field regions:** before ownership elaboration, an eligible integer
-region may also absorb a private nonconsuming `ReadField` selecting an ordinary array field or SoA column (and its private receiver
-snapshot, if present) and the immediately following `SetField` of that same
-column. All operations lie in one basic block; the projection and arithmetic
-result have no outside reads, and the original receiver is lexically live.
-Scalar arguments may precede the projected column, but it must be the first
-contributing array argument. The region's numeric helper is unchanged; a
-second ordinary typed helper accepts an owned complete aggregate, calls the numeric
-helper and returns the restored aggregate. The caller transfers the receiver when
-last-use permits and writes back the returned aggregate. The rewritten module
-is verified by the usual pipeline. Native emission rechecks the helper's exact
-verified projection/call/replacement/return shape and owned column convention.
-It also requires the callee to have successfully emitted a numeric DAG kernel;
-only that fact is retained, not its earlier MIR body.
-The array credit is transferred to the numeric helper. For logical SoA only,
-the selected length is captured and the restored column is checked against the
-saved length. Ordinary record fields can change length independently.
-Only the private native frame has a temporarily empty field, scanned as no
-ARC edge; no incomplete aggregate crosses a MIR or source-level boundary.
-All arithmetic shape checks precede cell mutation, and a result with a different
-length cannot reuse the original array. Shared siblings and snapshots are
-protected by ordinary reference counts and the numeric kernel's alias guard.
-`SIRIUS_COLUMN_RETAIN_REFERENCE` selects ordinary projection/replacement while
-keeping numeric fusion; `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects both MIR
-references. Independent loan/slot tools report the column wrapper separately;
-exact ARC checks the native frames.
+**Consuming array-field regions:** before ownership elaboration, an eligible i64
+or f64 region may absorb a private nonconsuming `ReadField` selecting an ordinary
+array field or SoA column (and its private receiver snapshot, if present) and
+the immediately following `SetField` of that same field. All operations lie in
+one basic block; the projection and arithmetic result have no outside reads,
+and the original receiver is lexically live. Scalar arguments of the matching
+numeric type may precede the projected field, but it must be the first
+contributing array argument. The region's numeric helper is unchanged.
+
+For ordinary records and SoA, a second ordinary typed
+helper accepts the complete owned aggregate. It extracts the unchanged siblings
+using `ReadField`, consumes the aggregate at the selected field's final read,
+transfers that field credit explicitly into the numeric `Call`, and reconstructs
+the result with `MakeRecord` and managed operand transfers. The caller transfers
+the receiver when last-use permits and writes back the returned aggregate.
+The ordinary consecutive consuming projection optimization can eliminate the
+siblings' retain/release pairs. Ordinary record fields can resize; reconstruction
+of a multi-column SoA checks the result against the unchanged sibling lengths.
+All of this helper's instructions go through the normal verifier, ownership
+elaboration, native emission and independent loan/slot audits, even when the
+numeric helper is not fused. Shared siblings and snapshots remain protected by
+reference counts and the numeric kernel's alias guard. `SIRIUS_ARRAY_FRESH_RESULT`
+forces a new numeric result; `SIRIUS_FIELD_RETAIN_REFERENCE` restores retaining
+sibling projections; `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects unfused arithmetic.
+
+A single-column SoA cannot validate replacement length by reconstruction alone.
+The closed numeric-region outliner proves extent preservation when the selected
+field is its only array argument: scalar operands and intermediate arrays
+with that same extent cannot change it, even for zero-length inputs. This
+conservative proof is independent of native fusion. Other array arguments
+may change a singleton's extent through broadcasting. For that case the same
+ordinary helper saves the old extent with `ArrayLength` before consumption,
+compares the new extent after `Call`, and branches to a diagnostic `Trap` on
+mismatch before reconstructing the aggregate. Shape traps inside the arithmetic
+retain precedence. The generic `Trap` instruction now carries a diagnostic
+message. The private native column wrapper and its reference flag have been
+retired; all aggregate helpers are covered by ordinary ownership and loan/slot
+verification. The numeric kernel itself remains a separately audited native
+optimization. The extent proof is deliberately limited to closed numeric regions,
+not general array-returning functions.
 
 **Historical automatic-layout reduction experiment:** `Emit.soa_sum_field` recognizes an exact whole-function pattern in verified, ownership-elaborated logical MIR. The function has one borrowed ordinary array parameter eligible for automatic layout, returns `i64`, initializes a distinct accumulator and induction variable to zero, compares the latter against the array length, advances by one, and adds a single `i64` field to the accumulator. Only the primitive row-read/projection pattern is accepted. It validates operand identities, distinct logical roles, both jump targets, and all intervening instructions (only Nops and one optional drop/clear of the observed trivial row may be ignored). No call, mutation, alternate exit, ownership transfer, or potentially trapping arithmetic is admitted. Unrecognized functions retain normal emission. Current conservative and scope-only policies lack the borrowed parameter convention and therefore do not select this kernel.
 

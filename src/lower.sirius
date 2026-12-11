@@ -667,7 +667,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 						tags = tags.append(checked.references[!case_id - node_base])
 					instructions = instructions.append(IR.UnionFields(i, first.left, tags, fields, false))
 			Parser.MatchFail
-				instructions = instructions.append(IR.Trap())
+				instructions = instructions.append(IR.Trap("invalid match tag"))
 			Parser.MatchEnd
 				instructions = instructions.append(IR.Nop())
 			Parser.UnionConstruct
@@ -1175,7 +1175,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 # templates occupy temporary slots, which are removed before verification and
 # C emission. Concrete specializations get their own checked body and slots.
 def empty_template() -> IR.Function
-	return IR.owned_function("template", IR.plain_program([IR.Trap()], 0, "", 0), [], IR.TYPE_I64, [])
+	return IR.owned_function("template", IR.plain_program([IR.Trap("invalid match tag")], 0, "", 0), [], IR.TYPE_I64, [])
 
 def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> IR.Function
 	let node_base = checked.node_base

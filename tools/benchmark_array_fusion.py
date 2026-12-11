@@ -34,12 +34,14 @@ def program(n, passes, singleton, region=None, cell='i64', fma=False):
 '''
     expression = f'fma(a, {three}, b) - {one}' if fma else f'a * {three} + b - {one}'
     column_expression = expression.replace('a,', 'a.mass,') if fma else expression.replace('a *', 'a.mass *')
-    if region == 'soa':
-        return f'''rec Particle(mass: {cell}, id: i64)
+    if region in ('soa', 'soa-single'):
+        fields = f'mass: {cell}' if region == 'soa-single' else f'mass: {cell}, id: i64'
+        item = row if region == 'soa-single' else f'{row}, i'
+        return f'''rec Particle({fields})
 {builder}def build_rows(n: i64) -> SoA[Particle]
 \tvar rows = SoA[Particle]()
 \tfor i in 0..n
-\t\trows = rows.append(Particle({row}, i))
+\t\trows = rows.append(Particle({item}))
 \treturn rows
 def main() -> i64
 \tvar a = build_rows({n})
@@ -107,11 +109,11 @@ def main():
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
     p.add_argument('--native', action='store_true')
-    p.add_argument('--region', choices=('array', 'soa', 'record'), help='inline the expression in an array or aggregate-field update loop')
+    p.add_argument('--region', choices=('array', 'soa', 'soa-single', 'record'), help='inline the expression in an array or aggregate-field update loop')
     p.add_argument('--compiler', type=Path, help='use an existing current compiler')
     p.add_argument('--baseline-compiler', type=Path, help='optional preceding compiler without region outlining')
     p.add_argument('--compare-reuse', action='store_true', help='also measure fused kernels forced to allocate a fresh result')
-    p.add_argument('--previous-fused-compiler', type=Path, help='optional preceding compiler with fusion but without reuse')
+    p.add_argument('--previous-fused-compiler', type=Path, help='optional preceding compiler with one fused numeric region')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
     if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
@@ -147,15 +149,13 @@ def main():
             source.write_text(program(args.size, args.passes, singleton, args.region, args.cell, args.fma), encoding='utf-8')
             run([compiler,source,generated])
             assert exclusion_counts(generated.read_text())['excluded_fused_kernels'] == 1
-            assert scalar_reference(generated.read_text())[1] == (2 if args.region in ('soa', 'record') and args.cell == 'i64' else 1)
+            assert scalar_reference(generated.read_text())[1] == 1
             wanted = expected(args.size,args.passes,singleton,args.cell,args.fma)
             variants = []
             configurations = [('unfused-auto',generated,['-DSIRIUS_ARRAY_UNFUSED_REFERENCE',*remarks]),
                               ('fused-scalar',generated,disable),('fused-auto',generated,remarks)]
             if args.compare_reuse:
                 configurations.append(('fused-fresh',generated,['-DSIRIUS_ARRAY_FRESH_RESULT',*remarks]))
-                if args.region in ('soa', 'record') and args.cell == 'i64':
-                    configurations.append(('column-retain', generated, ['-DSIRIUS_COLUMN_RETAIN_REFERENCE', *remarks]))
             if args.previous_fused_compiler:
                 previous = root/'previous-fused.c'
                 run([args.previous_fused_compiler.resolve(),source,previous])
