@@ -18,7 +18,7 @@ def main() -> i64
 		return 2
 	let good = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [i], i, [i])
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1)]
-	let code = prefix.append(IR.Invoke(2, [1, 0])).append(IR.Return(2))
+	let code = prefix.append(IR.Invoke(2, [1, 0], IR.NoTransfer())).append(IR.Return(2))
 	let valid = module(code, [i, f, i], good, table)
 	if IR.verify_module(valid) != "" or Emit.emit(valid).error != ""
 		return 3
@@ -26,11 +26,11 @@ def main() -> i64
 		return 4
 	if IR.verify_module(module(code, [i, wrong.id, i], good, wrong.table)) == ""
 		return 5
-	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1])).append(IR.Return(2)), [i, f, i], good, table)) == ""
+	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1], IR.NoTransfer())).append(IR.Return(2)), [i, f, i], good, table)) == ""
 		return 6
-	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1, 1])).append(IR.Return(2)), [i, f, i], good, table)) == ""
+	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1, 1], IR.NoTransfer())).append(IR.Return(2)), [i, f, i], good, table)) == ""
 		return 7
-	if IR.verify_module(module(prefix.append(IR.Invoke(2, [3, 0])).append(IR.Return(2)), [i, f, i, f], good, table)) == ""
+	if IR.verify_module(module(prefix.append(IR.Invoke(2, [3, 0], IR.NoTransfer())).append(IR.Return(2)), [i, f, i, f], good, table)) == ""
 		return 8
 	if IR.verify_module(module([IR.Constant(0, 1), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
 		return 9
@@ -39,7 +39,7 @@ def main() -> i64
 		return 10
 	# The same callback specialization is reused, and the original dynamic
 	# function remains available to callers with unknown function identities.
-	let apply = IR.owned_function("apply", IR.plain_program([IR.Invoke(2, [0, 1]), IR.Return(2)], 3, "", 0), [f, i], i, [f, i, i])
+	let apply = IR.owned_function("apply", IR.plain_program([IR.Invoke(2, [0, 1], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [f, i], i, [f, i, i])
 	let calls = prefix.append(IR.Call(2, 2, [1, 0], IR.NoTransfer())).append(IR.Call(3, 2, [1, 2], IR.NoTransfer())).append(IR.Return(3))
 	var input = module(calls, [i, f, i, i], good, table)
 	input.functions = input.functions.append(apply)
@@ -52,7 +52,7 @@ def main() -> i64
 	let second: IR.Instruction = IR.Call(3, 3, [1, 2], IR.NoTransfer())
 	if optimized.functions[!0].body.instructions[!2] != first or optimized.functions[!0].body.instructions[!3] != second
 		return 13
-	let dynamic: IR.Instruction = IR.Invoke(2, [0, 1])
+	let dynamic: IR.Instruction = IR.Invoke(2, [0, 1], IR.NoTransfer())
 	let direct: IR.Instruction = IR.Call(2, 1, [1], IR.NoTransfer())
 	if optimized.functions[!2].body.instructions[!0] != dynamic or optimized.functions[!3].body.instructions[!0] != direct
 		return 14
@@ -78,16 +78,16 @@ def main() -> i64
 	if IR.verify_types(malformed) == ""
 		return 19
 	let identity = IR.owned_function("text_identity", IR.plain_program([IR.Return(0)], 1, "", 0), [text], text, [text])
-	let invalid: Array[IR.Instruction] = [IR.StringConstant(0, "kept"), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0]), IR.Return(2)]
+	let invalid: Array[IR.Instruction] = [IR.StringConstant(0, "kept"), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0], IR.NoTransfer()), IR.Return(2)]
 	if IR.verify_module(module(invalid, [text, mf, i], identity, managed.table)) == ""
 		return 20
-	let mismatch: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0]), IR.Constant(3, 0), IR.Return(3)]
+	let mismatch: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0], IR.NoTransfer()), IR.Constant(3, 0), IR.Return(3)]
 	if IR.verify_module(module(mismatch, [i, mf, text, i], identity, managed.table)) == ""
 		return 21
 	# Dynamic Invoke may overwrite an owned operand. A result store must
 	# happen only after the argument has been used and the loan audit ends.
 	let callee = IR.owned_function("text_append", IR.plain_program([IR.StringConstant(1, "!"), IR.StringConcat(2, 0, 1), IR.Return(2)], 3, "", 0), [text], text, [text, text, text])
-	let replace = IR.owned_function("replace", IR.plain_program([IR.Invoke(1, [0, 1]), IR.Return(1)], 2, "", 0), [mf, text], text, [mf, text])
+	let replace = IR.owned_function("replace", IR.plain_program([IR.Invoke(1, [0, 1], IR.NoTransfer()), IR.Return(1)], 2, "", 0), [mf, text], text, [mf, text])
 	# Repeated definitions deliberately prevent callback specialization.
 	let entry: Array[IR.Instruction] = [IR.StringConstant(0, "changed"), IR.FunctionRef(1, 1), IR.FunctionRef(1, 1), IR.Call(2, 2, [1, 0], IR.NoTransfer()), IR.Output(2, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
 	var dynamic_module = module(entry, [text, mf, text, i], callee, managed.table)

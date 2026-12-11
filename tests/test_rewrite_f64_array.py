@@ -84,7 +84,7 @@ def main():
         source, generated = root/'float_array.sirius', root/'float_array.c'
         binary = executable_path(root/'float_array')
         def emit(*opts):
-            run_command([str(compiler), *opts, str(source), str(generated)], check=True, timeout=120)
+            run_command([str(compiler), *opts, str(source), str(generated)], check=True, capture_output=True, timeout=120)
             return generated.read_text(encoding='utf-8')
         def execute(text, flags=audit, expected=EXPECTED, trap=None):
             generated.write_text(text, encoding='utf-8')
@@ -130,7 +130,7 @@ def main():
         graph.mkdir()
         (graph/'Lib.sirius').write_text('export def scale(x)\n\treturn 2.0 * x\nexport def bias(x)\n\treturn x - 1.0\n')
         (graph/'Main.sirius').write_text('import Lib alias L\ndef main() -> i64\n\tlet a = L.scale([2.0, 4.0])\n\tlet b = L.bias(a)\n\tprint(b[!1])\n\tprint(L.scale(6.0))\n\tprint(L.bias(5.0))\n\treturn 0\n')
-        run_command([str(compiler), '--compile-modules', str(graph), 'Main', str(generated)], check=True, timeout=120)
+        run_command([str(compiler), '--compile-modules', str(graph), 'Main', str(generated)], check=True, capture_output=True, timeout=120)
         execute(generated.read_text(), expected=b'7\n12\n4\n')
         verifier = cache.rewrite_driver('f64-array-ir', DRIVERS / 'f64_array_ir.sirius', extra_modules=MODULES)
         r = run_command([str(verifier)], capture_output=True, timeout=30)

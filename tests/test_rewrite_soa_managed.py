@@ -150,6 +150,7 @@ def main():
             assert kernels == (0 if any(p in policy for p in ('--conservative-ownership', '--scope-drops')) else 1), policy
             execute(text, ())
             execute(text, audit)
+        execute(emit(), audit + ('-DSIRIUS_ARRAY_CELL_SLOW',))
         reuse = emit('--reuse-slots')
         check_slots(emit('--slot-audit'), reuse)
         check_loans(reuse, emit('--loan-audit', '--reuse-slots'))
@@ -166,7 +167,7 @@ def main():
         for policy in POLICIES:
             execute(emit(*policy), audit, expected=NESTED_EXPECTED)
         # Typed MIR exercises consuming construction/append/set/field update
-        # and extraction, including repeated row operands.
+        # and extraction, including repeated managed cell operands.
         driver = cache.rewrite_driver('managed-soa-ir', DRIVERS / 'managed_soa_ir.sirius', extra_modules=MODULES)
         run_command([str(driver), str(generated)], check=True, timeout=120)
         execute(generated.read_text(), audit, expected=b'first\nset\nreplace field\nappend field\n')

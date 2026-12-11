@@ -1,8 +1,8 @@
 import ir alias IR
 import emit_c alias Emit
 
-# Explicit transfer forms that ordinary source lowering is not guaranteed
-# to produce. A borrowing scatter must discharge the consumed row credit.
+# Explicit transfer forms and legacy-row rejection independently of source lowering.
+# A repeated managed operand still transfers exactly one selected credit.
 def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
 	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
 
@@ -13,23 +13,78 @@ def main() -> i64
 	let soa = IR.intern_soa(row.table, row.id)
 	let holder = IR.intern_record(soa.table, [IR.RecordField("rows", soa.id)])
 	let opt = IR.intern_optional(holder.table, row.id)
-	let types = [t, row.id, soa.id, i, t, row.id, holder.id, soa.id, opt.id]
-	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "first"), IR.MakeRecord(1, row.id, [0], IR.NoTransfer()), IR.Constant(3, 0), IR.MakeArray(2, [1, 1], IR.TransferPositions([1]))]
-	var code = prefix.append(IR.ColumnRead(4, 2, 3, 0)).append(IR.Output(4, IR.Text(), false))
-	code = code.append(IR.StringConstant(0, "set")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ArraySet(2, 3, 5, true)).append(IR.ColumnRead(4, 2, 3, 0)).append(IR.Output(4, IR.Text(), false))
-	code = code.append(IR.StringConstant(0, "append")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ArrayAppendTake(7, 2, 5, true)).append(IR.MakeRecord(6, holder.id, [7], IR.TransferPositions([0])))
-	code = code.append(IR.StringConstant(0, "replace field")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.FieldUpdate(6, [0], IR.FieldReplace(), 3, 5, IR.TransferPositions([2])))
-	code = code.append(IR.StringConstant(0, "append field")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.FieldUpdate(6, [0], IR.FieldAppend(), -1, 5, IR.TransferPositions([1])))
-	code = code.append(IR.ReadField(7, 6, 0, false)).append(IR.ColumnRead(4, 7, 3, 0)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(3, 3)).append(IR.ArrayGet(8, 7, 3, true)).append(IR.OptionalUnwrap(1, 8, true)).append(IR.ReadField(4, 1, 0, true)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(3, 0)).append(IR.Return(3))
+	let types = [t, row.id, soa.id, i, t, row.id, holder.id, soa.id, opt.id, IR.storage_field_type(opt.table, soa.id, 0)]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "first"), IR.MakeRecord(1, row.id, [0], IR.NoTransfer()), IR.Constant(3, 0), IR.MakeArray(9, [0, 0], IR.TransferPositions([1])), IR.ReadField(0, 1, 0, false), IR.MakeRecord(2, soa.id, [9], IR.TransferPositions([0]))]
+	var code = prefix.append(IR.FieldArrayRead(4, 2, 3, [0])).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "set")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ReadField(4, 5, 0, true)).append(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2]))).append(IR.FieldArrayRead(4, 2, 3, [0])).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "append")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ReadField(9, 2, 0, true)).append(IR.ReadField(4, 5, 0, true)).append(IR.ArrayAppendTake(9, 9, 4, true)).append(IR.MakeRecord(7, soa.id, [9], IR.TransferPositions([0]))).append(IR.MakeRecord(6, holder.id, [7], IR.TransferPositions([0])))
+	code = code.append(IR.StringConstant(0, "replace field")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer())).append(IR.ReadField(4, 5, 0, true)).append(IR.FieldUpdate(6, [0, 0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2])))
+	code = code.append(IR.StringConstant(4, "replace field")).append(IR.FieldUpdate(6, [0, 0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2])))
+	code = code.append(IR.StringConstant(0, "append field")).append(IR.MakeRecord(5, row.id, [0], IR.NoTransfer()))
+	code = code.append(IR.ReadField(7, 6, 0, true)).append(IR.ReadField(9, 7, 0, true)).append(IR.ReadField(4, 5, 0, true)).append(IR.ArrayAppendTake(9, 9, 4, true)).append(IR.MakeRecord(7, soa.id, [9], IR.TransferPositions([0]))).append(IR.MakeRecord(6, holder.id, [7], IR.TransferPositions([0])))
+	code = code.append(IR.FieldArrayRead(4, 6, 3, [0, 0])).append(IR.Output(4, IR.Text(), false)).append(IR.ReadField(7, 6, 0, false)).append(IR.Constant(3, 3)).append(IR.FieldArrayRead(4, 7, 3, [0])).append(IR.MakeRecord(5, row.id, [4], IR.TransferPositions([0]))).append(IR.MakeOptional(8, 5, true)).append(IR.OptionalUnwrap(1, 8, true)).append(IR.ReadField(4, 1, 0, true)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(3, 0)).append(IR.Return(3))
 	let raw = module(code, types, opt.table)
 	let failure = IR.verify_module(raw)
 	if failure != ""
 		print(failure)
 		return 1
-	let invalid: Array[IR.Instruction] = [IR.ColumnRead(3, 2, 3, 0), IR.ColumnSet(2, 3, 0, 3), IR.ColumnSet(2, 3, 0, 1)]
+	# Legacy row-oriented array forms are not part of verified MIR anymore.
+	let legacy_prefix = prefix.append(IR.MakeRecord(6, holder.id, [2], IR.NoTransfer()))
+	let legacy: Array[IR.Instruction] = [IR.MakeArray(7, [1], IR.NoTransfer()), IR.ArrayRead(5, 2, 3, false), IR.ArrayRead(5, 2, 3, true), IR.ArrayGet(8, 2, 3, false), IR.ArrayGet(8, 2, 3, true), IR.ArrayAppend(7, 2, 1), IR.ArrayAppendTake(7, 2, 1, false), IR.ArrayAppendTake(7, 2, 1, true), IR.ArraySet(2, 3, 1, false), IR.ArraySet(2, 3, 1, true), IR.FieldArrayRead(5, 6, 3, [0]), IR.FieldUpdate(6, [0], IR.FieldReplace(), 3, 1, IR.NoTransfer())]
+	let diagnostics = ["invalid array type", "array read requires array", "array read requires array", "optional array read requires array", "optional array read requires array", "array append requires array", "array append requires array", "array append requires array", "array set requires array", "array set requires array", "invalid field array read path", "invalid field update path or key"]
+	for j in 0..len(legacy)
+		let rejection = IR.verify_module(module(legacy_prefix.append(legacy[!j]).append(IR.Return(3)), types, opt.table))
+		if rejection != "main: " + diagnostics[!j]
+			print(rejection)
+			return 14
+	# A record path can end in a column, but cannot grow it independently.
+	let nested = prefix.append(IR.MakeRecord(6, holder.id, [2], IR.NoTransfer())).append(IR.StringConstant(4, "nested"))
+	let nested_write = IR.FieldUpdate(6, [0, 0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2]))
+	if IR.verify_module(module(nested.append(nested_write).append(IR.Return(3)), types, opt.table)) != ""
+		return 10
+	let bad_paths: Array[IR.Instruction] = [IR.FieldUpdate(6, [0, 0], IR.FieldAppend(), -1, 4, IR.NoTransfer()), IR.FieldUpdate(6, [0, 0, 0], IR.FieldReplace(), 3, 4, IR.NoTransfer())]
+	for bad in bad_paths
+		if IR.verify_module(module(nested.append(bad).append(IR.Return(3)), types, opt.table)) == ""
+			return 11
+	# The old fused append of a logical SoA field is also rejected,
+	# even with a correctly typed, initialized row operand.
+	let old_append = nested.append(IR.MakeRecord(5, row.id, [4], IR.NoTransfer())).append(IR.FieldUpdate(6, [0], IR.FieldAppend(), -1, 5, IR.TransferPositions([1]))).append(IR.Return(3))
+	if IR.verify_module(module(old_append, types, opt.table)) != "main: invalid field update path or key"
+		return 13
+	let invalid: Array[IR.Instruction] = [IR.FieldArrayRead(3, 2, 3, [0]), IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 3, IR.NoTransfer()), IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 1, IR.NoTransfer())]
 	for bad in invalid
 		if IR.verify_module(module(prefix.append(bad).append(IR.Return(3)), types, opt.table)) == ""
 			return 2
+	let invalid_reads: Array[IR.Instruction] = [IR.FieldArrayRead(4, 6, 3, []), IR.FieldArrayRead(4, 6, 3, [0, 0, 0]), IR.FieldArrayRead(4, 6, 3, [0, -1]), IR.FieldArrayRead(4, 6, 3, [1])]
+	for bad in invalid_reads
+		if IR.verify_module(module(nested.append(bad).append(IR.Return(3)), types, opt.table)) == ""
+			return 12
+	# A consumed item cannot be observed again or be borrowed.
+	let take = prefix.append(IR.StringConstant(4, "taken")).append(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2])))
+	if IR.verify_module(module(take.append(IR.Return(3)), types, opt.table)) != ""
+		return 5
+	if IR.verify_module(module(take.append(IR.Output(4, IR.Text(), false)).append(IR.Return(3)), types, opt.table)) == ""
+		return 6
+	let loan_prefix = prefix.append(IR.BorrowCopy(4, 0))
+	let loans = [-1, -1, -1, -1, 0, -1, -1, -1, -1, -1]
+	let loan_body = IR.plain_program(loan_prefix.append(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2]))).append(IR.ReturnTake(3, [0, 1, 2, 5, 6, 7, 8, 9])), len(types), "", 0)
+	let loan = IR.Function("main", loan_body, [], i, types, loans)
+	if IR.verify_module(IR.plain_module([loan], 0, opt.table, "", 0)) != "main: consume of borrowed slot"
+		return 7
+	# Last-use inference preserves a live RHS, and transfers a dead RHS.
+	let before = prefix.append(IR.StringConstant(4, "new")).append(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.NoTransfer())).append(IR.Output(4, IR.Text(), false)).append(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.NoTransfer())).append(IR.Return(3))
+	let optimized = IR.drop_dead_values(IR.elaborate_ownership(module(before, types, opt.table)))
+	if IR.verify_module(optimized) != ""
+		return 8
+	var borrowed = 0
+	var moved = 0
+	for instruction in optimized.functions[!0].body.instructions
+		if instruction == IR.Instruction.FieldUpdate(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.NoTransfer()))
+			borrowed += 1
+		if instruction == IR.Instruction.FieldUpdate(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2])))
+			moved += 1
+	if borrowed != 1 or moved != 1
+		return 9
 	let result = Emit.emit_conservative(raw)
 	if result.error != ""
 		print(result.error)

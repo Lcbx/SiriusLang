@@ -26,7 +26,7 @@ SLOW = '-DSIRIUS_ARRAY_CELL_SLOW'
 
 def program(case, size, passes, intrinsic=False):
     if case == 'f64-map':
-        prefix = ('import Std.FunctionalCore alias F\n' if not intrinsic else '') + '''def step(x: f64) -> f64
+        prefix = ('import Std.Functional alias F\n' if not intrinsic else '') + '''def step(x: f64) -> f64
 	return x + 2.0
 '''
         typ, initial = 'f64', 'f64(i + 1)'
@@ -92,7 +92,7 @@ def main():
         root = Path(td)
         (root/'Std').mkdir()
         # Use the common library subset so the older baseline compiler accepts it.
-        (root/'Std/FunctionalCore.sirius').write_text((ROOT/'stdlib/Std/FunctionalCore.sirius').read_text().split('# Ordinary generic construction', 1)[0])
+        (root/'Std/Functional.sirius').write_text((ROOT/'stdlib/Std/Functional.sirius').read_text().split('# Named parameters relate', 1)[0])
         for case in a.cases:
             variants = []
             plans = [('baseline', baseline, ()), ('current', current, ()), ('slow-cells', current, (SLOW,))]

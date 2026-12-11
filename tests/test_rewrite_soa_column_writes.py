@@ -78,7 +78,7 @@ def main():
         binary = executable_path(root / 'writes')
         source.write_text(PROGRAM, encoding='utf-8')
         def emit(*opts):
-            run_command([str(compiler), *opts, str(source), str(generated)], check=True, timeout=120)
+            run_command([str(compiler), *opts, str(source), str(generated)], capture_output=True, check=True, timeout=120)
             return generated.read_text(encoding='utf-8')
         soa = ()  # Explicit SoA uses the ordinary array ABI.
         audit = soa + ('-DSIRIUS_ARC_AUDIT',)
@@ -93,10 +93,16 @@ def main():
                 assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, expected, b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
         for policy in POLICIES:
             text = emit(*policy)
-            stores = re.findall(r'^array_set_column_\d+_explicit_field_\d+\(&[^\n]+', text, re.M)
+            stores = re.findall(r'^.*s_array_(?:i64_write_cell|trivial_set)\(&\w+\[\d+\]\.f\d+[^\n]+', text, re.M)
             assert stores and all(WRITE.search(store) for store in stores)
+            # Both reads and writes use ordinary array storage directly.
+            assert re.search(r's_array_i64_read_cell\([^\n]*\.f\d+,', text) and 'array_column_' not in text
+            assert re.search(r's_array_i64_write_cell\(&\w+\[\d+\]\.f', text)
+            assert re.search(r's_array_trivial_set\(&\w+\[\d+\]\.f', text)
+            assert 'array_set_column_' not in text
             execute(text, soa)
             execute(text, audit)
+            execute(text, audit + ('-DSIRIUS_ARRAY_CELL_SLOW',))
         ref = emit('--slot-audit')
         reuse = emit('--reuse-slots')
         check_slots(ref, reuse)

@@ -88,3 +88,78 @@ only their managed fields contribute to these measurements.
 
 
 Use `--expect-counters` with a report from your own matched baseline when exact counter stability is required. Unshared accumulation should avoid unnecessary CoW; shared workloads must preserve snapshots. Compare timings, RSS and copied volume separately.
+
+## Dynamic callback accumulation
+
+```sh
+python tools/benchmark_dynamic_fold.py --compiler path/to/sirius \
+    --sizes 4096 16384 --repeats 5 --json .build/dynamic-fold.json
+python tools/benchmark_dynamic_fold.py --compiler path/to/sirius \
+    --mixed --sizes 4096 16384 --repeats 5 --json .build/mixed-fold.json
+```
+
+Run once per compiler revision with the same toolchain. This compares
+`Std.Functional.fold` with a known callback and a callback selected at runtime.
+Both append integers into an initially reserved accumulator and validate every
+result element. The runner reports balanced ownership counters from a separate
+profiled executable, and alternating uninstrumented `-O2` native samples after
+one warmup per variant. Timings include process startup, final verification and
+cleanup. `--mixed` makes the unselected alternate callback borrow the accumulator
+rather than consume it. A uniquely owned accumulator passed to a consuming target
+should have the same copy counts as the direct callback even in that case; shared
+data may require copies. The regression
+`tests/test_rewrite_dynamic_call_take.py` checks this comparison, as well as
+partial transfers, dispatcher-owned roots, mixed borrowed tokens and preserved snapshots.
+
+## Managed SoA column replacement
+
+`tests/drivers/managed_column_take.sirius` repeatedly replaces a string, an
+integer array and a managed record in separate columns, while keeping an
+original SoA snapshot live. Compare generated C from matched compilers with
+identical runtime and native optimization flags. For example (POSIX shell):
+
+```sh
+mkdir -p .build
+OLD tests/drivers/managed_column_take.sirius .build/columns-old.c
+NEW tests/drivers/managed_column_take.sirius .build/columns-new.c
+for mode in old new; do
+    clang -std=c11 -O2 -DSIRIUS_OWNERSHIP_PROFILE -I runtime \
+        .build/columns-$mode.c runtime/sirius_rewrite_runtime.c -lm \
+        -o .build/columns-$mode
+    .build/columns-$mode
+done
+```
+
+Compare balanced string and i64-array retain/release totals independently of
+allocation calls and column clone counts. Last-use transfer removes the
+replacement's retain/release pair, not the snapshot's required CoW. For native
+timing, use a larger loop count in the same fixture for both compilers, remove
+the profile macro, warm up both executables and alternate execution order.
+`tests/test_rewrite_managed_column_take.py` checks the default and reused-slot
+profiles, all ownership policies, live and borrowed values, self-replacement,
+nested managed columns, ARC, loans, slot occupancy and checked traps.
+
+## Direct field-array reads
+
+`field_array_reads.sirius` is a standalone workload, rather than an accumulation
+runner case. It sums a nested record's integer array using an explicit bound;
+a managed sibling array makes accidental aggregate copying visible. Compare
+both default and conservative ownership, using the same compiler/runtime pair
+for each revision. For example (POSIX shell, Clang):
+
+```sh
+mkdir -p .build
+python tools/build_compiler.py --cc clang --output .build/sirius
+.build/sirius benchmarks/ownership/field_array_reads.sirius .build/read.c
+clang -std=c11 -O2 -DSIRIUS_OWNERSHIP_PROFILE -I runtime .build/read.c runtime/sirius_rewrite_runtime.c -lm -o .build/read
+.build/read
+.build/sirius --conservative-ownership benchmarks/ownership/field_array_reads.sirius .build/read.c
+clang -std=c11 -O2 -DSIRIUS_OWNERSHIP_PROFILE -I runtime .build/read.c runtime/sirius_rewrite_runtime.c -lm -o .build/read
+.build/read
+```
+
+Both must print `499500`. Compare retain/release totals, allocations and CoW
+counters independently of timing. The default loan pipeline can already avoid
+projection retains; direct path reads additionally avoid owned intermediate
+projections in conservative mode. Use uninstrumented matched builds for any
+native timing claims.

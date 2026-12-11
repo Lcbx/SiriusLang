@@ -11,6 +11,10 @@ def main() -> i64
 	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("mass", i), IR.RecordField("valid", b)])
 	let array = IR.intern_array(row.table, row.id)
 	let soa = IR.intern_soa(array.table, row.id)
+	if IR.indexed_cell_type(soa.table, soa.id, []) != row.id or IR.indexed_cell_type(soa.table, soa.id, [0]) != i or IR.indexed_cell_type(soa.table, soa.id, [1]) != b
+		return 50
+	if IR.indexed_cell_type(soa.table, array.id, []) != row.id or IR.indexed_cell_type(soa.table, array.id, [0]) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [-2]) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [2]) != IR.NO_TYPE
+		return 51
 	if soa.id == array.id or IR.find_soa(soa.table, row.id) != soa.id or IR.find_array(soa.table, row.id) != array.id
 		return 1
 	if IR.can_rewrap(soa.table, soa.id, array.id) or IR.can_rewrap(soa.table, array.id, soa.id)
@@ -25,54 +29,55 @@ def main() -> i64
 	corrupt.entries = corrupt.entries.append(soa.table.entries[!soa.id])
 	if IR.verify_types(corrupt) == ""
 		return 11
-	let types = [i, b, row.id, soa.id, i, i]
-	let code: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(3, [2], IR.NoTransfer()), IR.Constant(4, 0), IR.ColumnRead(5, 3, 4, 0), IR.Return(5)]
+	let types = [i, b, row.id, soa.id, i, i, IR.find_array(soa.table, i), IR.find_array(soa.table, b)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(6, [0], IR.NoTransfer()), IR.MakeArray(7, [1], IR.NoTransfer()), IR.MakeRecord(3, soa.id, [6, 7], IR.TransferPositions([0, 1])), IR.Constant(4, 0), IR.FieldArrayRead(5, 3, 4, [0]), IR.Return(5)]
 	let error = checked(soa.table, code, types)
 	if error != ""
 		print(error)
 		return 2
 	var changed = code
-	changed[!5] = IR.ColumnRead(5, 3, 4, -1)
+	changed[!7] = IR.FieldArrayRead(5, 3, 4, [-1])
 	if checked(soa.table, changed, types) == ""
 		return 3
-	changed[!5] = IR.ColumnRead(5, 3, 4, 2)
+	changed[!7] = IR.FieldArrayRead(5, 3, 4, [2])
 	if checked(soa.table, changed, types) == ""
 		return 4
-	changed[!5] = IR.ColumnRead(5, 3, 1, 0)
+	changed[!7] = IR.FieldArrayRead(5, 3, 1, [0])
 	if checked(soa.table, changed, types) == ""
 		return 5
-	changed[!5] = IR.ColumnRead(5, 3, 4, 1)
+	changed[!7] = IR.FieldArrayRead(5, 3, 4, [1])
 	if checked(soa.table, changed, types) == ""
 		return 6
 	var ordinary = types
 	ordinary[!3] = array.id
-	if checked(soa.table, code, ordinary) == ""
+	let ordinary_prefix: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(3, [2], IR.NoTransfer()), IR.Constant(4, 0)]
+	if checked(soa.table, ordinary_prefix.append(IR.FieldArrayRead(5, 3, 4, [0])).append(IR.Return(5)), ordinary) == ""
 		return 7
 	# A scalar store does not consume any operand. Check both direct and
 	# relocated forms, including field/type/slot mismatch and borrowed targets.
-	let prefix: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(3, [2], IR.NoTransfer()), IR.Constant(4, 0)]
-	let write = prefix.append(IR.ColumnSet(3, 4, 0, 0)).append(IR.ColumnRead(5, 3, 4, 0)).append(IR.Return(5))
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(6, [0], IR.NoTransfer()), IR.MakeArray(7, [1], IR.NoTransfer()), IR.MakeRecord(3, soa.id, [6, 7], IR.TransferPositions([0, 1])), IR.Constant(4, 0)]
+	let write = prefix.append(IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())).append(IR.FieldArrayRead(5, 3, 4, [0])).append(IR.Return(5))
 	if checked(soa.table, write, types) != ""
 		return 12
-	let invalid: Array[IR.Instruction] = [IR.ColumnSet(3, 4, -1, 0), IR.ColumnSet(3, 4, 2, 0), IR.ColumnSet(3, 1, 0, 0), IR.ColumnSet(3, 4, 0, 1), IR.ColumnSet(3, 4, 1, 0), IR.ColumnSet(3, 4, 0, 5), IR.ColumnSet(3, 4, 0, 99), IR.ColumnSet(99, 4, 0, 0), IR.ColumnSet(3, 99, 0, 0)]
+	let invalid: Array[IR.Instruction] = [IR.FieldUpdate(3, [0], IR.FieldAppend(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0, 0], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.TransferPositions([0])), IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.TransferPositions([2])), IR.FieldUpdate(3, [-1], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [2], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 1, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 1, IR.NoTransfer()), IR.FieldUpdate(3, [1], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 5, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 99, IR.NoTransfer()), IR.FieldUpdate(99, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 99, 0, IR.NoTransfer())]
 	for instruction in invalid
 		if checked(soa.table, prefix.append(instruction).append(IR.Return(0)), types) == ""
 			return 13
-	if checked(soa.table, prefix.append(IR.ColumnSet(3, 4, 0, 0)).append(IR.Return(0)), ordinary) == ""
+	if checked(soa.table, ordinary_prefix.append(IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())).append(IR.Return(0)), ordinary) == ""
 		return 14
-	let loans = [-1, -1, -1, -1, -1, -1, 3]
+	let loans = [-1, -1, -1, -1, -1, -1, -1, -1, 3]
 	let loan_types = types.append(soa.id)
-	let loan_prefix = prefix.append(IR.BorrowCopy(6, 3))
-	let valid_loan_body = IR.plain_program(loan_prefix.append(IR.ColumnRead(5, 6, 4, 0)).append(IR.ReturnTake(5, [2, 3])), len(loan_types), "", 0)
+	let loan_prefix = prefix.append(IR.BorrowCopy(8, 3))
+	let valid_loan_body = IR.plain_program(loan_prefix.append(IR.FieldArrayRead(5, 8, 4, [0])).append(IR.ReturnTake(5, [2, 3, 6, 7])), len(loan_types), "", 0)
 	let valid_loan = IR.Function("main", valid_loan_body, [], i, loan_types, loans)
 	let loan_error = IR.verify_module(IR.plain_module([valid_loan], 0, soa.table, "", 0))
 	if loan_error != ""
 		print(loan_error)
 		return 17
-	let invalid_loans: Array[IR.Instruction] = [IR.ColumnSet(6, 4, 0, 0), IR.ColumnSet(3, 4, 0, 0)]
+	let invalid_loans: Array[IR.Instruction] = [IR.FieldUpdate(8, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer()), IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())]
 	var loan_case = 0
 	for instruction in invalid_loans
-		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ColumnRead(5, 6, 4, 0)).append(IR.ReturnTake(5, [2, 3])), len(loan_types), "", 0)
+		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.FieldArrayRead(5, 8, 4, [0])).append(IR.ReturnTake(5, [2, 3, 6, 7])), len(loan_types), "", 0)
 		let f = IR.Function("main", body, [], i, loan_types, loans)
 		let failure = IR.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
 		var wanted = "main: mutation of borrowed slot"
@@ -82,45 +87,75 @@ def main() -> i64
 			print(failure)
 			return 15
 		loan_case += 1
-	if IR.remap_instruction(IR.ColumnSet(13, 11, 42, 12), [7, 4, 9, 2], [], 10) != IR.Instruction.ColumnSet(IR.ColumnSet(2, 4, 42, 9))
-		return 16
+	let transfer_modes: Array[IR.OperandOwnership] = [IR.NoTransfer(), IR.TransferPositions([2])]
+	for takes in transfer_modes
+		if IR.remap_instruction(IR.FieldUpdate(13, [42], IR.FieldReplace(), 11, 12, takes), [7, 4, 9, 2], [], 10) != IR.Instruction.FieldUpdate(IR.FieldUpdate(2, [42], IR.FieldReplace(), 4, 9, takes))
+			return 16
 	# Owned projection has a canonical Array[field] destination. It does not
 	# consume the receiver, so ordinary ownership elaboration can retain it.
 	let mass = IR.find_array(soa.table, i)
 	let flags = IR.find_array(soa.table, b)
 	let projected_types = types.append(mass).append(flags)
-	let projected = prefix.append(IR.ColumnProject(6, 3, 0)).append(IR.ColumnProject(7, 3, 1)).append(IR.ArrayRead(5, 6, 4, false)).append(IR.Return(5))
+	let projected = prefix.append(IR.ReadField(8, 3, 0, false)).append(IR.ReadField(9, 3, 1, false)).append(IR.ArrayRead(5, 8, 4, false)).append(IR.Return(5))
 	if checked(soa.table, projected, projected_types) != ""
 		return 18
-	let bad_projections: Array[IR.Instruction] = [IR.ColumnProject(6, 3, -1), IR.ColumnProject(6, 3, 2), IR.ColumnProject(6, 3, 1), IR.ColumnProject(7, 3, 0), IR.ColumnProject(6, 2, 0), IR.ColumnProject(6, 99, 0), IR.ColumnProject(99, 3, 0), IR.ColumnProject(3, 3, 0)]
+	let bad_projections: Array[IR.Instruction] = [IR.ReadField(8, 3, -1, false), IR.ReadField(8, 3, 2, false), IR.ReadField(8, 3, 1, false), IR.ReadField(9, 3, 0, false), IR.ReadField(8, 2, 0, false), IR.ReadField(8, 99, 0, false), IR.ReadField(99, 3, 0, false), IR.ReadField(3, 3, 0, false)]
 	for instruction in bad_projections
 		if checked(soa.table, prefix.append(instruction).append(IR.Return(0)), projected_types) == ""
 			return 19
-	if IR.remap_instruction(IR.ColumnProject(12, 10, 4), [8, 7, 6], [], 10) != IR.Instruction.ColumnProject(IR.ColumnProject(6, 8, 4))
+	if IR.remap_instruction(IR.ReadField(12, 10, 4, false), [8, 7, 6], [], 10) != IR.Instruction.ReadField(IR.ReadField(6, 8, 4, false))
 		return 20
+	# A consumed projection transfers the selected column, not the row scalar.
+	let take = prefix.append(IR.ReadField(8, 3, 0, true))
+	if checked(soa.table, take.append(IR.ArrayRead(5, 8, 4, false)).append(IR.Return(5)), projected_types) != ""
+		return 52
+	if checked(soa.table, take.append(IR.FieldArrayRead(5, 3, 4, [0])).append(IR.Return(5)), projected_types) == ""
+		return 53
+	# Both ordinary borrow forms may select a column, but no loan survives
+	# mutation of its owning SoA and no borrowed column may be consumed.
+	let column_loans = [-1, -1, -1, -1, -1, -1, -1, -1, 3, -1]
+	let column_cleanup = [2, 3, 6, 7, 9]
+	let projections: Array[IR.Instruction] = [IR.BorrowField(8, 3, 0), IR.BorrowPath(8, 3, [0])]
+	for projection in projections
+		let borrowed = prefix.append(projection)
+		let valid = borrowed.append(IR.ArrayRead(5, 8, 4, false)).append(IR.ReturnTake(5, column_cleanup))
+		let body = IR.plain_program(valid, len(projected_types), "", 0)
+		let f = IR.Function("main", body, [], i, projected_types, column_loans)
+		let failure = IR.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
+		if failure != ""
+			print(failure)
+			return 54
+		let invalid = borrowed.append(IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())).append(IR.ArrayRead(5, 8, 4, false)).append(IR.ReturnTake(5, column_cleanup))
+		let stale = IR.Function("main", IR.plain_program(invalid, len(projected_types), "", 0), [], i, projected_types, column_loans)
+		if IR.verify_module(IR.plain_module([stale], 0, soa.table, "", 0)) == ""
+			return 55
+		let consumed = borrowed.append(IR.ArrayRead(5, 8, 4, true)).append(IR.ReturnTake(5, column_cleanup))
+		let bad = IR.Function("main", IR.plain_program(consumed, len(projected_types), "", 0), [], i, projected_types, column_loans)
+		if IR.verify_module(IR.plain_module([bad], 0, soa.table, "", 0)) == ""
+			return 56
 	# Whole-column replacement reuses the SetField mutation/transfer contract.
-	let replacement = prefix.append(IR.MakeArray(6, [0], IR.NoTransfer())).append(IR.MakeArray(7, [1], IR.NoTransfer()))
+	let replacement = prefix.append(IR.MakeArray(8, [0], IR.NoTransfer())).append(IR.MakeArray(9, [1], IR.NoTransfer()))
 	for take in [false, true]
-		let set = replacement.append(IR.SetField(3, 0, 6, take)).append(IR.SetField(3, 1, 7, take)).append(IR.ColumnRead(5, 3, 4, 0)).append(IR.Return(5))
+		let set = replacement.append(IR.SetField(3, 0, 8, take)).append(IR.SetField(3, 1, 9, take)).append(IR.FieldArrayRead(5, 3, 4, [0])).append(IR.Return(5))
 		if checked(soa.table, set, projected_types) != ""
 			return 21
-	let bad_replacements: Array[IR.Instruction] = [IR.SetField(3, -1, 6, false), IR.SetField(3, 2, 6, false), IR.SetField(3, 0, 7, false), IR.SetField(3, 1, 6, true), IR.SetField(3, 0, 0, false), IR.SetField(3, 0, 99, false), IR.SetField(3, 0, 3, true), IR.SetField(99, 0, 6, false), IR.SetField(2, 0, 6, false)]
+	let bad_replacements: Array[IR.Instruction] = [IR.SetField(3, -1, 8, false), IR.SetField(3, 2, 8, false), IR.SetField(3, 0, 9, false), IR.SetField(3, 1, 8, true), IR.SetField(3, 0, 0, false), IR.SetField(3, 0, 99, false), IR.SetField(3, 0, 3, true), IR.SetField(99, 0, 8, false), IR.SetField(2, 0, 8, false)]
 	for instruction in bad_replacements
 		if checked(soa.table, replacement.append(instruction).append(IR.Return(0)), projected_types) == ""
 			return 22
 	let replacement_loan_types = projected_types.append(soa.id)
-	let replacement_loans = [-1, -1, -1, -1, -1, -1, -1, -1, 3]
-	let replace_loan = replacement.append(IR.BorrowCopy(8, 3))
-	let cleanup = [2, 3, 6, 7]
-	let positive_body = IR.plain_program(replace_loan.append(IR.ColumnRead(5, 8, 4, 0)).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
+	let replacement_loans = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 3]
+	let replace_loan = replacement.append(IR.BorrowCopy(10, 3))
+	let cleanup = [2, 3, 6, 7, 8, 9]
+	let positive_body = IR.plain_program(replace_loan.append(IR.FieldArrayRead(5, 10, 4, [0])).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
 	let positive = IR.Function("main", positive_body, [], i, replacement_loan_types, replacement_loans)
 	let positive_error = IR.verify_module(IR.plain_module([positive], 0, soa.table, "", 0))
 	if positive_error != ""
 		print(positive_error)
 		return 23
-	var loan_target = 8
+	var loan_target = 10
 	for expected in ["main: mutation of borrowed slot", "main: borrow outlives stable owner or lexical lifetime"]
-		let body = IR.plain_program(replace_loan.append(IR.SetField(loan_target, 0, 6, false)).append(IR.ColumnRead(5, 8, 4, 0)).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
+		let body = IR.plain_program(replace_loan.append(IR.SetField(loan_target, 0, 8, false)).append(IR.FieldArrayRead(5, 10, 4, [0])).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
 		let invalid_loan = IR.Function("main", body, [], i, replacement_loan_types, replacement_loans)
 		let error = IR.verify_module(IR.plain_module([invalid_loan], 0, soa.table, "", 0))
 		if error != expected

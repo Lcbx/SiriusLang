@@ -19,7 +19,7 @@ from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
 def program(size, passes, variant):
     allocation = 'Array[f64]()' if variant == 'append' else 'Array[f64].with_capacity(len(values))'
     expr = {'intrinsic': 'map_intrinsic(widen, values)', 'library': 'F.map(values, widen)'}.get(variant, f'F.map_append(values, widen, {allocation})')
-    return f'''import Std.FunctionalCore alias F
+    return f'''import Std.Functional alias F
 def widen(x: i64) -> f64
 	return f64(x) + 0.5
 
@@ -66,9 +66,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='array-capacity-bench-') as td:
         root = Path(td)
         (root/'Std').mkdir()
-        library = (ROOT/'stdlib/Std/FunctionalCore.sirius').read_text()
+        library = (ROOT/'stdlib/Std/Functional.sirius').read_text()
         # The previous compiler reserves map; its common subset is sufficient.
-        common_library = library.split('# Ordinary generic construction', 1)[0]
+        common_library = library.split('# Named parameters relate', 1)[0]
         variants = []
         plans = [(v, v, compiler, ()) for v in ('append', 'reserved', 'library', 'intrinsic')]
         if baseline:
@@ -78,7 +78,7 @@ def main():
         for variant, workload, emitter, extra in plans:
             source, generated = root/'Main.sirius', root/(variant+'.c')
             source.write_text(program(a.size, a.passes, workload))
-            (root/'Std/FunctionalCore.sirius').write_text(common_library if workload in ('append', 'reserved') else library)
+            (root/'Std/Functional.sirius').write_text(common_library if workload in ('append', 'reserved') else library)
             run([emitter, '--compile-modules', root, 'Main', generated])
             binary, profile = executable_path(root/variant), executable_path(root/(variant+'-profile'))
             common = [cc, *flags, *extra, '-I', RUNTIME, generated, RUNTIME_C, *link_flags(cc)]

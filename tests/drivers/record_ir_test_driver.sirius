@@ -84,7 +84,7 @@ def main() -> i64
 	if IR.verify_types(composed_table) != "" or not IR.runtime_type(composed_table, composite.id)
 		return 27
 	let composed_slots = [integer, integer_array, composite.id, integer_array, integer]
-	let composed_module = program([IR.Constant(0, 13), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeRecord(2, composite.id, [1], IR.NoTransfer()), IR.ReadField(3, 2, 0, false), IR.ArrayLength(4, 3), IR.Return(4)], composed_slots, composed_table)
+	let composed_module = program([IR.Constant(0, 13), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeRecord(2, composite.id, [1], IR.NoTransfer()), IR.ReadField(3, 2, 0, false), IR.ArrayLength(4, 3, []), IR.Return(4)], composed_slots, composed_table)
 	if IR.verify_module(composed_module) != ""
 		return 28
 	let invalid_composed = program([IR.Constant(0, 13), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeRecord(2, composite.id, [1], IR.NoTransfer()), IR.SetField(2, 0, 0, false), IR.Return(0)], [integer, integer_array, composite.id], composed_table)

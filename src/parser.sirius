@@ -104,6 +104,7 @@ export enum NodeKind
 	FunctionReference # Resolved ordinary name expression.
 	FunctionInvoke # Resolved call through a local function binding.
 	ArrayCapacity
+	RecordLiteral
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
@@ -491,6 +492,26 @@ def expression(p: State, minimum: i64) -> Parsed
 				let selected_kind: NodeKind = DictLiteral()
 				kind = selected_kind
 			result = node(expect(next, ")"), kind, -1, 0, token)
+	elif matches(next, "{")
+		next.index += 1
+		var arguments = -1
+		var count = 0
+		while next.error == "" and not matches(next, "}")
+			if current(next).kind != Lex.TokenKind.index(Lex.Name)
+				return Parsed(fail(next, "expected record field name"), -1)
+			let field = next.index
+			next.index += 1
+			let value = expression(expect(next, "="), PREC_OR)
+			let argument = node(value.state, Argument(), value.node, arguments, field)
+			next = argument.state
+			arguments = argument.node
+			count += 1
+			if not matches(next, ",")
+				break
+			next.index += 1
+			if matches(next, "}")
+				next = fail(next, "expected record field after comma")
+		result = node(expect(next, "}"), RecordLiteral(), arguments, count, token)
 	elif matches(next, "[")
 		next.index += 1
 		var arguments = -1

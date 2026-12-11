@@ -303,6 +303,71 @@ static inline void s_array_i64_write_cell(S_Array_i64 **owned, int64_t i, int64_
 #endif
     s_array_i64_set(owned, i, value);
 }
+/* Only emitted after a verified nonnegative range proof. Keep the
+   uniqueness test and the ordinary CoW fallback; the differential flag
+   executes all original checked cell operations instead. */
+static inline int64_t s_array_i64_read_proven(const S_Array_i64 *a, int64_t i) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED)
+    return s_array_i64_read_cell(a, i);
+#else
+    return a->data[i];
+#endif
+}
+static inline void s_array_i64_write_proven(S_Array_i64 **owned, int64_t i, int64_t value) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED)
+    s_array_i64_write_cell(owned, i, value);
+#else
+    S_Array_i64 *a = *owned;
+    if (a->refcount == 1) { a->data[i] = value; return; }
+    s_array_i64_set(owned, i, value);
+#endif
+}
+/* A loop guard is observational only: never detach at entry. The emitter
+   proves that a true guard cannot be invalidated before the next write.
+   A false guard keeps the original per-write CoW path. */
+static inline bool s_array_i64_loop_unique(const S_Array_i64 *a) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED) || defined(SIRIUS_ARRAY_LOOP_UNGUARDED)
+    (void)a;
+    return false;
+#else
+    return a && a->refcount == 1;
+#endif
+}
+static inline void s_array_i64_write_guarded(S_Array_i64 **owned, int64_t i, int64_t value, bool unique) {
+    if (unique) {
+#ifdef SIRIUS_ARC_AUDIT
+        if (!*owned || (*owned)->refcount != 1 || i < 0 || (uint64_t)i >= (*owned)->length)
+            s_panic("invalid loop uniqueness proof");
+#endif
+        (*owned)->data[i] = value;
+        return;
+    }
+    s_array_i64_write_proven(owned, i, value);
+}
+/* The proven region cannot acquire another owner. A successful indexed
+   replacement makes the selected storage unique, even after CoW. Refresh
+   only after the actual write, never eagerly in the loop preheader. */
+static inline void s_array_i64_write_guarded_update(S_Array_i64 **owned, int64_t i, int64_t value, bool *unique) {
+    if (*unique) {
+        s_array_i64_write_guarded(owned, i, value, true);
+        return;
+    }
+    s_array_i64_write_proven(owned, i, value);
+#if !defined(SIRIUS_ARRAY_CELL_SLOW) && !defined(SIRIUS_ARRAY_RANGE_CHECKED) && !defined(SIRIUS_ARRAY_LOOP_UNGUARDED)
+    *unique = true;
+#endif
+}
+/* A verified same-extent read group has already normalized and checked
+   the index. The emitter immediately loads and retains the typed cell. */
+static inline const void *s_array_at_proven(const S_Array *a, int64_t i) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED)
+    const void *item = s_array_at(a, i);
+    if (!item) s_panic("index out of bounds");
+    return item;
+#else
+    return (const char *)a->data + (size_t)i * a->size;
+#endif
+}
 static inline void s_array_check_trivial(const S_Array *a, size_t width) {
     if (a->size != width || a->copy || a->drop) s_panic("invalid trivial array storage");
 }
@@ -342,6 +407,45 @@ static inline void s_array_trivial_set(S_Array **owned, int64_t i, const void *v
     }
 #endif
     s_array_set(owned, i, value);
+}
+
+/* Proven ordinary f64 cells have no element ownership callbacks. Keep the
+   exact checked helpers for differential execution and shared-buffer writes. */
+static inline double s_array_f64_read_proven(const S_Array *a, int64_t i) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED)
+    return *(const double *)s_array_trivial_at(a, i, sizeof(double));
+#else
+    return ((const double *)a->data)[i];
+#endif
+}
+static inline void s_array_f64_write_proven(S_Array **owned, int64_t i, double value) {
+#if !defined(SIRIUS_ARRAY_CELL_SLOW) && !defined(SIRIUS_ARRAY_RANGE_CHECKED)
+    if ((*owned)->refcount == 1) {
+        memcpy((char *)(*owned)->data + (size_t)i * sizeof(value), &value, sizeof(value));
+        return;
+    }
+#endif
+    s_array_trivial_set(owned, i, &value, sizeof(value));
+}
+static inline bool s_array_f64_loop_unique(const S_Array *a) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED) || defined(SIRIUS_ARRAY_LOOP_UNGUARDED)
+    (void)a;
+    return false;
+#else
+    return a && a->refcount == 1;
+#endif
+}
+static inline void s_array_f64_write_guarded(S_Array **owned, int64_t i, double value, bool unique) {
+    if (unique) {
+#ifdef SIRIUS_ARC_AUDIT
+        if (!*owned || (*owned)->refcount != 1 || i < 0 || (uint64_t)i >= (*owned)->length)
+            s_panic("invalid loop uniqueness proof");
+        s_array_check_trivial(*owned, sizeof(value));
+#endif
+        memcpy((char *)(*owned)->data + (size_t)i * sizeof(value), &value, sizeof(value));
+        return;
+    }
+    s_array_f64_write_proven(owned, i, value);
 }
 
 /* Consuming append of an independent, compiler-typed trivial cell. Fast

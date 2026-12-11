@@ -50,7 +50,7 @@ export def tail_length(animal) -> f64
 
 HEADER = '''import Utility alias U
 import Utility alias V
-import Std.FunctionalCore alias F
+import Std.Functional alias F
 rec Dog(barking: f64, tail_length: f64)
 rec Cat(laziness: f64, tail_length: f64)
 rec EquivalentDog(tail_length: f64, barking: f64)
@@ -118,7 +118,7 @@ INVALID_DECLARATIONS = [
     ('def invalid[T, T](x: T) -> T\n\treturn x\n', 'duplicate or reserved type parameter'),
     ('def invalid[i64](x: i64) -> i64\n\treturn x\n', 'duplicate or reserved type parameter'),
     ('def invalid[T, R](x: T) -> R\n\treturn x\n', 'type parameters must be inferable'),
-    ('def invalid[T](x: T)\n\treturn x\n', 'require an ordinary function with a return annotation'),
+    ('def invalid[T](x)\n\treturn x\n', 'type parameters must be inferable'),
     ('def invalid[T](x: T) -> Missing\n\treturn x\n', 'unknown type'),
     ('def invalid[T](x: T, y: Dict[bool, i64]) -> T\n\treturn x\n', 'invalid generic type annotation'),
     ('extern C def invalid[T](x: T) -> T\n', 'require an ordinary function'),
@@ -132,7 +132,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='named-generics-') as td:
         root = Path(td)
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         (root/'Utility.sirius').write_text(LIBRARY)
         source, generated, binary = root/'Main.sirius', root/'generated.c', executable_path(root/'native')
         def emit(*opts):

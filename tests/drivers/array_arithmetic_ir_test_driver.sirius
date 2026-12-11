@@ -7,7 +7,7 @@ def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -
 def main() -> i64
 	let table = IR.runtime_types()
 	let array = IR.find_array(table, IR.TYPE_I64)
-	let code: Array[IR.Instruction] = [IR.Constant(0, 7), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(1, 1, 1), IR.Subtract(2, 0, 1), IR.Multiply(2, 2, 1), IR.Negate(1, 2), IR.ArrayLength(3, 1), IR.Return(3)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 7), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(1, 1, 1), IR.Subtract(2, 0, 1), IR.Multiply(2, 2, 1), IR.Negate(1, 2), IR.ArrayLength(3, 1, []), IR.Return(3)]
 	let module = entry(table, code, [IR.TYPE_I64, array, array, IR.TYPE_I64])
 	if IR.verify_module(module) != "" or Emit.emit(module).error != ""
 		return 1

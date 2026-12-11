@@ -1,0 +1,57 @@
+import ir alias IR
+import lower alias Lower
+import emit_c alias Emit
+
+def module(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+	return IR.plain_module([f], 0, table, "", 0)
+
+def main() -> i64
+	let source = "rec Row(a: i64, b: string)\ndef build(n: i64) -> SoA[Row]\n\tvar a = SoA[Row]()\n\tfor j in 0..n\n\t\ta = a.append(Row(j, str(j)))\n\treturn a\ndef main() -> i64\n\treturn 0\n"
+	let raw = Lower.lower(source)
+	if raw.error != "" or IR.verify_module(raw) != ""
+		print(raw.error)
+		return 1
+	let f = raw.functions[!0]
+	var arrays = 0
+	var appends = 0
+	var constructors = 0
+	for instruction in f.body.instructions
+		let tag = IR.Instruction.index(instruction)
+		if tag == IR.Instruction.index(IR.MakeArray)
+			arrays += 1
+		elif tag == IR.Instruction.index(IR.ArrayAppendTake)
+			appends += 1
+		elif tag == IR.Instruction.index(IR.MakeRecord)
+			constructors += 1
+		elif tag == IR.Instruction.index(IR.ArrayAppend) or tag == IR.Instruction.index(IR.FieldUpdate)
+			return 5
+	if arrays != 2 or appends != 2 or constructors != 3
+		return 6
+	# The MIR constructor checks canonical physical types and count; runtime
+	# equality of lengths is checked before installing either ownership credit.
+	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", IR.TYPE_I64), IR.RecordField("b", IR.TYPE_BOOL)])
+	let soa = IR.intern_soa(row.table, row.id)
+	let a = IR.find_array(soa.table, IR.TYPE_I64)
+	let b = IR.find_array(soa.table, IR.TYPE_BOOL)
+	let types = [IR.TYPE_I64, IR.TYPE_BOOL, a, b, soa.id]
+	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(1, 1), IR.MakeArray(2, [0], IR.NoTransfer()), IR.MakeArray(3, [1], IR.NoTransfer())]
+	let modes: Array[IR.OperandOwnership] = [IR.NoTransfer(), IR.TransferPositions([0, 1])]
+	for takes in modes
+		let good = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], takes)).append(IR.Return(0))
+		if IR.verify_module(module(soa.table, good, types)) != ""
+			return 7
+	for inputs in [[2], [3, 2], [0, 3], [2, 3, 2]]
+		let bad = prefix.append(IR.MakeRecord(4, soa.id, inputs, IR.NoTransfer())).append(IR.Return(0))
+		if IR.verify_module(module(soa.table, bad, types)) == ""
+			return 8
+	var mismatch = prefix
+	mismatch[!3] = IR.MakeArray(3, [], IR.NoTransfer())
+	let code = mismatch.append(IR.MakeRecord(4, soa.id, [2, 3], IR.TransferPositions([0, 1]))).append(IR.Return(0))
+	let emitted = Emit.emit_conservative(module(soa.table, code, types))
+	if emitted.error != ""
+		print(emitted.error)
+		return 9
+	if not write_text(arguments()[!1], emitted.code)
+		return 10
+	return 0

@@ -1,137 +1,124 @@
-# Sequential 1D collection helpers using noncapturing Fn callbacks.
-# Map, filter, generate and fold specialize on argument and result types.
-# Callback purity is not enforced by the compiler.
-
-export rec IndexedI64(index: i64, value: i64)
-	pub index
-	pub value
-
-export rec IndexedF64(index: i64, value: f64)
-	pub index
-	pub value
-
-export rec IndexedString(index: i64, value: string)
-	pub index
-	pub value
-
-# Array constructors infer the result element type from a callback's Fn return
-# type or an existing collection, including when the input is empty.
-# Generic calls infer callback input types from concrete arguments where unambiguous.
-export def map(values, callback)
-	var result = empty_array_like(callback)
-	for value in values
-		result = result.append(callback(value))
+export def map_same(values, callback)
+	var result = values
+	for i in 0..len(result)
+		result[!i] = callback(result[!i])
 	return result
 
-# Explicit environment passing for callbacks that would otherwise need a
-# lexical capture. The environment is a normal CoW value; no closure heap or
-# implicit capture is involved. The callback takes (element, environment).
-export def map_with_context(values, context, callback)
-	var result = empty_array_like(callback)
-	for value in values
-		result = result.append(callback(value, context))
+export def map_append(values, callback, output)
+	var result = output
+	for i in 0..len(values)
+		result = result.append(callback(values[!i]))
 	return result
 
-export def filter(values, predicate)
-	var result = empty_array_like(values)
-	for value in values
+# Named parameters relate the input and result types at specialization.
+export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(values[!i]))
+	return result
+
+# Preserve input order without reserving space for rejected elements.
+export def filter[T](values: Array[T], predicate: Fn[T, bool]) -> Array[T]
+	var result = Array[T]()
+	for i in 0..len(values)
+		let value = values[!i]
 		if predicate(value)
 			result = result.append(value)
 	return result
 
-export def generate(count: i64, callback)
-	var result = empty_array_like(callback)
-	var index = 0
-	while index < count
-		result = result.append(callback(index))
-		index += 1
-	return result
-
-# Generic in both collection element and accumulator type.
-export def fold(values, initial, callback)
+# Left fold; accumulator and input element types can differ.
+export def fold[T, A](values: Array[T], initial: A, callback: Fn[A, T, A]) -> A
 	var result = initial
-	for value in values
-		result = callback(result, value)
+	for i in 0..len(values)
+		result = callback(result, values[!i])
 	return result
 
-# Prefix accumulation retains the initial state as element zero.
-# Each callback result becomes the next state; with empty input, return
-# a one-element array containing only the initial state.
-export def scan(values, initial, callback)
+# Inclusive of the initial state, even for empty input.
+export def scan[T, A](values: Array[T], initial: A, callback: Fn[A, T, A]) -> Array[A]
+	var result = Array[A].with_capacity(len(values) + 1)
 	var accumulated = initial
-	var result = [initial]
-	for value in values
-		accumulated = callback(accumulated, value)
+	result = result.append(accumulated)
+	for i in 0..len(values)
+		accumulated = callback(accumulated, values[!i])
 		result = result.append(accumulated)
 	return result
 
-# Pairwise array transformations stop at the shorter input. The callback's
-# result type determines the element type, including for empty output arrays.
-export def zip_with(left, right, callback)
-	var result = empty_array_like(callback)
-	var index = 0
-	while index < len(left) and index < len(right)
-		result = result.append(callback(left[!index], right[!index]))
-		index += 1
+# Explicit context instead of a capturing closure.
+export def map_with_context[T, C, R](values: Array[T], context: C, callback: Fn[T, C, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(values[!i], context))
 	return result
 
-# Generic pairs use structural records so inputs may have unrelated types.
-# Reuse zip_with for its bounds and traversal rules.
-export def zip(left, right)
-	return zip_with(left, right, fn(a, b) {left = a, right = b})
+# Match the historical helper: stop at the shorter input.
+export def zip_with[L, R, O](left: Array[L], right: Array[R], callback: Fn[L, R, O]) -> Array[O]
+	var count = len(left)
+	if len(right) < count
+		count = len(right)
+	var result = Array[O].with_capacity(count)
+	for i in 0..count
+		result = result.append(callback(left[!i], right[!i]))
+	return result
 
-# Partition in one traversal, evaluating the predicate once per element.
-# Both results preserve input order and retain the input element type, even
-# when one or both outputs are empty. Values follow ordinary array CoW rules.
-export def partition(values, predicate)
-	var matched = empty_array_like(values)
-	var unmatched = empty_array_like(values)
+# Nonpositive counts produce an empty array, as in the historical helper.
+export def generate[R](count: i64, callback: Fn[i64, R]) -> Array[R]
+	if count <= 0
+		return Array[R]()
+	var result = Array[R].with_capacity(count)
+	for i in 0..count
+		result = result.append(callback(i))
+	return result
+
+# Index first, matching the historical callback convention.
+export def map_indexed[T, R](values: Array[T], callback: Fn[i64, T, R]) -> Array[R]
+	var result = Array[R].with_capacity(len(values))
+	for i in 0..len(values)
+		result = result.append(callback(i, values[!i]))
+	return result
+
+export def count_if[T](values: Array[T], predicate: Fn[T, bool]) -> i64
+	var count = 0
+	for i in 0..len(values)
+		if predicate(values[!i])
+			count += 1
+	return count
+
+# Return the first matching zero-based index, or -1.
+export def find_index[T](values: Array[T], predicate: Fn[T, bool]) -> i64
+	for i in 0..len(values)
+		if predicate(values[!i])
+			return i
+	return -1
+
+export def any[T](values: Array[T], predicate: Fn[T, bool]) -> bool
+	return find_index(values, predicate) >= 0
+
+export def all[T](values: Array[T], predicate: Fn[T, bool]) -> bool
+	for i in 0..len(values)
+		if not predicate(values[!i])
+			return false
+	return true
+
+# A generic reference specializes from zip_with's input element types.
+def make_pair(left, right)
+	return {left = left, right = right}
+
+export def zip(left, right)
+	return zip_with(left, right, make_pair)
+
+def indexed_value(index: i64, value)
+	return {index = index, value = value}
+
+export def enumerate(values)
+	return map_indexed(values, indexed_value)
+
+# Preserve both order and exactly one predicate evaluation per element.
+export def partition[T](values: Array[T], predicate: Fn[T, bool])
+	var matched = Array[T]()
+	var unmatched = Array[T]()
 	for value in values
 		if predicate(value)
 			matched = matched.append(value)
 		else
 			unmatched = unmatched.append(value)
 	return {matched = matched, unmatched = unmatched}
-
-# Apply a binary callback to each element together with its zero-based index.
-# A single traversal also works for empty arrays: the callback determines the
-# result element type even when no values are present.
-export def map_indexed(values, callback)
-	var result = empty_array_like(callback)
-	var index = 0
-	for value in values
-		result = result.append(callback(index, value))
-		index += 1
-	return result
-
-# Index every element in one pass using generic structural records.
-export def enumerate(values)
-	return map_indexed(values, fn(index, value) {index = index, value = value})
-
-# These predicates specialize on both the collection and the Fn argument.
-# Explicitly type the callback value when its generic parameter types cannot
-# be inferred from the call alone.
-export def count_if(values, predicate) -> i64
-	var count = 0
-	for value in values
-		if predicate(value)
-			count += 1
-	return count
-
-export def any(values, predicate) -> bool
-	return find_index(values, predicate) >= 0
-
-export def all(values, predicate) -> bool
-	for value in values
-		if not predicate(value)
-			return false
-	return true
-
-# The first matching index, or -1 if no element matches.
-export def find_index(values, predicate) -> i64
-	var index = 0
-	for value in values
-		if predicate(value)
-			return index
-		index += 1
-	return -1

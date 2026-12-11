@@ -14,7 +14,8 @@ from test_support import run_command
 
 
 def main(drivers=(('prepared_declarations', b'prepared declarations preserved\n'),
-                  ('declaration_retirement', b'declaration environments retired\n'))):
+                  ('declaration_retirement', b'declaration environments retired\n'),
+                  ('generic_reference_rollback', b'generic reference rollback preserved\n'))):
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()

@@ -44,7 +44,7 @@ def main() -> i64
 	invalid.entries[!id].payload = id
 	if IR.verify_types(invalid) != "invalid array element type"
 		return 8
-	let code: Array[IR.Instruction] = [IR.Constant(0, 3), IR.Constant(1, 7), IR.MakeArray(2, [0, 1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(7, 0), IR.ArraySet(2, 7, 1, false), IR.ArrayRead(4, 3, 7, false), IR.ArrayLength(5, 2), IR.Add(6, 4, 5), IR.Return(6)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 3), IR.Constant(1, 7), IR.MakeArray(2, [0, 1], IR.NoTransfer()), IR.CopyArray(3, 2), IR.Constant(7, 0), IR.ArraySet(2, 7, 1, false), IR.ArrayRead(4, 3, 7, false), IR.ArrayLength(5, 2, []), IR.Add(6, 4, 5), IR.Return(6)]
 	let types = [IR.TYPE_I64, IR.TYPE_I64, id, id, IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_I64]
 	let module = entry(initial, code, types)
 	if IR.verify_module(module) != ""
@@ -98,7 +98,7 @@ def main() -> i64
 	let deep_record = IR.intern_array(array_record.table, array_record.id)
 	if deep_record.id == IR.NO_TYPE or not IR.runtime_type(deep_record.table, deep_record.id) or IR.verify_types(deep_record.table) != ""
 		return 26
-	let deeply_nested = entry(deep_record.table, [IR.MakeArray(0, [], IR.NoTransfer()), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.ArrayLength(3, 2), IR.Return(3)], [rec_array.id, array_record.id, deep_record.id, IR.TYPE_I64])
+	let deeply_nested = entry(deep_record.table, [IR.MakeArray(0, [], IR.NoTransfer()), IR.MakeArray(1, [0], IR.NoTransfer()), IR.MakeArray(2, [1], IR.NoTransfer()), IR.ArrayLength(3, 2, []), IR.Return(3)], [rec_array.id, array_record.id, deep_record.id, IR.TYPE_I64])
 	if IR.verify_module(deeply_nested) != "" or Emit.emit(deeply_nested).error != ""
 		return 27
 	# Optional array reads must have canonical Optional[T] output and i64 indices.
@@ -115,7 +115,7 @@ def main() -> i64
 	let wrong_source = entry(initial, [IR.StringConstant(0, "hi"), IR.Constant(1, 0), IR.ArrayGet(2, 0, 1, false), IR.Return(1)], [IR.TYPE_STRING, IR.TYPE_I64, optional_i64])
 	if IR.verify_module(wrong_source) != "main: optional array read requires array"
 		return 31
-	let reserved = entry(text.table, [IR.Constant(0, 7), IR.MakeArrayCapacity(1, 0), IR.ArrayLength(2, 1), IR.Return(2)], [IR.TYPE_I64, text.id, IR.TYPE_I64])
+	let reserved = entry(text.table, [IR.Constant(0, 7), IR.MakeArrayCapacity(1, 0), IR.ArrayLength(2, 1, []), IR.Return(2)], [IR.TYPE_I64, text.id, IR.TYPE_I64])
 	if IR.verify_module(reserved) != "" or Emit.emit(reserved).error != ""
 		return 32
 	let wrong_capacity = entry(initial, [IR.Constant(0, 1), IR.MakeArrayCapacity(1, 0), IR.Return(2)], [IR.TYPE_BOOL, id, IR.TYPE_I64])

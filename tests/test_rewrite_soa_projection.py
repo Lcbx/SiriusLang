@@ -65,6 +65,27 @@ def main() -> i64
 EXPECTED = b'2\nfalse\n1\n7\n100\n8\n300\n2\n2\n3\n90\n100\n8\n100\n0\n100\n-1\n7\n90\n'
 
 
+# Use an actual nested loan and a last-use owning projection. The selected
+# column transfers while its managed sibling is destroyed.
+OWNERSHIP = '''rec Row(label: string, mass: i64)
+rec Box(rows: SoA[Row])
+def array_size(p: Array[i64]) -> i64
+	return len(p)
+def size(p: Box) -> i64
+	return len(p.rows.mass) + array_size(p.rows.mass)
+def consume(p: SoA[Row]) -> Array[i64]
+	var q = p
+	q.mass[!0] = 8
+	return q.mass
+def main() -> i64
+	let a = SoA[Row]().append(Row(str(7), 7))
+	print(size(Box(a)))
+	let b = consume(a)
+	print(b[!0])
+	return 0
+'''
+
+
 def main():
     cc = require_cc()
     cache = BuildCache(cc)
@@ -115,13 +136,12 @@ def main():
         match = re.search(r'static inline S_Array_i64 \*(f\d+)\((R\d+) p0\) \{', text)
         assert match, 'missing emitted projection'
         function, soa = match.groups()
-        row = re.search(r'static inline ' + soa + r' soa_make_' + soa + r'\(size_t n, const (R\d+) \*rows\)', text)[1]
         probe = r'''
 #include <assert.h>
 int main(int argc, char **argv) {
     s_rewrite_init(argc, argv);
-    ROW value = {.f0=true,.f1=7};
-    SOA a = soa_make_SOA(1,&value);
+    bool flag = true; int64_t mass = 7;
+    SOA a = {.f0=s_array_make(1,&flag,sizeof flag,NULL,NULL), .f1=s_array_i64_make(1,&mass)};
     uint64_t before = s_arc_audit_identity(a.f1);
     assert(before != 0 && a.f1->refcount == 1);
     S_Array_i64 *b = PROJECTION(a);
@@ -139,13 +159,28 @@ int main(int argc, char **argv) {
     return 0;
 }
 '''
-        probe = probe.replace('PROJECTION', function).replace('SOA', soa).replace('ROW', row)
+        probe = probe.replace('PROJECTION', function).replace('SOA', soa)
         generated.write_text(text[:text.index('int main(')] + probe)
         compile_c(cc, generated, binary, cache.runtime(audit), extra_flags=audit)
         probe_env = dict(env)
         probe_env.pop('SIRIUS_ARC_AUDIT_MIR_INTERVAL', None)
         r = run_command([str(binary)], env=probe_env, capture_output=True, timeout=30)
         assert (r.returncode, r.stdout, normalize_newlines(r.stderr)) == (0, b'', b'Sirius ARC audit: clean exit\n'), r
+        # Both optimizations use the ordinary field pipeline; verify actual
+        # emitted operations as well as native values and independent audits.
+        source.write_text(OWNERSHIP, encoding='utf-8')
+        expected = b'2\n8\n'
+        text = emit()
+        assert re.search(r'borrowed\d+\.f\d+\.f\d+->length;', text), 'missing direct path length'
+        assert re.search(r'borrowed\d+ = borrowed\d+\.f\d+\.f\d+;', text), 'missing flattened column loan'
+        assert re.search(r'S_Array_i64 \*taken = \w+\[\d+\]\.f\d+;', text), 'missing consuming field extraction'
+        for policy in POLICIES:
+            execute(emit(*policy), audit, expected=expected)
+        reuse = emit('--reuse-slots')
+        check_slots(emit('--slot-audit'), reuse)
+        check_loans(reuse, emit('--loan-audit', '--reuse-slots'))
+        if os.environ.get('SIRIUS_TEST_SANITIZERS'):
+            execute(text, audit + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'), expected=expected)
     print('PASS first-class SoA projections, independent snapshots, native ownership modes and module inference')
 
 if __name__ == '__main__':

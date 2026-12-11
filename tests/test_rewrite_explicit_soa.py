@@ -70,7 +70,7 @@ def main():
         binary = executable_path(root / 'explicit')
         source.write_text(PROGRAM, encoding='utf-8')
         def emit(*opts):
-            run_command([str(compiler), *opts, str(source), str(generated)], check=True, timeout=120)
+            run_command([str(compiler), *opts, str(source), str(generated)], capture_output=True, check=True, timeout=120)
             return generated.read_text(encoding='utf-8')
         def execute(text, flags, audit=False, expected=EXPECTED):
             generated.write_text(text, encoding='utf-8')
@@ -82,9 +82,10 @@ def main():
         soa = ()  # Explicit SoA uses the ordinary array ABI.
         for policy in POLICIES:
             text = emit(*policy)
-            assert 'soa_make_R' in text and 's_array_make(' in text
+            assert 'soa_make_R' not in text and 's_array_make(' in text
+            assert all(name not in text for name in ('soa_read_R', 'soa_set_R', 'soa_append_R', '_explicit('))
             assert 's_array_make_soa(' not in text
-            assert 'array_column_' in text and '_explicit_field_' in text
+            assert 'array_column_' not in text and 's_array_i64_read_cell(' in text
             _, n = scalar_reference(text)
             assert n == (0 if any(p in policy for p in ('--conservative-ownership', '--scope-drops')) else 1), (policy, n)
             execute(text, soa)
@@ -101,7 +102,7 @@ def main():
         (root / 'Main.sirius').write_text('import Rows alias R\n'
             'def main() -> i64\n\tlet a = SoA[R.Row]().append(R.Row(9, true))\n'
             '\tprint(R.first(a))\n\tprint(R.pick(a))\n\treturn 0\n', encoding='utf-8')
-        run_command([str(compiler), '--compile-modules', str(root), 'Main', str(generated)], check=True, timeout=120)
+        run_command([str(compiler), '--compile-modules', str(root), 'Main', str(generated)], capture_output=True, check=True, timeout=120)
         execute(generated.read_text(), soa + ('-DSIRIUS_ARC_AUDIT',), audit=True, expected=b'9\n9\n')
         prefix = 'rec Row(mass: i64, flag: bool)\nrec Empty()\n'
         for invalid in (

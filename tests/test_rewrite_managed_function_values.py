@@ -138,7 +138,7 @@ export def choose(flag: bool) -> Fn[Item, string]
 export def infer(s: string)
 	return s + "?"
 '''
-MODULE = '''import Std.FunctionalCore alias F
+MODULE = '''import Std.Functional alias F
 import Callbacks alias C
 
 def forward[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
@@ -212,14 +212,18 @@ def main():
         native()
         check_slots(generated.read_text(), plain)
 
-        # Independent audit fault: both arrays are alive, yet the selected
-        # borrowed parameter must receive the correct caller token.
+        # Independent audit fault: keep both arrays live after the call so
+        # neither transfers; the borrowed parameter must receive its caller token.
         # The escape report deliberately excludes SoA descriptors. This
         # smaller fixture uses only the two ordinary array targets.
         source.write_text(FUNCTIONS.split('\ndef choose', 1)[0] + '''def main() -> i64
 	let fs = [size, grow]
 	let f = fs[!0]
-	print(f([1], 9, [2,3])[!0])
+	let a = [1]
+	let c = [2,3]
+	print(f(a, 9, c)[!0])
+	if len(a) != 1 or len(c) != 2
+		return 1
 	return 0
 ''')
         assert emit('--escape-report').returncode == 0
@@ -237,7 +241,7 @@ def main():
         # A managed input/output can be inferred through named generic Fn
         # patterns and passed across a module boundary without an intrinsic.
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         (root/'Callbacks.sirius').write_text(LIBRARY)
         (root/'Main.sirius').write_text(MODULE)
         for policy in POLICIES:

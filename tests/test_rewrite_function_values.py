@@ -126,7 +126,7 @@ def main():
         # Ordinary generic library functions, including return inference and
         # a foreign function reference with a different scalar result type.
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         (root/'Other.sirius').write_text('''inline C """
     static double widen(int64_t x) { return (double)x + 0.5; }
 """
@@ -134,7 +134,7 @@ export extern C def widen(x: i64) -> f64
 export def twice(x: i64) -> i64
 	return x * 2
 ''')
-        (root/'Main.sirius').write_text('''import Std.FunctionalCore alias F
+        (root/'Main.sirius').write_text('''import Std.Functional alias F
 import Other alias O
 def apply(f, x)
 	return f(x)

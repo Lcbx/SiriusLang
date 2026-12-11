@@ -152,13 +152,12 @@ def main():
         match = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, S_Array_i64 \*p1\) \{', text)
         assert match, 'missing emitted replacement'
         soa, function = match.groups()
-        row = re.search(r'static inline ' + soa + r' soa_make_' + soa + r'\(size_t n, const (R\d+) \*rows\)', text)[1]
         probe = r'''
 #include <assert.h>
 int main(int argc, char **argv) {
     s_rewrite_init(argc, argv);
-    ROW value = {.f0=true,.f1=7};
-    SOA a = soa_make_SOA(1,&value);
+    bool flag = true; int64_t mass = 7;
+    SOA a = {.f0=s_array_make(1,&flag,sizeof flag,NULL,NULL), .f1=s_array_i64_make(1,&mass)};
     int64_t number = 99;
     S_Array_i64 *incoming = s_array_i64_make(1,&number);
     uint64_t identity = s_arc_audit_identity(incoming);
@@ -177,7 +176,7 @@ int main(int argc, char **argv) {
     return 0;
 }
 '''
-        probe = probe.replace('REPLACE', function).replace('SOA', soa).replace('ROW', row)
+        probe = probe.replace('REPLACE', function).replace('SOA', soa)
         probe_env = dict(env)
         probe_env.pop('SIRIUS_ARC_AUDIT_MIR_INTERVAL', None)
         execute(text[:text.index('int main(')] + probe, audit, expected=b'', execution_env=probe_env)

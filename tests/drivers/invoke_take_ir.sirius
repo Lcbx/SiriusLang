@@ -1,0 +1,53 @@
+import ir alias IR
+
+# Hand-written MIR verifies the transfer convention independently of liveness.
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let signature = IR.intern_function(IR.runtime_types(), [t, t], t)
+	let f = signature.id
+	let table = signature.table
+	let callee = IR.owned_function("concat", IR.plain_program([IR.StringConcat(2, 0, 1), IR.Return(2)], 3, "", 0), [t, t], t, [t, t, t])
+	let types = [t, t, f, t, i]
+	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.FunctionRef(2, 1)]
+	let code = prefix.append(IR.Invoke(3, [2, 0, 1], IR.TransferPositions([1, 2]))).append(IR.Constant(4, 0)).append(IR.Return(4))
+	let entry = IR.owned_function("main", IR.plain_program(code, 5, "", 0), [], i, types)
+	# Explicit dynamic transfers no longer constrain target conventions.
+	let raw = IR.plain_module([entry, callee, callee], 0, table, "", 0)
+	if IR.verify_module(raw) != ""
+		return 1
+	let inferred = IR.infer_borrows(IR.elaborate_ownership(raw))
+	if IR.verify_module(inferred) != ""
+		return 2
+	for target in 1..3
+		for arg in 0..2
+			if IR.borrow_owner(inferred.functions[!target].borrows, arg) < 0
+				return 3
+	# Invalid handle/operand position, duplicate or empty transfer metadata.
+	for positions in [[0], [3], [-1], [1, 1], Array[i64]()]
+		var invalid = raw
+		invalid.functions[!0].body.instructions[!3] = IR.Invoke(3, [2, 0, 1], IR.TransferPositions(positions))
+		if IR.verify_module(invalid) == ""
+			return 4
+	var repeated = raw
+	repeated.functions[!0].body.instructions[!3] = IR.Invoke(3, [2, 0, 0], IR.TransferPositions([1]))
+	if IR.verify_module(repeated) == ""
+		return 5
+	var destination = raw
+	destination.functions[!0].body.instructions[!3] = IR.Invoke(0, [2, 0, 1], IR.TransferPositions([1]))
+	if IR.verify_module(destination) == ""
+		return 6
+	var live = raw
+	live.functions[!0].body.instructions = prefix.append(IR.Invoke(3, [2, 0, 1], IR.TransferPositions([1]))).append(IR.Output(0, IR.Text(), false)).append(IR.Constant(4, 0)).append(IR.Return(4))
+	if IR.verify_module(live) != "main: undefined input slot"
+		return 7
+	# A compatible target may borrow a transferred argument.
+	let borrowed = IR.Function("borrowed", IR.plain_program([IR.StringConcat(2, 0, 1), IR.ReturnTake(2, [1, 2])], 3, "", 0), [t, t], t, [t, t, t], [0, -1, -1])
+	var mixed = raw
+	mixed.functions[!2] = borrowed
+	if IR.verify_module(mixed) != ""
+		return 8
+	mixed.functions[!0].body.instructions[!3] = IR.Invoke(3, [2, 0, 1], IR.TransferPositions([2]))
+	if IR.verify_module(mixed) != ""
+		return 9
+	return 0

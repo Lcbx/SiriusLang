@@ -58,9 +58,9 @@ The second command compiles the compiler's own source graph. The single-file CLI
 
 Rank-one numerical arrays support scalar and singleton broadcasting, bounded expression fusion and guarded buffer reuse. Explicit `SoA[Record]` has independently counted columns and zero-copy projections; ordinary `Array` remains row-oriented. `Dict` is unordered; `OrderedDict` is not implemented.
 
-Linked modules support named generics and blind structural specialization. Named noncapturing `Fn` values enable ordinary generic array transformations in [`Std.FunctionalCore`](stdlib/Std/FunctionalCore.sirius); `map_intrinsic` remains a broadcasting reference. The library uses an explicit source root.
+Linked modules support named generics and blind structural specialization. Contextually specialized noncapturing `Fn` values enable ordinary generic array transformations in [`Std.Functional`](stdlib/Std/Functional.sirius); `map_intrinsic` remains a broadcasting reference. The library uses an explicit source root.
 
-Important gaps include MIR interpretation, multidimensional arrays, generic function references, general generics and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
+Important gaps include MIR interpretation, multidimensional arrays, unconstrained generic function references, generic records and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
 
 ## Repository map
 
@@ -73,7 +73,7 @@ Important gaps include MIR interpretation, multidimensional arrays, generic func
 | [`tools/`](tools/) | Python build, test, bootstrap and profiling utilities |
 | [`benchmarks/`](benchmarks) | Workloads and [benchmark protocols](benchmarks/README.md) |
 | [`examples/`](examples/) | Six verified examples plus older programs awaiting porting; see the [example index](examples/README.md) |
-| [`stdlib/`](stdlib/) | Provisional `Std.FunctionalCore` and historical modules awaiting porting |
+| [`stdlib/`](stdlib/) | `Std.Functional` and historical modules awaiting porting |
 | [`docs/`](docs/) | Current implementation and tooling references |
 
 Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius` → C11. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.

@@ -113,7 +113,7 @@ def main():
         root = Path(td)
         source, generated = root/'reuse.sirius', root/'reuse.c'
         source.write_text(SOURCE, encoding='utf-8')
-        run_command([str(compiler), str(source), str(generated)], check=True, timeout=120)
+        run_command([str(compiler), str(source), str(generated)], check=True, capture_output=True, timeout=120)
         text = generated.read_text(encoding='utf-8')
         kernel = re.search(r'static inline S_Array_i64 \*(f\d+)\(S_Array_i64 \*p0, S_Array_i64 \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
         assert kernel, 'missing emitted fused kernel'

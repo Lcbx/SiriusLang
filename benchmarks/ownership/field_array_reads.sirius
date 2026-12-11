@@ -1,0 +1,14 @@
+rec Part(numbers: Array[i64], texts: Array[string])
+rec Box(part: Part)
+def sum(b: Box, n: i64) -> i64
+	var total = 0
+	for i in 0..n
+		total += b.part.numbers[!i]
+	return total
+def main() -> i64
+	var a = Array[i64].with_capacity(1000)
+	for i in 0..1000
+		a = a.append(i)
+	let b = Box(Part(a, [str(10)]))
+	print(sum(b, 1000))
+	return 0

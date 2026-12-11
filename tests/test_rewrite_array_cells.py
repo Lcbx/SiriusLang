@@ -180,7 +180,7 @@ def main():
         source, generated, binary = root/'main.sirius', root/'main.c', executable_path(root/'native')
         source.write_text(PROGRAM)
         def emit(*opts):
-            run_command([compiler, *opts, source, generated], check=True, timeout=90)
+            run_command([compiler, *opts, source, generated], check=True, capture_output=True, timeout=90)
             return generated.read_text()
         def native(text, flags, expected=EXPECTED, trap=None):
             generated.write_text(text)

@@ -1,0 +1,115 @@
+import ir alias IR
+import lower alias Lower
+
+# The source expansion must use ordinary MIR, including explicit transfer
+# of fresh managed cells even before last-use ownership optimization.
+def source_gathers() -> bool
+	let source = "rec Row(a: i64, b: string, c: Array[i64])\nrec Box(rows: SoA[Row])\ndef gather(p: Box, i: i64) -> Row\n\treturn p.rows[!i]\ndef main() -> i64\n\treturn 0\n"
+	let raw = Lower.lower(source)
+	if raw.error != "" or IR.verify_module(raw) != ""
+		print(raw.error)
+		return false
+	let f = raw.functions[!0]
+	let audit = IR.slot_audit_plan(f, IR.call_signatures(raw.functions), raw.type_table)
+	if audit.error != ""
+		print(audit.error)
+		return false
+	var reads = 0
+	var constructs = 0
+	for pc in 0..len(f.body.instructions)
+		let tag = IR.Instruction.index(f.body.instructions[!pc])
+		if tag == IR.Instruction.index(IR.ArrayRead)
+			return false
+		if tag == IR.Instruction.index(IR.FieldArrayRead)
+			reads += 1
+		if tag == IR.Instruction.index(IR.MakeRecord)
+			constructs += 1
+			if len(audit.steps[!pc].consumes) != 2
+				return false
+	return reads == 3 and constructs == 1
+
+# Optional gathering must use the same column reads, not an opaque ArrayGet.
+# Both paths define the same result and only the hit path owns a row.
+def optional_gathers() -> bool
+	let source = "rec Row(a: i64, b: string, c: Array[i64])\nrec Box(rows: SoA[Row])\ndef gather(p: Box, i: i64) -> Optional[Row]\n\treturn p.rows[?i]\ndef main() -> i64\n\treturn 0\n"
+	let raw = Lower.lower(source)
+	if raw.error != "" or IR.verify_module(raw) != ""
+		print(raw.error)
+		return false
+	let f = raw.functions[!0]
+	let audit = IR.slot_audit_plan(f, IR.call_signatures(raw.functions), raw.type_table)
+	if audit.error != ""
+		print(audit.error)
+		return false
+	var reads = 0
+	var some = 0
+	var none = 0
+	var branches = 0
+	var lengths = 0
+	for pc in 0..len(f.body.instructions)
+		let instruction = f.body.instructions[!pc]
+		let tag = IR.Instruction.index(instruction)
+		if tag == IR.Instruction.index(IR.ArrayGet) or tag == IR.Instruction.index(IR.ArrayRead) or tag == IR.Instruction.index(IR.ReadField)
+			return false
+		if tag == IR.Instruction.index(IR.FieldArrayRead)
+			reads += 1
+		if tag == IR.Instruction.index(IR.Branch)
+			branches += 1
+		if tag == IR.Instruction.index(IR.ArrayLength)
+			lengths += 1
+		if tag == IR.Instruction.index(IR.MakeOptional)
+			if len(audit.steps[!pc].consumes) == 1
+				some += 1
+			else
+				none += 1
+	return reads == 3 and some == 1 and none == 1 and branches == 2 and lengths == 1
+
+# Exercise the final verified CFG facts directly. These are valid typed MIR
+# programs, not source patterns; the ordinary reads must remain checked
+# whenever another edge, index or extent could invalidate normalization.
+def group_count(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, parameters: Array[i64], wanted: i64) -> bool
+	let f = IR.owned_function("reads", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let prepared = IR.prepare_emission_with_kernels(IR.plain_module([f, entry], 1, table, "", 0), false, false, false, true)
+	if prepared.layout.error != ""
+		print(prepared.layout.error)
+		return false
+	return len(prepared.layout.bounds[!0].reads) == wanted
+
+def main() -> i64
+	if not source_gathers()
+		return 1
+	if not optional_gathers()
+		return 10
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", i), IR.RecordField("b", i)])
+	let soa = IR.intern_soa(row.table, row.id)
+	let arr = IR.find_array(soa.table, i)
+	let ordinary = IR.intern_record(soa.table, [IR.RecordField("a", arr), IR.RecordField("b", arr)])
+	let table = ordinary.table
+	let types = [soa.id, i, i, i, b]
+	let params = [soa.id, i]
+	let first = IR.FieldArrayRead(2, 0, 1, [0])
+	let second = IR.FieldArrayRead(3, 0, 1, [1])
+	let code: Array[IR.Instruction] = [first, second, IR.Return(3)]
+	if not group_count(code, types, table, params, 1)
+		return 2
+	# Different ordinary arrays cannot share an extent proof.
+	if not group_count(code, [ordinary.id, i, i, i, b], table, [ordinary.id, i], 0)
+		return 3
+	# Repeated reads of exactly one ordinary array can share it.
+	if not group_count([first, IR.FieldArrayRead(3, 0, 1, [0]), IR.Return(3)], [ordinary.id, i, i, i, b], table, [ordinary.id, i], 1)
+		return 4
+	if not group_count([IR.FieldArrayRead(1, 0, 1, [0]), second, IR.Return(3)], types, table, params, 0)
+		return 5
+	if not group_count([first, IR.FieldArrayRead(3, 0, 2, [1]), IR.Return(3)], types, table, params, 0)
+		return 6
+	if not group_count([first, IR.Constant(1, -1), second, IR.Return(3)], types, table, params, 0)
+		return 7
+	# A branch can skip the first read, even though the reads are adjacent.
+	if not group_count([IR.Constant(4, 1), IR.Branch(4, 3), first, second, IR.Return(3)], types, table, params, 0)
+		return 8
+	if not group_count([first, IR.FieldUpdate(0, [0], IR.FieldReplace(), 1, 2, IR.NoTransfer()), second, IR.Return(3)], types, table, params, 0)
+		return 9
+	return 0

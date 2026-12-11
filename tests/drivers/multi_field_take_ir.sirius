@@ -1,0 +1,49 @@
+import ir alias IR
+import emit_c alias Emit
+
+# Direct MIR also exercises ordinary records, not just SoA source lowering.
+def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
+	let f = IR.owned_function("project", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let raw = IR.plain_module([f, entry], 1, table, "", 0)
+	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	if prepared.layout.error != ""
+		print(prepared.layout.error)
+		return false
+	return len(prepared.layout.bounds[!0].field_takes) == wanted
+
+def main() -> i64
+	let t = IR.TYPE_STRING
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", t), IR.RecordField("b", t), IR.RecordField("c", t)])
+	let r = record.id
+	let types = [r, b, t, t, i]
+	let parameters = [r, b]
+	let first: IR.Instruction = IR.ReadField(2, 0, 0, false)
+	let last: IR.Instruction = IR.ReadField(3, 0, 1, true)
+	let suffix: Array[IR.Instruction] = [IR.Constant(4, 0), IR.Return(4)]
+	if not group_count([first, last, suffix[!0], suffix[!1]], types, parameters, record.table, 1)
+		return 1
+	# The same field may be read repeatedly, but it cannot be moved twice.
+	if not group_count([first, IR.ReadField(3, 0, 0, true), suffix[!0], suffix[!1]], types, parameters, record.table, 0)
+		return 2
+	# A branch may enter at the final extraction without the first move.
+	if not group_count([IR.Branch(1, 2), first, last, suffix[!0], suffix[!1]], types, parameters, record.table, 0)
+		return 3
+	if not group_count([first, IR.Output(2, IR.Text(), false), last, suffix[!0], suffix[!1]], types, parameters, record.table, 0)
+		return 4
+	if not group_count([first, IR.ReadField(3, 0, 1, false), suffix[!0], suffix[!1]], types, parameters, record.table, 0)
+		return 5
+	# Two distinct fields own the same string, and the unused third field
+	# must still release its independent credit when the record is consumed.
+	let code: Array[IR.Instruction] = [IR.StringConstant(0, "shared"), IR.StringConstant(1, "unused"), IR.MakeRecord(2, r, [0, 0, 1], IR.TransferPositions([1, 2])), IR.ReadField(3, 2, 0, false), IR.ReadField(4, 2, 1, true), IR.Output(3, IR.Text(), false), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)]
+	let f = IR.owned_function("main", IR.plain_program(code, 6, "", 0), [], i, [t, t, r, t, t, i])
+	let raw = IR.plain_module([f], 0, record.table, "", 0)
+	let emitted = Emit.emit_conservative(raw)
+	if emitted.error != ""
+		print(emitted.error)
+		return 6
+	if not write_text(arguments()[!1], emitted.code)
+		return 7
+	return 0

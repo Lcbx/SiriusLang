@@ -236,7 +236,7 @@ def factorial(n, acc = 1)
 - Evaluation is strict (eager).
 - Higher-order functions (`map`, `reduce`, `filter`, and similar) specialize statically. Passing a lambda does not require heap allocation; implementation strategies are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Functions and lambdas are first-class values with concrete function types `Fn[parameters..., return]`, determined by parameter types and return type, not by implementation identity. Every `Fn` is pure (see Callback purity below). Lambda parameter types are specialized from a contextual `Fn` type where one exists; otherwise annotate them.
-- Function references do not require scalar signatures; parameters and results are ordinary supported value types. See the [implemented subset](docs/LANGUAGE_SUBSET.md#noncapturing-function-values) for current syntax and restrictions.
+- Generic function references specialize statically when their input parameter types are determined by a concrete `Fn` context or by the other arguments to a typed higher-order function. Result types are checked or inferred without executing the callback; a function value itself always has a single concrete signature. Function references do not require scalar signatures; parameters and results are ordinary supported value types. See the [implemented subset](docs/LANGUAGE_SUBSET.md#noncapturing-function-values) for current syntax and restrictions.
 - **Two kinds of function value (proposed, D2).**
   - A *function reference* is a named function or a noncapturing lambda. It is an unowned reference and can be stored in records and arrays, returned, and passed anywhere an `Fn` is expected.
   - A *scoped closure* is a lambda or nested `def` that reads surrounding local bindings. Captures are taken **by value**: the closure sees a snapshot of the captured bindings at the point it is formed, so no aliasing is possible. A scoped closure may only be passed as an argument to a parameter of type `Fn` (and forwarded onward as such an argument). It cannot be stored in a record, array, or `var`, returned, or converted to a function reference; the compiler rejects those uses statically. The rule is a property of the program, not of an optimization.
@@ -379,10 +379,10 @@ patterns. Repeated occurrences of a named parameter must agree on one
 canonical type. Type parameters are local to the function, and may be used in
 its annotations and typed constructors. This is static specialization, not
 runtime type reflection. Named and omitted parameter annotations may coexist.
-Initially named parameters must be inferable from arguments and named generic
-functions require an explicit return annotation. General concrete-body return
-inference, explicitly supplied type arguments and generic record declarations
-are separate work.
+Named parameters must be inferable from arguments. Return annotations are
+optional for named and blind generic functions; omitted results are inferred
+from their concrete bodies. Explicitly supplied type arguments and generic
+record declarations remain separate design work.
 
 - Structural compatibility is checked at compile time. Functions specialize for concrete argument types; implementation-specific caching and layout specialization are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Constraints are named capabilities such as `Eq`, `Hash`, `Ord`, `Num`, and `Format`. They give early, readable errors and are satisfied **structurally**, by the existence of the required operations, with no `impl` declarations (provisional; section 14). `Format` means a type has `str` (section 9).
@@ -496,7 +496,7 @@ resolved named scalar function (including imported functions and C externals),
 concrete `i64`, `f64` or `bool` signatures, and at least one rank-one ordinary
 array. Scalar and singleton broadcasting follow the arithmetic rules. The
 reference spelling is callback-first. The ordinary generic library
-`Std.FunctionalCore.map(values, callback)` accepts concrete `Fn` values and
+`Std.Functional.map(values, callback)` accepts concrete `Fn` values and
 constructs its own typed result, including for empty inputs, using named type
 parameters (`Array[T]`, `Fn[T, R]` and `Array[R]`). The provisional
 `Fn.result_type(callback)` query has been removed; named generic parameters

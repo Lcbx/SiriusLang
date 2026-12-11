@@ -17,7 +17,12 @@ from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
 def program(size, passes, soa, workload):
     collection = 'SoA[Row]' if soa else 'Array[Row]'
     access = 'a.mass[!i]' if soa else 'a[!i].mass'
-    if workload == 'row-scan':
+    bounds = '0..len(a)'
+    if workload == 'optional-row-scan':
+        # Two valid traversals (negative and nonnegative indices), then misses.
+        bounds = '-len(a)..2 * len(a)'
+        loop = '\t\tlet row = a[?i] or Row(0, 0, 0)\n\t\tresult += row.x + row.mass + row.z'
+    elif workload == 'row-scan':
         loop = '\t\tlet row = a[!i]\n\t\tresult += row.x + row.mass + row.z'
     else:
         loop = f'\t\tresult += {access}'
@@ -31,7 +36,7 @@ def build(n: i64) -> {collection}
 	return a
 def scan(a: {collection}) -> i64
 	var result = 0
-	for i in 0..len(a)
+	for i in {bounds}
 {loop}
 	return result
 def main() -> i64
@@ -48,6 +53,7 @@ def main():
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
+    p.add_argument('--include-optional', action='store_true', help='also measure optional row reads with negative, positive and missing indices')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
     if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
@@ -63,9 +69,12 @@ def main():
         root = Path(td)
         runtime = root / 'runtime.o'
         run([*common, '-c', RUNTIME_C, '-o', runtime])
-        for workload in ('build', 'row-scan', 'column-scan'):
+        workloads = ('build', 'row-scan', 'column-scan')
+        if args.include_optional:
+            workloads += ('optional-row-scan',)
+        for workload in workloads:
             total = args.size * (args.size - 1) // 2
-            wanted = args.size if workload == 'build' else args.passes * total * (4 if workload == 'row-scan' else 1)
+            wanted = args.size if workload == 'build' else args.passes * total * ({'row-scan': 4, 'optional-row-scan': 8}.get(workload, 1))
             variants = []
             for soa in (False, True):
                 name = 'soa' if soa else 'aos'

@@ -288,7 +288,10 @@ def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUp
 	var path = Array[i64]()
 	for j in 0..len(reversed)
 		path = path.append(reversed[!len(reversed) - 1 - j])
-	if IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path) != checked.types[!update.left - node_base]
+	var kind: IR.FieldUpdateKind = IR.FieldAppend()
+	if Parser.kind_is(update.kind, Parser.DictInsert())
+		kind = IR.FieldInsert()
+	if IR.field_update_type(checked.type_table, checked.types[!owner - node_base], path, kind) != checked.types[!update.left - node_base]
 		return none
 	return FieldUpdatePattern(owner, path, skipped.append(rhs))
 
@@ -328,7 +331,7 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 	var path = Array[i64]()
 	for j in 0..len(reversed)
 		path = path.append(reversed[!len(reversed) - 1 - j])
-	let type = IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path)
+	let type = IR.field_update_type(checked.type_table, checked.types[!owner - node_base], path, IR.FieldReplace())
 	if not IR.is_array(checked.type_table, type) or type != checked.types[!leaf - node_base]
 		return none
 	# Work from leaf to root. A read may be needed to obtain an old element
@@ -347,12 +350,59 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 			skipped = skipped.append(read)
 	return FieldUpdatePattern(owner, path, skipped)
 
+# Direct checked reads of field-only expressions rooted at a binding. The
+# parser's mutable-target paths are deliberately excluded: they can have
+# reverse writebacks. All skipped expression nodes must have one syntactic
+# use and no conversion. Expressions cannot reassign the root binding.
+def direct_field_array_access(checked: Semantic.Checked, id: i64, uses: Array[i64], start: i64) -> FieldUpdatePattern
+	let none = FieldUpdatePattern(-1, [], [])
+	let node_base = checked.node_base
+	let nodes = checked.parsed.nodes
+	let read = nodes[!id - node_base]
+	var child = read.left
+	var reversed = Array[i64]()
+	var skipped = Array[i64]()
+	while Parser.kind_is(nodes[!child - node_base].kind, Parser.FieldRead()) or Parser.kind_is(nodes[!child - node_base].kind, Parser.ColumnReceiver())
+		let field = nodes[!child - node_base]
+		if field.scope != read.scope or uses[!child - start] != 1 or not no_conversion(checked, child)
+			return none
+		reversed = reversed.append(checked.references[!child - node_base])
+		skipped = skipped.append(child)
+		child = field.left
+	if len(reversed) == 0
+		return none
+	var owner = child
+	if Parser.kind_is(nodes[!child - node_base].kind, Parser.Variable())
+		if uses[!child - start] != 1 or not no_conversion(checked, child)
+			return none
+		owner = checked.references[!child - node_base]
+		skipped = skipped.append(child)
+	let root = nodes[!owner - node_base]
+	if not Parser.kind_is(root.kind, Parser.Binding()) and not Parser.kind_is(root.kind, Parser.MutableBinding()) and not Parser.kind_is(root.kind, Parser.Parameter())
+		return none
+	var path = Array[i64]()
+	for j in 0..len(reversed)
+		path = path.append(reversed[!len(reversed) - 1 - j])
+	let type = IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path)
+	if not IR.is_array(checked.type_table, type)
+		return none
+	if Parser.kind_is(read.kind, Parser.Length())
+		if type != checked.types[!read.left - node_base]
+			return none
+	else
+		var result = checked.types[!id - node_base]
+		if Parser.kind_is(read.kind, Parser.ArrayGet())
+			result = IR.optional_payload(checked.type_table, result)
+		if IR.array_element(checked.type_table, type) != result
+			return none
+	return FieldUpdatePattern(owner, path, skipped)
+
 # Fresh literals and record constructors have one syntactic parent. Their
 # owned credits need not survive construction of that parent or its binding.
 def fresh_container_or_record(checked: Semantic.Checked, id: i64) -> bool
 	let node_base = checked.node_base
 	let kind = checked.parsed.nodes[!id - node_base].kind
-	return no_conversion(checked, id) and (Parser.kind_is(kind, Parser.ArrayLiteral()) or Parser.kind_is(kind, Parser.DictLiteral()) or (Parser.kind_is(kind, Parser.Call()) and (checked.constructor_calls.get(id) or Semantic.Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE))
+	return no_conversion(checked, id) and (Parser.kind_is(kind, Parser.ArrayLiteral()) or Parser.kind_is(kind, Parser.DictLiteral()) or Parser.kind_is(kind, Parser.RecordLiteral()) or (Parser.kind_is(kind, Parser.Call()) and (checked.constructor_calls.get(id) or Semantic.Constructor(IR.NO_TYPE, [])).type != IR.NO_TYPE))
 
 # String addition is a pure, byte-preserving operation. Expression children
 # have a single syntactic parent; never absorb a converted value or cross a
@@ -397,7 +447,101 @@ def column_owner(checked: Semantic.Checked, receiver: Parser.Node, direct_reads:
 		return checked.references[!input - node_base]
 	return input
 
-def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i64, slots: Array[i64], slot_count: i64) -> IR.Program
+# A row gather is just an owned read from each physical column followed by
+# ordinary record construction. The fresh managed cells transfer directly.
+def gather_row(table: IR.TypeTable, row: i64, dst: i64, owner: i64, index: i64, path: Array[i64], cells: Array[i64]) -> Array[IR.Instruction]
+	var code = Array[IR.Instruction]()
+	var takes = Array[i64]()
+	for j in 0..len(cells)
+		code = code.append(IR.FieldArrayRead(cells[!j], owner, index, path.append(j)))
+		if IR.has_managed_children(table, table.entries[!row].fields[!j].type)
+			takes = takes.append(j)
+	var ownership: IR.OperandOwnership = IR.NoTransfer()
+	if len(takes) != 0
+		ownership = IR.TransferPositions(takes)
+	return code.append(IR.MakeRecord(dst, row, cells, ownership))
+
+# Stage the row fields before mutating any column. Each checked replacement
+# preserves the common extent; the first one checks the index before CoW.
+# Fresh managed cells carry independent credits into ordinary field updates.
+def scatter_row(table: IR.TypeTable, row: i64, owner: i64, index: i64, path: Array[i64], item: i64, cells: Array[i64]) -> Array[IR.Instruction]
+	var code = Array[IR.Instruction]()
+	for j in 0..len(cells)
+		code = code.append(IR.ReadField(cells[!j], item, j, false))
+	for j in 0..len(cells)
+		var ownership: IR.OperandOwnership = IR.NoTransfer()
+		if IR.has_managed_children(table, table.entries[!row].fields[!j].type)
+			ownership = IR.TransferPositions([2])
+		code = code.append(IR.FieldUpdate(owner, path.append(j), IR.FieldReplace(), index, cells[!j], ownership))
+	return code
+
+# Construct a logical SoA only from complete ordinary columns. The shared
+# record constructor checks the equal-length invariant before installing them.
+def make_columns(dst: i64, type: i64, columns: Array[i64]) -> IR.Instruction
+	var takes = Array[i64]()
+	for j in 0..len(columns)
+		takes = takes.append(j)
+	return IR.MakeRecord(dst, type, columns, IR.TransferPositions(takes))
+
+# Stage the row and extract all columns before growth. The last projection
+# consumes the owned receiver, so temporary projection credits cannot force
+# detachment of otherwise unique buffers. No unequal-length SoA is live.
+def append_row(table: IR.TypeTable, type: i64, dst: i64, receiver: i64, item: i64, temporaries: Array[i64]) -> Array[IR.Instruction]
+	let row = IR.array_element(table, type)
+	let fields = table.entries[!row].fields
+	let count = len(fields)
+	var code = Array[IR.Instruction]()
+	var columns = Array[i64]()
+	for j in 0..count
+		code = code.append(IR.ReadField(temporaries[!j], item, j, false))
+	for j in 0..count
+		let column = temporaries[!count + j]
+		columns = columns.append(column)
+		code = code.append(IR.ReadField(column, receiver, j, j == count - 1))
+	for j in 0..count
+		let column = columns[!j]
+		code = code.append(IR.ArrayAppendTake(column, column, temporaries[!j], IR.has_managed_children(table, fields[!j].type)))
+	return code.append(make_columns(dst, type, columns))
+
+# Decompose owned enclosing records, grow the leaf, then rebuild from
+# the inside out. The selected child is always the consuming projection.
+rec AppendLevel(owner: i64, type: i64, fields: Array[i64])
+
+def append_nested_row(table: IR.TypeTable, root_type: i64, owner: i64, path: Array[i64], item: i64, temporaries: Array[i64]) -> Array[IR.Instruction]
+	var leaf_type = root_type
+	for field in path
+		leaf_type = IR.storage_field_type(table, leaf_type, field)
+	var offset = 2 * len(IR.storage_fields(table, leaf_type))
+	var code = Array[IR.Instruction]()
+	var levels = Array[AppendLevel]()
+	var receiver = owner
+	var type = root_type
+	for field in path
+		let descriptors = IR.storage_fields(table, type)
+		var fields = Array[i64]()
+		for j in 0..len(descriptors)
+			fields = fields.append(temporaries[!offset + j])
+			if j != field
+				code = code.append(IR.ReadField(fields[!j], receiver, j, false))
+		let child = fields[!field]
+		code = code.append(IR.ReadField(child, receiver, field, true))
+		levels = levels.append(AppendLevel(receiver, type, fields))
+		offset += len(fields)
+		receiver = child
+		type = descriptors[!field].type
+	for instruction in append_row(table, leaf_type, receiver, receiver, item, temporaries)
+		code = code.append(instruction)
+	for j in 0..len(levels)
+		let level = levels[!len(levels) - 1 - j]
+		let descriptors = IR.storage_fields(table, level.type)
+		var takes = Array[i64]()
+		for k in 0..len(descriptors)
+			if IR.has_managed_children(table, descriptors[!k].type)
+				takes = takes.append(k)
+		code = code.append(IR.MakeRecord(level.owner, level.type, level.fields, IR.TransferPositions(takes)))
+	return code
+
+def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i64, slots: Array[i64], slot_count: i64, row_cells: Dict[i64, Array[i64]]) -> IR.Program
 	let node_base = checked.node_base
 	let parsed = checked.parsed
 	let source = parsed.source
@@ -410,10 +554,36 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 		if conversion.type != IR.NO_TYPE
 			redirects = redirects.insert(id, function.end + len(extra_types))
 			extra_types = extra_types.append(conversion.type)
+	var field_reads = Dict[i64, FieldUpdatePattern]()
+	var read_candidates = Array[i64]()
+	for i in function.start..function.end
+		let node = parsed.nodes[!i - node_base]
+		if Parser.kind_is(node.kind, Parser.ArrayRead()) or (Parser.kind_is(node.kind, Parser.ArrayGet()) and IR.is_soa(checked.type_table, checked.types[!node.left - node_base])) or (Parser.kind_is(node.kind, Parser.Length()) and node.left == i - 1)
+			let receiver = parsed.nodes[!node.left - node_base]
+			if Parser.kind_is(receiver.kind, Parser.FieldRead()) and IR.is_array(checked.type_table, checked.types[!node.left - node_base])
+				read_candidates = read_candidates.append(i)
+			elif Parser.kind_is(receiver.kind, Parser.ColumnReceiver()) and (Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(parsed.nodes[!receiver.left - node_base].kind, Parser.FieldRead()))
+				read_candidates = read_candidates.append(i)
+	var uses = Array[i64]()
+	if len(read_candidates) != 0
+		for i in function.start..function.end
+			uses = uses.append(0)
+		for i in function.start..function.end
+			let node = parsed.nodes[!i - node_base]
+			if node.left >= function.start and node.left < function.end
+				uses[!node.left - function.start] += 1
+			if node.right >= function.start and node.right < function.end
+				uses[!node.right - function.start] += 1
 	var direct_reads = Dict[i64, i64]()
 	var direct_updates = Dict[i64, i64]()
 	var field_updates = Dict[i64, FieldUpdatePattern]()
 	var skipped_fields = Dict[i64, bool]()
+	for i in read_candidates
+		let read = direct_field_array_access(checked, i, uses, function.start)
+		if read.owner >= 0
+			field_reads = field_reads.insert(i, read)
+			for skip in read.skipped
+				skipped_fields = skipped_fields.insert(skip, true)
 	var concat_children = Dict[i64, bool]()
 	var concat_roots = Dict[i64, bool]()
 	for i in function.start..function.end
@@ -464,6 +634,9 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if owner >= 0
 					direct_reads = direct_reads.insert(receiver, owner)
 	var starts = Array[i64]()
+	# Synthetic expression branches share the existing remapper. Their target
+	# IDs follow the parser's inclusive end sentinel, never overlap source nodes.
+	var internal_targets = Array[i64]()
 	for i in function.start..function.end
 		starts = starts.append(len(instructions))
 		let node = parsed.nodes[!i - node_base]
@@ -533,6 +706,9 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.ArrayElement
 				if IR.is_dict(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.DictKey(i, node.left, node.right))
+				elif len(row_cells.get(i) or Array[i64]()) != 0
+					for instruction in gather_row(checked.type_table, checked.types[!i - node_base], i, node.left, node.right, [], row_cells[!i])
+						instructions = instructions.append(instruction)
 				else
 					instructions = instructions.append(IR.ArrayRead(i, node.left, node.right, false))
 			Parser.DictLiteral
@@ -563,15 +739,61 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				var inputs = Array[i64]()
 				for index in 0..len(reversed)
 					inputs = inputs.append(input_slot(reversed[!len(reversed) - 1 - index], redirects))
-				instructions = instructions.append(IR.MakeArray(i, inputs, IR.NoTransfer()))
+				let columns = row_cells.get(i) or Array[i64]()
+				if len(columns) != 0
+					for column in columns
+						instructions = instructions.append(IR.MakeArray(column, [], IR.NoTransfer()))
+					instructions = instructions.append(make_columns(i, checked.types[!i - node_base], columns))
+				else
+					instructions = instructions.append(IR.MakeArray(i, inputs, IR.NoTransfer()))
 			Parser.ArrayRead | Parser.ArrayGet
 				var input = direct_reads.get(node.left) or node.left
 				if Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.ArrayTarget()) or Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
 					input = checked.references[!input - node_base]
 				let receiver = parsed.nodes[!node.left - node_base]
-				if Parser.kind_is(receiver.kind, Parser.ColumnReceiver())
+				let field_read = field_reads.get(i) or FieldUpdatePattern(-1, [], [])
+				let cells = row_cells.get(i) or Array[i64]()
+				if len(cells) != 0
+					var owner = input
+					var path = Array[i64]()
+					if field_read.owner >= 0
+						owner = field_read.owner
+						path = field_read.path
+					if Parser.kind_is(node.kind, Parser.ArrayGet())
+						let row = IR.optional_payload(checked.type_table, checked.types[!i - node_base])
+						let count = len(checked.type_table.entries[!row].fields)
+						let length = cells[!count]
+						let lower = cells[!count + 1]
+						let valid = cells[!count + 2]
+						let value = cells[!count + 3]
+						let absent = function.end + 1 + len(internal_targets)
+						let done = absent + 1
+						# Signed indices in [-length, length) are valid, including
+						# negative indices. Never negate the supplied index (INT64_MIN).
+						instructions = instructions.append(IR.ArrayLength(length, owner, path.append(0)))
+						instructions = instructions.append(IR.Negate(lower, length))
+						instructions = instructions.append(IR.Compare(valid, node.right, lower, ">="))
+						instructions = instructions.append(IR.Branch(valid, absent))
+						instructions = instructions.append(IR.Compare(valid, node.right, length, "<"))
+						instructions = instructions.append(IR.Branch(valid, absent))
+						var fields = Array[i64]()
+						for j in 0..count
+							fields = fields.append(cells[!j])
+						for instruction in gather_row(checked.type_table, row, value, owner, node.right, path, fields)
+							instructions = instructions.append(instruction)
+						instructions = instructions.append(IR.MakeOptional(i, value, IR.has_managed_children(checked.type_table, row)))
+						instructions = instructions.append(IR.Jump(done))
+						internal_targets = internal_targets.append(len(instructions))
+						instructions = instructions.append(IR.MakeOptional(i, -1, false))
+						internal_targets = internal_targets.append(len(instructions))
+					else
+						for instruction in gather_row(checked.type_table, checked.types[!i - node_base], i, owner, node.right, path, cells)
+							instructions = instructions.append(instruction)
+				elif field_read.owner >= 0
+					instructions = instructions.append(IR.FieldArrayRead(i, field_read.owner, node.right, field_read.path))
+				elif Parser.kind_is(receiver.kind, Parser.ColumnReceiver())
 					let owner = column_owner(checked, receiver, direct_reads)
-					instructions = instructions.append(IR.ColumnRead(i, owner, node.right, checked.references[!node.left - node_base]))
+					instructions = instructions.append(IR.FieldArrayRead(i, owner, node.right, [checked.references[!node.left - node_base]]))
 				elif IR.is_dict(checked.type_table, checked.types[!input - node_base])
 					if Parser.kind_is(node.kind, Parser.ArrayGet())
 						instructions = instructions.append(IR.DictGet(i, input, node.right, false))
@@ -585,7 +807,19 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				let owner = direct_updates.get(i) or -1
 				let field_update = field_updates.get(i) or FieldUpdatePattern(-1, [], [])
 				if field_update.owner >= 0
-					instructions = instructions.append(IR.FieldUpdate(field_update.owner, field_update.path, IR.FieldAppend(), -1, input_slot(node.right, redirects), IR.NoTransfer()))
+					if IR.is_soa(checked.type_table, checked.types[!i - node_base])
+						for instruction in append_nested_row(checked.type_table, checked.types[!field_update.owner - node_base], field_update.owner, field_update.path, input_slot(node.right, redirects), row_cells[!i])
+							instructions = instructions.append(instruction)
+					else
+						instructions = instructions.append(IR.FieldUpdate(field_update.owner, field_update.path, IR.FieldAppend(), -1, input_slot(node.right, redirects), IR.NoTransfer()))
+				elif IR.is_soa(checked.type_table, checked.types[!i - node_base])
+					var receiver = node.left
+					var dst = i
+					if owner >= 0
+						receiver = owner
+						dst = owner
+					for instruction in append_row(checked.type_table, checked.types[!i - node_base], dst, receiver, input_slot(node.right, redirects), row_cells[!i])
+						instructions = instructions.append(instruction)
 				elif owner >= 0
 					instructions = instructions.append(IR.ArrayAppendTake(owner, owner, input_slot(node.right, redirects), false))
 				else
@@ -599,26 +833,35 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if target.left >= 0 and Parser.kind_is(parsed.nodes[!target.left - node_base].kind, Parser.ColumnReceiver())
 					let receiver = parsed.nodes[!target.left - node_base]
 					let owner = column_owner(checked, receiver, direct_reads)
-					instructions = instructions.append(IR.ColumnSet(owner, index, checked.references[!target.left - node_base], input_slot(node.right, redirects)))
-				elif field_update.owner >= 0
-					instructions = instructions.append(IR.FieldUpdate(field_update.owner, field_update.path, IR.FieldReplace(), index, input_slot(node.right, redirects), IR.NoTransfer()))
+					instructions = instructions.append(IR.FieldUpdate(owner, [checked.references[!target.left - node_base]], IR.FieldReplace(), index, input_slot(node.right, redirects), IR.NoTransfer()))
 				else
 					var input = target.left
 					if input < 0
 						input = checked.references[!node.left - node_base]
 					elif Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
 						input = checked.references[!input - node_base]
-					instructions = instructions.append(IR.ArraySet(input, index, input_slot(node.right, redirects), false))
+					let item = input_slot(node.right, redirects)
+					let cells = row_cells.get(i) or Array[i64]()
+					if len(cells) != 0
+						var owner = input
+						var path = Array[i64]()
+						if field_update.owner >= 0
+							owner = field_update.owner
+							path = field_update.path
+						let row = IR.array_element(checked.type_table, checked.types[!node.left - node_base])
+						for instruction in scatter_row(checked.type_table, row, owner, index, path, item, cells)
+							instructions = instructions.append(instruction)
+					elif field_update.owner >= 0
+						instructions = instructions.append(IR.FieldUpdate(field_update.owner, field_update.path, IR.FieldReplace(), index, item, IR.NoTransfer()))
+					else
+						instructions = instructions.append(IR.ArraySet(input, index, item, false))
 			Parser.ColumnReceiver
 				instructions = instructions.append(IR.Nop())
 			Parser.FieldRead
 				var input = node.left
 				if Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
 					input = checked.references[!input - node_base]
-				if IR.is_soa(checked.type_table, checked.types[!input - node_base])
-					instructions = instructions.append(IR.ColumnProject(i, input, checked.references[!i - node_base]))
-				else
-					instructions = instructions.append(IR.ReadField(i, input, checked.references[!i - node_base], false))
+				instructions = instructions.append(IR.ReadField(i, input, checked.references[!i - node_base], false))
 			Parser.FieldTarget
 				instructions = instructions.append(IR.Nop())
 			Parser.FieldAssign
@@ -640,7 +883,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				else
 					target = checked.external_targets[!target - len(parsed.functions)]
 				instructions = instructions.append(IR.FunctionRef(i, target))
-			Parser.Call | Parser.IntrinsicCall | Parser.MapCall | Parser.FunctionInvoke
+			Parser.Call | Parser.IntrinsicCall | Parser.MapCall | Parser.FunctionInvoke | Parser.RecordLiteral
 				if IR.is_enum(checked.type_table, checked.types[!i - node_base]) and checked.references[!i - node_base] < -1
 					instructions = instructions.append(IR.EnumConstant(i, -checked.references[!i - node_base] - 2))
 					continue
@@ -658,7 +901,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					var inputs = [checked.references[!i - node_base]]
 					for argument in arguments
 						inputs = inputs.append(argument)
-					instructions = instructions.append(IR.Invoke(i, inputs))
+					instructions = instructions.append(IR.Invoke(i, inputs, IR.NoTransfer()))
 					continue
 				if Parser.kind_is(node.kind, Parser.IntrinsicCall())
 					let token = parsed.tokens[!node.token]
@@ -729,7 +972,11 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if IR.is_dict(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.DictLength(i, direct_reads.get(node.left) or node.left))
 				elif IR.is_array(checked.type_table, checked.types[!node.left - node_base])
-					instructions = instructions.append(IR.ArrayLength(i, direct_reads.get(node.left) or node.left))
+					let field_read = field_reads.get(i) or FieldUpdatePattern(-1, [], [])
+					if field_read.owner >= 0
+						instructions = instructions.append(IR.ArrayLength(i, field_read.owner, field_read.path))
+					else
+						instructions = instructions.append(IR.ArrayLength(i, direct_reads.get(node.left) or node.left, []))
 				else
 					instructions = instructions.append(IR.StringLength(i, node.left))
 			Parser.StringConvert
@@ -885,10 +1132,13 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 	# A reachable sentinel exposes a missing return; dead block markers are pruned.
 	starts = starts.append(len(instructions))
 	instructions = instructions.append(IR.Nop())
+	var targets = starts
+	for target in internal_targets
+		targets = targets.append(target)
 	var local = Array[IR.Instruction]()
 	# Map arena slots and parser control targets in one instruction rewrite.
 	for instruction in instructions
-		local = local.append(IR.remap_instruction(instruction, slots, starts, function.start))
+		local = local.append(IR.remap_instruction(instruction, slots, targets, function.start))
 	var ranges = Array[IR.Lifetime]()
 	var converted_ranges = Array[IR.Lifetime]()
 	var points = Array[i64]()
@@ -909,6 +1159,12 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 	points = points.append(size)
 	for lifetime in converted_ranges
 		ranges = ranges.append(lifetime)
+	if len(row_cells) != 0
+		for id in function.start..function.end
+			let cells = row_cells.get(id) or Array[i64]()
+			for cell in cells
+				# All fresh cells are defined and consumed within this expression.
+				ranges = ranges.append(IR.Lifetime(id - function.start, id - function.start + 1))
 	return IR.prune(IR.Program(local, slot_count, "", parsed.tokens[!function.token].line, IR.Lexical(ranges, points, size + 1)))
 
 # Keep original local function positions during graph linking. Uninstantiated
@@ -946,7 +1202,65 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 		if conversion.type != IR.NO_TYPE
 			slots = slots.append(len(types))
 			types = types.append(conversion.type)
-	let body = lower_function(checked, id, function_base, slots, len(types))
+	# Allocate row gather/scatter temporaries after node and conversion slots.
+	var row_cells = Dict[i64, Array[i64]]()
+	for node in parsed.start..parsed.end
+		let expression = checked.parsed.nodes[!node - node_base]
+		if (Parser.kind_is(expression.kind, Parser.ArrayRead()) or Parser.kind_is(expression.kind, Parser.ArrayGet()) or Parser.kind_is(expression.kind, Parser.ArrayElement())) and IR.is_soa(checked.type_table, checked.types[!expression.left - node_base])
+			let optional = Parser.kind_is(expression.kind, Parser.ArrayGet())
+			var row = checked.types[!node - node_base]
+			if optional
+				row = IR.optional_payload(checked.type_table, row)
+			var cells = Array[i64]()
+			for field in checked.type_table.entries[!row].fields
+				cells = cells.append(parsed.start + len(slots))
+				slots = slots.append(len(types))
+				types = types.append(field.type)
+			if optional
+				for type in [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_BOOL, row]
+					cells = cells.append(parsed.start + len(slots))
+					slots = slots.append(len(types))
+					types = types.append(type)
+			row_cells = row_cells.insert(node, cells)
+		elif Parser.kind_is(expression.kind, Parser.ArraySet()) and IR.is_soa(checked.type_table, checked.types[!expression.left - node_base])
+			let target = checked.parsed.nodes[!expression.left - node_base]
+			# A checked column cell can itself be a SoA value; that is an
+			# ordinary single-column replacement, not a row scatter.
+			if target.left >= 0 and Parser.kind_is(checked.parsed.nodes[!target.left - node_base].kind, Parser.ColumnReceiver())
+				continue
+			let row = IR.array_element(checked.type_table, checked.types[!expression.left - node_base])
+			var cells = Array[i64]()
+			for field in checked.type_table.entries[!row].fields
+				cells = cells.append(parsed.start + len(slots))
+				slots = slots.append(len(types))
+				types = types.append(field.type)
+			row_cells = row_cells.insert(node, cells)
+		elif (Parser.kind_is(expression.kind, Parser.ArrayLiteral()) or Parser.kind_is(expression.kind, Parser.ArrayAppend())) and IR.is_soa(checked.type_table, checked.types[!node - node_base])
+			let type = checked.types[!node - node_base]
+			var cells = Array[i64]()
+			if Parser.kind_is(expression.kind, Parser.ArrayAppend())
+				for field in checked.type_table.entries[!IR.array_element(checked.type_table, type)].fields
+					cells = cells.append(parsed.start + len(slots))
+					slots = slots.append(len(types))
+					types = types.append(field.type)
+			for field in IR.storage_fields(checked.type_table, type)
+				cells = cells.append(parsed.start + len(slots))
+				slots = slots.append(len(types))
+				types = types.append(field.type)
+			# Allocate decomposition slots in root-to-leaf order.
+			if Parser.kind_is(expression.kind, Parser.ArrayAppend()) and node + 1 < parsed.end and Parser.kind_is(checked.parsed.nodes[!node + 1 - node_base].kind, Parser.ArrayFieldUpdate())
+				let update = direct_field_update(checked, node + 1, parsed.end)
+				if update.owner >= 0
+					var parent = checked.types[!update.owner - node_base]
+					for field in update.path
+						let descriptors = IR.storage_fields(checked.type_table, parent)
+						for descriptor in descriptors
+							cells = cells.append(parsed.start + len(slots))
+							slots = slots.append(len(types))
+							types = types.append(descriptor.type)
+						parent = descriptors[!field].type
+			row_cells = row_cells.insert(node, cells)
+	let body = lower_function(checked, id, function_base, slots, len(types), row_cells)
 	return IR.owned_function(signature.name, body, signature.parameters, signature.result, types)
 
 def lower_checked(checked: Semantic.Checked, function_base: i64) -> IR.Module
@@ -1152,32 +1466,37 @@ export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 		var changed = false
 		var pc = 0
 		for request in requests
+			# Deferred callback references can precede previously checked arguments.
+			if pc > 0 and function.body.lexical.points[!pc - 1] >= request.origin
+				pc = 0
 			while pc < len(function.body.lexical.points) and function.body.lexical.points[!pc] < request.origin
 				pc += 1
 			if pc >= len(function.body.lexical.points) or function.body.lexical.points[!pc] != request.origin
 				continue
-			# Every direct call is the first instruction at its origin; a
-			# subsequent contextual conversion has the same source origin.
+			let key = Semantic.specialization_key(request.template, request.arguments)
+			var instance = instances.get(key) or -1
+			if instance < 0
+				if count >= Semantic.SPECIALIZATION_LIMIT
+					return IR.plain_module(functions, -1, table, "generic specialization limit exceeded", function.body.line)
+				instance = len(functions)
+				instances = instances.insert(key, instance)
+				pending = pending.insert(instance, Pending(request.template, request.arguments, request.result))
+				functions = functions.append(empty_template())
+				count += 1
+			elif (pending.get(instance) or Pending(-1, [], IR.NO_TYPE)).result != request.result
+				return IR.plain_module(functions, -1, table, "inconsistent generic result signature", function.body.line)
 			match function.body.instructions[!pc]
 				IR.Call(dst, target, arguments, takes)
 					if target != request.template or len(arguments) != len(request.arguments)
 						return IR.plain_module(functions, -1, table, "inconsistent generic call request", function.body.line)
-					let key = Semantic.specialization_key(request.template, request.arguments)
-					var instance = instances.get(key) or -1
-					if instance < 0
-						if count >= Semantic.SPECIALIZATION_LIMIT
-							return IR.plain_module(functions, -1, table, "generic specialization limit exceeded", function.body.line)
-						instance = len(functions)
-						instances = instances.insert(key, instance)
-						pending = pending.insert(instance, Pending(request.template, request.arguments, request.result))
-						functions = functions.append(empty_template())
-						count += 1
-					elif (pending.get(instance) or Pending(-1, [], IR.NO_TYPE)).result != request.result
-						return IR.plain_module(functions, -1, table, "inconsistent generic result signature", function.body.line)
 					function.body.instructions[!pc] = IR.Call(dst, instance, arguments, takes)
-					changed = true
-				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.FunctionRef | IR.Invoke
+				IR.FunctionRef(dst, target)
+					if target != request.template
+						return IR.plain_module(functions, -1, table, "inconsistent generic reference request", function.body.line)
+					function.body.instructions[!pc] = IR.FunctionRef(dst, instance)
+				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Invoke
 					return IR.plain_module(functions, -1, table, "invalid generic call origin", function.body.line)
+			changed = true
 		if changed
 			functions[!cursor] = function
 		cursor += 1
@@ -1216,7 +1535,7 @@ export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 					if target != remap[!target]
 						function.body.instructions[!pc] = IR.ElementwiseCall(dst, remap[!target], arguments)
 						changed = true
-				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ColumnProject | IR.ColumnRead | IR.ColumnSet | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Invoke
+				IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.ReturnTake | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Invoke
 					let unused = 0
 		if changed
 			compact[!id] = function

@@ -1,0 +1,16 @@
+rec Item(text: string, count: i64)
+rec Row(name: string, numbers: Array[i64], item: Item)
+def main() -> i64
+	var rows = SoA[Row]().append(Row("old", [0], Item("old", 0)))
+	let saved = rows
+	for i in 0..1000
+		rows.name[!0] = str(i)
+		rows.numbers[!0] = [i]
+		rows.item[!0] = Item(str(i), i)
+	print(rows.name[!0])
+	print(rows.numbers[!0][!0])
+	print(rows.item[!0].text)
+	print(saved.name[!0])
+	print(saved.numbers[!0][!0])
+	print(saved.item[!0].text)
+	return 0

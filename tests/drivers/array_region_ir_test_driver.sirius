@@ -9,7 +9,7 @@ def module(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64], 
 def main() -> i64
 	let table = IR.runtime_types()
 	let array = IR.find_array(table, IR.TYPE_I64)
-	let code: Array[IR.Instruction] = [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 2), IR.Multiply(3, 1, 2), IR.Add(4, 3, 2), IR.ArrayLength(5, 4), IR.Return(5)]
+	let code: Array[IR.Instruction] = [IR.Constant(0, 1), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Constant(2, 2), IR.Multiply(3, 1, 2), IR.Add(4, 3, 2), IR.ArrayLength(5, 4, []), IR.Return(5)]
 	let types = [IR.TYPE_I64, array, IR.TYPE_I64, array, array, IR.TYPE_I64]
 	let blank = IR.Lexical([], [], 0)
 	let raw = module(table, code, types, blank)
@@ -21,7 +21,7 @@ def main() -> i64
 	if len(IR.prepare_emission(raw, false, false, false).module.functions) != 1
 		return 3
 	# The intermediate is observed after the candidate region.
-	let escaping: Array[IR.Instruction] = [code[!0], code[!1], code[!2], code[!3], code[!4], IR.ArrayLength(5, 3), IR.Return(5)]
+	let escaping: Array[IR.Instruction] = [code[!0], code[!1], code[!2], code[!3], code[!4], IR.ArrayLength(5, 3, []), IR.Return(5)]
 	let escaped = IR.prepare_emission_with_kernels(module(table, escaping, types, blank), false, false, false, true)
 	if escaped.layout.error != "" or len(escaped.module.functions) != 1
 		return 4

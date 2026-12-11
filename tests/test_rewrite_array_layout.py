@@ -75,7 +75,7 @@ def main():
         binary = executable_path(root / 'layout')
         source.write_text(PROGRAM, encoding='utf-8')
         for flags in POLICIES:
-            run_command([str(compiler), *flags, str(source), str(generated)], check=True, timeout=120)
+            run_command([str(compiler), *flags, str(source), str(generated)], check=True, capture_output=True, timeout=120)
             code = generated.read_text(encoding='utf-8')
             # Packed i64 cells use their own ABI. Generic trivial and managed
             # cells must not be confused just because their handle type agrees.

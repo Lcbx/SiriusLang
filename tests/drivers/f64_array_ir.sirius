@@ -10,7 +10,7 @@ def main() -> i64
 	let interned = IR.intern_array(IR.runtime_types(), f)
 	let a = interned.id
 	let table = interned.table
-	let good: Array[IR.Instruction] = [IR.Constant(0, 4607182418800017408), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(2, 1, 0), IR.Negate(1, 2), IR.Divide(2, 0, 1), IR.ArrayLength(3, 2), IR.Return(3)]
+	let good: Array[IR.Instruction] = [IR.Constant(0, 4607182418800017408), IR.MakeArray(1, [0], IR.NoTransfer()), IR.Add(2, 1, 0), IR.Negate(1, 2), IR.Divide(2, 0, 1), IR.ArrayLength(3, 2, []), IR.Return(3)]
 	let module = entry(table, good, [f, a, a, i])
 	if IR.verify_module(module) != "" or Emit.emit(module).error != ""
 		return 1

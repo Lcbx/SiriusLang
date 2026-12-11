@@ -105,7 +105,7 @@ def main():
         binary = executable_path(root/'regions')
         source.write_text(PROGRAM, encoding='utf-8')
         def emit(*opts):
-            run_command([str(compiler), *opts, str(source), str(generated)], check=True, timeout=120)
+            run_command([str(compiler), *opts, str(source), str(generated)], check=True, capture_output=True, timeout=120)
             return generated.read_text(encoding='utf-8')
         def execute(text, flags):
             generated.write_text(text, encoding='utf-8')

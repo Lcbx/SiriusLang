@@ -72,7 +72,7 @@ export def impure(item: Item) -> bool
 	print(item.text)
 	return true
 '''
-HEADER = '''import Std.FunctionalCore alias F
+HEADER = '''import Std.Functional alias F
 import Callbacks alias C
 '''
 BODY = '''def main() -> i64
@@ -194,7 +194,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-functional-core-') as td:
         root = Path(td)
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         (root/'Callbacks.sirius').write_text(CALLBACKS)
         source = root/'Main.sirius'
         source.write_text(HEADER + BODY)

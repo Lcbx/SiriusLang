@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import platform
+import re
 import statistics
 import tempfile
 from time import perf_counter
@@ -18,6 +19,8 @@ from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
 def program(n, passes, variant):
     type_ = 'Array[Row]' if variant == 'aos-row' else 'SoA[Row]'
     access = 'a.mass[!i]' if variant == 'soa-column' else 'a[!i].mass'
+    update = ('a[!i] = Row(i, i + 3 * (pass + 1), 2 * i)' if variant == 'soa-scatter'
+              else f'{access} += 3')
     # Retain exactly one original snapshot and traverse a mutated copy. The
     # same checksum checks all fields, including unchanged sibling columns.
     return f'''rec Row(x: i64, mass: i64, z: i64)
@@ -31,7 +34,7 @@ def main() -> i64
 	let saved = a
 	for pass in 0..{passes}
 		for i in 0..len(a)
-			{access} += 3
+			{update}
 	let first = a[!0]
 	let last = a[!-1]
 	let old = saved[!-1]
@@ -46,6 +49,7 @@ def main():
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=8)
     p.add_argument('--repeats', type=int, default=9)
+    p.add_argument('--include-scatter', action='store_true', help='also replace complete rows without reading the old row')
     p.add_argument('--baseline-runtime', type=Path, help='directory containing the previous C runtime')
     p.add_argument('--baseline-compiler', type=Path, help='compiler matching the baseline runtime')
     p.add_argument('--json', type=Path, required=True)
@@ -72,7 +76,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='soa-column-writes-') as td:
         root = Path(td)
         variants = []
-        for variant in ('aos-row', 'soa-row', 'soa-column'):
+        workloads = ('aos-row', 'soa-row', 'soa-column')
+        if args.include_scatter:
+            workloads += ('soa-scatter',)
+        for variant in workloads:
             source = root / f'{variant}.sirius'
             source.write_text(program(args.size, args.passes, variant), encoding='utf-8')
             for name, runtime, translator in runtimes:
@@ -80,7 +87,17 @@ def main():
                 run([translator, source, generated])
                 text = generated.read_text()
                 # A helper definition alone is not proof of selection.
-                assert ('array_set_column_' in text and text.count('array_set_column_') > 3) == (variant == 'soa-column'), (name, variant)
+                direct = re.search(r's_array_i64_write_(?:cell|proven|guarded(?:_update)?)\(&\w+\[\d+\]\.f\d+', text)
+                legacy = re.search(r'^array_set_column_\d+_explicit_field_\d+\(&', text, re.M)
+                scatter = re.search(r'^soa_set_R\d+\(&', text, re.M)
+                if variant == 'soa-column':
+                    assert (direct or legacy) and not scatter, (name, variant)
+                elif variant == 'aos-row':
+                    assert not (direct or legacy or scatter), (name, variant)
+                else:
+                    # Earlier compilers use an opaque scatter; source-lowered
+                    # rows now legitimately use direct column writes too.
+                    assert direct or scatter, (name, variant)
                 binary = executable_path(root / (variant + '-' + name))
                 profile = executable_path(root / (variant + '-' + name + '-profile'))
                 for path, defs in ((binary, []), (profile, [*PROFILE, *MEMORY])):

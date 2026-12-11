@@ -37,12 +37,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix='function-values-') as td:
         root = Path(td)
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         expected = f'{1+2*a.passes}\n{a.size+2*a.passes}\n{a.size}\n'.encode()
         variants = []
         for name, expr in [('intrinsic', 'map_intrinsic(step, values)'), ('library', 'F.map_same(values, step)')]:
             source, generated = root/'Main.sirius', root/(name+'.c')
-            source.write_text(('import Std.FunctionalCore alias F\n' if name == 'library' else '') + f'''def step(x: f64) -> f64
+            source.write_text(('import Std.Functional alias F\n' if name == 'library' else '') + f'''def step(x: f64) -> f64
 	return x + 2.0
 
 def main() -> i64

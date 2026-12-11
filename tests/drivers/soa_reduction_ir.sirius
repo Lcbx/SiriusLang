@@ -21,7 +21,7 @@ def main() -> i64
 	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", b), IR.RecordField("b", i)])
 	let array = IR.intern_array(row.table, row.id)
 	let types = [array.id, i, i, i, i, i, i, b, i, i, row.id, i, i, i]
-	let code: Array[IR.Instruction] = [IR.Constant(1, 0), IR.Copy(2, 1), IR.Constant(3, 0), IR.ArrayLength(4, 0), IR.Copy(5, 3), IR.Constant(6, 1), IR.Compare(7, 5, 4, "<"), IR.Branch(7, 17), IR.Copy(8, 2), IR.Copy(9, 5), IR.ArrayRead(10, 0, 9, false), IR.ReadField(11, 10, 1, false), IR.Clear(10), IR.Add(12, 8, 11), IR.Copy(2, 12), IR.Add(5, 5, 6), IR.Jump(6), IR.Copy(13, 2), IR.ReturnTake(13, [10])]
+	let code: Array[IR.Instruction] = [IR.Constant(1, 0), IR.Copy(2, 1), IR.Constant(3, 0), IR.ArrayLength(4, 0, []), IR.Copy(5, 3), IR.Constant(6, 1), IR.Compare(7, 5, 4, "<"), IR.Branch(7, 17), IR.Copy(8, 2), IR.Copy(9, 5), IR.ArrayRead(10, 0, 9, false), IR.ReadField(11, 10, 1, false), IR.Clear(10), IR.Add(12, 8, 11), IR.Copy(2, 12), IR.Add(5, 5, 6), IR.Jump(6), IR.Copy(13, 2), IR.ReturnTake(13, [10])]
 	if not check(code, types, array.table, 1)
 		return 1
 	var changed = code

@@ -39,8 +39,8 @@ PROBE = r'''
 #include <assert.h>
 #include <stdlib.h>
 static SOA rows(size_t n) {
-    ROW data[] = {{.f0=1,.f1=11}, {.f0=2,.f1=12}, {.f0=3,.f1=13}};
-    return soa_make_SOA(n,data);
+    int64_t a[] = {1,2,3}, b[] = {11,12,13};
+    return (SOA){.f0=s_array_i64_make(n,a), .f1=s_array_i64_make(n,b)};
 }
 static void check(S_Array_i64 *a, int64_t x, int64_t y, int64_t z) {
     assert(a->length == 3 && a->data[0] == x && a->data[1] == y && a->data[2] == z);
@@ -147,8 +147,7 @@ def main():
         match = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, S_Array_i64 \*p1, uint64_t p2\) \{\nS_MIR_FUNCTION',text)
         assert match, 'missing emitted source step'
         soa, function = match.groups()
-        row = re.search(r'static inline ' + soa + r' soa_make_' + soa + r'\(size_t n, const (R\d+) \*rows\)', text)[1]
-        probe = PROBE.replace('STEP',function).replace('SOA',soa).replace('ROW',row)
+        probe = PROBE.replace('STEP',function).replace('SOA',soa)
         generated.write_text(text[:text.index('int main(')] + probe, encoding='utf-8')
         # The C probe owns its roots manually, so interval checkpoints inside
         # the source caller cannot reconcile those until a generated frame is entered.

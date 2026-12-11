@@ -15,7 +15,7 @@ from test_rewrite_array_layout import POLICIES
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
-FUNCTIONS = '''import Std.FunctionalCore alias F
+FUNCTIONS = '''import Std.Functional alias F
 import Native alias N
 
 def negative(x: i64) -> bool
@@ -90,7 +90,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='callback-result-') as td:
         root = Path(td)
         (root/'Std').mkdir()
-        shutil.copy(ROOT/'stdlib/Std/FunctionalCore.sirius', root/'Std/FunctionalCore.sirius')
+        shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         (root/'Native.sirius').write_text('''inline C """
     static double widen(int64_t x) { return (double)x + 0.5; }
 """
@@ -130,7 +130,7 @@ export extern C def widen(x: i64) -> f64
         # No explicit bool array in this graph. Both
         # inferred generic and fully annotated wrappers use the ordinary
         # concrete checker to instantiate the imported named signature.
-        source.write_text("""import Std.FunctionalCore alias F
+        source.write_text("""import Std.Functional alias F
 
 def negative(x: i64) -> bool
 	return x < 0

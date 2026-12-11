@@ -107,14 +107,15 @@ def main():
         # Direct managed call argument lowering removes two i64, one generic
         # array, one dictionary and five string retains in conservative mode.
         # Fused indexed field replacement removes two more i64 retains.
+        # Direct field-array reads avoid four more i64 and two string retains.
         for kind, retained, allocated, clones in (
-                ('i64', 13, 3, 2), ('array', 3, 2, 1), ('dict', 5, 3, 2)):
+                ('i64', 9, 3, 2), ('array', 3, 2, 1), ('dict', 5, 3, 2)):
             assert counts[f'{kind}_retain'] == retained, counts
             assert counts[f'{kind}_new'] == counts[f'{kind}_free'] == allocated, counts
             assert counts[f'{kind}_release'] == retained + allocated, counts
             assert counts[f'{kind}_clone'] == clones, counts
         assert counts['string_new'] == counts['string_free'] == 10, counts
-        assert counts['string_retain'] == 39 and counts['string_release'] == 49, counts
+        assert counts['string_retain'] == 37 and counts['string_release'] == 47, counts
         # Preserve the exact conservative counters above, but also check the
         # same managed-return program through the default last-use pipeline.
         run([compiler, DRIVERS / 'return_ownership.sirius', source])

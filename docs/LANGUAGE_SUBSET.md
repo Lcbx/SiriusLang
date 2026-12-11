@@ -13,7 +13,7 @@ This reference describes the active native compiler, not the full [language desi
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
-| Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing `Fn` values with concrete runtime signatures, transitive purity checks, bounded callback specialization | Generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
+| Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing `Fn` values with concrete runtime signatures, transitive purity checks, bounded callback specialization | Context-free generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 | C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
 
@@ -83,17 +83,26 @@ referenced without calling it (`let f = twice`, or `let f = Alias.twice`).
 The value can be passed, returned, assigned to a mutable binding or stored
 in an aggregate. Invoke it through a local name (`f(x)`); invoking an arbitrary
 expression directly is not supported. Function equality and formatting are
-not supported. Generic named function references and lambda
-syntax are deferred. Function values must be pure, including all reachable
+not supported. Generic function names can be referenced in a concrete `Fn`
+context (for example `let f: Fn[i64, i64] = identity`) or as direct arguments
+to named generic `Fn` parameter patterns. The latter bind callback input
+types from the other concrete arguments or previously inferred callback
+results, then infer the callback result. Argument order is not a constraint.
+The referenced function is specialized without being executed; exact function
+signature matching and the existing specialization limits apply. An unconstrained
+name (`let f = identity`), a bare generic reference passed to an untyped
+parameter, and lambda syntax remain unsupported. A concrete `Fn` context must
+be available to the contextual prepass; arbitrary indirect calls do not infer
+generic references from their callee. Function values must be pure, including all reachable
 Sirius callees; foreign purity is trusted.
 
 Ordinary generic functions in source modules can accept a callback and infer
 its result type. A bounded MIR pass specializes known callback identities;
 unknown or multiply assigned values retain dynamic dispatch. This is not a
-source-level change of type. `Std.FunctionalCore.map_same(values, callback)`
+source-level change of type. `Std.Functional.map_same(values, callback)`
 transforms a same-element-type array through ordinary local indexed updates;
 `map_append(values, callback, output)` appends results to a supplied typed
-array. Pass `Array[T].with_capacity(len(values))` for an exactly reserved empty output of a concrete result type. `Std.FunctionalCore.map(values, callback)` constructs and reserves its own result, without any special compiler treatment of the function name.
+array. Pass `Array[T].with_capacity(len(values))` for an exactly reserved empty output of a concrete result type. `Std.Functional.map(values, callback)` constructs and reserves its own result, without any special compiler treatment of the function name.
 
 ```sirius
 export def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
@@ -107,10 +116,12 @@ The provisional `Fn.result_type` query has been removed. Use named type
 parameters to express the callback result type in constructors and annotations.
 Managed callback arguments and results are supported; the C external and
 `map_intrinsic` signatures remain scalar.
-Import the provisional module under an explicit source root. It also provides
+Import `Std.Functional` under an explicit source root. It also provides
 `filter`, `fold`, `scan`, `map_with_context`, `zip_with`, `generate`,
 `map_indexed`, `count_if`, `find_index`, `any` and `all` as ordinary named
-generic functions. See the [library reference](../stdlib/README.md) for their
+generic functions. `zip`, `enumerate` and `partition` use inferred structural
+record results; `partition` also accepts contextual generic predicate references.
+See the [library reference](../stdlib/README.md) for their
 ordering and empty-input contracts. Library transforms use sequential traversal,
 not N-ary broadcasting or fusion. See `python tests/test_rewrite_functional_core.py`,
 `python tests/test_rewrite_callback_result.py` and
@@ -202,12 +213,12 @@ Type variables are inferred from concrete arguments, including nested `Array`,
 `SoA`, `Dict`, `Optional` and `Fn` patterns. Repeated variables must
 agree on canonical type identity. Type parameters may occur in local type
 annotations and existing typed constructors. They do not escape the defining
-function or become runtime values. Named generic functions require an explicit
-return annotation, and every named parameter must occur in an argument
-annotation. Omitted annotations are still allowed independently; unannotated
+function or become runtime values. Named generic functions may infer their
+result, and every named parameter must occur in an argument annotation.
+Omitted annotations are still allowed independently; unannotated
 structural access, e.g. `def tail_length(animal) -> f64`, works with distinct
-record layouts containing a suitable field. Explicit type arguments, generic
-function values, generic records and inference of empty untyped array arguments
+record layouts containing a suitable field. Explicit type arguments, context-free
+generic function values, generic records and inference of empty untyped array arguments
 from other arguments are not implemented. See
 [`tests/test_rewrite_named_generics.py`](../tests/test_rewrite_named_generics.py).
 
@@ -523,8 +534,21 @@ reassignment, loops and early returns. C emission uses typed structs and the
 existing string/array retain/release operations. IR verification checks constructors, field indices,
 copy and update types and initialization. Nested records must refer to earlier
 declarations (cycles and forward references are not supported).
-Recursive or forward record references, record literals, constructor bodies,
-and direct record formatting remain unimplemented.
+Explicit structural record literals (`{z = "text", a = [1, 2]}`) infer their
+canonical field types without a `rec` declaration. Fields evaluate left to right
+in source order, regardless of canonical layout; `{}` is the empty record.
+Comma-separated explicit field names must be distinct. Literals share the same
+type and value semantics as structurally matching named constructors, including
+across modules and in inferred function results. Known record contexts propagate
+field types to nested literals and permit ordinary conversions, e.g.
+`let item: Item = {z = "text", a = []}` when `Item.a` is `Array[i64]`.
+Without a known context, empty array fields require an explicit element type.
+A literal has no constructor label: injection into a union requires an
+unambiguous matching alternative. See
+[`test_rewrite_record_literals.py`](../tests/test_rewrite_record_literals.py).
+Spreading, field deletion, duplicate-field override syntax, destructuring,
+recursive or forward record references, constructor bodies, and direct record
+formatting remain unimplemented.
 `python tests/test_rewrite_records.py` covers native behavior,
 canonical aliases, constructor order, invalid records and managed-field ARC.
 

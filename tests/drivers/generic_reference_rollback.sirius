@@ -1,0 +1,27 @@
+import parser alias Parser
+import semantic alias Semantic
+import ir alias IR
+
+def main() -> i64
+	let source = "def chain[T, U, R](after: Fn[U, R], before: Fn[T, U], value: T)\n\treturn after(before(value))\ndef box[T](value: T)\n\treturn {value = value}\ndef bad[T](value: T)\n\treturn value.missing\ndef root[T](value: T)\n\treturn chain(bad, box, value)\ndef entry() -> i64\n\treturn root(1)\ndef good() -> i64\n\tlet result = box(1)\n\treturn result.value\ndef fail_after[T](value: T)\n\tlet result = chain(box, box, value)\n\treturn result.missing\ndef entry_late() -> i64\n\treturn fail_after(1)\ndef good_chain() -> i64\n\tlet result = chain(box, box, 1)\n\treturn result.value.value\n"
+	let parsed = Semantic.prepare_constants(Parser.parse(source), Dict[string, i64]())
+	let prepared = Semantic.prepare_declarations(parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	if prepared.error != ""
+		return 1
+	let resolver = Semantic.register_results(Semantic.empty_resolver(), "Callbacks", parsed, prepared.declarations, 100)
+	let failed = Semantic.check_resolving(parsed, prepared.table, prepared.declarations, 4, [], resolver, 100)
+	if not failed.checked.error.ends_with("unknown record field: missing") or len(failed.resolver.results) != 0 or failed.resolver.generic_count != 0 or len(failed.checked.requests) != 0 or len(failed.checked.type_table.entries) != len(prepared.table.entries)
+		return 2
+	let good = Semantic.check_resolving(parsed, prepared.table, prepared.declarations, 5, [], failed.resolver, 100)
+	if good.checked.error != "" or len(good.resolver.results) != 1 or good.resolver.generic_count != 1 or len(good.checked.requests) != 1 or len(resolver.results) != 0
+		return 3
+	# Fail after both callbacks and the named callee result have resolved.
+	# The resumed caller must not publish the earlier successful dependencies.
+	let late = Semantic.check_resolving(parsed, prepared.table, prepared.declarations, 7, [], resolver, 100)
+	if not late.checked.error.ends_with("unknown record field: missing") or len(late.resolver.results) != 0 or late.resolver.generic_count != 0 or len(late.checked.requests) != 0 or len(late.checked.type_table.entries) != len(prepared.table.entries)
+		return 4
+	let chain = Semantic.check_resolving(parsed, prepared.table, prepared.declarations, 8, [], late.resolver, 100)
+	if chain.checked.error != "" or len(chain.resolver.results) != 3 or chain.resolver.generic_count != 3 or len(chain.checked.requests) != 3 or len(resolver.results) != 0
+		return 5
+	print("generic reference rollback preserved")
+	return 0
