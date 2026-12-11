@@ -96,6 +96,40 @@ def main() -> i64
 '''
 EXPECTED = b'9223372036854775806\n1\n0\n0\n-2\n9\n0\n4422\n8\n0\n5\n-1\n-2\n9223372036854775807\n-10\n-1\n7\n'
 
+# A record of independent arrays must not inherit the SoA extent invariant.
+COLUMN_PROGRAM = """rec Columns(a: Array[bool], b: Array[i64], label: string)
+rec Row(a: bool, b: i64)
+rec Holder(rows: SoA[Row])
+def sum_b(c: Columns) -> i64
+	var result = 0
+	for i in 0..len(c.b)
+		result += c.b[!i]
+	return result
+def prefix_b(c: Columns) -> i64
+	var result = 0
+	for i in 0..len(c.a)
+		result += c.b[!i]
+	return result
+def sum_rows(c: SoA[Row]) -> i64
+	var result = 0
+	for i in 0..len(c)
+		result += c.b[!i]
+	return result
+def main() -> i64
+	let c = Columns([true], [9223372036854775807, 2, -3], str(3))
+	print(sum_b(c))
+	print(prefix_b(c))
+	print(sum_b(Columns([true], Array[i64](), str(0))))
+	let rows = SoA[Row]().append(Row(true, 7)).append(Row(false, 8))
+	print(sum_rows(rows))
+	let h = Holder(rows)
+	print(len(h.rows))
+	print(len(Holder(SoA[Row]()).rows))
+	print(len(rows.b))
+	return 0
+"""
+COLUMN_EXPECTED = b'9223372036854775806\n9223372036854775807\n0\n15\n2\n0\n2\n'
+
 
 def main():
     # User string literals containing the marker are not kernel envelopes.
@@ -151,6 +185,32 @@ def main():
         assert stats['excluded_soa_kernels'] == 2
         flags = soa + ('-DSIRIUS_ARC_AUDIT', '-I', str(Path(__file__).resolve().parents[1] / 'tools'))
         execute(instrumented, flags, audit=True)
+        source.write_text(COLUMN_PROGRAM, encoding='utf-8')
+        for policy in POLICIES:
+            text = emit(*policy)
+            _, n = scalar_reference(text)
+            assert n == 0, (policy, n)
+            assert 'soa_length_' not in text
+            if not policy:
+                assert text.count('s_array_i64_read_proven(') == 2
+                assert text.count('s_array_i64_read_cell(') == 1
+            execute(text, (), COLUMN_EXPECTED)
+            execute(text, ('-DSIRIUS_ARRAY_RANGE_CHECKED',), COLUMN_EXPECTED)
+            execute(text, ('-DSIRIUS_ARC_AUDIT',), COLUMN_EXPECTED, audit=True)
+        reference = emit('--slot-audit')
+        reused = emit('--reuse-slots')
+        assert check_slots(reference, reused)['excluded_soa_kernels'] == 0
+        assert check_loans(reused, emit('--loan-audit', '--reuse-slots'))['excluded_soa_kernels'] == 0
+        # A longer sibling must still trap, not silently sum the shorter array.
+        source.write_text(COLUMN_PROGRAM.replace('print(prefix_b(c))',
+            'print(prefix_b(Columns([true, false], [1], str(1))))'), encoding='utf-8')
+        text = emit()
+        for flags in ((), ('-DSIRIUS_ARRAY_RANGE_CHECKED',)):
+            generated.write_text(text, encoding='utf-8')
+            compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
+            result = run_command([str(binary)], capture_output=True, timeout=30)
+            assert result.returncode != 0 and b'out of bounds' in result.stderr, result
+        print('PASS ordinary range-proven record/SoA reductions and unequal-length sibling rejection')
         print('PASS native and scalar SoA reduction, wrapping, tails, snapshots and nonmatching fallbacks')
         print('PASS verified MIR pattern rejections and independent audits of the scalar reference')
 

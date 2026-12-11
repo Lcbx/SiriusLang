@@ -599,7 +599,7 @@ remainder are rejected. `fma` accepts three compatible operands; all array
 lengths must agree or be singleton (zero with singleton yields zero), and the
 whole shape is checked before computing cells. Float results are ordinary
 generic arrays.
-Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused integer and floating operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer self-column transformations also reuse a uniquely owned column through a private consuming helper, retaining the equal-length check.
+Each kernel returns an owned array, preserving input snapshots. Unfused operations allocate a fresh result; fused integer and floating operations can reuse uniquely owned input storage when shape and alias checks permit. Eligible integer array-field self-transformations in records and SoA also reuse a uniquely owned array through a private consuming helper. The equal-length check applies only to SoA.
 For example, `rows.mass = rows.mass * 3 + offset` computes an array result
 then replaces the column after checking its length. Eligible straight-line
 expressions can fuse two or more integer wrapping or strict binary64 operations

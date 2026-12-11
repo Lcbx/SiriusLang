@@ -87,14 +87,14 @@ def main():
             assert 's_array_make_soa(' not in text
             assert 'array_column_' not in text and 's_array_i64_read_cell(' in text
             _, n = scalar_reference(text)
-            assert n == (0 if any(p in policy for p in ('--conservative-ownership', '--scope-drops')) else 1), (policy, n)
+            assert n == 0, (policy, n)
             execute(text, soa)
-            execute(text, soa + ('-DSIRIUS_SOA_SCALAR_REFERENCE',))
+            execute(text, soa + ('-DSIRIUS_ARRAY_RANGE_CHECKED',))
             execute(text, soa + ('-DSIRIUS_ARC_AUDIT',), audit=True)
         ref = emit('--slot-audit')
         reuse = emit('--reuse-slots')
-        assert check_slots(ref, reuse)['excluded_soa_kernels'] == 1
-        assert check_loans(reuse, emit('--loan-audit', '--reuse-slots'))['excluded_soa_kernels'] == 1
+        assert check_slots(ref, reuse)['excluded_soa_kernels'] == 0
+        assert check_loans(reuse, emit('--loan-audit', '--reuse-slots'))['excluded_soa_kernels'] == 0
         # Inferred results and concrete generic specializations cross module boundaries.
         (root / 'Rows.sirius').write_text('export rec Row(mass: i64, valid: bool)\n'
             'export def first(p: SoA[Row])\n\treturn p.mass[!0]\n'

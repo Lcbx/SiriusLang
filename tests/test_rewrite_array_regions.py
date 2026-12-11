@@ -24,6 +24,11 @@ def transform(p: SoA[Particle], factor: i64, offset: i64) -> SoA[Particle]
 		if i == 0
 			q.mass = -(q.mass - 1)
 	return q
+rec Columns(mass: Array[i64], label: string, extra: Array[string])
+def transform_record(p: Columns, factor: i64, offset: Array[i64]) -> Columns
+	var q = p
+	q.mass = q.mass * factor + offset
+	return q
 def two(a: Array[i64], b: Array[i64]) -> i64
 	let p = a * 2 + 1
 	let q = b * 3 - 2
@@ -78,6 +83,13 @@ def main() -> i64
 	print(snapshot.mass[!0])
 	print(p.label[!0])
 	print(len(transform(SoA[Particle](), 3, 1)))
+	var c = Columns([7], "label", ["a", "b", "c"])
+	let original = c
+	c = transform_record(c, 3, [1, 2])
+	print(c.mass[!-1])
+	print(len(original.mass))
+	print(c.label)
+	print(c.extra[!-1])
 	print(two([3, 4], [5]))
 	print(escapes([2, 3], [1]))
 	print(repeated([2, 3], [1]))
@@ -89,7 +101,7 @@ def main() -> i64
 	return 0
 '''
 # transform: x -> 3x+1 -> 1-(3x+1) -> 3*(-3x)+1
-EXPECTED = b'-62\n-71\n7\nfirst\n0\n7\n13\n3\n3\n6\n2\n6\n2\n0\n3\n77\n88\n2\n0\n99\n2\n'
+EXPECTED = b'-62\n-71\n7\nfirst\n0\n23\n1\nlabel\nc\n7\n13\n3\n3\n6\n2\n6\n2\n0\n3\n77\n88\n2\n0\n99\n2\n'
 
 
 def main():
@@ -116,10 +128,10 @@ def main():
             for name, stdout in [('effect', b'77\n'), ('dead', b''), ('separated', b'')]:
                 r = run_command([str(binary), name], env=env, capture_output=True, timeout=30)
                 assert r.returncode == 1 and b'array shape mismatch' in r.stderr and normalize_newlines(r.stdout) == stdout, (name, r)
-        # Two regions in transform, two in two, one each in repeated,
+        # Two regions in transform, one in transform_record, two in two, one each in repeated,
         # branch, effect, dead, separated. The escaping t is not fused.
-        expected_kernels = 9
-        expected_columns = 2
+        expected_kernels = 10
+        expected_columns = 3
         for policy in POLICIES:
             text = emit(*policy)
             assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': expected_kernels, 'excluded_column_kernels': expected_columns}, (policy, exclusion_counts(text))

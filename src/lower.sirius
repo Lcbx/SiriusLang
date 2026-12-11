@@ -187,10 +187,10 @@ def decode(source: string, begin: i64, end: i64, interpolated: bool) -> Decoded
 def copy(dst: i64, input: i64, type: i64, table: IR.TypeTable) -> IR.Instruction
 	if IR.is_dict(table, type)
 		return IR.CopyDict(dst, input)
+	if IR.is_record(table, type) or IR.is_soa(table, type)
+		return IR.CopyRecord(dst, input)
 	if IR.is_array(table, type)
 		return IR.CopyArray(dst, input)
-	if IR.is_record(table, type)
-		return IR.CopyRecord(dst, input)
 	if IR.is_union(table, type)
 		return IR.CopyUnion(dst, input)
 	if IR.is_optional(table, type)
@@ -973,10 +973,14 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					instructions = instructions.append(IR.DictLength(i, direct_reads.get(node.left) or node.left))
 				elif IR.is_array(checked.type_table, checked.types[!node.left - node_base])
 					let field_read = field_reads.get(i) or FieldUpdatePattern(-1, [], [])
+					var owner = direct_reads.get(node.left) or node.left
+					var path = Array[i64]()
 					if field_read.owner >= 0
-						instructions = instructions.append(IR.ArrayLength(i, field_read.owner, field_read.path))
-					else
-						instructions = instructions.append(IR.ArrayLength(i, direct_reads.get(node.left) or node.left, []))
+						owner = field_read.owner
+						path = field_read.path
+					if IR.is_soa(checked.type_table, checked.types[!node.left - node_base])
+						path = path.append(0)
+					instructions = instructions.append(IR.ArrayLength(i, owner, path))
 				else
 					instructions = instructions.append(IR.StringLength(i, node.left))
 			Parser.StringConvert

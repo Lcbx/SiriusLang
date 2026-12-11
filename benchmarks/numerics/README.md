@@ -7,6 +7,7 @@ Run from the root (all runners support `--help`):
 ```sh
 python tools/benchmark_array_arithmetic.py --cc clang --json .build/arithmetic.json
 python tools/benchmark_array_fusion.py --cc clang --compare-reuse --json .build/fusion.json
+python tools/benchmark_array_fusion.py --cc clang --region record --compare-reuse --json .build/record-fusion.json
 python tools/benchmark_array_fusion.py --cc clang --cell f64 --fma --native --compare-reuse --json .build/fma.json
 python tools/benchmark_explicit_soa.py --cc clang --include-optional --json .build/explicit-soa.json
 python tools/benchmark_soa_kernels.py --cc clang --native --json .build/soa-kernels.json
@@ -19,7 +20,7 @@ python tools/benchmark_array_ranges.py --cc clang --json .build/array-ranges.jso
 | Runner (in `tools/`) | Comparison |
 | --- | --- |
 | `benchmark_array_arithmetic.py` | Rank-one arithmetic vs ordinary loop and scalar C |
-| `benchmark_array_fusion.py` | Fused/unfused, scalar/vectorized, guarded reuse, array or SoA regions |
+| `benchmark_array_fusion.py` | Fused/unfused, scalar/vectorized, guarded reuse, array, record-field or SoA regions |
 | `benchmark_array_cells.py` | Checked cell access against a prior compiler |
 | `benchmark_array_ranges.py` | Checked, proven bounds and guarded uniqueness, identical generated C |
 | `benchmark_array_capacity.py` | Reserved/unreserved ordinary map result |

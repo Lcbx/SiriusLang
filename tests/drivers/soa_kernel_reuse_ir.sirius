@@ -10,8 +10,10 @@ def main() -> i64
 	let callee = IR.owned_function("not_kernel", IR.plain_program([IR.Return(0)], 1, "", 0), [array], array, [array])
 	let body: Array[IR.Instruction] = [IR.ReadField(1, 0, 0, false), IR.Call(2, 0, [1], IR.NoTransfer()), IR.SetField(0, 0, 2, false), IR.Return(0)]
 	let wrapper = IR.owned_function("column_region", IR.plain_program(body, 3, "", 0), [soa.id], soa.id, [soa.id, array, array])
+	let record = IR.intern_record(soa.table, [IR.RecordField("a", array)])
+	let record_wrapper = IR.owned_function("column_region", IR.plain_program(body, 3, "", 0), [record.id], record.id, [record.id, array, array])
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
-	let raw = IR.plain_module([callee, wrapper, entry], 2, soa.table, "", 0)
+	let raw = IR.plain_module([callee, wrapper, record_wrapper, entry], 3, record.table, "", 0)
 	let result = Emit.emit_mode(raw, false, false, false, false, false)
 	if result.error != ""
 		print(result.error)

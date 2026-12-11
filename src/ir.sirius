@@ -1324,7 +1324,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			CopyArray(target, input)
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not in_bounds(target, program.slots) or not is_array(table, types[!target])
+				if not typed or not in_bounds(target, program.slots) or not has_kind(table, types[!target], Array())
 					return invalid_flow("array copy requires array")
 				dst = target
 				writes = true
@@ -1332,7 +1332,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!target]
 			ArrayLength(target, input, path)
-				if not typed or not in_bounds(input, program.slots) or not is_array(table, indexed_storage_type(table, types[!input], path))
+				if not typed or not in_bounds(input, program.slots) or not has_kind(table, indexed_storage_type(table, types[!input], path), Array())
 					return invalid_flow("array length requires array")
 				dst = target
 				writes = true
@@ -1440,7 +1440,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					return invalid_flow("invalid destination slot")
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not is_record(table, types[!target]) or not is_record(table, types[!input])
+				if not typed or (not is_record(table, types[!target]) and not is_soa(table, types[!target])) or (not is_record(table, types[!input]) and not is_soa(table, types[!input]))
 					return invalid_flow("record copy requires records")
 				dst = target
 				writes = true
@@ -4632,7 +4632,7 @@ def region_candidate(function: Function, array: i64) -> bool
 	return false
 
 # Wrap a self-column transformation in a normal owned aggregate call. The
-# wrapper reference is ordinary MIR: no partially initialized SoA type is
+# wrapper reference is ordinary MIR: no partially initialized aggregate is
 # introduced. The native backend can transfer the field inside this boundary.
 rec ColumnRegion(projection: i64, replacement: i64, receiver: i64, arguments: Array[i64], helper: Function)
 
@@ -4660,7 +4660,7 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 				field = index
 		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | FieldArrayRead | FunctionRef | Invoke
 			let unused = 0
-	if receiver < 0 or soa_field_type(table, function.types[!receiver], field) != TYPE_I64 or writes[!projected] != 1
+	if receiver < 0 or storage_field_type(table, function.types[!receiver], field) != region.helper.result or writes[!projected] != 1
 		return no_column_region()
 	# Only the first array leaf is preferred for consumption. Scalar leaves
 	# may precede it in the numeric helper's first-use argument ordering.
@@ -4679,11 +4679,11 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 	if projection > start and reads[!receiver] == 1 and writes[!receiver] == 1
 		let previous = function.body.instructions[!projection - 1]
 		match previous
-			CopyArray(dst, input)
+			CopyRecord(dst, input)
 				if dst == receiver
 					copy_pc = projection - 1
 					receiver = input
-			ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | FieldArrayRead | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke
+			ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | FieldArrayRead | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke
 				let unused = 0
 	var replacement = last + 1
 	while replacement < end and Instruction.index(function.body.instructions[!replacement]) == Instruction.index(Nop)
@@ -4716,9 +4716,9 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 	# The original numeric output becomes a private aggregate temporary in
 	# the caller. Its only read is the subsequent writeback.
 	let array = region.helper.parameters[!selected]
-	let soa = function.types[!receiver]
+	let aggregate = function.types[!receiver]
 	var arguments = [receiver]
-	var parameters = [soa]
+	var parameters = [aggregate]
 	let column = len(region.arguments)
 	let output = column + 1
 	var inputs = Array[i64]()
@@ -4731,7 +4731,7 @@ def plan_column_region(function: Function, flows: Array[Flow], writes: Array[i64
 			arguments = arguments.append(region.arguments[!position])
 	let code: Array[Instruction] = [ReadField(column, 0, field, false), Call(output, target, inputs, NoTransfer()), SetField(0, field, output, false), Return(0)]
 	let types = parameters.append(array).append(array)
-	let helper = owned_function("column_region", plain_program(code, len(types), "", function.body.line), parameters, soa, types)
+	let helper = owned_function("column_region", plain_program(code, len(types), "", function.body.line), parameters, aggregate, types)
 	return ColumnRegion(projection, replacement, receiver, arguments, helper)
 
 rec RegionFunction(function: Function, helpers: Array[Function])
@@ -4800,7 +4800,7 @@ def outline_function_regions(function: Function, signatures: Array[CallSignature
 					result.body.instructions[!pc] = Nop()
 				result.types[!region.output] = function.types[!column.receiver]
 				result.body.instructions[!cursor] = Call(region.output, target + 1, column.arguments, NoTransfer())
-				result.body.instructions[!column.replacement] = CopyArray(column.receiver, region.output)
+				result.body.instructions[!column.replacement] = CopyRecord(column.receiver, region.output)
 				helpers = helpers.append(column.helper)
 				cursor = column.projection
 			else
@@ -5269,7 +5269,7 @@ def range_loop_accesses(function: Function, flows: Array[Flow], blocks: BlockBou
 	if not is_array(table, storage)
 		return []
 	let element = array_element(table, storage)
-	if not is_soa(table, storage) and element != TYPE_I64 and element != TYPE_F64
+	if not is_soa(table, indexed_storage_type(table, type, extent_path(table, type, extent.path))) and element != TYPE_I64 and element != TYPE_F64
 		return []
 	# A local loan may be backed by another changing slot; restrict this
 	# first proof to owned receivers or stable borrowed parameters.

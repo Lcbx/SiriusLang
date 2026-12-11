@@ -79,13 +79,14 @@ COLUMN_EXPECTED = b'8\n8\n9\n9\nfalse\nfalse\nfalse\nfalse\n'
 
 
 def check_shared_helpers(text):
-    soa = re.search(r'static inline size_t soa_length_(R\d+)\(\1 a\)', text)[1]
+    assert "soa_length_" not in text
     # The physical record has the same field types in canonical order.
     structs = dict((name, body) for body, name in re.findall(
         r'typedef struct \{\n([^{}]+?)\} (R\d+);', text))
-    matches = [name for name, body in structs.items() if name != soa and body == structs[soa]]
-    assert len(matches) == 1, (soa, matches)
-    record = matches[0]
+    pairs = [(a, b) for a, body in structs.items() for b in structs
+             if a < b and body == structs[b] and 'S_Array' in body]
+    assert len(pairs) == 1, pairs
+    soa, record = pairs[0]
     for prefix in ('retain_', 'release_', 'store_', 'equal_'):
         def helper(name):
             body = re.search(r'static inline [^\n]+ ' + prefix + name + r'\([^\n]*?\) \{.*?\n?\}', text, re.S)[0]
@@ -131,7 +132,7 @@ int main(int argc, char **argv) {
     b.f1 = s_array_i64_append_cell(b.f1, masses[0]);
     b.f2 = s_array_append(b.f2, &tags[0]);
     assert(a.f0 != b.f0 && a.f2 != b.f2);
-    assert(soa_length_SOA(a) == 3 && soa_length_SOA(b) == 4);
+    assert(s_array_length(a.f0) == 3 && s_array_length(b.f0) == 4);
     roots(a,b,NULL);
     s_array_set(&b.f0,3,&flags[1]);
     s_array_i64_set(&b.f1,3,masses[1]);
@@ -165,8 +166,9 @@ def main():
             r = run_command([str(binary)], env=env, capture_output=True, timeout=30)
             assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, EXPECTED, b'Sirius ARC audit: clean exit\n'), r
         # Replace main with a C probe of exactly the helper ABI emitted above.
-        match = re.search(r'static inline size_t soa_length_(R\d+)\(\1 a\)', text)
-        assert match, 'missing inline SoA length helper'
+        assert 'soa_length_' not in text
+        match = re.search(r'typedef struct \{\nS_Array \*f0;\nS_Array_i64 \*f1;\nS_Array \*f2;\n\} (R\d+);', text)
+        assert match, 'missing inline column record'
         soa = match[1]
         probe = PROBE.replace('SOA', soa)
         generated.write_text(text[:text.index('int main(')] + probe)

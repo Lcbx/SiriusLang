@@ -535,14 +535,12 @@ def ordinary_cell_write(table: IR.TypeTable, layout: CArrayLayout, target: strin
 		return "s_array_set(&" + target + ", managed_array_index(" + target + ", " + index + "), &" + item + ");\n"
 	return "s_array_i64_write_cell(&" + target + ", " + index + ", signed_value(" + item + "));\n"
 
-# The logical SoA extent is the length of its first physical column.
-def soa_length_helper(table: IR.TypeTable, type: i64) -> string
-	let first = IR.storage_field_type(table, type, 0)
-	var length = "s_array_length(a.f0)"
-	if IR.array_element(table, first) == IR.TYPE_I64
-		length = "(a.f0 ? a.f0->length : 0)"
-	let name = "R" + str(type)
-	return "static inline size_t soa_length_" + name + "(" + name + " a) { return " + length + "; }\n"
+# Array length for checked aggregate construction/replacement. A cleared
+# physical field contributes zero, just as a generic empty array does.
+def checked_array_length(table: IR.TypeTable, type: i64, location: string) -> string
+	if IR.array_element(table, type) == IR.TYPE_I64
+		return "(" + location + " ? " + location + "->length : 0)"
+	return "s_array_length(" + location + ")"
 
 # An inline tagged union stores exactly one record payload and owns its
 # managed fields. Tag 0 is also the zero-initialized slot representation;
@@ -712,8 +710,6 @@ def value_definitions(table: IR.TypeTable, soa: bool, floating_types: Array[bool
 			continue
 		if IR.is_record(table, type) or IR.is_soa(table, type)
 			parts = parts.append(record_definition(table, type))
-			if IR.is_soa(table, type)
-				parts = parts.append(soa_length_helper(table, type))
 		elif IR.is_optional(table, type)
 			parts = parts.append(optional_definition(table, type))
 		elif IR.is_union(table, type)
@@ -1181,8 +1177,8 @@ def slot_audit_step(step: IR.SlotAuditStep, initialize: bool, elided: bool, clea
 	let init = str(initialize or step.requires_empty)
 	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
 
-# A deliberately narrow whole-function kernel. Only an effect-free full-range
-# sum of a single i64 column of one borrowed parameter is recognized. Keep
+# Historical automatic-layout kernel only. Explicit inline aggregates use
+# ordinary range-proven array loops, which C compilers can vectorize. Keep
 # logical slots and jump targets in the proof, never infer from physical C slots.
 rec SumOp(kind: i64, a: i64, b: i64, c: i64)
 
@@ -1201,9 +1197,6 @@ def sum_op(instruction: IR.Instruction) -> SumOp
 				return SumOp(kind, dst, left, right)
 		IR.Branch(input, target)
 			return SumOp(kind, input, target, -1)
-		IR.FieldArrayRead(dst, input, index, path)
-			if input == 0 and len(path) == 1
-				return SumOp(kind, dst, index, path[!0])
 		(IR.ArrayRead | IR.ReadField)(dst, input, index, take_input)
 			if not take_input
 				return SumOp(kind, dst, input, index)
@@ -1215,7 +1208,7 @@ def sum_op(instruction: IR.Instruction) -> SumOp
 			return SumOp(kind, input, -1, -1)
 		IR.Nop
 			return SumOp(kind, -1, -1, -1)
-		IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.FunctionRef | IR.Invoke
+		IR.ForeignCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Negate | IR.Not | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.ValueCompare | IR.ShortCircuit | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.FieldArrayRead | IR.FunctionRef | IR.Invoke
 			let unused = 0
 	return SumOp(-1, -1, -1, -1)
 
@@ -1226,12 +1219,10 @@ export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
 	if len(function.parameters) != 1 or function.result != IR.TYPE_I64 or IR.borrow_owner(function.borrows, 0) != 0
 		return -1
 	let array = function.parameters[!0]
-	if not IR.is_array(table, array)
+	if not IR.is_array(table, array) or IR.is_soa(table, array)
 		return -1
 	let element = table.entries[!array].payload
-	# The explicit path reads only one verified i64 column; other fields may
-	# be managed. The historical row-gather pattern still requires trivial rows.
-	if not IR.soa_element_supported(table, element) or (not IR.is_soa(table, array) and not IR.soa_primitive_element(table, element))
+	if not IR.soa_primitive_element(table, element)
 		return -1
 	let code = function.body.instructions
 	# Avoid decoding large functions for this tiny kernel shape.
@@ -1240,32 +1231,20 @@ export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
 	var ops = Array[SumOp]()
 	var pcs = Array[i64]()
 	var cleared = false
-	var explicit = false
 	for pc in 0..len(code)
 		let op = sum_op(code[!pc])
 		if op.kind < 0
 			return -1
 		if op.kind == IR.Instruction.index(IR.Nop)
 			continue
-		if op.kind == IR.Instruction.index(IR.FieldArrayRead)
-			# Normalize the explicit scalar read to the same logical pattern
-			# for the reduction proof only. -2 is not a real MIR slot.
-			if explicit or len(ops) != 10 or not IR.is_soa(table, array)
-				return -1
-			explicit = true
-			ops = ops.append(SumOp(IR.Instruction.index(IR.ArrayRead), -2, 0, op.b))
-			pcs = pcs.append(pc)
-			ops = ops.append(SumOp(IR.Instruction.index(IR.ReadField), op.a, -2, op.c))
-			pcs = pcs.append(pc)
-			continue
 		if op.kind == IR.Instruction.index(IR.Clear) or op.kind == IR.Instruction.index(IR.Drop)
-			if explicit or cleared or len(ops) != 12 or op.a != ops[!10].a
+			if cleared or len(ops) != 12 or op.a != ops[!10].a
 				return -1
 			cleared = true
 			continue
 		ops = ops.append(op)
 		pcs = pcs.append(pc)
-	if len(ops) != 18 or explicit != IR.is_soa(table, array)
+	if len(ops) != 18
 		return -1
 	let field = ops[!11].c
 	let fields = table.entries[!element].fields
@@ -1290,9 +1269,8 @@ export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
 		if slot <= 0 or slot >= len(function.types) or IR.contains_slot(seen, slot)
 			return -1
 		seen = seen.append(slot)
-	if not explicit
-		if row <= 0 or row >= len(function.types) or IR.contains_slot(seen, row) or function.types[!row] != element
-			return -1
+	if row <= 0 or row >= len(function.types) or IR.contains_slot(seen, row) or function.types[!row] != element
+		return -1
 	var exit = ops[!7].b
 	var back = ops[!15].a
 	if exit < 0 or exit >= len(code) or back < 0 or back >= len(code)
@@ -1309,12 +1287,10 @@ export def soa_sum_field(function: IR.Function, table: IR.TypeTable) -> i64
 			return -1
 	return field
 
-def soa_sum_kernel(field: i64, explicit: bool) -> string
+def soa_sum_kernel(field: i64) -> string
 	# No aliasing, writes, consuming operations, or user-observable traps in
 	# this kernel. Unsigned addition is exactly the MIR wrapping arithmetic.
 	# The original MIR is retained as a scalar reference and for audit builds.
-	if explicit
-		return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nconst S_Array_i64 *column = p0.f" + str(field) + ";\nuint64_t total = 0;\nfor (size_t i = 0; i < column->length; ++i) total += (uint64_t)column->data[i];\nreturn total;\n#else\n"
 	return "#if !defined(SIRIUS_ARC_AUDIT) && !defined(SIRIUS_SOA_SCALAR_REFERENCE)\n/* S_SOA_SUM_KERNEL */\nS_SoaColumn column = s_array_soa_field(p0, " + str(field) + ", sizeof(uint64_t));\nuint64_t total = 0;\nfor (size_t i = 0; i < column.length; ++i) { uint64_t value; memcpy(&value, column.data + i * sizeof(value), sizeof(value)); total += value; }\nreturn total;\n#else\n"
 
 # Unfused array kernels borrow their inputs and produce a fresh owned result. The
@@ -1748,17 +1724,17 @@ export def array_fusion_kernel(function: IR.Function, table: IR.TypeTable) -> st
 	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) { s_arc_audit_check_frames(); s_arc_audit_frame_leave(&kernel_frame); }\n#endif\nreturn out;\n#else\n")
 	return "".join(lines)
 
-# The outlined wrapper owns a complete SoA at entry and exit. Recheck the
+# The outlined wrapper owns a complete aggregate at entry and exit. Recheck the
 # exact verified reference shape, not just the private helper's name. No
 # partially initialized aggregate is exposed to MIR, callers or user code.
 def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures: Array[IR.CallSignature], numeric_kernels: Array[i64]) -> string
 	if function.name != "column_region" or len(function.parameters) == 0
 		return ""
-	let soa = function.parameters[!0]
+	let aggregate = function.parameters[!0]
 	let array = IR.find_array(table, IR.TYPE_I64)
 	let column = len(function.parameters)
 	let output = column + 1
-	if not IR.is_soa(table, soa) or function.result != soa or IR.borrow_owner(function.borrows, 0) >= 0 or len(function.types) != column + 2
+	if (not IR.is_soa(table, aggregate) and not IR.is_record(table, aggregate)) or function.result != aggregate or IR.borrow_owner(function.borrows, 0) >= 0 or len(function.types) != column + 2
 		return ""
 	if function.types[!column] != array or function.types[!output] != array
 		return ""
@@ -1772,7 +1748,7 @@ def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures:
 	for instruction in function.body.instructions
 		match instruction
 			IR.ReadField(dst, input, index, take_input)
-				if take_input or stage != 0 or dst != column or input != 0 or IR.soa_field_type(table, soa, index) != IR.TYPE_I64
+				if take_input or stage != 0 or dst != column or input != 0 or IR.storage_field_type(table, aggregate, index) != array
 					return ""
 				field = index
 				stage = 1
@@ -1812,7 +1788,7 @@ def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures:
 	# detached pointer is owned by the callee, and the empty field contributes
 	# no ARC edge. Other fields and owned borrowed-to-callee arguments remain
 	# registered. No callback or aggregate read can see the temporary hole.
-	var roots = ["{&p0, 1, sizeof(p0), " + audit_scanner(table, soa) + "}"]
+	var roots = ["{&p0, 1, sizeof(p0), " + audit_scanner(table, aggregate) + "}"]
 	for position in 1..column
 		if function.parameters[!position] == array and IR.borrow_owner(function.borrows, position) < 0
 			let name = "p" + str(position)
@@ -1820,7 +1796,9 @@ def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures:
 	var lines = ["#if !defined(SIRIUS_ARRAY_UNFUSED_REFERENCE) && !defined(SIRIUS_COLUMN_RETAIN_REFERENCE)\n/* S_COLUMN_REGION_KERNEL */\n"]
 	lines = lines.append("#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame kernel_frame;\nconst S_ArcAuditRootRange kernel_roots[] = {" + ", ".join(roots) + "};\nif (s_arc_audit_roots_enabled()) { s_arc_audit_frame_enter(&kernel_frame, kernel_roots, " + str(len(roots)) + "); s_arc_audit_check_frames(); }\n#endif\n")
 	let selected = "p0.f" + str(field)
-	lines = lines.append("size_t expected = " + selected + "->length;\nS_Array_i64 *column = " + selected + "; " + selected + " = NULL;\n")
+	if IR.is_soa(table, aggregate)
+		lines = lines.append("size_t expected = " + selected + "->length;\n")
+	lines = lines.append("S_Array_i64 *column = " + selected + "; " + selected + " = NULL;\n")
 	var inputs = Array[string]()
 	var position = 1
 	for argument in 0..column
@@ -1837,7 +1815,10 @@ def column_region_kernel(function: IR.Function, table: IR.TypeTable, signatures:
 				value = "s_array_i64_retain(" + name + ")"
 		inputs = inputs.append(value)
 		position += 1
-	lines = lines.append("S_Array_i64 *updated = f" + str(target) + "(" + ", ".join(inputs) + ");\nif (updated->length != expected) s_panic(\"SoA column length mismatch\");\n" + selected + " = updated;\n")
+	lines = lines.append("S_Array_i64 *updated = f" + str(target) + "(" + ", ".join(inputs) + ");\n")
+	if IR.is_soa(table, aggregate)
+		lines = lines.append("if (updated->length != expected) s_panic(\"SoA column length mismatch\");\n")
+	lines = lines.append(selected + " = updated;\n")
 	for position in 1..column
 		var argument = position
 		if position <= selected_position
@@ -1891,10 +1872,6 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	let names = layout.names
 	var native = ""
 	var column_reads = Array[i64]()
-	var has_columns = soa
-	for type in function.types
-		if IR.is_soa(table, type)
-			has_columns = true
 	if soa
 		column_reads = IR.single_field_array_reads(function, functions, table)
 	var kernel = ""
@@ -1902,12 +1879,14 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(function, table)
 		numeric_kernel = kernel != ""
-		if kernel == "" and has_columns
+		if kernel == ""
 			kernel = column_region_kernel(function, table, functions, numeric_kernels)
-	if kernel == "" and has_columns and len(audit.steps) == 0 and len(occupancy.steps) == 0
-		let field = soa_sum_field(function, table)
-		if field >= 0 and soa_array(table, function.parameters[!0], soa)
-			kernel = soa_sum_kernel(field, IR.is_soa(table, function.parameters[!0]))
+	if kernel == "" and soa and len(function.parameters) == 1 and len(audit.steps) == 0 and len(occupancy.steps) == 0
+		let parameter = function.parameters[!0]
+		if not IR.is_soa(table, parameter) and soa_array(table, parameter, soa)
+			let field = soa_sum_field(function, table)
+			if field >= 0
+				kernel = soa_sum_kernel(field)
 	var lines = [declaration(function, id, table) + " {\n" + kernel + "S_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
 	if auditing
@@ -2119,9 +2098,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				let type = IR.indexed_storage_type(table, function.types[!input], path)
 				let array = array_layout(table, type)
 				let location = indexed_location(names[!input], path)
-				if IR.is_soa(table, type)
-					lines = lines.append(names[!dst] + " = (uint64_t)soa_length_R" + str(type) + "(" + location + ");\n")
-				elif array.storage == CGenericArray()
+				if array.storage == CGenericArray()
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_length(" + location + ");\n")
 				else
 					lines = lines.append(names[!dst] + " = (uint64_t)" + location + "->length;\n")
@@ -2227,10 +2204,7 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 					var lengths = Array[string]()
 					for input in inputs
 						let name = names[!input]
-						var length = "s_array_length(" + name + ")"
-						if IR.array_element(table, function.types[!input]) == IR.TYPE_I64
-							length = "(" + name + " ? " + name + "->length : 0)"
-						lengths = lengths.append(length)
+						lengths = lengths.append(checked_array_length(table, function.types[!input], name))
 					for j in 1..len(lengths)
 						lines = lines.append("if (" + lengths[!j] + " != " + lengths[!0] + ") s_panic(\"SoA column length mismatch\");\n")
 				if not IR.has_transfers(takes)
@@ -2286,10 +2260,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				if IR.is_soa(table, record_type)
 					# Validate before releasing the old field or moving the incoming credit.
 					let incoming = names[!input]
-					var length = "s_array_length(" + incoming + ")"
-					if IR.array_element(table, function.types[!input]) == IR.TYPE_I64
-						length = "(" + incoming + " ? " + incoming + "->length : 0)"
-					lines = lines.append("if (" + length + " != soa_length_R" + str(record_type) + "(" + names[!record] + ")) s_panic(\"SoA column length mismatch\");\n")
+					let length = checked_array_length(table, function.types[!input], incoming)
+					let expected = checked_array_length(table, IR.storage_field_type(table, record_type, 0), names[!record] + ".f0")
+					lines = lines.append("if (" + length + " != " + expected + ") s_panic(\"SoA column length mismatch\");\n")
 				if take_input
 					let type = function.types[!input]
 					let target = names[!record] + ".f" + str(field)

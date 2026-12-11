@@ -147,7 +147,7 @@ def main():
         for policy in POLICIES:
             text = emit(*policy)
             _, kernels = scalar_reference(text)
-            assert kernels == (0 if any(p in policy for p in ('--conservative-ownership', '--scope-drops')) else 1), policy
+            assert kernels == 0, policy
             execute(text, ())
             execute(text, audit)
         execute(emit(), audit + ('-DSIRIUS_ARRAY_CELL_SLOW',))

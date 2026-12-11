@@ -207,6 +207,7 @@ def main() -> i64
 	var soa_types = types
 	soa_types[!0] = soa.id
 	changed = code
+	changed[!1] = IR.ArrayLength(2, 0, [0])
 	changed[!8] = IR.FieldArrayRead(7, 0, 6, [1])
 	changed[!9] = IR.FieldUpdate(0, [0], IR.FieldReplace(), 6, 7, IR.NoTransfer())
 	if not check_facts(changed, soa_types, soa.table, [8, 9], [9])
@@ -218,12 +219,14 @@ def main() -> i64
 	if not check(changed, soa_types, soa.table, [])
 		return 32
 	changed = code
+	changed[!1] = IR.ArrayLength(2, 0, [0])
 	changed[!8] = IR.FieldArrayRead(5, 0, 6, [2])
 	if not check(changed, soa_types, soa.table, [])
 		return 33
 	# An entire column replacement is conservatively excluded, even
 	# when replacing a column with its own projected value.
 	changed = code
+	changed[!1] = IR.ArrayLength(2, 0, [0])
 	changed[!7] = IR.ReadField(8, 0, 0, false)
 	changed[!8] = IR.SetField(0, 0, 8, false)
 	changed[!9] = IR.FieldArrayRead(7, 0, 6, [0])
@@ -235,7 +238,7 @@ def main() -> i64
 	let float_soa = IR.intern_soa(float_row.table, float_row.id)
 	var float_soa_types = float_types
 	float_soa_types[!0] = float_soa.id
-	let float_multi: Array[IR.Instruction] = [code[!0], code[!1], code[!2], code[!3], code[!4], code[!5], code[!6], IR.FieldArrayRead(7, 0, 6, [0]), IR.FieldUpdate(0, [1], IR.FieldReplace(), 6, 7, IR.NoTransfer()), IR.FieldUpdate(0, [0], IR.FieldReplace(), 6, 7, IR.NoTransfer()), code[!10], code[!11], code[!12]]
+	let float_multi: Array[IR.Instruction] = [code[!0], IR.ArrayLength(2, 0, [0]), code[!2], code[!3], code[!4], code[!5], code[!6], IR.FieldArrayRead(7, 0, 6, [0]), IR.FieldUpdate(0, [1], IR.FieldReplace(), 6, 7, IR.NoTransfer()), IR.FieldUpdate(0, [0], IR.FieldReplace(), 6, 7, IR.NoTransfer()), code[!10], code[!11], code[!12]]
 	if not check(float_multi, float_soa_types, float_soa.table, [7, 8, 9])
 		return 35
 	# Nested record fields are independently sized. A proof for one path
@@ -267,7 +270,7 @@ def main() -> i64
 	changed[!9] = IR.FieldUpdate(0, [0, 0], IR.FieldReplace(), 6, 7, IR.NoTransfer())
 	if not check_facts_paths(changed, box_types, nested.table, [8, 9], [9], [[0, 0]])
 		return 39
-	changed[!1] = IR.ArrayLength(2, 0, [0])
+	changed[!1] = IR.ArrayLength(2, 0, [0, 2])
 	if not check_facts_paths(changed, box_types, nested.table, [8, 9], [9], [[0, 0]])
 		return 40
 	# ArrayLength must reject invalid paths, not silently use the root.

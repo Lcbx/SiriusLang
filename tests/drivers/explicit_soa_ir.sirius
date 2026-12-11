@@ -56,6 +56,14 @@ def main() -> i64
 	# A scalar store does not consume any operand. Check both direct and
 	# relocated forms, including field/type/slot mismatch and borrowed targets.
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(6, [0], IR.NoTransfer()), IR.MakeArray(7, [1], IR.NoTransfer()), IR.MakeRecord(3, soa.id, [6, 7], IR.TransferPositions([0, 1])), IR.Constant(4, 0)]
+	let copied_types = types.append(soa.id)
+	let copied = prefix.append(IR.CopyRecord(8, 3)).append(IR.ArrayLength(5, 8, [0])).append(IR.Return(5))
+	if checked(soa.table, copied, copied_types) != ""
+		return 60
+	if checked(soa.table, prefix.append(IR.CopyArray(8, 3)).append(IR.Return(0)), copied_types) == ""
+		return 61
+	if checked(soa.table, prefix.append(IR.ArrayLength(5, 3, [])).append(IR.Return(5)), types) == ""
+		return 62
 	let write = prefix.append(IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())).append(IR.FieldArrayRead(5, 3, 4, [0])).append(IR.Return(5))
 	if checked(soa.table, write, types) != ""
 		return 12
