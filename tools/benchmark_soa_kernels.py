@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Measure C kernel candidates over actual runtime AoS and borrowed SoA spans.
+"""Measure C kernel candidates over actual runtime AoS and ordinary typed array columns.
 
-This does not measure Sirius loop lowering. Setup, allocation, span lookup,
+This does not measure Sirius loop lowering. Setup, allocation, column extraction,
 and correctness checks are excluded from the kernel CPU time.
 """
 import argparse
@@ -38,7 +38,7 @@ def main():
     source = ROOT / 'benchmarks/numerics'
     kernel = source / 'soa_kernels.c'
     driver = source / 'soa_kernel_driver.c'
-    common = [cc, '-std=c11', '-O2', '-I', RUNTIME, '-DSIRIUS_EXPERIMENTAL_SOA']
+    common = [cc, '-std=c11', '-O2', '-I', RUNTIME]
     isa = ['-march=native'] if args.native else []
     report = dict(schema=1, cc=version, platform=platform.platform(), native=args.native,
                   size=args.size, passes=args.passes, repeats=args.repeats,

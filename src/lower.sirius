@@ -187,7 +187,7 @@ def decode(source: string, begin: i64, end: i64, interpolated: bool) -> Decoded
 def copy(dst: i64, input: i64, type: i64, table: IR.TypeTable) -> IR.Instruction
 	if IR.is_dict(table, type)
 		return IR.CopyDict(dst, input)
-	if IR.is_record(table, type) or IR.is_soa(table, type)
+	if IR.is_record_storage(table, type)
 		return IR.CopyRecord(dst, input)
 	if IR.is_array(table, type)
 		return IR.CopyArray(dst, input)
@@ -213,7 +213,7 @@ def direct_container_owner(checked: Semantic.Checked, node: i64) -> i64
 	if node < 0 or not Parser.kind_is(checked.parsed.nodes[!node - node_base].kind, Parser.Variable())
 		return -1
 	let type = checked.types[!node - node_base]
-	if not IR.is_array(checked.type_table, type) and not IR.is_dict(checked.type_table, type)
+	if not IR.is_row_collection(checked.type_table, type) and not IR.is_dict(checked.type_table, type)
 		return -1
 	if (checked.conversions.get(node) or Semantic.Conversion(IR.NO_TYPE, -1)).type != IR.NO_TYPE
 		return -1
@@ -332,7 +332,7 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 	for j in 0..len(reversed)
 		path = path.append(reversed[!len(reversed) - 1 - j])
 	let type = IR.field_update_type(checked.type_table, checked.types[!owner - node_base], path, IR.FieldReplace())
-	if not IR.is_array(checked.type_table, type) or type != checked.types[!leaf - node_base]
+	if not IR.is_row_collection(checked.type_table, type) or type != checked.types[!leaf - node_base]
 		return none
 	# Work from leaf to root. A read may be needed to obtain an old element
 	# before the RHS, so only erase a snapshot with no remaining syntax uses.
@@ -384,7 +384,7 @@ def direct_field_array_access(checked: Semantic.Checked, id: i64, uses: Array[i6
 	for j in 0..len(reversed)
 		path = path.append(reversed[!len(reversed) - 1 - j])
 	let type = IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path)
-	if not IR.is_array(checked.type_table, type)
+	if not IR.is_row_collection(checked.type_table, type)
 		return none
 	if Parser.kind_is(read.kind, Parser.Length())
 		if type != checked.types[!read.left - node_base]
@@ -393,7 +393,7 @@ def direct_field_array_access(checked: Semantic.Checked, id: i64, uses: Array[i6
 		var result = checked.types[!id - node_base]
 		if Parser.kind_is(read.kind, Parser.ArrayGet())
 			result = IR.optional_payload(checked.type_table, result)
-		if IR.array_element(checked.type_table, type) != result
+		if IR.row_collection_element(checked.type_table, type) != result
 			return none
 	return FieldUpdatePattern(owner, path, skipped)
 
@@ -487,7 +487,7 @@ def make_columns(dst: i64, type: i64, columns: Array[i64]) -> IR.Instruction
 # consumes the owned receiver, so temporary projection credits cannot force
 # detachment of otherwise unique buffers. No unequal-length SoA is live.
 def append_row(table: IR.TypeTable, type: i64, dst: i64, receiver: i64, item: i64, temporaries: Array[i64]) -> Array[IR.Instruction]
-	let row = IR.array_element(table, type)
+	let row = IR.soa_row_type(table, type)
 	let fields = table.entries[!row].fields
 	let count = len(fields)
 	var code = Array[IR.Instruction]()
@@ -560,7 +560,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 		let node = parsed.nodes[!i - node_base]
 		if Parser.kind_is(node.kind, Parser.ArrayRead()) or (Parser.kind_is(node.kind, Parser.ArrayGet()) and IR.is_soa(checked.type_table, checked.types[!node.left - node_base])) or (Parser.kind_is(node.kind, Parser.Length()) and node.left == i - 1)
 			let receiver = parsed.nodes[!node.left - node_base]
-			if Parser.kind_is(receiver.kind, Parser.FieldRead()) and IR.is_array(checked.type_table, checked.types[!node.left - node_base])
+			if Parser.kind_is(receiver.kind, Parser.FieldRead()) and IR.is_row_collection(checked.type_table, checked.types[!node.left - node_base])
 				read_candidates = read_candidates.append(i)
 			elif Parser.kind_is(receiver.kind, Parser.ColumnReceiver()) and (Parser.kind_is(node.kind, Parser.Length()) or Parser.kind_is(parsed.nodes[!receiver.left - node_base].kind, Parser.FieldRead()))
 				read_candidates = read_candidates.append(i)
@@ -848,7 +848,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 						if field_update.owner >= 0
 							owner = field_update.owner
 							path = field_update.path
-						let row = IR.array_element(checked.type_table, checked.types[!node.left - node_base])
+						let row = IR.soa_row_type(checked.type_table, checked.types[!node.left - node_base])
 						for instruction in scatter_row(checked.type_table, row, owner, index, path, item, cells)
 							instructions = instructions.append(instruction)
 					elif field_update.owner >= 0
@@ -971,7 +971,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 			Parser.Length
 				if IR.is_dict(checked.type_table, checked.types[!node.left - node_base])
 					instructions = instructions.append(IR.DictLength(i, direct_reads.get(node.left) or node.left))
-				elif IR.is_array(checked.type_table, checked.types[!node.left - node_base])
+				elif IR.is_row_collection(checked.type_table, checked.types[!node.left - node_base])
 					let field_read = field_reads.get(i) or FieldUpdatePattern(-1, [], [])
 					var owner = direct_reads.get(node.left) or node.left
 					var path = Array[i64]()
@@ -1232,7 +1232,7 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 			# ordinary single-column replacement, not a row scatter.
 			if target.left >= 0 and Parser.kind_is(checked.parsed.nodes[!target.left - node_base].kind, Parser.ColumnReceiver())
 				continue
-			let row = IR.array_element(checked.type_table, checked.types[!expression.left - node_base])
+			let row = IR.soa_row_type(checked.type_table, checked.types[!expression.left - node_base])
 			var cells = Array[i64]()
 			for field in checked.type_table.entries[!row].fields
 				cells = cells.append(parsed.start + len(slots))
@@ -1243,7 +1243,7 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 			let type = checked.types[!node - node_base]
 			var cells = Array[i64]()
 			if Parser.kind_is(expression.kind, Parser.ArrayAppend())
-				for field in checked.type_table.entries[!IR.array_element(checked.type_table, type)].fields
+				for field in checked.type_table.entries[!IR.soa_row_type(checked.type_table, type)].fields
 					cells = cells.append(parsed.start + len(slots))
 					slots = slots.append(len(types))
 					types = types.append(field.type)

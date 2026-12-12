@@ -219,8 +219,6 @@ def main():
             assert r.returncode == 0 and normalize_newlines(r.stdout) == EXPECTED, r
             reports.append(checked_profile(r.stderr))
         assert reports[0] == reports[1], reports
-        # The legacy SoA flag must still scatter instead of addressing rows.
-        native(emit('--experimental-soa'), ARC_FLAGS + ('-DSIRIUS_EXPERIMENTAL_SOA',))
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(text, ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
         # Preserve source evaluation order: plain store evaluates RHS before

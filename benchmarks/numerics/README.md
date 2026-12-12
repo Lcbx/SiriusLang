@@ -1,6 +1,6 @@
 # Numerical benchmarks
 
-See the [implemented subset](../../docs/LANGUAGE_SUBSET.md) for numerical semantics and [runtime](../../runtime/README.md) for storage contracts. The historical automatic-layout SoA prototype is a differential reference, not the current explicit `SoA[T]` representation.
+See the [implemented subset](../../docs/LANGUAGE_SUBSET.md) for numerical semantics and [runtime](../../runtime/README.md) for storage contracts. Explicit `SoA[T]` uses ordinary array columns; `Array[T]` retains row storage.
 
 Run from the root (all runners support `--help`):
 
@@ -29,9 +29,7 @@ python tools/benchmark_array_ranges.py --cc clang --json .build/array-ranges.jso
 | `benchmark_explicit_soa.py` | Explicit SoA row and column operations vs Array; optional mixed-index row scan with `--include-optional` |
 | `benchmark_soa_column_writes.py` | Direct column writes vs row writeback; full row replacement without gathering with `--include-scatter` |
 | `benchmark_soa_append.py` | Ordinary column construction and row growth vs previous compiler, numeric and managed rows with unique/shared buffers |
-| `benchmark_soa_reduction.py` | Emitted reduction vs ordinary loop |
-| `benchmark_soa_kernels.py` | Isolated scalar/auto-vectorized AoS/SoA C kernels |
-| `benchmark_rewrite_soa.py` | Historical automatic layout comparison |
+| `benchmark_soa_kernels.py` | Isolated scalar/auto-vectorized C kernels over ordinary arrays and typed columns |
 
 The optional explicit-SoA scan visits all rows twice (negative and nonnegative indices), then an equally long missing-index interval; the fallback row is zero and the checksum is twice the checked row-scan checksum. Compare previous and current compilers with the same `--compiler` workload and native flags.
 

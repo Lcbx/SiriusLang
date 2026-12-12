@@ -197,7 +197,7 @@ bytes nor region savings. See [escape benchmark protocol](../benchmarks/escape/R
 and [analysis contract](LANGUAGE_IMPLEMENTATION.md#backing-allocation-report-experimental).
 
 To try static immutable string literals (independent of ownership policy), put
-`--static-literals` first (after `--experimental-soa` if used), before an optional loan or slot audit prefix:
+`--static-literals` first, before an optional loan or slot audit prefix:
 
 ```sh
 .build/sirius --static-literals --combined-reuse input.sirius .build/static.c
@@ -332,16 +332,18 @@ so its allocation sites correspond to executed operations.
 
 ## SoA benchmarks
 
+Explicit `SoA[T]` uses the ordinary runtime and compiler options. To compare
+row-oriented arrays with explicit column storage, run:
+
 ```sh
-.build/sirius --experimental-soa input.sirius .build/soa.c
-cc -std=c11 -O2 -DSIRIUS_EXPERIMENTAL_SOA -I runtime .build/soa.c runtime/sirius_rewrite_runtime.c -lm -o .build/soa
-python tools/benchmark_rewrite_soa.py --cc clang --json .build/soa.json
+python tools/benchmark_explicit_soa.py --cc clang --include-optional --json .build/explicit-soa.json
+python tools/benchmark_soa_column_writes.py --cc clang --include-scatter --json .build/soa-writes.json
 python tools/benchmark_soa_kernels.py --cc clang --json .build/soa-kernels.json
 # Optional host-specific ISA comparison (not portable output):
 python tools/benchmark_soa_kernels.py --cc clang --native --json .build/soa-kernels-native.json
 ```
 
-Explicit `SoA[T]` requires neither the compiler flag nor the native macro.
-The historical automatic-layout option comes before static-literal, audit and ownership options.
-Use the normal module-compile options after it for linked source graphs.
-`--escape-report` cannot be combined with it. See the [runtime contract](../runtime/README.md#experimental-soa).
+The isolated C kernel benchmark uses ordinary typed column arrays and excludes
+setup and allocation. `--escape-report` also supports explicit SoA: column
+allocations are ordinary array sites, with the same conservative aggregate
+provenance analysis as records. See the [runtime contract](../runtime/README.md#explicit-soa).

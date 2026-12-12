@@ -5,12 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-
-static const S_SoaField fields[] = {
-    {offsetof(Row, a), sizeof(bool)}, {offsetof(Row, x), sizeof(uint64_t)},
-    {offsetof(Row, y), sizeof(uint64_t)}, {offsetof(Row, z), sizeof(bool)}
-};
-static const S_SoaLayout layout = {sizeof(Row), 4, fields};
+#include <string.h>
 
 /* Input setup and validation are outside the timed regions. Kernels live in
    a separate translation unit, and are compiled without LTO. */
@@ -32,17 +27,19 @@ int main(int argc, char **argv) {
         expected += x * y;
     }
     S_Array *aos = s_array_make(n, rows, sizeof *rows, NULL, NULL);
-    S_Array *soa = s_array_make_soa(n, rows, &layout);
+    S_Array_i64 *x = s_array_i64_make(n, NULL);
+    S_Array_i64 *y = s_array_i64_make(n, NULL);
+    for (size_t i = 0; i < n; ++i) {
+        memcpy(&x->data[i], &rows[i].x, sizeof rows[i].x);
+        memcpy(&y->data[i], &rows[i].y, sizeof rows[i].y);
+    }
     free(rows);
     const Row *a = s_array_at(aos, 0);
-    S_SoaColumn x = s_array_soa_field(soa, 1, sizeof(uint64_t));
-    S_SoaColumn y = s_array_soa_field(soa, 2, sizeof(uint64_t));
-    assert(x.length == n && y.length == n);
     for (int k = 0; k < 2; ++k) {
         int kind = k ^ reverse;
         clock_t start = clock();
         for (size_t p = 0; p < passes; ++p) {
-            if (kind) soa_add(out, x.data, y.data, n);
+            if (kind) soa_add(out, x->data, y->data, n);
             else aos_add(out, a, n);
         }
         double add = (double)(clock() - start) / CLOCKS_PER_SEC;
@@ -50,12 +47,13 @@ int main(int argc, char **argv) {
         uint64_t checksum = 0;
         start = clock();
         for (size_t p = 0; p < passes; ++p)
-            checksum += kind ? soa_dot(x.data, y.data, n) : aos_dot(a, n);
+            checksum += kind ? soa_dot(x->data, y->data, n) : aos_dot(a, n);
         double dot = (double)(clock() - start) / CLOCKS_PER_SEC;
         assert(checksum == expected * (uint64_t)passes);
         printf("%s %.9f %.9f %" PRIu64 "\n", kind ? "soa" : "aos", add, dot, checksum);
     }
-    s_array_release(soa);
+    s_array_i64_release(y);
+    s_array_i64_release(x);
     s_array_release(aos);
     free(out);
     return 0;

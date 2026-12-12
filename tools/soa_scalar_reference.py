@@ -4,24 +4,11 @@ import re
 from benchmark_rewrite_frames import FUNCTION, MAIN
 
 # Kernel bodies have no MIR labels or physical slots. These tools verify only
-# the emitted reference. SoA reduction uses it for ARC builds; array fusion
-# independently registers its actual native roots in ARC builds.
+# the emitted reference. Array fusion independently registers its actual
+# native roots in ARC builds.
 # Reject format drift instead of silently ignoring arbitrary native code.
-MARKER = re.compile(r"^/\* S_SOA_SUM_KERNEL \*/$", re.M)
 COLUMN_MARKER = re.compile(r"^/\* S_COLUMN_REGION_KERNEL \*/$", re.M)
 FUSION_MARKER = re.compile(r"^/\* S_ARRAY_FUSION_KERNEL \*/$", re.M)
-SUM_KERNEL = re.compile(
-    r'^#if !defined\(SIRIUS_ARC_AUDIT\) && !defined\(SIRIUS_SOA_SCALAR_REFERENCE\)\n'
-    r'/\* S_SOA_SUM_KERNEL \*/\n'
-    r'(?:S_SoaColumn column = s_array_soa_field\(p0, \d+, sizeof\(uint64_t\)\);\n'
-    r'uint64_t total = 0;\n'
-    r'for \(size_t i = 0; i < column.length; \+\+i\) \{ uint64_t value; memcpy\(&value, column.data \+ i \* sizeof\(value\), sizeof\(value\)\); total \+= value; \}\n'
-    r'|const S_Array_i64 \*column = p0\.f\d+;\n'
-    r'uint64_t total = 0;\n'
-    r'for \(size_t i = 0; i < column->length; \+\+i\) total \+= \(uint64_t\)column->data\[i\];\n)'
-    r'return total;\n#else\n')
-
-
 # Constrain the new envelope to the generated expression grammar, not arbitrary
 # native statements. This is format validation, not a proof of the kernel DAG.
 _CELL_EXPR = (r'(?:p\d+|UINT64_C\(\d+\)|UINT64_C\(0\) - (?:UINT64_C\(\d+\)|k\d+)'
@@ -111,13 +98,12 @@ COLUMN_KERNEL = re.compile(
 
 
 def exclusion_counts(code):
-    return {'excluded_soa_kernels': len(MARKER.findall(code)),
-            'excluded_fused_kernels': len(FUSION_MARKER.findall(code)),
+    return {'excluded_fused_kernels': len(FUSION_MARKER.findall(code)),
             'excluded_column_kernels': len(COLUMN_MARKER.findall(code))}
 
 
 def has_kernel(code):
-    return MARKER.search(code) or FUSION_MARKER.search(code) or COLUMN_MARKER.search(code)
+    return FUSION_MARKER.search(code) or COLUMN_MARKER.search(code)
 
 
 def scalar_reference(code):
@@ -134,7 +120,7 @@ def scalar_reference(code):
         body = code[start:end]
         if not has_kernel(body):
             continue
-        header = SUM_KERNEL.match(body) or FUSION_KERNEL.match(body) or FLOAT_FUSION_KERNEL.match(body) or COLUMN_KERNEL.match(body)
+        header = FUSION_KERNEL.match(body) or FLOAT_FUSION_KERNEL.match(body) or COLUMN_KERNEL.match(body)
         if not header or not body.endswith('#endif\n}\n') or sum(exclusion_counts(body).values()) != 1:
             raise ValueError('unrecognized native kernel envelope')
         code = code[:start] + body[header.end():-len('#endif\n}\n')] + '}\n' + code[end:]

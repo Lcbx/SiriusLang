@@ -114,6 +114,47 @@ def main():
         rejects(annotated.replace(site, '/* S_ESCAPE_SITE 0 999999 string-literal 5 0 false */\n', 1))
         rejects(annotated.replace(site, site.replace(' 0 false', ' 16 false'), 1))
         rejects(emit(fixture, report=False))
+        # Explicit SoA is an inline managed aggregate. Its columns must be
+        # reported as ordinary allocation sites, including returned backings.
+        soa_source = root / 'soa.sirius'
+        soa_source.write_text('''rec Row(flag: bool, mass: i64, label: string)
+def make() -> SoA[Row]
+	return SoA[Row]().append(Row(true, 7, str(9)))
+def main() -> i64
+	var rows = make()
+	let saved = rows
+	rows.mass[!0] = 8
+	print(saved.mass[!0])
+	print(rows.mass[!0])
+	print(rows.label[!0])
+	return 0
+''', encoding='utf-8')
+        for mode in MODES:
+            annotated = emit(soa_source, mode)
+            plain, sites = parse_report(annotated)
+            # Reporting mode disables native kernels and range optimizations.
+            # Compare observable behavior rather than requiring identical C.
+            ordinary = emit(soa_source, mode, False)
+            output.write_text(ordinary, encoding='utf-8')
+            compile_c(cache.cc, output, binary, runtime, extra_flags=ARC_FLAGS)
+            reference = subprocess.run([binary], capture_output=True, env=ENV, timeout=30)
+            assert (reference.returncode, normalize_newlines(reference.stdout), normalize_newlines(reference.stderr)) == (0, b'7\n8\n9\n', CLEAN), reference
+            columns = [s for s in sites if s.name == 'make' and s.kind.startswith('array-')]
+            assert sorted(s.kind for s in columns) == ['array-i64', 'array-managed', 'array-trivial'], columns
+            assert all(s.extent == 0 and s.flags & RETURN for s in columns), columns
+            output.write_text(annotated, encoding='utf-8')
+            compile_c(cache.cc, output, binary, runtime, extra_flags=ARC_FLAGS)
+            result = subprocess.run([binary], capture_output=True, env=ENV, timeout=30)
+            assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (0, b'7\n8\n9\n', CLEAN), result
+        measured, sites = instrument(emit(soa_source))
+        output.write_text(measured, encoding='utf-8')
+        compile_c(cache.cc, output, binary, profile)
+        result = subprocess.run([binary], capture_output=True, timeout=30)
+        assert result.returncode == 0 and normalize_newlines(result.stdout) == b'7\n8\n9\n', result
+        hits, counters, _ = parse_counts(result.stderr, len(sites))
+        assert all(n == 1 for s, n in zip(sites, hits) if s.name == 'make' and s.kind.startswith('array-'))
+        runtime_coverage(sites, hits, counters)
+        print('PASS explicit SoA ordinary column allocation sites, all six policies and native site counts')
         # Empty report is valid if the scalar program has no backing constructors.
         source = root / 'scalar.sirius'
         source.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')

@@ -5,13 +5,60 @@ def checked(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64])
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
 	return IR.verify_module(IR.plain_module([f], 0, table, "", 0))
 
+# Inline physical layout must not imply logical compatibility or permit a
+# growing field path through a constrained aggregate.
+def check_storage_classification() -> i64
+	let i = IR.TYPE_I64
+	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("mass", i)])
+	let soa = IR.intern_soa(row.table, row.id)
+	let columns = IR.intern_record(soa.table, IR.storage_fields(soa.table, soa.id))
+	let empty = IR.intern_record(columns.table, [])
+	let holder = IR.intern_record(empty.table, [IR.RecordField("ordinary", columns.id), IR.RecordField("packed", soa.id)])
+	let optional = IR.intern_optional(holder.table, soa.id)
+	let dict = IR.intern_dict(optional.table, i, soa.id)
+	let callable = IR.intern_function(dict.table, [soa.id], i)
+	let variants = IR.intern_union(callable.table, [IR.RecordField("One", row.id), IR.RecordField("Two", empty.id)])
+	let labels = IR.intern_enum(variants.table, ["One", "Two"])
+	let table = labels.table
+	let column = IR.find_array(table, i)
+	if IR.verify_types(table) != ""
+		return 70
+	for type in [row.id, soa.id, columns.id, empty.id, holder.id]
+		if not IR.is_record_storage(table, type)
+			return 71
+	for type in [IR.NO_TYPE, len(table.entries), i, IR.TYPE_BOOL, IR.TYPE_F64, IR.TYPE_STRING, column, optional.id, dict.id, callable.id, variants.id, labels.id]
+		if IR.is_record_storage(table, type) or len(IR.storage_fields(table, type)) != 0 or IR.storage_field_type(table, type, 0) != IR.NO_TYPE
+			return 72
+	if IR.is_record(table, soa.id) or IR.is_soa(table, columns.id) or IR.compatible(table, soa.id, columns.id) or IR.compatible(table, columns.id, soa.id)
+		return 73
+	if IR.storage_field_type(table, soa.id, 0) != IR.storage_field_type(table, columns.id, 0) or IR.field_index(table, soa.id, "mass") != -1 or IR.storage_field_index(table, soa.id, "mass") != 0
+		return 74
+	if IR.field_path_type(table, holder.id, [0, 0]) != column or IR.field_path_type(table, holder.id, [1, 0]) != column
+		return 75
+	if IR.field_update_type(table, holder.id, [0, 0], IR.FieldAppend()) != column or IR.field_update_type(table, holder.id, [1, 0], IR.FieldAppend()) != IR.NO_TYPE or IR.field_update_type(table, holder.id, [1, 0], IR.FieldReplace()) != column
+		return 76
+	if IR.field_path_type(table, holder.id, [1, 0, 0]) != IR.NO_TYPE or IR.field_path_type(table, holder.id, [0, -1]) != IR.NO_TYPE or IR.field_path_type(table, optional.id, [0]) != IR.NO_TYPE
+		return 77
+	let types = [column, soa.id, columns.id, i]
+	let prefix: Array[IR.Instruction] = [IR.MakeArray(0, [], IR.NoTransfer()), IR.MakeRecord(1, soa.id, [0], IR.NoTransfer()), IR.MakeRecord(2, columns.id, [0], IR.NoTransfer()), IR.Constant(3, 0)]
+	if checked(table, prefix.append(IR.CopyRecord(1, 2)).append(IR.Return(3)), types) == "" or checked(table, prefix.append(IR.CopyRecord(2, 1)).append(IR.Return(3)), types) == ""
+		return 78
+	var corrupt = table
+	corrupt.entries[!soa.id].managed = false
+	if IR.verify_types(corrupt) == ""
+		return 79
+	return 0
+
 def main() -> i64
+	let classification = check_storage_classification()
+	if classification != 0
+		return classification
 	let i = IR.TYPE_I64
 	let b = IR.TYPE_BOOL
 	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("mass", i), IR.RecordField("valid", b)])
 	let array = IR.intern_array(row.table, row.id)
 	let soa = IR.intern_soa(array.table, row.id)
-	if IR.indexed_cell_type(soa.table, soa.id, []) != row.id or IR.indexed_cell_type(soa.table, soa.id, [0]) != i or IR.indexed_cell_type(soa.table, soa.id, [1]) != b
+	if IR.indexed_cell_type(soa.table, soa.id, []) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [0]) != i or IR.indexed_cell_type(soa.table, soa.id, [1]) != b
 		return 50
 	if IR.indexed_cell_type(soa.table, array.id, []) != row.id or IR.indexed_cell_type(soa.table, array.id, [0]) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [-2]) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [2]) != IR.NO_TYPE
 		return 51

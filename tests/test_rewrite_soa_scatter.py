@@ -122,7 +122,6 @@ def main():
         native(loan, ARC_FLAGS)
         instrumented, _ = instrument(reused)
         native(instrumented, ARC_FLAGS)
-        native(emit('--experimental-soa'), ARC_FLAGS + ('-DSIRIUS_EXPERIMENTAL_SOA',))
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(emit(), ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
     print('PASS SoA scatter lowering, negative/invalid indices, nested writeback, managed transfers, ARC/loan/slot checks')

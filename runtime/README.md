@@ -66,77 +66,28 @@ Generated C uses `s_array_i64_append_cell` and `s_array_trivial_append` for
 independent trivial RHS cells. A unique array with spare capacity can write the
 cell and advance its length without calling the out-of-line append runtime.
 The generic helper checks the descriptor width and absence of ownership
-callbacks; historical automatic SoA dispatches to the row scatter path.
+callbacks.
 Shared/full buffers and managed elements retain the original operations.
 `SIRIUS_ARRAY_APPEND_SLOW` forces the original path; memory and site profiling
 also use that path to maintain the capacity/length ledgers. Compile both
 translation units with the same instrumentation flags. No new public runtime
 layout or source-level operation is required.
 
-## Experimental SoA
+## Explicit SoA
 
 Explicit `SoA[Record]` is an inline aggregate of ordinary independently
 counted array columns. It requires no special native runtime flag. Integer
-columns use `S_Array_i64 *`; other columns use generic `S_Array *` cells. Managed cells use the existing type-specific copy/drop callbacks and ARC scanners. Record fields remain ordinary AoS columns, and explicit nested SoA values are supported. The compiler emits type-specific row gather/scatter helpers
-and ownership helpers; the container itself has no runtime allocation or
+columns use `S_Array_i64 *`; other columns use generic `S_Array *` cells. Managed cells use the existing type-specific copy/drop callbacks and ARC scanners. Record fields remain ordinary AoS columns, and explicit nested SoA values are supported. The compiler lowers row gather/scatter into ordinary array operations and record construction; the container itself has no runtime allocation or
 reference count. Ordinary array setters and append operations detach only
 written shared columns. Row operations preserve the equal-length invariant;
 empty values allocate ordinary empty array headers and follow the existing
 empty-payload policies. Exact ARC scanners visit each column pointer in the
 inline value, including in nested collections. Ordinary array profiling
-counters include these allocations, copies and references, not `soa_*`.
+counters include these allocations, copies and references.
 First-class projection retains the existing ordinary array buffer, without
 copying its payload; no extra runtime helper is needed. Whole-column
 replacement uses the ordinary store helpers after a generated equal-length
-check. Gathers retain managed children and consuming scatter releases the original row credit after the field copies.
-
-### Historical automatic-layout reference
-
-The compiler's `--experimental-soa` flag retains the previous opaque runtime
-representation for eligible ordinary primitive record arrays, except array types used as columns of an explicit SoA. It requires
-`-DSIRIUS_EXPERIMENTAL_SOA` for both C translation units. The following
-runtime details and `soa_*` counters refer only to this legacy experiment.
-
-The opaque `S_Array` handle owns a table of independently counted primitive
-column buffers (one per flat `i64`, `bool` or enum field). The handle itself
-is still counted. Copying a handle retains it; detaching a shared handle
-retains its column edges, and changing a shared column then copies just that
-column. Handle uniqueness is **not** column uniqueness. Append and row
-replacement must detach every shared column they change. Each materialized
-column has its own length, capacity, width and byte payload. All lengths
-agree with the handle's row count at operation boundaries; empty handles
-have null column entries until first append. Columns grow independently,
-with no inter-column repacking. There are no managed element callbacks.
-ARC audits scan actual handle-to-column edges and validate column extents;
-exact root reconciliation includes each column buffer.
-
-`s_array_make_soa` scatters independent rows using a static `S_SoaLayout`
-with target-C field offsets and sizes; `s_array_read_soa` gathers into
-independent caller storage (leaving it unchanged on a miss). The indexed
-`s_array_read_soa_field`, `s_array_soa_field` and `s_array_set_soa_field`
-APIs take the canonical field index and target-C cell width; both are
-validated against the descriptor. This replaces the earlier packed-prefix
-ABI. Regenerate previously emitted SoA C with the matching compiler.
-`s_array_soa_field` returns a borrowed read-only byte span with logical
-length. Empty spans have NULL data; the owner must remain live and unchanged
-throughout the borrow. Fixed-size `memcpy` gives a well-defined scalar load
-and permits C auto-vectorization; no typed-lvalue API is exposed. Generated
-helpers use `s_soa_column_index` for checked negative indexing. Stores take
-an independent scalar RHS by value in generated C, check bounds before CoW,
-and acquire a writable cell only after both levels of uniqueness.
-`s_array_at` rejects an in-range SoA read; no stable contiguous row exists.
-
-SoA-specific profiling distinguishes handle clones (`array_clone`) from
-physical column clones and bytes copied (`soa_clone`, `soa_copied`,
-`soa_copied_bytes`). `array_copied` counts only ordinary AoS rows. The
-optional `soa_header` category includes the pointer table and column headers;
-`soa_data` counts actual column payload allocations once regardless of sharing.
-Column allocations, growth and credits participate in total heap and ARC
-object measurements. Constructor-lineage and escape-report tooling still
-only describe ordinary array payload sites.
-
-The narrow full-range modular i64 field-sum kernel retains a scalar reference
-for ARC/loan/slot audit builds in both representations.
+check. Gathers retain managed children and scatters transfer owned cells into ordinary arrays.
 
 ## Experimental static string ABI
 

@@ -180,7 +180,6 @@ def main():
         native(slots, ARC_FLAGS)
         text = emit()
         native(text, ARC_FLAGS + ('-DSIRIUS_EMPTY_I64_SENTINEL', '-DSIRIUS_LAZY_EMPTY_ARRAY_DATA'))
-        native(emit('--experimental-soa'), ARC_FLAGS + ('-DSIRIUS_EXPERIMENTAL_SOA',))
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(text, ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
         # Independent site and byte ledgers must count spare capacity as slack.

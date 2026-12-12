@@ -134,7 +134,7 @@ def main():
         expected_columns = 0
         for policy in POLICIES:
             text = emit(*policy)
-            assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': expected_kernels, 'excluded_column_kernels': expected_columns}, (policy, exclusion_counts(text))
+            assert exclusion_counts(text) == {'excluded_fused_kernels': expected_kernels, 'excluded_column_kernels': expected_columns}, (policy, exclusion_counts(text))
             assert scalar_reference(text)[1] == expected_kernels + expected_columns
             execute(text, audit)
             execute(text, audit + reference)

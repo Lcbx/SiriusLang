@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise emitted full-range modular reductions, including the native fast path."""
+"""Exercise ordinary modular row and column reductions."""
 import os
 import sys
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS
+from rewrite_paths import ENTRY, MODULES
 from test_support import run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
@@ -133,14 +133,11 @@ COLUMN_EXPECTED = b'9223372036854775806\n9223372036854775807\n0\n15\n2\n0\n2\n'
 
 def main():
     # User string literals containing the marker are not kernel envelopes.
-    literal = 'const char *marker = "/* S_SOA_SUM_KERNEL */";\n'
+    literal = 'const char *marker = "/* S_ARRAY_FUSION_KERNEL */";\n'
     assert scalar_reference(literal) == (literal, 0)
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
-    driver = cache.rewrite_driver('soa-reduction-ir', DRIVERS / 'soa_reduction_ir.sirius', extra_modules=MODULES)
-    result = run_command([str(driver)], capture_output=True, timeout=30)
-    assert (result.returncode, result.stdout, result.stderr) == (0, b'', b''), result
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         source, generated = root / 'reduction.sirius', root / 'reduction.c'
@@ -156,35 +153,16 @@ def main():
             result = run_command([str(binary)], env=env, capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
                 0, expected, b'Sirius ARC audit: clean exit\n' if audit else b''), result
-        soa = ('-DSIRIUS_EXPERIMENTAL_SOA',)
         for policy in POLICIES:
-            ordinary = emit(*policy)
-            assert '/* S_SOA_SUM_KERNEL */' not in ordinary
-            execute(ordinary, ())
-            text = emit('--experimental-soa', *policy)
-            scalar, n = scalar_reference(text)
-            expected = 0 if any(p in policy for p in ('--conservative-ownership', '--scope-drops')) else 2
-            assert n == expected, (policy, n)
-            execute(text, soa)
-            execute(text, soa + ('-DSIRIUS_SOA_SCALAR_REFERENCE',))
-            execute(text, soa + ('-DSIRIUS_ARC_AUDIT',), audit=True)
-            if expected:
-                assert text != scalar
-                try:
-                    scalar_reference(text.replace('total += value;', 'total -= value;', 1))
-                except ValueError:
-                    pass
-                else:
-                    raise AssertionError('malformed kernel envelope accepted')
-        reference = emit('--experimental-soa', '--slot-audit')
-        reused = emit('--experimental-soa', '--reuse-slots')
-        assert check_slots(reference, reused)['excluded_soa_kernels'] == 2
-        audited = emit('--experimental-soa', '--loan-audit', '--reuse-slots')
-        assert check_loans(reused, audited)['excluded_soa_kernels'] == 2
-        instrumented, stats = instrument(reused)
-        assert stats['excluded_soa_kernels'] == 2
-        flags = soa + ('-DSIRIUS_ARC_AUDIT', '-I', str(Path(__file__).resolve().parents[1] / 'tools'))
-        execute(instrumented, flags, audit=True)
+            text = emit(*policy)
+            execute(text, ())
+            execute(text, ('-DSIRIUS_ARC_AUDIT',), audit=True)
+        reference = emit('--slot-audit')
+        reused = emit('--reuse-slots')
+        check_slots(reference, reused)
+        check_loans(reused, emit('--loan-audit', '--reuse-slots'))
+        instrumented, _ = instrument(reused)
+        execute(instrumented, ('-DSIRIUS_ARC_AUDIT', '-I', str(Path(__file__).resolve().parents[1] / 'tools')), audit=True)
         source.write_text(COLUMN_PROGRAM, encoding='utf-8')
         for policy in POLICIES:
             text = emit(*policy)
@@ -199,8 +177,8 @@ def main():
             execute(text, ('-DSIRIUS_ARC_AUDIT',), COLUMN_EXPECTED, audit=True)
         reference = emit('--slot-audit')
         reused = emit('--reuse-slots')
-        assert check_slots(reference, reused)['excluded_soa_kernels'] == 0
-        assert check_loans(reused, emit('--loan-audit', '--reuse-slots'))['excluded_soa_kernels'] == 0
+        check_slots(reference, reused)
+        check_loans(reused, emit('--loan-audit', '--reuse-slots'))
         # A longer sibling must still trap, not silently sum the shorter array.
         source.write_text(COLUMN_PROGRAM.replace('print(prefix_b(c))',
             'print(prefix_b(Columns([true, false], [1], str(1))))'), encoding='utf-8')
@@ -211,8 +189,7 @@ def main():
             result = run_command([str(binary)], capture_output=True, timeout=30)
             assert result.returncode != 0 and b'out of bounds' in result.stderr, result
         print('PASS ordinary range-proven record/SoA reductions and unequal-length sibling rejection')
-        print('PASS native and scalar SoA reduction, wrapping, tails, snapshots and nonmatching fallbacks')
-        print('PASS verified MIR pattern rejections and independent audits of the scalar reference')
+        print('PASS ordinary record-array reduction, wrapping, tails and snapshots')
 
 
 if __name__ == '__main__':

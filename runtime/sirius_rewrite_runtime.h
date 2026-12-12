@@ -211,32 +211,6 @@ S_Array *s_array_profile_make_take(size_t site, size_t n, const void *data, size
 #endif
 /* Experimental independently counted primitive columns. Descriptors must have static
    lifetime; offsets and sizes are emitted using the target C ABI. */
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-typedef struct { size_t offset, size; } S_SoaField;
-typedef struct { size_t row_size, count; const S_SoaField *fields; } S_SoaLayout;
-S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout);
-S_Array *s_array_soa_with_capacity(int64_t capacity, const S_SoaLayout *layout);
-/* Gather a trivial record into an independent C cell. No borrowed row exists. */
-bool s_array_read_soa(const S_Array *a, int64_t i, void *out);
-/* Compiler-validated column index and field width (not row offset).
-   Copies exactly one cell; no addressable row or borrowed pointer escapes. */
-bool s_array_read_soa_field(const S_Array *a, int64_t i, size_t field, size_t width, void *out);
-/* Internal read-only borrow of a contiguous column. The compiler supplies
-   an actual field index/width. The owner must stay live and unchanged
-   (no growth, replacement, consumption or release) throughout the borrow.
-   No alignment or typed-lvalue guarantee; use fixed-size memcpy loads.
-   Empty spans have NULL data; never perform pointer arithmetic on them. */
-typedef struct { const unsigned char *data; size_t length; } S_SoaColumn;
-S_SoaColumn s_array_soa_field(const S_Array *a, size_t field, size_t width);
-/* Checked signed index; RHS is an independent scalar cell. May replace *owned. */
-void s_array_set_soa_field(S_Array **owned, int64_t i, size_t field, size_t width, const void *value);
-static inline size_t s_soa_column_index(S_SoaColumn column, int64_t i) {
-    if (i < 0 && column.length <= INT64_MAX && i >= -(int64_t)column.length)
-        i += (int64_t)column.length;
-    if (i < 0 || (uint64_t)i >= column.length) s_panic("index out of bounds");
-    return (size_t)i;
-}
-#endif
 S_Array *s_array_retain(S_Array *a);
 void s_array_release(S_Array *a);
 /* For a private consuming rewrap: test once, transfer every stored credit,
@@ -264,9 +238,6 @@ struct S_Array {
     S_CopyElem copy;
     S_DropElem drop;
     void *data;
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    const S_SoaLayout *soa;
-#endif
 #ifdef SIRIUS_ARRAY_SITE_PROFILE
     size_t profile_site;
 #endif
@@ -376,9 +347,6 @@ static inline void s_array_check_trivial(const S_Array *a, size_t width) {
 static inline const void *s_array_trivial_at(const S_Array *a, int64_t i, size_t width) {
     if (!a) s_panic("index out of bounds");
     i = s_array_cell_index(a->length, i);
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) s_panic("SoA array has no addressable row");
-#endif
     s_array_check_trivial(a, width);
 #ifdef SIRIUS_ARRAY_CELL_SLOW
     return s_array_at(a, i);
@@ -390,15 +358,6 @@ static inline void s_array_trivial_set(S_Array **owned, int64_t i, const void *v
     S_Array *a = *owned;
     if (!a) s_panic("index out of bounds");
     i = s_array_cell_index(a->length, i);
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    /* Legacy automatic SoA stores the packed column width in size, not
-       the padded C row width. Scatter through the existing runtime path. */
-    if (a->soa) {
-        if (a->soa->row_size != width || a->copy || a->drop) s_panic("invalid trivial array storage");
-        s_array_set(owned, i, value);
-        return;
-    }
-#endif
     s_array_check_trivial(a, width);
 #ifndef SIRIUS_ARRAY_CELL_SLOW
     if (a->refcount == 1) {
@@ -463,12 +422,6 @@ static inline S_Array_i64 *s_array_i64_append_cell(S_Array_i64 *a, int64_t value
 }
 static inline S_Array *s_array_trivial_append(S_Array *a, const void *value, size_t width) {
     if (!a) s_panic("null array");
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) {
-        if (a->soa->row_size != width || a->copy || a->drop) s_panic("invalid trivial array storage");
-        return s_array_append(a, value);
-    }
-#endif
     s_array_check_trivial(a, width);
 #if !defined(SIRIUS_ARRAY_APPEND_SLOW) && !defined(SIRIUS_MEMORY_PROFILE) && !defined(SIRIUS_ARRAY_SITE_PROFILE)
     if (a->refcount == 1 && a->length < a->capacity) {

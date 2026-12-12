@@ -17,7 +17,6 @@ from rewrite_paths import BENCHMARKS, BOOTSTRAP, RUNTIME, RUNTIME_C, SOURCE
 MEMORY = ('-DSIRIUS_MEMORY_PROFILE',)
 KINDS = ('string', 'i64_array', 'array_header', 'array_data', 'dict_header',
          'dict_table', 'dict_entry', 'map_header', 'map_table', 'element_temp')
-SOA_KINDS = ('soa_header', 'soa_data')
 FIELDS = set('live peak allocated freed resize_in resize_out allocs resizes frees reserved used peak_reserved peak_used peak_slack used_at_peak_reserved at_heap_peak'.split())
 
 
@@ -39,12 +38,12 @@ def parse_memory(stderr, *, clean=True):
                 raise ValueError('duplicate memory summary')
             summary = fields(parts[1:], {'live', 'peak'})
         elif parts and parts[0] == 'S_MEMORY_KIND':
-            if len(parts) < 2 or parts[1] not in (*KINDS, *SOA_KINDS) or parts[1] in kinds:
+            if len(parts) < 2 or parts[1] not in KINDS or parts[1] in kinds:
                 raise ValueError(f'invalid memory category: {line!r}')
             kinds[parts[1]] = fields(parts[2:], FIELDS)
         else:
             other.append(line)
-    if summary is None or set(kinds) not in (set(KINDS), set((*KINDS, *SOA_KINDS))):
+    if summary is None or set(kinds) != set(KINDS):
         raise ValueError('incomplete memory report')
     if (sum(m['live'] for m in kinds.values()) != summary['live']
             or sum(m['at_heap_peak'] for m in kinds.values()) != summary['peak']

@@ -67,6 +67,7 @@ def main() -> i64
 	print(empty.mass[!0])
 	return 0
 '''
+DIAGNOSTIC = ''.join('\\%03o' % b for b in b'SoA column length mismatch')
 EXPECTED = b'42\nfalse\n1\n7\n42\n43\n44\n101\n44\n201\n44\n301\n44\n3\n9\n0\n123\n'
 
 
@@ -95,7 +96,7 @@ def main():
                 assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, expected, b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
         for policy in POLICIES:
             text = emit(*policy)
-            assert 'SoA column length mismatch' in text
+            assert DIAGNOSTIC in text
             execute(text, ())
             execute(text, audit)
         reuse = emit('--reuse-slots')
@@ -122,7 +123,8 @@ def main():
                           '\tvar p = SoA[Row]().append(Row(1))\n'
                           '\tp.mass = [7]\n\tprint(p.mass[!0])\n\treturn 0\n')
         text = emit()
-        assert re.search(r'SoA column length mismatch"\);\nstore_array\(&[^,]+, (a\[\d+\])\);\n\1 = \(S_Array_i64 \*\)\{0\};', text), text
+        assert DIAGNOSTIC not in text
+        assert re.search(r'store_array\(&[^,]+, (a\[\d+\])\);\n\1 = \(S_Array_i64 \*\)\{0\};', text), text
         execute(text, audit, expected=b'7\n')
         source.write_text('rec Row(mass: i64)\ndef rhs() -> Array[i64]\n'
                           '\tprint(321)\n\treturn [1, 2]\n'

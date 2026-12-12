@@ -87,7 +87,7 @@ def main():
         p.error('--reference requires --column-only')
     cc = require_cc(args.cc)
     compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_compiler()
-    common = [cc, '-std=c11', '-O2', '-I', RUNTIME, '-DSIRIUS_EXPERIMENTAL_SOA']
+    common = [cc, '-std=c11', '-O2', '-I', RUNTIME]
     report = dict(schema=1, cc=run([cc, '--version']).stdout.decode().splitlines()[0],
                   platform=platform.platform(), size=args.size, passes=args.passes, repeats=args.repeats,
                   bootstrap_sha256=digest(BOOTSTRAP), compiler_sha256=digest(compiler),

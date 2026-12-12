@@ -158,7 +158,7 @@ def main():
             # Six whole-function kernels and the float and integer update regions.
             # Dead array computations and division must remain materialized.
             counts = exclusion_counts(text)
-            assert counts == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': 8, 'excluded_column_kernels': 0}, (policy, counts)
+            assert counts == {'excluded_fused_kernels': 8, 'excluded_column_kernels': 0}, (policy, counts)
             assert text.count('out = s_array_f64_make(') == 7, policy
             assert 's_array_f64_div(' in text, 'division must remain unfused'
             assert scalar_reference(text)[1] == counts['excluded_fused_kernels'], counts

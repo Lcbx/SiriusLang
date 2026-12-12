@@ -28,8 +28,28 @@ def main() -> i64
 			return 5
 	if arrays != 2 or appends != 2 or constructors != 3
 		return 6
+	let built = IR.prepare_emission(raw, false, false, false)
+	if built.layout.error != ""
+		print(built.layout.error)
+		return 14
+	for instruction in built.module.functions[!0].body.instructions
+		if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Trap)
+			return 15
+	# Exercise general extent propagation before optional kernel outlining.
+	let numeric = Lower.lower("rec Numeric(a: i64, b: i64)\ndef same(p: SoA[Numeric]) -> SoA[Numeric]\n\tvar result = p\n\tresult.a = result.a * 3 + 1\n\tresult.b = result.a + result.b\n\treturn result\ndef unknown(p: SoA[Numeric], offsets: Array[i64]) -> SoA[Numeric]\n\tvar result = p\n\tresult.a = result.a + offsets\n\treturn result\ndef main() -> i64\n\treturn 0\n")
+	let numeric_prepared = IR.prepare_emission(numeric, false, false, false)
+	if numeric_prepared.layout.error != ""
+		print(numeric_prepared.layout.error)
+		return 19
+	for id in 0..2
+		var traps = 0
+		for instruction in numeric_prepared.module.functions[!id].body.instructions
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Trap)
+				traps += 1
+		if traps != id
+			return 20
 	# The MIR constructor checks canonical physical types and count; runtime
-	# equality of lengths is checked before installing either ownership credit.
+	# equality of unproven lengths is checked before installing ownership credits.
 	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", IR.TYPE_I64), IR.RecordField("b", IR.TYPE_BOOL)])
 	let soa = IR.intern_soa(row.table, row.id)
 	let a = IR.find_array(soa.table, IR.TYPE_I64)
@@ -39,19 +59,76 @@ def main() -> i64
 	let modes: Array[IR.OperandOwnership] = [IR.NoTransfer(), IR.TransferPositions([0, 1])]
 	for takes in modes
 		let good = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], takes)).append(IR.Return(0))
-		if IR.verify_module(module(soa.table, good, types)) != ""
+		let prepared = IR.prepare_emission(module(soa.table, good, types), false, false, false)
+		if prepared.layout.error != ""
 			return 7
+		for instruction in prepared.module.functions[!0].body.instructions
+			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Trap)
+				return 16
 	for inputs in [[2], [3, 2], [0, 3], [2, 3, 2]]
 		let bad = prefix.append(IR.MakeRecord(4, soa.id, inputs, IR.NoTransfer())).append(IR.Return(0))
 		if IR.verify_module(module(soa.table, bad, types)) == ""
 			return 8
+	# Cell replacement, copies, and equal increments preserve extent.
+	let grown = prefix.append(IR.ArraySet(2, 0, 0, false)).append(IR.CopyArray(2, 2)).append(IR.ArrayAppendTake(2, 2, 0, false)).append(IR.ArrayAppend(3, 3, 1)).append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.Return(0))
+	let grown_prepared = IR.prepare_emission(module(soa.table, grown, types), false, false, false)
+	if grown_prepared.layout.error != ""
+		print(grown_prepared.layout.error)
+		return 17
+	for instruction in grown_prepared.module.functions[!0].body.instructions
+		if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Trap)
+			return 18
 	var mismatch = prefix
 	mismatch[!3] = IR.MakeArray(3, [], IR.NoTransfer())
-	let code = mismatch.append(IR.MakeRecord(4, soa.id, [2, 3], IR.TransferPositions([0, 1]))).append(IR.Return(0))
-	let emitted = Emit.emit_conservative(module(soa.table, code, types))
+	# A direct jump to a checked operation must enter its newly inserted
+	# length reads, not skip the checks and enter the raw aggregate store.
+	var code = mismatch.append(IR.Jump(5)).append(IR.MakeRecord(4, soa.id, [2, 3], IR.TransferPositions([0, 1]))).append(IR.Return(0))
+	var checks = 1
+	let args = arguments()
+	if len(args) > 2
+		# Replace the length-defining column. A conditional branch targets
+		# the replacement, with a different diagnostic on the other edge.
+		code = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], IR.TransferPositions([0, 1])))
+		code = code.append(IR.MakeArray(2, [], IR.NoTransfer())).append(IR.Constant(1, 0))
+		code = code.append(IR.Branch(1, 9)).append(IR.Trap("unreachable")).append(IR.SetField(4, 0, 2, true)).append(IR.Return(0))
+		checks = 1
+	if len(args) > 2 and args[!2] == "unequal-append"
+		code = prefix.append(IR.ArrayAppendTake(2, 2, 0, false)).append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.Return(0))
+		checks = 1
+	if len(args) > 2 and args[!2] == "rebind"
+		code = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.ReadField(2, 4, 0, false)).append(IR.MakeArray(2, [], IR.NoTransfer())).append(IR.SetField(4, 0, 2, false)).append(IR.Return(0))
+		checks = 1
+	if len(args) > 2 and args[!2] == "join"
+		# False/true predecessors disagree about slot 2's extent.
+		code = prefix.append(IR.Branch(1, 7)).append(IR.MakeArray(2, [], IR.NoTransfer())).append(IR.Jump(8)).append(IR.Nop()).append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.Return(0))
+		checks = 1
+	var raw_module = module(soa.table, code, types)
+	if len(args) > 2 and args[!2] == "borrowed"
+		# Hand-written ownership-elaborated MIR can have a borrowed RHS.
+		# The added scalar slots must extend, not invalidate, its borrow map.
+		checks = 2
+		let loan_types = types.append(a)
+		let loan_code = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.MakeArray(2, [], IR.NoTransfer())).append(IR.BorrowCopy(5, 2)).append(IR.SetField(4, 0, 5, false)).append(IR.ReturnTake(0, [2, 3, 4]))
+		let f = IR.Function("main", IR.plain_program(loan_code, len(loan_types), "", 0), [], IR.TYPE_I64, loan_types, [-1, -1, -1, -1, -1, 2])
+		raw_module = IR.plain_module([f], 0, soa.table, "", 0)
+	let prepared = IR.prepare_emission(raw_module, false, false, false)
+	if prepared.layout.error != ""
+		print(prepared.layout.error)
+		return 9
+	var lengths = 0
+	var comparisons = 0
+	for instruction in prepared.module.functions[!0].body.instructions
+		let tag = IR.Instruction.index(instruction)
+		if tag == IR.Instruction.index(IR.ArrayLength)
+			lengths += 1
+		elif tag == IR.Instruction.index(IR.Compare)
+			comparisons += 1
+	if lengths != 2 * checks or comparisons != checks
+		return 11
+	let emitted = Emit.emit_conservative(raw_module)
 	if emitted.error != ""
 		print(emitted.error)
-		return 9
-	if not write_text(arguments()[!1], emitted.code)
-		return 10
+		return 12
+	if not write_text(args[!1], emitted.code)
+		return 13
 	return 0

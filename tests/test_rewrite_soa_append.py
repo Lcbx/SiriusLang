@@ -94,6 +94,7 @@ def main() -> i64
 	print(state.marker)
 	return 0
 """
+DIAGNOSTIC = ''.join('\\%03o' % b for b in b'SoA column length mismatch')
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='1', SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 
 
@@ -107,10 +108,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-soa-append-') as td:
         root = Path(td)
         source, generated, binary = root/'main.sirius', root/'main.c', executable_path(root/'native')
-        run_command([driver, generated], check=True, timeout=30)
-        compile_c(cc, generated, binary, cache.runtime(()))
-        bad = run_command([binary], capture_output=True, timeout=30)
-        assert bad.returncode == 1 and b'SoA column length mismatch' in bad.stderr, bad
+        for args in ((), ('replacement',), ('borrowed',), ('unequal-append',), ('rebind',), ('join',)):
+            run_command([driver, generated, *args], check=True, timeout=30)
+            compile_c(cc, generated, binary, cache.runtime(()))
+            bad = run_command([binary], capture_output=True, timeout=30)
+            assert bad.returncode == 1 and b'SoA column length mismatch' in bad.stderr, bad
         run_command([group_driver, generated], check=True, timeout=30)
         assert 'SIRIUS_FIELD_RETAIN_REFERENCE' in generated.read_text()
         for extra in ((), reference):
@@ -146,6 +148,7 @@ def main():
             text = emit(*policy)
             build = text.split('S_MIR_FUNCTION(1)\n', 1)[1].split('S_MIR_FUNCTION(2)\n', 1)[0]
             assert 'soa_append_' not in build and 'soa_make_' not in build, build
+            assert DIAGNOSTIC not in build, build
             assert 's_array_append_item_take(' in build and 's_array_i64_append_cell(' in build, build
             assert 'SIRIUS_FIELD_RETAIN_REFERENCE' in build, build
             main_body = text.split('S_MIR_FUNCTION(3)\n', 1)[1]
@@ -159,13 +162,14 @@ def main():
         native(loan, ARC_FLAGS)
         instrumented, _ = instrument(reused)
         native(instrumented, ARC_FLAGS)
-        native(emit('--experimental-soa'), ARC_FLAGS + ('-DSIRIUS_EXPERIMENTAL_SOA',))
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(emit(), ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
         source.write_text(UNIQUE)
         flags = PROFILE + MEMORY
         for policy in POLICIES:
-            generated.write_text(emit(*policy))
+            text = emit(*policy)
+            assert DIAGNOSTIC not in text, text
+            generated.write_text(text)
             profiles = []
             for extra in ((), reference):
                 compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags + extra)
@@ -183,6 +187,7 @@ def main():
             text = emit(*policy)
             body = text.split('S_MIR_FUNCTION(0)\n', 1)[1]
             assert 'soa_append_' not in body, body
+            assert DIAGNOSTIC not in body, body
             generated.write_text(text)
             compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
             r = run_command([binary], capture_output=True, timeout=30)

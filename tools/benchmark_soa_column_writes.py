@@ -63,7 +63,7 @@ def main():
     runtimes = [('current', RUNTIME, compiler)]
     if args.baseline_runtime:
         runtimes.insert(0, ('baseline', args.baseline_runtime.resolve(), args.baseline_compiler.resolve()))
-    common = [cc, '-std=c11', '-O2', '-DSIRIUS_EXPERIMENTAL_SOA']
+    common = [cc, '-std=c11', '-O2']
     report = dict(schema=1, cc=run([cc, '--version']).stdout.decode().splitlines()[0],
                   platform=platform.platform(), size=args.size, passes=args.passes, repeats=args.repeats,
                   bootstrap_sha256=digest(BOOTSTRAP), runtime_sha256=digest(RUNTIME_C),

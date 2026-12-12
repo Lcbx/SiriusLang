@@ -159,8 +159,6 @@ def main():
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             execute(emit(), audit + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
             execute(emit(), ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-        # The historical flag must not transpose an ordinary record column.
-        execute(emit('--experimental-soa'), audit + ('-DSIRIUS_EXPERIMENTAL_SOA',))
         source.write_text(ONLY_ROWS, encoding='utf-8')
         execute(emit(), audit, expected=b'12\n')
         source.write_text(NESTED, encoding='utf-8')

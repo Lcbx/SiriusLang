@@ -80,10 +80,7 @@ export def intern_optional(table: TypeTable, payload: i64) -> InternedType
 	return InternedType(result, id)
 
 export def is_array(table: TypeTable, id: i64) -> bool
-	if not valid_type(table, id)
-		return false
-	let kind = table.entries[!id].kind
-	return kind == Array() or kind == ColumnArray()
+	return has_kind(table, id, Array())
 
 export def is_soa(table: TypeTable, id: i64) -> bool
 	return has_kind(table, id, ColumnArray())
@@ -92,6 +89,20 @@ export def array_element(table: TypeTable, id: i64) -> i64
 	if not is_array(table, id)
 		return NO_TYPE
 	return table.entries[!id].payload
+
+# Source-level row collections are not a physical storage category.
+export def is_row_collection(table: TypeTable, id: i64) -> bool
+	return is_array(table, id) or is_soa(table, id)
+
+export def soa_row_type(table: TypeTable, id: i64) -> i64
+	if not is_soa(table, id)
+		return NO_TYPE
+	return table.entries[!id].payload
+
+export def row_collection_element(table: TypeTable, id: i64) -> i64
+	if is_soa(table, id)
+		return soa_row_type(table, id)
+	return array_element(table, id)
 
 # Rank-one numerical operators accept homogeneous cells or a matching scalar.
 # Explicit SoA types and nested arrays are not arithmetic operands.
@@ -170,21 +181,12 @@ export def intern_array(table: TypeTable, element: i64) -> InternedType
 export def soa_element_supported(table: TypeTable, element: i64) -> bool
 	return is_record(table, element) and len(table.entries[!element].fields) != 0
 
-# Only the historical packed runtime layout requires trivial primitive rows.
-export def soa_primitive_element(table: TypeTable, element: i64) -> bool
-	if not soa_element_supported(table, element)
-		return false
-	for field in table.entries[!element].fields
-		if field.type != TYPE_I64 and field.type != TYPE_BOOL and not is_enum(table, field.type)
-			return false
-	return true
-
 # Shared logical field lookup for verified column access. Field is a
 # canonical record field index, not a byte offset or a slot.
 export def soa_field_type(table: TypeTable, type: i64, field: i64) -> i64
 	if not is_soa(table, type)
 		return NO_TYPE
-	let element = array_element(table, type)
+	let element = soa_row_type(table, type)
 	if not is_record(table, element) or field < 0 or field >= len(table.entries[!element].fields)
 		return NO_TYPE
 	return table.entries[!element].fields[!field].type
@@ -200,7 +202,7 @@ export def indexed_cell_type(table: TypeTable, receiver: i64, path: Array[i64]) 
 
 export def find_soa(table: TypeTable, element: i64) -> i64
 	for id in PRIMITIVE_TYPE_COUNT..len(table.entries)
-		if is_soa(table, id) and array_element(table, id) == element
+		if is_soa(table, id) and soa_row_type(table, id) == element
 			return id
 	return NO_TYPE
 
@@ -211,12 +213,14 @@ export def intern_soa(table: TypeTable, element: i64) -> InternedType
 	if existing != NO_TYPE
 		return InternedType(table, existing)
 	var result = table
-	# Canonical ordinary column types must be available to inferred result paths.
+	# Store canonical physical fields directly, in row field order.
+	var fields = Array[RecordField]()
 	for field in table.entries[!element].fields
 		let column = intern_array(result, field.type)
 		result = column.table
+		fields = fields.append(RecordField(field.name, column.id))
 	let id = len(result.entries)
-	result.entries = result.entries.append(TypeDescriptor(ColumnArray(), element, [], NO_TYPE, true))
+	result.entries = result.entries.append(TypeDescriptor(ColumnArray(), element, fields, NO_TYPE, true))
 	return InternedType(result, id)
 
 export def is_dict(table: TypeTable, id: i64) -> bool
@@ -327,6 +331,14 @@ export def intern_union(table: TypeTable, variants: Array[RecordField]) -> Inter
 export def is_record(table: TypeTable, id: i64) -> bool
 	return has_kind(table, id, Record())
 
+# Physical inline record layout, not logical record compatibility.
+# Optional and union values have their own storage and field rules.
+export def is_record_storage(table: TypeTable, id: i64) -> bool
+	if not valid_type(table, id)
+		return false
+	let kind = table.entries[!id].kind
+	return kind == Record() or kind == ColumnArray()
+
 def record_key(fields: Array[RecordField]) -> string
 	var key = ""
 	for field in fields
@@ -361,7 +373,10 @@ export def intern_record(table: TypeTable, fields: Array[RecordField]) -> Intern
 export def field_index(table: TypeTable, type: i64, name: string) -> i64
 	if not is_record(table, type)
 		return -1
-	let fields = table.entries[!type].fields
+	return storage_field_index(table, type, name)
+
+export def storage_field_index(table: TypeTable, type: i64, name: string) -> i64
+	let fields = storage_fields(table, type)
 	for i in 0..len(fields)
 		if fields[!i].name == name
 			return i
@@ -371,28 +386,16 @@ export def field_index(table: TypeTable, type: i64, name: string) -> i64
 # Physical aggregate fields are ordinary record fields or canonical column arrays.
 # Logical SoA row field lookup remains separate.
 export def storage_field_type(table: TypeTable, type: i64, index: i64) -> i64
-	if is_soa(table, type)
-		let scalar = soa_field_type(table, type, index)
-		if scalar == NO_TYPE
-			return NO_TYPE
-		return find_array(table, scalar)
-	if not is_record(table, type) or not in_bounds(index, len(table.entries[!type].fields))
+	if not is_record_storage(table, type) or not in_bounds(index, len(table.entries[!type].fields))
 		return NO_TYPE
 	return table.entries[!type].fields[!index].type
 
-# Physical field descriptors for inline aggregates. Keep the logical row
-# descriptor distinct: the generated column record is not a user-visible
-# structural conversion and does not permit independent column growth.
+# Physical fields are canonical for both inline aggregate kinds. Logical row
+# identity remains distinct; structural conversion must not bypass checks.
 export def storage_fields(table: TypeTable, type: i64) -> Array[RecordField]
-	if is_record(table, type)
+	if is_record_storage(table, type)
 		return table.entries[!type].fields
-	var fields = Array[RecordField]()
-	if is_soa(table, type)
-		let row = array_element(table, type)
-		let logical = table.entries[!row].fields
-		for i in 0..len(logical)
-			fields = fields.append(RecordField(logical[!i].name, storage_field_type(table, type, i)))
-	return fields
+	return []
 
 # Descriptor order permits a single forward pass. NaN breaks reflexivity
 # even when it is nested inside a shared backing buffer.
@@ -417,7 +420,7 @@ export def contains_function(table: TypeTable, type: i64) -> bool
 	if is_function(table, type)
 		return true
 	let descriptor = table.entries[!type]
-	if contains_function(table, descriptor.payload)
+	if not is_soa(table, type) and contains_function(table, descriptor.payload)
 		return true
 	for field in descriptor.fields
 		if contains_function(table, field.type)
@@ -451,7 +454,7 @@ export def can_rewrap(table: TypeTable, source: i64, target: i64) -> bool
 		return true
 	if is_optional(table, source) and is_optional(table, target)
 		return can_rewrap(table, optional_payload(table, source), optional_payload(table, target))
-	if is_array(table, source) and is_array(table, target) and not is_soa(table, source) and not is_soa(table, target)
+	if is_array(table, source) and is_array(table, target)
 		return can_rewrap(table, array_element(table, source), array_element(table, target))
 	if is_dict(table, source) and is_dict(table, target) and dict_key(table, source) == dict_key(table, target)
 		return can_rewrap(table, dict_value(table, source), dict_value(table, target))
@@ -471,7 +474,7 @@ export def compatible(table: TypeTable, source: i64, target: i64) -> bool
 	return true
 
 def unsupported_type(table: TypeTable, type: i64) -> string
-	if is_array(table, type)
+	if is_row_collection(table, type)
 		return "unsupported array element type"
 	if is_record(table, type)
 		return "unsupported record field type"
@@ -519,12 +522,15 @@ export def verify_types(table: TypeTable) -> string
 				if find_array(table, descriptor.payload) != id
 					return "noncanonical array type"
 			ColumnArray
-				if descriptor.key != NO_TYPE or len(descriptor.fields) != 0 or descriptor.payload < 0 or descriptor.payload >= id or not soa_element_supported(table, descriptor.payload)
+				if descriptor.key != NO_TYPE or descriptor.payload < 0 or descriptor.payload >= id or not soa_element_supported(table, descriptor.payload)
 					return "invalid SoA element type"
-				for field in table.entries[!descriptor.payload].fields
-					let column = find_array(table, field.type)
-					if column < 0 or column >= id
-						return "missing canonical SoA column type"
+				let row = table.entries[!descriptor.payload].fields
+				if len(descriptor.fields) != len(row)
+					return "invalid SoA column fields"
+				for i in 0..len(row)
+					let field = descriptor.fields[!i]
+					if field.name != row[!i].name or field.type < 0 or field.type >= id or not is_array(table, field.type) or array_element(table, field.type) != row[!i].type
+						return "invalid SoA column fields"
 				if find_soa(table, descriptor.payload) != id
 					return "noncanonical SoA type"
 			Dictionary
@@ -590,15 +596,14 @@ export def runtime_type(table: TypeTable, id: i64) -> bool
 			return runtime_type(table, optional_payload(table, id))
 		Dictionary
 			return runtime_type(table, dict_value(table, id))
-		Array | ColumnArray
-			let element = array_element(table, id)
-			return runtime_type(table, element)
+		Array
+			return runtime_type(table, array_element(table, id))
 		Union
 			for field in table.entries[!id].fields
 				if not runtime_type(table, field.type)
 					return false
 			return true
-		Record
+		Record | ColumnArray
 			for field in table.entries[!id].fields
 				if not runtime_type(table, field.type)
 					return false
@@ -991,7 +996,7 @@ def storage(table: TypeTable, type: i64) -> StorageKind
 		return StringReference()
 	if is_optional(table, type)
 		return OptionalValue()
-	if is_record(table, type)
+	if is_record_storage(table, type)
 		return RecordValue()
 	if is_union(table, type)
 		return UnionValue()
@@ -1016,13 +1021,13 @@ def fields_have_managed_children(table: TypeTable, fields: Array[RecordField]) -
 
 def descriptor_managed(table: TypeTable, descriptor: TypeDescriptor) -> bool
 	match descriptor.kind
-		String | Array | ColumnArray | Dictionary
+		String | Array | Dictionary
 			return true
 		I64 | Bool | Enum | F64 | FunctionType
 			return false
 		Optional
 			return has_managed_children(table, descriptor.payload)
-		Record | Union
+		Record | ColumnArray | Union
 			return fields_have_managed_children(table, descriptor.fields)
 
 # Inline aggregates have ownership operations even if their fields are trivial.
@@ -1050,17 +1055,11 @@ def storage_path_type(table: TypeTable, root: i64, path: Array[i64], terminal_co
 		return NO_TYPE
 	var type = root
 	for i in 0..len(path)
-		if terminal_column and is_soa(table, type)
-			if i != len(path) - 1
-				return NO_TYPE
-			return storage_field_type(table, type, path[!i])
-		if not is_record(table, type)
+		if is_soa(table, type) and (not terminal_column or i != len(path) - 1)
 			return NO_TYPE
-		let fields = table.entries[!type].fields
-		let field = path[!i]
-		if field < 0 or field >= len(fields)
+		type = storage_field_type(table, type, path[!i])
+		if type == NO_TYPE
 			return NO_TYPE
-		type = fields[!field].type
 	return type
 
 export def field_path_type(table: TypeTable, root: i64, path: Array[i64]) -> i64
@@ -1300,7 +1299,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					aggregate_take = true
 					consumed = inline_slots(1, input, -1, -1)
 			MakeArrayCapacity(target, capacity)
-				if not typed or not in_bounds(target, program.slots) or not is_array(table, types[!target]) or is_soa(table, types[!target]) or not in_bounds(capacity, program.slots)
+				if not typed or not in_bounds(target, program.slots) or not is_array(table, types[!target]) or not in_bounds(capacity, program.slots)
 					return invalid_flow("invalid array capacity allocation")
 				dst = target
 				writes = true
@@ -1310,7 +1309,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			MakeArray(target, fields, takes)
 				if not in_bounds(target, program.slots)
 					return invalid_flow("invalid destination slot")
-				if not typed or not is_array(table, types[!target]) or is_soa(table, types[!target])
+				if not typed or not is_array(table, types[!target])
 					return invalid_flow("invalid array type")
 				dst = target
 				writes = true
@@ -1324,7 +1323,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			CopyArray(target, input)
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not in_bounds(target, program.slots) or not has_kind(table, types[!target], Array())
+				if not typed or not in_bounds(target, program.slots) or not is_array(table, types[!target])
 					return invalid_flow("array copy requires array")
 				dst = target
 				writes = true
@@ -1332,14 +1331,14 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!target]
 			ArrayLength(target, input, path)
-				if not typed or not in_bounds(input, program.slots) or not has_kind(table, indexed_storage_type(table, types[!input], path), Array())
+				if not typed or not in_bounds(input, program.slots) or not is_array(table, indexed_storage_type(table, types[!input], path))
 					return invalid_flow("array length requires array")
 				dst = target
 				writes = true
 				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
 			ArrayGet(target, input, index, take_input)
-				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or is_soa(table, types[!input]) or not in_bounds(index, program.slots)
+				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or not in_bounds(index, program.slots)
 					return invalid_flow("optional array read requires array")
 				dst = target
 				writes = true
@@ -1355,7 +1354,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			ArrayRead(target, input, index, take_input)
 				if not in_bounds(index, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or is_soa(table, types[!input])
+				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return invalid_flow("array read requires array")
 				dst = target
 				writes = true
@@ -1370,7 +1369,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if not typed or not in_bounds(input, program.slots) or not in_bounds(index, program.slots)
 					return invalid_flow("field array read requires aggregate and i64 index")
 				let array = field_path_type(table, types[!input], path)
-				if not is_array(table, array) or is_soa(table, array)
+				if not is_array(table, array)
 					return invalid_flow("invalid field array read path")
 				let scalar = array_element(table, array)
 				dst = target
@@ -1382,7 +1381,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			ArrayAppend(target, input, item)
 				if not in_bounds(item, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or is_soa(table, types[!input])
+				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return invalid_flow("array append requires array")
 				dst = target
 				writes = true
@@ -1393,7 +1392,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			ArrayAppendTake(target, input, item, take_item)
 				if not in_bounds(item, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or is_soa(table, types[!input])
+				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return invalid_flow("array append requires array")
 				dst = target
 				writes = true
@@ -1411,7 +1410,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			ArraySet(input, index, item, take_item)
 				if not in_bounds(index, program.slots) or not in_bounds(item, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input]) or is_soa(table, types[!input])
+				if not typed or not in_bounds(input, program.slots) or not is_array(table, types[!input])
 					return invalid_flow("array set requires array")
 				inputs = inline_slots(3, input, index, item)
 				expected_first = types[!input]
@@ -1422,7 +1421,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					aggregate_receiver = input
 					consumed = inline_slots(1, item, -1, -1)
 			MakeRecord(target, type, fields, takes)
-				if not typed or (not is_record(table, type) and not is_soa(table, type))
+				if not typed or not is_record_storage(table, type)
 					return invalid_flow("invalid record type")
 				if len(fields) != len(storage_fields(table, type))
 					return invalid_flow("record field count mismatch")
@@ -1440,7 +1439,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					return invalid_flow("invalid destination slot")
 				if not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or (not is_record(table, types[!target]) and not is_soa(table, types[!target])) or (not is_record(table, types[!input]) and not is_soa(table, types[!input]))
+				if not typed or not is_record_storage(table, types[!target]) or not is_record_storage(table, types[!input])
 					return invalid_flow("record copy requires records")
 				dst = target
 				writes = true
@@ -1493,7 +1492,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 				if not typed or not in_bounds(record, program.slots) or not in_bounds(value, program.slots) or record == value or record == key
 					return invalid_flow("invalid field update operands")
 				let leaf = field_update_type(table, types[!record], path, kind)
-				if FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldAppend) and key == -1 and is_array(table, leaf) and not is_soa(table, leaf)
+				if FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldAppend) and key == -1 and is_array(table, leaf)
 					inputs = inline_slots(2, record, value, -1)
 					expected_first = types[!record]
 					expected_second = array_element(table, leaf)
@@ -1502,7 +1501,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 					expected_first = types[!record]
 					expected_second = dict_key(table, leaf)
 					expected_third = dict_value(table, leaf)
-				elif FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace) and in_bounds(key, program.slots) and is_array(table, leaf) and not is_soa(table, leaf)
+				elif FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace) and in_bounds(key, program.slots) and is_array(table, leaf)
 					inputs = inline_slots(3, record, key, value)
 					expected_first = types[!record]
 					expected_second = integer
@@ -1514,7 +1513,7 @@ def decode_body(program: Program, types: Array[i64], parameters: Array[i64], res
 			SetField(record, index, input, take_input)
 				if not in_bounds(record, program.slots) or not in_bounds(input, program.slots)
 					return invalid_flow("undefined input slot")
-				if not typed or (not is_record(table, types[!record]) and not is_soa(table, types[!record]))
+				if not typed or not is_record_storage(table, types[!record])
 					return invalid_flow("field update requires record or SoA")
 				let field_type = storage_field_type(table, types[!record], index)
 				if field_type == NO_TYPE
@@ -5001,6 +5000,185 @@ export def specialize_callbacks(raw: Module) -> Module
 		cursor += 1
 	return result
 
+# Logical aggregate checks are mandatory elaboration, not an optional optimization.
+# Raw MIR accepts checked MakeRecord/SetField; every native entry passes through
+# this expansion after outlining and before ownership/liveness analysis.
+rec ColumnCheck(first: i64, path: Array[i64], others: Array[i64])
+
+def column_check(instruction: Instruction, types: Array[i64], table: TypeTable) -> ColumnCheck
+	match instruction
+		MakeRecord(dst, type, inputs, takes)
+			if is_soa(table, type) and len(inputs) > 1
+				var others = Array[i64]()
+				for j in 1..len(inputs)
+					others = others.append(inputs[!j])
+				return ColumnCheck(inputs[!0], [], others)
+		SetField(record, index, input, take_input)
+			if is_soa(table, types[!record])
+				return ColumnCheck(record, [0], [input])
+		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | ArraySet | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | Call | Constant | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | FunctionRef | Invoke | Branch | Jump | ShortCircuit | OptionalDefault | OptionalDefaultTake
+			return ColumnCheck(-1, [], [])
+	return ColumnCheck(-1, [], [])
+
+# Block-local symbolic extents: origin zero denotes an exact length;
+# positive origins identify a value at block entry or at a defining PC.
+rec ArrayExtent(origin: i64, offset: i64)
+
+def defined_extent(instruction: Instruction, facts: Array[ArrayExtent], types: Array[i64], table: TypeTable, unknown: ArrayExtent) -> ArrayExtent
+	match instruction
+		MakeArray(dst, inputs, takes)
+			return ArrayExtent(0, len(inputs))
+		MakeArrayCapacity(dst, capacity)
+			return ArrayExtent(0, 0)
+		ArrayAppend(dst, input, item)
+			let source = facts[!input]
+			return ArrayExtent(source.origin, source.offset + 1)
+		ArrayAppendTake(dst, input, item, take_item)
+			let source = facts[!input]
+			return ArrayExtent(source.origin, source.offset + 1)
+		(CopyArray | CopyRecord | Copy | Dup | Move | DupInit | MoveInit | Negate | NumericConvert)(dst, input)
+			return facts[!input]
+		ReadField(dst, input, field, take_input)
+			if is_soa(table, types[!input])
+				return facts[!input]
+		MakeRecord(dst, type, inputs, takes)
+			# Continuing past a checked construction establishes equality.
+			if is_soa(table, type)
+				return facts[!inputs[!0]]
+		(Add | Subtract | Multiply | Divide | Remainder)(dst, left, right)
+			if not is_array(table, types[!left])
+				return facts[!right]
+			if not is_array(table, types[!right]) or facts[!left] == facts[!right]
+				return facts[!left]
+		ElementwiseIntrinsic(dst, kind, arguments)
+			var first = -1
+			for input in arguments
+				if is_array(table, types[!input])
+					if first < 0
+						first = input
+					elif facts[!first] != facts[!input]
+						return unknown
+			if first >= 0
+				return facts[!first]
+		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeOptional | MakeDict | CopyDict | Drop | Clear | DictInsertTake | FieldUpdate | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArraySet | BorrowCopy | BorrowField | BorrowPath | Call | Constant | ElementwiseCall | Not | BitAnd | BitOr | ShiftLeft | ShiftRight | Output | Compare | ValueCompare | Nop | Return | ReturnTake | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | OptionalCopy | OptionalUnwrap | FunctionRef | Invoke | Branch | Jump | ShortCircuit | OptionalDefault | OptionalDefaultTake | SetField
+			return unknown
+	return unknown
+
+# Existing loan maps conservatively retain all checks. No fact survives a
+# control-flow edge; independent block-entry slots have distinct origins.
+def proven_column_checks(function: Function, table: TypeTable, signatures: Array[CallSignature]) -> Array[ColumnCheck]
+	var prove = true
+	for owner in function.borrows
+		if owner >= 0
+			prove = false
+			break
+	var checks = Array[ColumnCheck]()
+	let code = function.body.instructions
+	if not prove
+		for instruction in code
+			checks = checks.append(column_check(instruction, function.types, table))
+		return checks
+	let decoded = decode_body(function.body, function.types, function.parameters, function.result, signatures, table, function.borrows)
+	if decoded.error != ""
+		for instruction in code
+			checks = checks.append(column_check(instruction, function.types, table))
+		return checks
+	let blocks = block_boundaries(decoded.flows)
+	var entry = Array[ArrayExtent]()
+	for slot in 0..len(function.types)
+		entry = entry.append(ArrayExtent(slot + 1, 0))
+	var facts = entry
+	for pc in 0..len(code)
+		if pc == blocks.starts[!blocks.ids[!pc]]
+			facts = entry
+		let instruction = code[!pc]
+		let check = column_check(instruction, function.types, table)
+		if check.first >= 0
+			var remaining = Array[i64]()
+			for other in check.others
+				if facts[!check.first] != facts[!other]
+					remaining = remaining.append(other)
+			if len(remaining) == 0
+				checks = checks.append(ColumnCheck(-1, [], []))
+			else
+				checks = checks.append(ColumnCheck(check.first, check.path, remaining))
+		else
+			checks = checks.append(check)
+		let dst = decoded.flows[!pc].dst
+		if dst >= 0 and is_row_collection(table, function.types[!dst])
+			let unknown = ArrayExtent(len(entry) + pc + 1, 0)
+			facts[!dst] = defined_extent(instruction, facts, function.types, table, unknown)
+		# ArraySet preserves extent. Successful checked SetField on SoA
+		# preserves extent; FieldUpdate cannot independently grow columns.
+	return checks
+
+def elaborate_column_function(function: Function, table: TypeTable, signatures: Array[CallSignature]) -> Function
+	var has_columns = false
+	for type in function.types
+		if is_soa(table, type)
+			has_columns = true
+			break
+	if not has_columns
+		return function
+	let body = function.body
+	let checks = proven_column_checks(function, table, signatures)
+	var starts = Array[i64]()
+	var position = 0
+	var changed = false
+	for check in checks
+		starts = starts.append(position)
+		if check.first >= 0
+			# One reference length, then length/compare/branch/trap per sibling.
+			position += 1 + 4 * len(check.others)
+			changed = true
+		position += 1
+	if not changed
+		return function
+	var types = function.types
+	var borrows = function.borrows
+	var ranges = body.lexical.ranges
+	var points = Array[i64]()
+	var slots = Array[i64]()
+	for slot in 0..len(types)
+		slots = slots.append(slot)
+	var code = Array[Instruction]()
+	for pc in 0..len(body.instructions)
+		let instruction = body.instructions[!pc]
+		let begin = len(code)
+		let check = checks[!pc]
+		if check.first >= 0
+			let expected = len(types)
+			let actual = expected + 1
+			let mismatch = expected + 2
+			types = types.append(TYPE_I64).append(TYPE_I64).append(TYPE_BOOL)
+			if len(borrows) != 0
+				borrows = borrows.append(-1).append(-1).append(-1)
+			if len(body.lexical.points) != 0
+				let point = body.lexical.points[!pc]
+				for j in 0..3
+					ranges = ranges.append(Lifetime(point, point + 1))
+			code = code.append(ArrayLength(expected, check.first, check.path))
+			for other in check.others
+				code = code.append(ArrayLength(actual, other, []))
+				code = code.append(Compare(mismatch, expected, actual, "!="))
+				code = code.append(Branch(mismatch, len(code) + 2))
+				code = code.append(Trap("SoA column length mismatch"))
+		code = code.append(remap_instruction(instruction, slots, starts, 0))
+		if len(body.lexical.points) != 0
+			for j in begin..len(code)
+				points = points.append(body.lexical.points[!pc])
+	return Function(function.name, Program(code, len(types), body.error, body.line, Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types, borrows)
+
+def elaborate_column_checks(module: Module) -> Module
+	var result = module
+	let signatures = call_signatures(module.functions)
+	for id in 0..len(result.functions)
+		let function = result.functions[!id]
+		let checked = elaborate_column_function(function, module.type_table, signatures)
+		if len(checked.types) != len(function.types)
+			result.functions[!id] = checked
+	return result
+
 export def prepare_emission_with_kernels(raw: Module, early_drops: bool, scope_drops: bool, reuse: bool, kernels: bool) -> PreparedEmission
 	let error = verify_module(raw)
 	if error != ""
@@ -5017,7 +5195,7 @@ export def prepare_emission_with_kernels(raw: Module, early_drops: bool, scope_d
 			let region_error = verify_module(input)
 			if region_error != ""
 				return PreparedEmission(input, VerifiedLayout([], [], [], "kernel outlining: " + region_error))
-	var module = elaborate_ownership(input)
+	var module = elaborate_ownership(elaborate_column_checks(input))
 	if scope_drops
 		module = drop_lexical_values_checked(module, false)
 	if early_drops and module.error == ""
@@ -5527,7 +5705,7 @@ def proven_array_ranges(function: Function, flows: Array[Flow], blocks: BlockBou
 	if (integer_array == NO_TYPE or not contains_slot(function.types, integer_array)) and (float_array == NO_TYPE or not contains_slot(function.types, float_array))
 		var has_storage = false
 		for type in function.types
-			if is_soa(table, type) or is_record(table, type)
+			if is_record_storage(table, type)
 				has_storage = true
 				break
 		if not has_storage
@@ -5560,53 +5738,6 @@ def proven_array_ranges(function: Function, flows: Array[Flow], blocks: BlockBou
 		for guard in unique_array_loop(function, flows, blocks, table, latch, local)
 			guards = guards.append(guard)
 	return RangeFacts(accesses, guards, reads, field_takes)
-
-# Materialize only the selected field of a trivial row if no other
-# operation can observe it. Preserve all MIR and audit coordinates.
-# Count implicit loan dependencies too; Drop has no observable row contents.
-export def single_field_array_reads(function: Function, functions: Array[CallSignature], table: TypeTable) -> Array[i64]
-	let code = function.body.instructions
-	var candidates = Array[i64]()
-	var found = false
-	for pc in 0..len(code)
-		var field = -1
-		if pc + 1 < len(code) and Instruction.index(code[!pc]) == Instruction.index(ArrayRead)
-			match code[!pc + 1]
-				ReadField(dst, input, index, take_input)
-					if not take_input and is_record(table, function.types[!input]) and not has_managed_children(table, function.types[!input])
-						field = index
-				ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | FunctionRef | Invoke
-					let unused = 0
-		candidates = candidates.append(field)
-		if field >= 0
-			found = true
-	if not found
-		return candidates
-	let decoded = decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
-	if decoded.error != ""
-		return []
-	let flows = decoded.flows
-	var reads = Array[i64]()
-	var writes = Array[i64]()
-	for slot in 0..function.body.slots
-		reads = reads.append(0)
-		writes = writes.append(0)
-	for pc in 0..len(flows)
-		let flow = flows[!pc]
-		if flow.dst >= 0
-			writes[!flow.dst] += 1
-		if Instruction.index(code[!pc]) != Instruction.index(Drop)
-			for operand in 0..slot_count(flow.inputs)
-				reads[!slot_at(flow.inputs, operand)] += 1
-	let blocks = block_boundaries(flows)
-	for pc in 0..len(candidates)
-		if candidates[!pc] < 0
-			continue
-		let row = flows[!pc].dst
-		let next = flows[!pc + 1]
-		if row < len(function.parameters) or slot_at(next.inputs, 0) != row or reads[!row] != 1 or writes[!row] != 1 or blocks.ids[!pc] != blocks.ids[!pc + 1]
-			candidates[!pc] = -1
-	return candidates
 
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field

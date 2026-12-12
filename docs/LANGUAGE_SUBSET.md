@@ -569,9 +569,7 @@ ordinary array operations, or stored in other collections. Optional column
 indexing (`rows.field[?i]`) follows the ordinary array rules, including negative
 indices. Whole-column assignment (`rows.field = values`) on a mutable root requires an ordinary array of the matching element type and exactly the same length as `rows`; a mismatch traps before replacing the column. The incoming buffer is retained or transferred, not copied. Use a typed empty array constructor such as `Array[i64]()` when replacing an empty column.
 There is no implicit `Array`/`SoA` conversion or SoA array literal. Explicit SoA uses ordinary array backing storage and requires no special
-native build flags. The legacy `--experimental-soa` emission mode remains for
-differential benchmarks only and requires `-DSIRIUS_EXPERIMENTAL_SOA` in both
-C translation units. This flag only transposes eligible primitive records; an ordinary array used as an explicit SoA column keeps ordinary contiguous storage.
+native build flags. Ordinary arrays always retain row-oriented storage.
 
 `Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
 `f64`, `bool`, `string`, a previously declared record, or another supported array

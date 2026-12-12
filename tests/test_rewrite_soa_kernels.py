@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check scalar and auto-vectorized C kernel references over real array spans."""
+"""Check scalar and auto-vectorized C kernel references over ordinary array buffers."""
 import json
 from pathlib import Path
 import sys

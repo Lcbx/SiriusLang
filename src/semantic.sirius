@@ -416,9 +416,9 @@ def match_pattern(table: IR.TypeTable, nodes: Array[TypePattern], root: i64, act
 				return PatternMatch(bindings.insert(pattern.value, actual), true)
 			return PatternMatch(bindings, actual == previous)
 		ArrayPattern | SoAPattern
-			if not IR.is_array(table, actual) or IR.is_soa(table, actual) != (pattern.kind == SoAPattern())
+			if not IR.is_row_collection(table, actual) or IR.is_soa(table, actual) != (pattern.kind == SoAPattern())
 				return PatternMatch(bindings, false)
-			return match_pattern(table, nodes, root + 1, IR.array_element(table, actual), bindings)
+			return match_pattern(table, nodes, root + 1, IR.row_collection_element(table, actual), bindings)
 		OptionalPattern
 			return match_pattern(table, nodes, root + 1, IR.optional_payload(table, actual), bindings)
 		DictPattern
@@ -538,11 +538,11 @@ def context_for(parsed: Parser.State, expression: i64, expected: i64, table: IR.
 		return contexts
 	var result = contexts.insert(expression, expected)
 	let node = parsed.nodes[!expression]
-	if Parser.kind_is(node.kind, Parser.ArrayLiteral()) and IR.is_array(table, expected)
+	if Parser.kind_is(node.kind, Parser.ArrayLiteral()) and IR.is_row_collection(table, expected)
 		var argument = node.left
 		while argument >= 0
 			let item = parsed.nodes[!argument]
-			result = context_for(parsed, item.left, IR.array_element(table, expected), table, result)
+			result = context_for(parsed, item.left, IR.row_collection_element(table, expected), table, result)
 			argument = item.right
 	elif Parser.kind_is(node.kind, Parser.RecordLiteral()) and IR.is_record(table, expected)
 		var argument = node.left
@@ -1500,7 +1500,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				let resolved = resolve_type(parsed, node.token, type_table, body_types)
 				type_table = resolved.table
 				type = resolved.type
-				if not IR.is_array(type_table, type) or IR.is_soa(type_table, type) or types[!node.left - node_base] != integer
+				if not IR.is_array(type_table, type) or types[!node.left - node_base] != integer
 					error = "array capacity requires ordinary array type and i64 capacity"
 			Parser.ArrayLiteral
 				var element = integer
@@ -1508,7 +1508,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					let resolved = resolve_type(parsed, node.token, type_table, body_types)
 					type_table = resolved.table
 					type = resolved.type
-					element = IR.array_element(type_table, type)
+					element = IR.row_collection_element(type_table, type)
 				else
 					let expected = contexts.get(i) or IR.NO_TYPE
 					if IR.is_soa(type_table, expected)
@@ -1552,7 +1552,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					if types[!node.right - node_base] != IR.dict_key(type_table, source)
 						error = "dictionary key type mismatch"
 				else
-					type = IR.array_element(type_table, source)
+					type = IR.row_collection_element(type_table, source)
 					if type == IR.NO_TYPE or types[!node.right - node_base] != integer
 						error = "checked array read requires array and i64 index"
 				if error == "" and Parser.kind_is(node.kind, Parser.ArrayGet())
@@ -1561,10 +1561,10 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					type = interned.id
 			Parser.ArrayAppend
 				type = types[!node.left - node_base]
-				if not IR.is_array(type_table, type)
+				if not IR.is_row_collection(type_table, type)
 					error = "append element type mismatch"
 				else
-					let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], IR.array_element(type_table, type), conversions, "append element type mismatch")
+					let accepted = accept_value(parsed, type_table, node.right, types[!node.right - node_base], IR.row_collection_element(type_table, type), conversions, "append element type mismatch")
 					conversions = accepted.conversions
 					error = accepted.error
 			Parser.ArrayIndex
@@ -1581,7 +1581,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				if IR.is_dict(type_table, iterable)
 					type = IR.dict_key(type_table, iterable)
 				else
-					type = IR.array_element(type_table, iterable)
+					type = IR.row_collection_element(type_table, iterable)
 				if type == IR.NO_TYPE or types[!node.right - node_base] != integer
 					error = "iteration requires array or dictionary and i64 index"
 				bindings = bindings.insert(name(parsed, node.token), Binding(i, false, depth - 1))
@@ -1605,10 +1605,10 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					type = IR.soa_field_type(type_table, types[!receiver.left - node_base], references[!node.left - node_base])
 					if types[!node.right - node_base] != integer
 						error = "SoA column assignment requires a checked i64 index"
-				elif not IR.is_array(type_table, type) or types[!node.right - node_base] != integer
+				elif not IR.is_row_collection(type_table, type) or types[!node.right - node_base] != integer
 					error = "indexed assignment requires array and i64 index"
 			Parser.ArraySet
-				var expected = IR.array_element(type_table, types[!node.left - node_base])
+				var expected = IR.row_collection_element(type_table, types[!node.left - node_base])
 				let target = resolved_nodes[!node.left - node_base]
 				if target.left >= 0 and Parser.kind_is(resolved_nodes[!target.left - node_base].kind, Parser.ColumnReceiver())
 					expected = types[!node.left - node_base]
@@ -1622,13 +1622,13 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				if IR.is_soa(type_table, source)
 					# Checked cell access keeps its fused path. Other uses produce
 					# an owned ordinary array sharing the column buffer.
-					reference = IR.field_index(type_table, IR.array_element(type_table, source), name(parsed, node.token))
+					reference = IR.storage_field_index(type_table, source, name(parsed, node.token))
 					if reference < 0
 						error = "unknown SoA column: " + name(parsed, node.token)
 					elif checked_column_receivers.get(i) or false
 						resolved_nodes[!i - node_base] = Parser.Node(Parser.ColumnReceiver(), node.left, -1, node.token, node.scope)
 					else
-						type = IR.find_array(type_table, IR.soa_field_type(type_table, source, reference))
+						type = IR.storage_field_type(type_table, source, reference)
 				else
 					reference = IR.field_index(type_table, source, name(parsed, node.token))
 					if reference < 0
@@ -1643,10 +1643,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					type = IR.NO_TYPE
 				else
 					type = types[!node.left - node_base]
-					var field_owner = type
-					if IR.is_soa(type_table, type)
-						field_owner = IR.array_element(type_table, type)
-					reference = IR.field_index(type_table, field_owner, name(parsed, node.token))
+					reference = IR.storage_field_index(type_table, type, name(parsed, node.token))
 					if reference < 0
 						error = "unknown record field: " + name(parsed, node.token)
 					else
@@ -1658,10 +1655,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				let target = name(parsed, base.token)
 				let binding = bindings.get(target) or Binding(-1, false, -1)
 				type = types[!node.left - node_base]
-				var field_owner = type
-				if IR.is_soa(type_table, type)
-					field_owner = IR.array_element(type_table, type)
-				reference = IR.field_index(type_table, field_owner, name(parsed, node.token))
+				reference = IR.storage_field_index(type_table, type, name(parsed, node.token))
 				if not binding.mutable
 					error = "cannot assign to immutable binding: " + target
 				elif reference < 0
@@ -1979,13 +1973,13 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				if binding.node >= 0
 					let source = types[!binding.node - node_base]
 					if IR.is_soa(type_table, source)
-						reference = IR.field_index(type_table, IR.array_element(type_table, source), member)
+						reference = IR.storage_field_index(type_table, source, member)
 						if reference < 0
 							error = "unknown SoA column: " + member
 						elif checked_column_receivers.get(i) or false
 							resolved_nodes[!i - node_base] = Parser.Node(Parser.ColumnReceiver(), binding.node, -1, node.token, node.scope)
 						else
-							type = IR.find_array(type_table, IR.soa_field_type(type_table, source, reference))
+							type = IR.storage_field_type(type_table, source, reference)
 							resolved_nodes[!i - node_base] = Parser.Node(Parser.FieldRead(), binding.node, -1, node.token, node.scope)
 					else
 						reference = IR.field_index(type_table, source, member)
@@ -2061,7 +2055,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				type = text
 			Parser.Length
 				type = integer
-				if types[!node.left - node_base] != text and not IR.is_array(type_table, types[!node.left - node_base]) and not IR.is_dict(type_table, types[!node.left - node_base])
+				if types[!node.left - node_base] != text and not IR.is_row_collection(type_table, types[!node.left - node_base]) and not IR.is_dict(type_table, types[!node.left - node_base])
 					error = "len requires string, array or dictionary"
 			Parser.StringConvert
 				type = text
@@ -2070,7 +2064,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					error = "str(function) is not supported"
 				elif IR.is_enum(type_table, source)
 					error = "str(enum) requires an explicit conversion"
-				elif IR.is_record(type_table, source) or IR.is_array(type_table, source) or IR.is_dict(type_table, source)
+				elif IR.is_record(type_table, source) or IR.is_row_collection(type_table, source) or IR.is_dict(type_table, source)
 					error = "str(aggregate) is not yet supported"
 				elif IR.is_optional(type_table, source) and source != optional
 					error = "str(Optional[T]) is currently supported only for i64"
@@ -2110,7 +2104,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 					error = "printing function values is not supported"
 				elif IR.is_enum(type_table, type)
 					error = "printing enum requires explicit index or conversion"
-				elif IR.is_record(type_table, type) or IR.is_array(type_table, type)
+				elif IR.is_record(type_table, type) or IR.is_row_collection(type_table, type)
 					error = "printing aggregates is not yet supported"
 			Parser.If | Parser.While
 				if types[!node.left - node_base] != boolean
@@ -2131,7 +2125,7 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 				type = boolean
 				let op = name(parsed, node.token)
 				let left = types[!node.left - node_base]
-				if (IR.has_function_types(type_table) and IR.contains_function(type_table, left)) or IR.is_array(type_table, left) or left != types[!node.right - node_base] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
+				if (IR.has_function_types(type_table) and IR.contains_function(type_table, left)) or IR.is_row_collection(type_table, left) or left != types[!node.right - node_base] or ((left == boolean or IR.is_enum(type_table, left) or IR.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
 					error = "invalid comparison operands"
 			Parser.Negate
 				type = IR.numeric_negation_type(type_table, types[!node.left - node_base])
@@ -2161,8 +2155,8 @@ def check_bodies(parsed: Parser.State, initial_table: IR.TypeTable, declarations
 		let method_id = collection_methods.get(i) or -1
 		if method_id >= 0
 			let method = parsed.nodes[!method_id]
-			if Parser.kind_is(method.kind, Parser.ArrayAppend()) and IR.is_array(type_table, type)
-				contexts = context_for(parsed, method.right, IR.array_element(type_table, type), type_table, contexts)
+			if Parser.kind_is(method.kind, Parser.ArrayAppend()) and IR.is_row_collection(type_table, type)
+				contexts = context_for(parsed, method.right, IR.row_collection_element(type_table, type), type_table, contexts)
 			elif Parser.kind_is(method.kind, Parser.DictInsert()) and IR.is_dict(type_table, type)
 				let pair = parsed.nodes[!method.right]
 				contexts = context_for(parsed, pair.left, IR.dict_key(type_table, type), type_table, contexts)

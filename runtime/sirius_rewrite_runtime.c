@@ -389,12 +389,6 @@ _Noreturn void s_panic(const char *reason) {
 #error SIRIUS_OWNERSHIP_PEAK requires SIRIUS_OWNERSHIP_PROFILE
 #endif
 #ifdef SIRIUS_OWNERSHIP_PROFILE
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-#define OWN_SOA_FIELDS(X) X(soa_new) X(soa_retain) X(soa_release) X(soa_free) \
-    X(soa_clone) X(soa_copied) X(soa_copied_bytes) X(soa_grow)
-#else
-#define OWN_SOA_FIELDS(X)
-#endif
 #define OWN_FIELDS(X) \
     X(alloc_calls) X(realloc_calls) X(i64_new) X(i64_retain) \
     X(i64_release) X(i64_free) X(i64_clone) X(i64_copied) \
@@ -402,7 +396,7 @@ _Noreturn void s_panic(const char *reason) {
     X(array_free) X(array_clone) X(array_copied) X(array_grow) \
     X(dict_new) X(dict_retain) X(dict_release) X(dict_free) \
     X(dict_clone) X(dict_copied) X(dict_grow) X(string_new) \
-    X(string_retain) X(string_release) X(string_free) OWN_SOA_FIELDS(X)
+    X(string_retain) X(string_release) X(string_free)
 #define OWN_DECLARE(field) uint64_t field;
 static struct { OWN_FIELDS(OWN_DECLARE) } s_ownership;
 #undef OWN_DECLARE
@@ -415,9 +409,6 @@ static void s_ownership_sample(void) {
                   + (s_ownership.array_new - s_ownership.array_free)
                   + (s_ownership.dict_new - s_ownership.dict_free)
                   + (s_ownership.string_new - s_ownership.string_free);
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    live += s_ownership.soa_new - s_ownership.soa_free;
-#endif
     if (live > s_ownership_peak) s_ownership_peak = live;
 }
 #endif
@@ -445,14 +436,9 @@ static void s_ownership_report(void) {
    table or extra work in ordinary builds. Categories describe the allocation
    itself (nested backing objects are charged independently). */
 #ifdef SIRIUS_MEMORY_PROFILE
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-#define MEM_SOA_KINDS(X) X(soa_header) X(soa_data)
-#else
-#define MEM_SOA_KINDS(X)
-#endif
 #define MEM_KINDS(X) \
     X(string) X(i64_array) X(array_header) X(array_data) \
-    X(dict_header) X(dict_table) X(dict_entry) X(map_header) X(map_table) X(element_temp) MEM_SOA_KINDS(X)
+    X(dict_header) X(dict_table) X(dict_entry) X(map_header) X(map_table) X(element_temp)
 #define MEM_ENUM(kind) MEM_##kind,
 typedef enum { MEM_KINDS(MEM_ENUM) MEM_COUNT } S_MemKind;
 #undef MEM_ENUM
@@ -1140,14 +1126,6 @@ S_Optional_string s_read_text(const S_String *path) {
 
 /* Generic homogeneous collection storage. Element buffers are allocated by
    malloc (adequately aligned for any C object), not as packed byte fields. */
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-/* Each materialized primitive column has its own ARC credit and capacity.
-   The group owns a pointer table; empty groups need no column buffers. */
-typedef struct {
-    size_t refcount, length, capacity, width;
-    unsigned char *data;
-} S_SoaBuffer;
-#endif
 /* Optional constructor-lineage attribution. The extra header word and
    diagnostic table are not part of ordinary builds. A clone inherits the
    source constructor site, even when it is produced in another function. */
@@ -1254,24 +1232,6 @@ static void s_array_site_append(S_Array *a) {
 static void s_array_arc_audit_scan(const void *object, S_ArcAuditVisit visit, void *context) {
     const S_Array *array = object;
     if (!array->audit_configured) s_arc_audit_fail("missing array edge scanner");
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (array->soa) {
-        S_SoaBuffer *const *columns = array->data;
-        if (array->audit_element || array->copy || array->drop)
-            s_arc_audit_fail("unexpected managed SoA row");
-        for (size_t j = 0; j < array->soa->count; ++j) {
-            const S_SoaBuffer *column = columns[j];
-            if (column) {
-                /* Reconcile the edge, then independently check the shape. */
-                visit(column, context);
-                if (column->length != array->length || column->capacity < column->length ||
-                    column->width != array->soa->fields[j].size || !column->data)
-                    s_arc_audit_fail("invalid SoA column extent");
-            } else if (array->length) s_arc_audit_fail("missing SoA column");
-        }
-        return;
-    }
-#endif
     if (array->audit_element)
         for (size_t i = 0; i < array->length; ++i)
             array->audit_element((const char *)array->data + i * array->size, visit, context);
@@ -1358,9 +1318,6 @@ _Static_assert(FLT_EVAL_METHOD == 0, "Sirius requires binary64 evaluation");
 const void *s_array_trivial_data(const S_Array *a, size_t size) {
     if (!a) return NULL;
     if (a->size != size || a->copy || a->drop) s_panic("invalid trivial array storage");
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) s_panic("invalid trivial array storage");
-#endif
     return a->data;
 }
 const double *s_array_f64_data(const S_Array *a) {
@@ -1425,183 +1382,9 @@ S_Array *s_array_make(size_t n, const void *values, size_t size, S_CopyElem copy
         s_elem_copy(copy, (char*)a->data+i*size, (const char*)values+i*size, size);
     return a;
 }
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-/* a->size is the sum of column widths, not sizeof(record). The
-   group's data points to a table of independently counted buffers. */
-static S_SoaBuffer *s_soa_buffer_new(size_t length, size_t capacity, size_t width) {
-    S_SoaBuffer *b = s_alloc(1, sizeof(*b));
-    MEM_ALLOC(soa_header, sizeof(*b));
-    OWN(s_ownership.soa_new++);
-    b->refcount = 1; b->length = length; b->capacity = capacity; b->width = width;
-    s_arc_audit_new(b, offsetof(S_SoaBuffer, refcount));
-    b->data = s_alloc(capacity, width);
-    MEM_ALLOC(soa_data, capacity * width);
-    MEM_CAP(soa_data, 0, 0, capacity * width, length * width);
-    return b;
-}
-static S_SoaBuffer *s_soa_buffer_retain(S_SoaBuffer *b) {
-    if (b) { OWN(s_ownership.soa_retain++); ARC_RETAIN(b); }
-    return b;
-}
-static void s_soa_buffer_release(S_SoaBuffer *b) {
-    if (!b) return;
-    OWN(s_ownership.soa_release++);
-    if (ARC_RELEASE_LAST(b)) {
-        OWN(s_ownership.soa_free++);
-        MEM_CAP(soa_data, b->capacity * b->width, b->length * b->width, 0, 0);
-        MEM_FREE(soa_data, b->capacity * b->width);
-        MEM_FREE(soa_header, sizeof(*b));
-        free(b->data); free(b);
-    }
-}
-static size_t s_soa_capacity(size_t capacity, size_t need, size_t width) {
-    if (need > capacity) {
-        if (!capacity) capacity = 4;
-        while (capacity < need) {
-            if (capacity > SIZE_MAX / 2) s_panic("array too large");
-            capacity *= 2;
-        }
-    }
-    if (capacity > SIZE_MAX / width) s_panic("array too large");
-    return capacity;
-}
-/* The group must be unique. Clone only the requested column, allocating
-   enough space for an imminent append instead of cloning then resizing. */
-static S_SoaBuffer *s_soa_prepare_column(S_Array *a, size_t j, size_t need) {
-    S_SoaBuffer **slot = &((S_SoaBuffer **)a->data)[j];
-    S_SoaBuffer *b = *slot;
-    size_t width = a->soa->fields[j].size;
-    if (!b || b->refcount != 1) {
-        size_t capacity = s_soa_capacity(a->length, need, width);
-        S_SoaBuffer *next = s_soa_buffer_new(a->length, capacity, width);
-        if (b) {
-            memcpy(next->data, b->data, a->length * width);
-            OWN(s_ownership.soa_clone++; s_ownership.soa_copied += a->length;
-                s_ownership.soa_copied_bytes += a->length * width);
-            s_soa_buffer_release(b);
-        }
-        *slot = next;
-        return next;
-    }
-    if (need > b->capacity) {
-        size_t capacity = s_soa_capacity(b->capacity, need, width);
-        void *data = realloc(b->data, capacity * width);
-        if (!data) s_panic("out of memory");
-        OWN(s_ownership.realloc_calls++; s_ownership.soa_grow++);
-        MEM_RESIZE(soa_data, b->capacity * width, capacity * width);
-        MEM_CAP(soa_data, b->capacity * width, b->length * width,
-                capacity * width, b->length * width);
-        b->data = data; b->capacity = capacity;
-    }
-    return b;
-}
-static S_Array *s_soa_group_new(size_t n, size_t width, const S_SoaLayout *layout) {
-    S_Array *a = s_array_new(width, NULL, NULL);
-    a->soa = layout; a->length = n;
-    a->data = s_alloc(layout->count, sizeof(S_SoaBuffer *));
-    MEM_ALLOC(soa_header, layout->count * sizeof(S_SoaBuffer *));
-    /* Site profiling still attributes generic header births, not columns. */
-    ARRAY_SITE(if (n) s_mem_sub(&s_array_site(a)->empty_births, 1));
-    ARRAY_SITE(s_array_site_observe(a));
-    return a;
-}
-/* i == length denotes append. No row or scalar input may alias a column. */
-static void s_soa_write(S_Array *a, size_t i, const void *row) {
-    bool append = i == a->length;
-    size_t need = a->length + append;
-    for (size_t j = 0; j < a->soa->count; ++j) {
-        S_SoaField f = a->soa->fields[j];
-        S_SoaBuffer *b = s_soa_prepare_column(a, j, need);
-        memcpy(b->data + i * f.size, (const char *)row + f.offset, f.size);
-        if (append) {
-            MEM_CAP(soa_data, b->capacity * f.size, b->length * f.size,
-                    b->capacity * f.size, need * f.size);
-            b->length = need;
-        }
-    }
-    if (append) { a->length = need; ARRAY_SITE(s_array_site_observe(a)); }
-}
-S_Array *s_array_make_soa(size_t n, const void *rows, const S_SoaLayout *layout) {
-    size_t width = 0, end = 0;
-    if (!layout || !layout->count || !layout->fields || (n && !rows)) s_panic("invalid SoA layout");
-    for (size_t j = 0; j < layout->count; ++j) {
-        S_SoaField f = layout->fields[j];
-        if (!f.size || f.offset < end || f.offset > layout->row_size ||
-            f.size > layout->row_size - f.offset) s_panic("invalid SoA field");
-        end = f.offset + f.size;
-        width += f.size;
-    }
-    if (n > SIZE_MAX / layout->row_size) s_panic("array too large");
-    S_Array *a = s_soa_group_new(n, width, layout);
-    S_SoaBuffer **columns = a->data;
-    for (size_t j = 0; n && j < layout->count; ++j) {
-        S_SoaField f = layout->fields[j];
-        S_SoaBuffer *b = columns[j] = s_soa_buffer_new(n, n, f.size);
-        for (size_t i = 0; i < n; ++i)
-            memcpy(b->data + i * f.size, (const char *)rows + i * layout->row_size + f.offset, f.size);
-    }
-    return a;
-}
-S_Array *s_array_soa_with_capacity(int64_t capacity, const S_SoaLayout *layout) {
-    if (!layout) s_panic("invalid SoA layout");
-    size_t n = s_array_checked_capacity(capacity, layout->row_size, 0);
-    S_Array *a = s_array_make_soa(0, NULL, layout);
-    S_SoaBuffer **columns = a->data;
-    for (size_t j = 0; n && j < layout->count; ++j)
-        columns[j] = s_soa_buffer_new(0, n, layout->fields[j].size);
-    return a;
-}
-bool s_array_read_soa(const S_Array *a, int64_t i, void *out) {
-    if (!a || i < 0 || (uint64_t)i >= a->length) return false;
-    if (!a->soa) s_panic("expected SoA array");
-    S_SoaBuffer *const *columns = a->data;
-    for (size_t j = 0; j < a->soa->count; ++j) {
-        S_SoaField f = a->soa->fields[j];
-        memcpy((char *)out + f.offset, columns[j]->data + (size_t)i * f.size, f.size);
-    }
-    return true;
-}
-bool s_array_read_soa_field(const S_Array *a, int64_t i, size_t field, size_t width, void *out) {
-    if (!a || i < 0 || (uint64_t)i >= a->length) return false;
-    S_SoaColumn column = s_array_soa_field(a, field, width);
-    memcpy(out, column.data + (size_t)i * width, width);
-    return true;
-}
-/* MIR supplies the canonical field index. Validate the target-C width too. */
-static void s_soa_check_field(const S_Array *a, size_t field, size_t width) {
-    if (!a || !a->soa) s_panic("expected SoA array");
-    if (field >= a->soa->count || width != a->soa->fields[field].size)
-        s_panic("invalid SoA column");
-}
-S_SoaColumn s_array_soa_field(const S_Array *a, size_t field, size_t width) {
-    if (!a) return (S_SoaColumn){NULL, 0};
-    s_soa_check_field(a, field, width);
-    if (!a->length) return (S_SoaColumn){NULL, 0};
-    S_SoaBuffer *const *columns = a->data;
-    return (S_SoaColumn){columns[field]->data, a->length};
-}
-static S_Array *s_soa_clone(const S_Array *a) {
-    S_Array *result = s_soa_group_new(a->length, a->size, a->soa);
-    S_SoaBuffer **columns = result->data;
-    S_SoaBuffer *const *source = a->data;
-    for (size_t j = 0; j < a->soa->count; ++j)
-        columns[j] = s_soa_buffer_retain(source[j]);
-    return result;
-}
-static void s_soa_destroy(S_Array *a) {
-    S_SoaBuffer **columns = a->data;
-    for (size_t j = 0; j < a->soa->count; ++j) s_soa_buffer_release(columns[j]);
-    MEM_FREE(soa_header, a->soa->count * sizeof(*columns));
-    MEM_FREE(array_header, sizeof(*a));
-    free(columns); free(a);
-}
-#endif
 S_Array *s_array_retain(S_Array *a) { if (a) { OWN(s_ownership.array_retain++); ARC_RETAIN(a); } return a; }
 static void s_array_destroy(S_Array *a, const void *moved) {
     OWN(s_ownership.array_free++);
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) { s_soa_destroy(a); return; }
-#endif
     if (a->drop) for (size_t i=0; i<a->length; i++) {
         void *item = (char*)a->data+i*a->size;
         if (item != moved) a->drop(item);
@@ -1629,19 +1412,9 @@ void s_array_release_moved(S_Array *owned) {
 size_t s_array_length(const S_Array *a) { return a ? a->length : 0; }
 const void *s_array_at(const S_Array *a, int64_t i) {
     if (!a || i < 0 || (uint64_t)i >= a->length) return NULL;
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) s_panic("SoA array has no addressable row");
-#endif
     return (const char*)a->data+(size_t)i*a->size;
 }
 bool s_array_get_take(S_Array *owned, int64_t i, void *out) {
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (owned && owned->soa) {
-        bool present = s_array_read_soa(owned, i, out);
-        s_array_release(owned);
-        return present;
-    }
-#endif
     const void *item = s_array_at(owned, i);
     if (!item) { s_array_release(owned); return false; }
     if (owned->refcount == 1) {
@@ -1661,10 +1434,6 @@ static void s_array_unique(S_Array **owned) {
     OWN(s_ownership.array_clone++);
     ARRAY_SITE(s_array_site_select(a->profile_site));
     S_Array *new_array;
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (a->soa) new_array = s_soa_clone(a);
-    else
-#endif
     {
         new_array = s_array_make(a->length, a->data, a->size, a->copy, a->drop);
         OWN(s_ownership.array_copied += a->length);
@@ -1678,18 +1447,6 @@ static void s_array_unique(S_Array **owned) {
 #endif
     s_array_release(a); *owned = new_array;
 }
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-/* The scalar RHS is an independent cell. Check the index before cloning;
-   acquire the writable address only after CoW, never retain a stale span. */
-void s_array_set_soa_field(S_Array **owned, int64_t i, size_t field, size_t width, const void *value) {
-    s_soa_check_field(*owned, field, width);
-    size_t index = s_soa_column_index((S_SoaColumn){NULL, (*owned)->length}, i);
-    s_array_unique(owned);
-    S_Array *a = *owned;
-    S_SoaBuffer *b = s_soa_prepare_column(a, field, a->length);
-    memcpy(b->data + index * width, value, width);
-}
-#endif
 static void s_array_reserve(S_Array *a, size_t need) {
     if (need <= a->capacity) return;
     size_t capacity = a->capacity ? a->capacity : 4;
@@ -1711,10 +1468,6 @@ static void s_array_reserve(S_Array *a, size_t need) {
     ARRAY_SITE(s_array_site_observe(a));
 }
 S_Array *s_array_append(S_Array *owned, const void *item) {
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    /* Trivial rows are independent values; no interior row pointer exists. */
-    if (owned && owned->soa) return s_array_append_item_take(owned, item);
-#endif
     s_array_unique(&owned);
     if (owned->length == SIZE_MAX) s_panic("array too large");
     /* Preserve an item borrowed from this same array across reallocation. */
@@ -1734,9 +1487,6 @@ S_Array *s_array_append(S_Array *owned, const void *item) {
 S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
     s_array_unique(&owned);
     if (owned->length == SIZE_MAX) s_panic("array too large");
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (owned->soa) { s_soa_write(owned, owned->length, item); return owned; }
-#endif
     s_array_reserve(owned, owned->length+1);
     memcpy((char*)owned->data+owned->length*owned->size, item, owned->size);
     MEM_CAP(array_data, owned->capacity * owned->size, owned->length * owned->size, owned->capacity * owned->size, (owned->length + 1) * owned->size);
@@ -1745,9 +1495,6 @@ S_Array *s_array_append_item_take(S_Array *owned, const void *item) {
     return owned;
 }
 void s_array_set(S_Array **owned, int64_t idx, const void *item) {
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (*owned && (*owned)->soa) { s_array_set_item_take(owned, idx, item); return; }
-#endif
     if (!s_array_at(*owned, idx)) s_panic("index out of bounds");
     /* The RHS may point into the array itself. Copy it before CoW or dropping. */
     S_Array *a = *owned;
@@ -1764,14 +1511,6 @@ void s_array_set(S_Array **owned, int64_t idx, const void *item) {
 
 /* The item is an independent owned cell, not a pointer into array data. */
 void s_array_set_item_take(S_Array **owned, int64_t idx, const void *item) {
-#ifdef SIRIUS_EXPERIMENTAL_SOA
-    if (*owned && (*owned)->soa) {
-        if (idx < 0 || (uint64_t)idx >= (*owned)->length) s_panic("index out of bounds");
-        s_array_unique(owned);
-        s_soa_write(*owned, (size_t)idx, item);
-        return;
-    }
-#endif
     if (!s_array_at(*owned, idx)) s_panic("index out of bounds");
     s_array_unique(owned);
     S_Array *a = *owned;

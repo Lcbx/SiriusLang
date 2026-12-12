@@ -143,7 +143,54 @@ def preparation_boundary() -> bool
 	let invalid = IR.plain_module([bad], 0, array.table, "", 7)
 	return IR.prepare_emission(invalid, true, false, false).layout.error == IR.verify_module(invalid) and IR.verify_module(invalid) != ""
 
+# Physical columns must be canonical, ordered, earlier ordinary array IDs.
+# Identical physical fields do not make a record interchangeable with SoA.
+def soa_descriptors() -> bool
+	let row = IR.intern_record(IR.initial_types(), [IR.RecordField("text", IR.TYPE_STRING), IR.RecordField("id", IR.TYPE_I64)])
+	let soa = IR.intern_soa(row.table, row.id)
+	let fields = IR.storage_fields(soa.table, soa.id)
+	let record = IR.intern_record(soa.table, fields)
+	let table = record.table
+	let record_fields = IR.storage_fields(table, record.id)
+	if IR.verify_types(table) != "" or not IR.runtime_type(table, soa.id)
+		return false
+	if IR.is_array(table, soa.id) or IR.array_element(table, soa.id) != IR.NO_TYPE or not IR.is_row_collection(table, soa.id) or IR.soa_row_type(table, soa.id) != row.id or IR.row_collection_element(table, soa.id) != row.id
+		return false
+	if IR.is_record(table, soa.id) or IR.compatible(table, soa.id, record.id) or IR.can_rewrap(table, record.id, soa.id)
+		return false
+	if IR.intern_soa(table, row.id).id != soa.id
+		return false
+	if len(fields) != 2 or len(table.entries[!soa.id].fields) != 2 or len(record_fields) != 2 or IR.storage_field_index(table, soa.id, "id") != 0 or IR.storage_field_index(table, soa.id, "missing") != -1 or IR.field_index(table, soa.id, "id") != -1
+		return false
+	for i in 0..len(fields)
+		if fields[!i] != table.entries[!soa.id].fields[!i] or fields[!i] != record_fields[!i]
+			return false
+		if not IR.is_array(table, fields[!i].type) or IR.array_element(table, fields[!i].type) != IR.soa_field_type(table, soa.id, i)
+			return false
+	let nested = IR.intern_array(table, soa.id)
+	if not IR.is_array(nested.table, nested.id) or IR.array_element(nested.table, nested.id) != soa.id or IR.verify_types(nested.table) != ""
+		return false
+	for mode in 0..6
+		var corrupt = table
+		if mode == 0
+			corrupt.entries[!soa.id].fields = Array[IR.RecordField]()
+		elif mode == 1
+			corrupt.entries[!soa.id].fields[!0].name = "wrong"
+		elif mode == 2
+			corrupt.entries[!soa.id].fields[!0].type = fields[!1].type
+		elif mode == 3
+			corrupt.entries[!soa.id].fields[!0].type = IR.TYPE_I64
+		elif mode == 4
+			corrupt.entries[!soa.id].fields[!0].type = soa.id
+		else
+			corrupt.entries[!soa.id].fields[!0].type = -1
+		if IR.verify_types(corrupt) != "invalid SoA column fields"
+			return false
+	return true
+
 def main() -> i64
+	if not soa_descriptors()
+		return 41
 	if not preparation_boundary()
 		return 40
 	if not managed_facts()

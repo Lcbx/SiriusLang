@@ -174,7 +174,7 @@ def main():
                 assert result.returncode == 1 and message in result.stderr and normalize_newlines(result.stdout) == stdout, (case, result)
         for policy in POLICIES:
             text = emit(*policy)
-            assert exclusion_counts(text) == {'excluded_soa_kernels': 0, 'excluded_fused_kernels': 7, 'excluded_column_kernels': 0}, policy
+            assert exclusion_counts(text) == {'excluded_fused_kernels': 7, 'excluded_column_kernels': 0}, policy
             assert scalar_reference(text)[1] == 7
             for flags in (audit, audit + reference, audit + ('-DSIRIUS_ARRAY_FRESH_RESULT',)):
                 build(text, flags)
