@@ -2649,7 +2649,8 @@ export rec UniqueArrayLoop(guard_pc: i64, receiver: i64, path: Array[i64], write
 export rec CheckedReadGroup(first: i64, end: i64)
 # A contiguous sequence of distinct projections ends by consuming its root.
 export rec FieldTakeGroup(first: i64, end: i64, moved: Array[i64])
-export rec RangeFacts(accesses: Array[i64], guards: Array[UniqueArrayLoop], reads: Array[CheckedReadGroup], field_takes: Array[FieldTakeGroup])
+export rec CellRestore(first: i64, root: i64)
+export rec RangeFacts(accesses: Array[i64], guards: Array[UniqueArrayLoop], reads: Array[CheckedReadGroup], field_takes: Array[FieldTakeGroup], conditional_reads: Array[i64], cell_restores: Array[CellRestore])
 
 export rec VerifiedLayout(intervals: Array[Array[SlotInterval]], cleanups: Array[CleanupPlan], bounds: Array[RangeFacts], error: string)
 
@@ -5307,7 +5308,10 @@ export def loan_audit_plan(function: Function, functions: Array[CallSignature], 
 	# from C. A reused physical cell may carry another slot's epoch, even
 	# though the group root itself has no loans. Invalidate conservatively
 	# in both the optimized and retain-reference paths.
-	let field_takes = field_take_groups(function, decoded.flows, verification_boundaries(decoded, false), table)
+	let blocks = verification_boundaries(decoded, false)
+	let field_takes = field_take_groups(function, decoded.flows, blocks, table)
+	let restores = cell_restore_groups(function, decoded.flows, blocks, table)
+	var restore = 0
 	var group = 0
 	var steps = Array[LoanStep]()
 	for pc in 0..len(decoded.flows)
@@ -5333,6 +5337,11 @@ export def loan_audit_plan(function: Function, functions: Array[CallSignature], 
 			let projection = range_op(body.instructions[!pc])
 			if contains_slot(field_takes[!group].moved, projection.c) and not contains_slot(writes, projection.a)
 				writes = writes.append(projection.a)
+		if restore < len(restores) and restores[!restore].first == pc
+			let root = restores[!restore].root
+			if not contains_slot(writes, root)
+				writes = writes.append(root)
+			restore += 1
 		steps = steps.append(LoanStep(reads, writes, exits[!pc], sites[!pc], flow.next, flow.other))
 	return LoanAuditPlan(tracked, steps, "")
 
@@ -5359,37 +5368,39 @@ export def slot_audit_plan(function: Function, functions: Array[CallSignature], 
 
 # Conservative range facts for single-entry, single-latch loops. Derive
 # only access PCs; no MIR instruction or ownership convention changes.
-rec RangeOp(kind: i64, a: i64, b: i64, c: i64, path: Array[i64])
+rec RangeOp(kind: i64, a: i64, b: i64, c: i64, path: Array[i64], lower_test: bool)
 
 def range_op(instruction: Instruction) -> RangeOp
 	match instruction
 		Constant(dst, value)
-			return RangeOp(Instruction.index(Constant), dst, value, -1, [])
+			return RangeOp(Instruction.index(Constant), dst, value, -1, [], false)
 		Copy(dst, input)
-			return RangeOp(Instruction.index(Copy), dst, input, -1, [])
+			return RangeOp(Instruction.index(Copy), dst, input, -1, [], false)
 		Add(dst, left, right)
-			return RangeOp(Instruction.index(Add), dst, left, right, [])
+			return RangeOp(Instruction.index(Add), dst, left, right, [], false)
 		Compare(dst, left, right, op)
-			if op == "<"
-				return RangeOp(Instruction.index(Compare), dst, left, right, [])
+			if op == "<" or op == ">="
+				return RangeOp(Instruction.index(Compare), dst, left, right, [], op == ">=")
+		Negate(dst, input)
+			return RangeOp(Instruction.index(Negate), dst, input, -1, [], false)
 		ArrayLength(dst, input, path)
-			return RangeOp(Instruction.index(ArrayLength), dst, input, -1, path)
+			return RangeOp(Instruction.index(ArrayLength), dst, input, -1, path, false)
 		ArrayRead(dst, input, index, take_input)
 			if not take_input
-				return RangeOp(Instruction.index(ArrayRead), input, index, -1, [])
+				return RangeOp(Instruction.index(ArrayRead), input, index, -1, [], false)
 		ArraySet(input, index, item, take_item)
 			if not take_item
-				return RangeOp(Instruction.index(ArraySet), input, index, -1, [])
+				return RangeOp(Instruction.index(ArraySet), input, index, -1, [], false)
 		ReadField(dst, input, index, take_input)
-			return RangeOp(Instruction.index(ReadField), input, dst, index, [])
+			return RangeOp(Instruction.index(ReadField), input, dst, index, [], false)
 		FieldArrayRead(dst, input, index, path)
-			return RangeOp(Instruction.index(ArrayRead), input, index, -1, path)
+			return RangeOp(Instruction.index(ArrayRead), input, index, -1, path, false)
 		FieldUpdate(record, path, kind, key, value, takes)
 			if FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace) and len(taken_positions(takes)) == 0
-				return RangeOp(Instruction.index(ArraySet), record, key, -1, path)
-		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Negate | Not | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Output | Return | Call | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ForeignCall | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity
+				return RangeOp(Instruction.index(ArraySet), record, key, -1, path, false)
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | BorrowCopy | BorrowField | BorrowPath | SetField | Not | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Output | Return | Call | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ForeignCall | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity
 			let unused = 0
-	return RangeOp(-1, -1, -1, -1, [])
+	return RangeOp(-1, -1, -1, -1, [], false)
 
 # Only a dominating local definition in the same straight-line block is
 # used. A consume invalidates the slot even when it has no destination.
@@ -5465,7 +5476,7 @@ def range_loop_accesses(function: Function, flows: Array[Flow], blocks: BlockBou
 	if blocks.ids[!header] != blocks.ids[!header + 1] or flows[!header + 1].next != header + 2 or flows[!header + 1].other <= latch
 		return []
 	let condition = range_op(code[!header])
-	if condition.kind != Instruction.index(Compare) or Instruction.index(code[!header + 1]) != Instruction.index(Branch) or slot_at(flows[!header + 1].inputs, 0) != condition.a
+	if condition.kind != Instruction.index(Compare) or condition.lower_test or Instruction.index(code[!header + 1]) != Instruction.index(Branch) or slot_at(flows[!header + 1].inputs, 0) != condition.a
 		return []
 	let index = condition.b
 	let bound = condition.c
@@ -5657,8 +5668,11 @@ def checked_read_groups(function: Function, flows: Array[Flow], blocks: BlockBou
 	return groups
 
 # Backend-only consuming decomposition. Each early read sees a distinct
-# field, with no side entry, intervening observation, or loan of the root.
-# The final read is already verified to consume the owned aggregate. The
+# field, with no side entry or intervening observation. The final read
+# is already verified to consume the owned aggregate: no loan can be
+# used across that consume. Earlier reads in this uninterrupted group
+# cannot define or observe a loan, so unrelated loans before or after
+# the group do not prevent moving fields. The
 # physical root can hold zeroed moved fields until that read; ARC scanners
 # still see exactly the remaining credits at every checkpoint.
 def field_take_groups(function: Function, flows: Array[Flow], blocks: BlockBoundaries, table: TypeTable) -> Array[FieldTakeGroup]
@@ -5672,7 +5686,7 @@ def field_take_groups(function: Function, flows: Array[Flow], blocks: BlockBound
 			continue
 		let first = range_op(code[!pc])
 		let root = first.a
-		if first.b == root or borrow_owner(function.borrows, root) >= 0 or contains_slot(function.borrows, root)
+		if first.b == root or borrow_owner(function.borrows, root) >= 0
 			pc += 1
 			continue
 		let type = function.types[!root]
@@ -5699,28 +5713,341 @@ def field_take_groups(function: Function, flows: Array[Flow], blocks: BlockBound
 		pc = end
 	return groups
 
+# A private cell can be moved into the existing owned extraction slot if
+# every intervening instruction is local work or a balanced nested update,
+# and a consuming store restores it to exactly the same location.
+# No branches, calls or managed reads of an absent parent can occur.
+# Shared storage uses the normal retained extraction at runtime.
+rec RestoreSource(root: i64, path: Array[i64])
+
+def restore_source(function: Function, flows: Array[Flow], table: TypeTable, first: i64, pc: i64, input: i64) -> RestoreSource
+	if borrow_owner(function.borrows, input) < 0
+		return RestoreSource(input, [])
+	let definition = range_definition(flows, first, pc, input)
+	if definition < 0
+		return RestoreSource(-1, [])
+	let instruction = function.body.instructions[!definition]
+	let tag = Instruction.index(instruction)
+	if tag != Instruction.index(BorrowCopy) and tag != Instruction.index(BorrowField) and tag != Instruction.index(BorrowPath)
+		return RestoreSource(-1, [])
+	let site = loan_site(instruction, [], function.types, table)
+	if borrow_owner(function.borrows, site.source) >= 0
+		return RestoreSource(-1, [])
+	return RestoreSource(site.source, site.path)
+
+def restoring_store(instruction: Instruction, source: RestoreSource, index: i64, cell: i64) -> bool
+	let tag = Instruction.index(instruction)
+	if tag != Instruction.index(ArraySet) and tag != Instruction.index(FieldUpdate)
+		return false
+	match instruction
+		ArraySet(input, key, item, take_item)
+			return len(source.path) == 0 and input == source.root and key == index and item == cell and take_item
+		FieldUpdate(record, path, kind, key, value, takes)
+			return record == source.root and same_storage_path(path, source.path) and key == index and value == cell and FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace) and len(taken_positions(takes)) == 1
+		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat
+			return false
+
+# The verified field update may replace, append or insert at the leaf.
+# Only its nonreceiver operands may be consumed.
+def cell_update(instruction: Instruction, cell: i64) -> bool
+	let tag = Instruction.index(instruction)
+	if tag != Instruction.index(FieldUpdate) and tag != Instruction.index(ArraySet)
+		return false
+	if tag == Instruction.index(ArraySet)
+		return mutation_slot(instruction) == cell
+	match instruction
+		FieldUpdate(record, path, kind, key, value, takes)
+			return record == cell
+		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat
+			return false
+
+# A consuming growth writes back to its own initialized receiver slot.
+# The raw verifier checks the receiver transfer and nonaliasing operands.
+def cell_growth(instruction: Instruction, cell: i64) -> bool
+	let tag = Instruction.index(instruction)
+	if tag != Instruction.index(ArrayAppendTake) and tag != Instruction.index(DictInsertTake)
+		return false
+	match instruction
+		ArrayAppendTake(dst, input, item, take_item)
+			return dst == cell and input == cell
+		DictInsertTake(dst, input, key, value, takes)
+			return dst == cell and input == cell
+		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat | FieldUpdate
+			return false
+
+# String temporaries may be constructed, copied and released locally. No
+# calls or aggregate moves are admitted while a cell is absent.
+def restoration_string_work(instruction: Instruction, flow: Flow, types: Array[i64], cleanup_only: bool) -> bool
+	let tag = Instruction.index(instruction)
+	if tag == Instruction.index(Drop) or tag == Instruction.index(Clear)
+		return slot_count(flow.consumed) == 1 and types[!slot_at(flow.consumed, 0)] == TYPE_STRING
+	if cleanup_only or flow.dst < 0 or types[!flow.dst] != TYPE_STRING
+		return false
+	return tag == Instruction.index(StringConstant) or tag == Instruction.index(StringConcat) or tag == Instruction.index(StringConcatMany) or tag == Instruction.index(Dup) or tag == Instruction.index(DupInit) or tag == Instruction.index(Move) or tag == Instruction.index(MoveInit)
+
+# An owned record/array extraction can contain a balanced indexed
+# extraction, directly or through a local field loan of the active cell.
+# Require exact LIFO consuming restoration of each root/path/index.
+# No instruction can observe an absent enclosing cell through a loan.
+def cell_restore_groups(function: Function, flows: Array[Flow], blocks: BlockBoundaries, table: TypeTable) -> Array[CellRestore]
+	let code = function.body.instructions
+	var result = Array[CellRestore]()
+	for pc in 0..len(code)
+		if Instruction.index(code[!pc]) != Instruction.index(ArrayRead)
+			continue
+		let read = range_op(code[!pc])
+		let cell = flows[!pc].dst
+		if read.kind < 0 or cell < 0 or cell == read.a or borrow_owner(function.borrows, cell) >= 0 or not has_managed_children(table, function.types[!cell])
+			continue
+		let cell_type = function.types[!cell]
+		if not is_record_storage(table, cell_type) and not is_array(table, cell_type) and not is_dict(table, cell_type)
+			continue
+		let input = read.a
+		let index = read.b
+		var first = 0
+		var end = len(code)
+		if len(blocks.ids) != 0
+			let block = blocks.ids[!pc]
+			first = blocks.starts[!block]
+			end = blocks.starts[!block + 1]
+		# Bound the analysis and reject borrowed roots or ambiguous origins.
+		if pc - first > 48
+			first = pc - 48
+		let source = restore_source(function, flows, table, first, pc, input)
+		if source.root < 0 or source.root == cell or borrow_owner(function.borrows, source.root) >= 0
+			continue
+		var cells = [cell]
+		var keys = [index]
+		var sources = [source]
+		var pending_loan = -1
+		var pending_path = Array[i64]()
+		var depth = 0
+		var updated = false
+		if end > pc + 49
+			end = pc + 49
+		for j in pc + 1..end
+			let instruction = code[!j]
+			let tag = Instruction.index(instruction)
+			let active = cells[!depth]
+			if depth == 0
+				if restoring_store(instruction, source, index, cell)
+					if updated
+						result = result.append(CellRestore(pc, source.root))
+					break
+			elif restoring_store(instruction, sources[!depth], keys[!depth], active)
+				if not updated
+					break
+				depth -= 1
+				continue
+			let flow = flows[!j]
+			let growth = cell_growth(instruction, active)
+			if flow.dst == input or flow.dst == source.root or (contains_slot(cells, flow.dst) and not growth) or contains_slot(keys, flow.dst)
+				break
+			if flow.dst >= 0 and borrow_owner(function.borrows, flow.dst) >= 0
+				# Admit exactly one direct array field loan from the current
+				# extracted cell. Only the matching nested read may use it.
+				if updated or pending_loan >= 0 or (tag != Instruction.index(BorrowField) and tag != Instruction.index(BorrowPath))
+					break
+				let site = loan_site(instruction, [], function.types, table)
+				if site.source != active or not is_array(table, function.types[!flow.dst])
+					break
+				pending_loan = flow.dst
+				pending_path = site.path
+				continue
+			let nested_loan_read = pending_loan >= 0 and tag == Instruction.index(ArrayRead) and range_op(instruction).a == pending_loan
+			var safe = true
+			for k in 0..slot_count(flow.inputs)
+				let operand = slot_at(flow.inputs, k)
+				if operand == input or operand == source.root or (borrow_owner(function.borrows, operand) >= 0 and not (nested_loan_read and operand == pending_loan)) or (operand != active and contains_slot(cells, operand))
+					safe = false
+			if not safe
+				break
+			if tag == Instruction.index(Nop)
+				continue
+			if restoration_string_work(instruction, flow, function.types, updated)
+				continue
+			if updated
+				break
+			if cell_update(instruction, active) or growth
+				if pending_loan >= 0 or slot_at(flow.inputs, 0) != active
+					break
+				var local = true
+				for k in 1..slot_count(flow.inputs)
+					if slot_at(flow.inputs, k) == active
+						local = false
+				for k in 0..slot_count(flow.consumed)
+					let operand = slot_at(flow.consumed, k)
+					if (operand == active and not growth) or not contains_flow_slot(flow.inputs, operand)
+						local = false
+				if not local
+					break
+				updated = true
+				continue
+			if slot_count(flow.consumed) != 0
+				break
+			if tag == Instruction.index(FieldArrayRead) or tag == Instruction.index(ArrayRead)
+				let access = range_op(instruction)
+				if access.kind != Instruction.index(ArrayRead) or (access.a != active and not nested_loan_read)
+					break
+				let type = function.types[!flow.dst]
+				if not ownership_type(table, type) or type == TYPE_STRING
+					if nested_loan_read
+						break
+					continue
+				if tag != Instruction.index(ArrayRead) or not has_managed_children(table, type) or (not is_record_storage(table, type) and not is_array(table, type) and not is_dict(table, type))
+					break
+				var nested_source = RestoreSource(active, [])
+				if nested_loan_read
+					nested_source = RestoreSource(active, pending_path)
+					pending_loan = -1
+				elif pending_loan >= 0
+					break
+				cells = cells.append(flow.dst)
+				keys = keys.append(access.b)
+				sources = sources.append(nested_source)
+				depth += 1
+				continue
+			if tag == Instruction.index(Constant) or tag == Instruction.index(Copy) or tag == Instruction.index(Add) or tag == Instruction.index(Subtract) or tag == Instruction.index(Multiply) or tag == Instruction.index(Negate)
+				if flow.dst >= 0 and not ownership_type(table, function.types[!flow.dst])
+					continue
+			break
+	return result
+
+# Follow only adjacent fallthrough edges with a unique predecessor. Each
+# crossed Branch has necessarily tested true; joins, jumps and secondary
+# DictNext writes stop the proof. A bounded lookback limits compilation cost.
+# Receiver changes invalidate earlier length tests; scalar reaching
+# definitions distinguish index copies from reassigned values.
+def conditional_start(function: Function, flows: Array[Flow], predecessors: Array[i64], read: i64, root: i64) -> i64
+	let code = function.body.instructions
+	var first = read
+	while first > 0 and read - first < 48
+		let pc = first - 1
+		let flow = flows[!pc]
+		if predecessors[!first] != 1 or flow.next != first
+			break
+		let tag = Instruction.index(code[!pc])
+		if tag == Instruction.index(DictNext) or tag == Instruction.index(ShortCircuit) or tag == Instruction.index(Jump)
+			break
+		if flow.dst == root or mutation_slot(code[!pc]) == root or contains_flow_slot(flow.consumed, root)
+			break
+		first = pc
+	return first
+
+# Canonical scalar value identity within the single-entry chain. Two copies
+# of an unchanged slot have the same reaching origin, but copies made on
+# either side of a reassignment need not. Only scalar Copy is transparent.
+rec ScalarOrigin(slot: i64, definition: i64)
+
+def scalar_origin(function: Function, flows: Array[Flow], first: i64, end: i64, input: i64) -> ScalarOrigin
+	var slot = input
+	var before = end
+	while before > first
+		let pc = range_definition(flows, first, before, slot)
+		if pc < 0
+			return ScalarOrigin(slot, -1)
+		let op = range_op(function.body.instructions[!pc])
+		if op.kind != Instruction.index(Copy)
+			return ScalarOrigin(slot, pc)
+		slot = op.b
+		before = pc
+	return ScalarOrigin(slot, -1)
+
+# Length definitions and negated lengths must describe the same current
+# storage extent. Ordinary record siblings are deliberately not equivalent.
+def conditional_extent(function: Function, flows: Array[Flow], table: TypeTable, first: i64, end: i64, slot: i64, access: RangeOp) -> bool
+	let pc = scalar_origin(function, flows, first, end, slot).definition
+	if pc < 0
+		return false
+	let extent = range_op(function.body.instructions[!pc])
+	let type = function.types[!access.a]
+	return extent.kind == Instruction.index(ArrayLength) and extent.b == access.a and same_storage_path(extent_path(table, type, extent.path), extent_path(table, type, access.path))
+
+def conditional_read(function: Function, flows: Array[Flow], table: TypeTable, predecessors: Array[i64], pc: i64) -> bool
+	let code = function.body.instructions
+	let access = range_op(code[!pc])
+	if access.kind != Instruction.index(ArrayRead)
+		return false
+	let owner = borrow_owner(function.borrows, access.a)
+	if owner >= 0 and owner != access.a
+		return false
+	let first = conditional_start(function, flows, predecessors, pc, access.a)
+	var has_branch = false
+	for j in first..pc
+		if Instruction.index(code[!j]) == Instruction.index(Branch)
+			has_branch = true
+			break
+	if not has_branch
+		return false
+	let index = scalar_origin(function, flows, first, pc, access.b)
+	var upper = false
+	var lower = false
+	for branch in first..pc
+		if Instruction.index(code[!branch]) != Instruction.index(Branch)
+			continue
+		let condition = scalar_origin(function, flows, first, branch, slot_at(flows[!branch].inputs, 0)).definition
+		if condition < 0
+			continue
+		let compare = range_op(code[!condition])
+		if compare.kind != Instruction.index(Compare) or scalar_origin(function, flows, first, condition, compare.b) != index
+			continue
+		if not compare.lower_test
+			if conditional_extent(function, flows, table, first, condition, compare.c, access)
+				upper = true
+		else
+			let definition = scalar_origin(function, flows, first, condition, compare.c).definition
+			if definition >= 0
+				let bound = range_op(code[!definition])
+				if bound.kind == Instruction.index(Constant) and bound.b == 0
+					lower = true
+				elif bound.kind == Instruction.index(Negate) and conditional_extent(function, flows, table, first, definition, bound.b, access)
+					lower = true
+		if upper and lower
+			return true
+	return false
+
+def conditional_array_reads(function: Function, flows: Array[Flow], table: TypeTable, predecessors: Array[i64], groups: Array[CheckedReadGroup]) -> Array[i64]
+	var result = Array[i64]()
+	var group = 0
+	for pc in 0..len(flows)
+		# Grouped reads already amortize validation. Removing their final
+		# check regressed the measured numeric optional-row scan.
+		if group < len(groups) and pc >= groups[!group].end
+			group += 1
+		if group < len(groups) and pc >= groups[!group].first
+			continue
+		let tag = Instruction.index(function.body.instructions[!pc])
+		if tag == Instruction.index(ArrayRead) or tag == Instruction.index(FieldArrayRead)
+			if conditional_read(function, flows, table, predecessors, pc)
+				result = result.append(pc)
+	return result
+
 # Reuse final decoded flow and CFG partition from verification, never keep
 # them across emission. Noncanonical loops keep their checked operations.
 def proven_array_ranges(function: Function, flows: Array[Flow], blocks: BlockBoundaries, table: TypeTable, integer_array: i64, float_array: i64) -> RangeFacts
 	if (integer_array == NO_TYPE or not contains_slot(function.types, integer_array)) and (float_array == NO_TYPE or not contains_slot(function.types, float_array))
 		var has_storage = false
 		for type in function.types
-			if is_record_storage(table, type)
+			if is_record_storage(table, type) or is_array(table, type)
 				has_storage = true
 				break
 		if not has_storage
-			return RangeFacts([], [], [], [])
+			return RangeFacts([], [], [], [], [], [])
 	let reads = checked_read_groups(function, flows, blocks, table)
 	let field_takes = field_take_groups(function, flows, blocks, table)
+	let restores = cell_restore_groups(function, flows, blocks, table)
 	if len(blocks.ids) == 0
-		return RangeFacts([], [], reads, field_takes)
+		return RangeFacts([], [], reads, field_takes, [], restores)
 	var latches = Array[i64]()
+	var has_branch = false
 	for pc in 0..len(flows)
+		if Instruction.index(function.body.instructions[!pc]) == Instruction.index(Branch)
+			has_branch = true
 		let target = flows[!pc].next
 		if target >= 0 and target < pc and flows[!pc].other < 0 and Instruction.index(function.body.instructions[!target]) == Instruction.index(Compare)
 			latches = latches.append(pc)
-	if len(latches) == 0
-		return RangeFacts([], [], reads, field_takes)
+	if not has_branch and len(latches) == 0
+		return RangeFacts([], [], reads, field_takes, [], restores)
 	var predecessors = Array[i64].with_capacity(len(flows))
 	for pc in 0..len(flows)
 		predecessors = predecessors.append(0)
@@ -5737,7 +6064,7 @@ def proven_array_ranges(function: Function, flows: Array[Flow], blocks: BlockBou
 			accesses = accesses.append(pc)
 		for guard in unique_array_loop(function, flows, blocks, table, latch, local)
 			guards = guards.append(guard)
-	return RangeFacts(accesses, guards, reads, field_takes)
+	return RangeFacts(accesses, guards, reads, field_takes, conditional_array_reads(function, flows, table, predecessors, reads), restores)
 
 # Remap register and instruction coordinates independently. Lowering maps
 # arena IDs with a base and omits untyped arena holes. Field

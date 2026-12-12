@@ -1566,6 +1566,20 @@ def proven_read(cell: i64, dst: string, array: string, index: string) -> string
 		return dst + " = s_array_f64_read_proven(" + array + ", signed_value(" + index + "));\n"
 	return dst + " = (uint64_t)s_array_i64_read_proven(" + array + ", signed_value(" + index + "));\n"
 
+# Signed conditional proofs still require negative index normalization.
+def signed_proven_index(array: CArrayLayout, target: string, index: string) -> string
+	var length = "s_array_length(" + target + ")"
+	if array.storage == CIntegerArray()
+		length = "(" + target + " ? " + target + "->length : 0)"
+	return "s_array_signed_index_proven(" + length + ", signed_value(" + index + "))"
+
+def signed_proven_read(table: IR.TypeTable, array: CArrayLayout, target: string, dst: string, index: string, initialize: bool) -> string
+	let normalized = signed_proven_index(array, target, index)
+	if array.storage == CIntegerArray()
+		return dst + " = (uint64_t)s_array_i64_read_proven(" + target + ", " + normalized + ");\n"
+	let cell = "*(" + c_type(array.element, table) + "const *)s_array_at_proven(" + target + ", " + normalized + ")"
+	return store_value(table, array.element, dst, retain_value(table, array.element, cell), initialize)
+
 def loop_guard_name(guard: IR.UniqueArrayLoop) -> string
 	var name = "unique_loop_" + str(guard.guard_pc)
 	for field in guard.path
@@ -1607,12 +1621,16 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 	var write_index = 0
 	var access_index = 0
 	let proven_accesses = ranges.accesses
+	let conditional_reads = ranges.conditional_reads
+	var conditional_index = 0
 	let guards = ranges.guards
 	var guard_index = 0
 	let read_groups = ranges.reads
 	var read_group = 0
 	let field_takes = ranges.field_takes
 	var field_take = 0
+	let restores = ranges.cell_restores
+	var restore = 0
 	# A loop can interleave writes to several independent columns.
 	# Materialize the write-to-guard mapping only for functions with guards.
 	var write_guards = Array[i64]()
@@ -1638,6 +1656,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 		lines = lines.append("S_MIR_LABEL(0);\n")
 	for index in 0..len(program.instructions)
 		let instruction = program.instructions[!index]
+		let restore_cell = restore < len(restores) and restores[!restore].first == index
+		if restore_cell
+			restore += 1
 		if field_take < len(field_takes) and index >= field_takes[!field_take].end
 			field_take += 1
 		let grouped_take = field_take < len(field_takes) and index >= field_takes[!field_take].first
@@ -1650,6 +1671,9 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 		let proven_access = access_index < len(proven_accesses) and proven_accesses[!access_index] == index
 		if proven_access
 			access_index += 1
+		let conditional_read = conditional_index < len(conditional_reads) and conditional_reads[!conditional_index] == index
+		if conditional_read
+			conditional_index += 1
 		if auditing
 			lines = lines.append(loan_before(function, id, table, names, loan, audit.steps[!index], index))
 		var fallthrough = true
@@ -1837,6 +1861,8 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 						lines = lines.append(store_value(table, element, names[!dst], retain_value(table, element, cell), initialize))
 				elif proven_access
 					lines = lines.append(proven_read(element, names[!dst], target, names[!subscript]))
+				elif conditional_read
+					lines = lines.append(signed_proven_read(table, array_layout(table, type), target, names[!dst], names[!subscript], initialize))
 				elif array_layout(table, type).storage == CGenericArray()
 					let helper = "array_get_" + str(element)
 					let read = helper + "(" + target + ", signed_value(" + names[!subscript] + "))"
@@ -1844,13 +1870,22 @@ def emit_function(function: IR.Function, id: i64, table: IR.TypeTable, functions
 				else
 					lines = lines.append(names[!dst] + " = (uint64_t)s_array_i64_read_cell(" + target + ", signed_value(" + names[!subscript] + "));\n")
 			IR.ArrayRead(dst, input, subscript, take_input)
-				if take_input
+				if restore_cell
+					let type = function.types[!dst]
+					let array = names[!input]
+					let arg = "signed_value(" + names[!subscript] + ")"
+					let c = c_type(type, table)
+					lines = lines.append("#ifndef SIRIUS_CELL_RESTORE_REFERENCE\n{ " + c + "extracted; s_array_extract_for_update(" + array + ", managed_array_index(" + array + ", " + arg + "), &extracted, &(" + c + "){0});\n" + store_value(table, type, names[!dst], "extracted", initialize) + "}\n#else\n")
+					lines = lines.append(store_value(table, type, names[!dst], "array_get_" + str(type) + "(" + array + ", " + arg + ")", initialize) + "#endif\n")
+				elif take_input
 					lines = lines.append(indexed_take_statement(table, function.types, names, dst, input, subscript, false, initialize))
 				else
 					let array = array_layout(table, function.types[!input])
 					let element = array.element
 					if proven_access
 						lines = lines.append(proven_read(element, names[!dst], names[!input], names[!subscript]))
+					elif conditional_read
+						lines = lines.append(signed_proven_read(table, array, names[!input], names[!dst], names[!subscript], initialize))
 					elif array.storage == CGenericArray()
 						var helper = "array_get_" + str(element)
 						let read = helper + "(" + names[!input] + ", signed_value(" + names[!subscript] + "))"
@@ -2492,7 +2527,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			if report.error != ""
 				return Result("", function.name + ": " + report.error, prepared.module.line)
 			lines = lines.append(report.text)
-		var ranges = IR.RangeFacts([], [], [], [])
+		var ranges = IR.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
 		let emitted = emit_function(function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges)
@@ -2509,7 +2544,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		if early_drops
 			prepared.layout.cleanups[!id] = empty_plan
 		if len(prepared.layout.bounds) != 0
-			prepared.layout.bounds[!id] = IR.RangeFacts([], [], [], [])
+			prepared.layout.bounds[!id] = IR.RangeFacts([], [], [], [], [], [])
 	lines = lines.append("int main(int argc, char **argv) { s_rewrite_init(argc, argv);" + pool.register + " return (int)signed_value(f" + str(prepared.module.entry) + "()); }\n")
 	return Result("".join(lines), "", 0)
 

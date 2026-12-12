@@ -10,6 +10,8 @@ python tools/benchmark_array_fusion.py --cc clang --compare-reuse --json .build/
 python tools/benchmark_array_fusion.py --cc clang --region record --compare-reuse --json .build/record-fusion.json
 python tools/benchmark_array_fusion.py --cc clang --cell f64 --fma --native --compare-reuse --json .build/fma.json
 python tools/benchmark_explicit_soa.py --cc clang --include-optional --json .build/explicit-soa.json
+python tools/benchmark_explicit_soa.py --cc clang --optional-only --reference /path/to/previous/compiler --json .build/optional-gather.json
+python tools/benchmark_array_cells.py --cc clang --baseline-compiler /path/to/previous/compiler --cases guarded-managed --json .build/guarded-managed.json
 python tools/benchmark_soa_kernels.py --cc clang --native --json .build/soa-kernels.json
 python tools/benchmark_soa_column_writes.py --cc clang --include-scatter --json .build/soa-writes.json
 python tools/benchmark_soa_append.py --cc clang --reference /path/to/previous/compiler --json .build/soa-append.json
@@ -21,7 +23,7 @@ python tools/benchmark_array_ranges.py --cc clang --json .build/array-ranges.jso
 | --- | --- |
 | `benchmark_array_arithmetic.py` | Rank-one arithmetic vs ordinary loop and scalar C |
 | `benchmark_array_fusion.py` | Fused/unfused, scalar/vectorized, guarded reuse, array, record-field or SoA regions |
-| `benchmark_array_cells.py` | Checked cell access against a prior compiler |
+| `benchmark_array_cells.py` | Checked cell access against a prior compiler; guarded managed-record reads with `--cases guarded-managed` |
 | `benchmark_array_ranges.py` | Checked, proven bounds and guarded uniqueness, identical generated C |
 | `benchmark_array_capacity.py` | Reserved/unreserved ordinary map result |
 | `benchmark_scalar_map.py` | Named scalar intrinsic map |
@@ -31,7 +33,7 @@ python tools/benchmark_array_ranges.py --cc clang --json .build/array-ranges.jso
 | `benchmark_soa_append.py` | Ordinary column construction and row growth vs previous compiler, numeric and managed rows with unique/shared buffers |
 | `benchmark_soa_kernels.py` | Isolated scalar/auto-vectorized C kernels over ordinary arrays and typed columns |
 
-The optional explicit-SoA scan visits all rows twice (negative and nonnegative indices), then an equally long missing-index interval; the fallback row is zero and the checksum is twice the checked row-scan checksum. Compare previous and current compilers with the same `--compiler` workload and native flags.
+The optional explicit-SoA scan visits all rows twice (negative and nonnegative indices), then an equally long missing-index interval; the fallback row is zero and the checksum is twice the checked row-scan checksum. Use `--optional-only --reference PATH` for an interleaved previous/current comparison, or omit `--reference` for the checked fallback. The mixed-index `guarded-managed` cell case exercises the same signed proof on ordinary arrays of managed records and checks ownership/memory counters. The grouped optional-row check remains enabled because removing it regressed measured numeric throughput.
 
 The append benchmark alternates two native executables per workload built using identical source, runtime and C flags. It checks row counts, values and snapshot independence, records timing samples and separately profiles ownership and memory. Compare unique growth with a retained midway snapshot, for both numeric and managed rows. Add `--nested` to append through two inline enclosing records with managed and scalar siblings, retaining a whole-record snapshot in the shared variant. In particular, distinguish payload clones/copies from transient column retain/release pairs. For differential correctness and exact ownership counters on identical generated C, `SIRIUS_FIELD_RETAIN_REFERENCE` restores the retain-based multi-field projection path. Compare the optimized compiler with both the retain-based lowering and the earlier specialized append implementation.
 

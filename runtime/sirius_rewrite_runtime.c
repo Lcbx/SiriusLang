@@ -1427,6 +1427,19 @@ bool s_array_get_take(S_Array *owned, int64_t i, void *out) {
     }
     return true;
 }
+/* Move an owned cell without detaching a shared receiver. The compiler
+   proves that the cell is restored before the parent can be observed. */
+void s_array_extract_for_update(S_Array *array, int64_t i, void *out, const void *empty) {
+    const void *item = s_array_at(array, i);
+    if (!item) s_panic("index out of bounds");
+    if (s_array_is_unique(array)) {
+        void *place = (char *)array->data + (size_t)i * array->size;
+        memcpy(out, place, array->size);
+        memcpy(place, empty, array->size);
+    } else {
+        s_elem_copy(array->copy, out, item, array->size);
+    }
+}
 static void s_array_unique(S_Array **owned) {
     S_Array *a = *owned;
     if (!a) s_panic("null array");

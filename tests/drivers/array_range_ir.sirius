@@ -59,6 +59,75 @@ def check_facts(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTa
 def check(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, wanted: Array[i64]) -> bool
 	return check_facts(code, types, table, wanted, [])
 
+# Direct MIR tests inspect facts independently of source lowering and C.
+def conditional_facts(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, wanted: Array[i64]) -> bool
+	let f = IR.owned_function("guard", IR.plain_program(code, len(types), "", 0), [types[!0], IR.TYPE_I64], IR.TYPE_I64, types)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let raw = IR.plain_module([f, entry], 1, table, "", 0)
+	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	if prepared.layout.error != ""
+		print(prepared.layout.error)
+		return false
+	return IR.same_storage_path(prepared.layout.bounds[!0].conditional_reads, wanted)
+
+def conditional_cases() -> i64
+	let table = IR.runtime_types()
+	let i = IR.TYPE_I64
+	let array = IR.find_array(table, i)
+	let types = [array, i, i, i, IR.TYPE_BOOL, i, i]
+	# True edges dominate read. Scalar copies resolve to the original value.
+	let code: Array[IR.Instruction] = [IR.ArrayLength(2, 0, []), IR.Negate(3, 2), IR.Compare(4, 1, 3, ">="), IR.Branch(4, 9), IR.Compare(4, 1, 2, "<"), IR.Branch(4, 9), IR.Copy(6, 1), IR.ArrayRead(5, 0, 6, false), IR.Return(5), IR.Constant(5, -1), IR.Return(5)]
+	if not conditional_facts(code, types, table, [7])
+		return 42
+	var changed = code
+	changed[!6] = IR.Constant(6, 99)
+	if not conditional_facts(changed, types, table, [])
+		return 43
+	changed = code
+	changed[!4] = IR.Compare(4, 1, 2, "<=")
+	if not conditional_facts(changed, types, table, [])
+		return 44
+	changed = code
+	changed[!1] = IR.Constant(3, -99)
+	if not conditional_facts(changed, types, table, [])
+		return 45
+	changed = code
+	changed[!3] = IR.Branch(4, 6)
+	if not conditional_facts(changed, types, table, [])
+		return 46
+	changed = code
+	changed[!6] = IR.ArrayAppend(0, 0, 1)
+	changed[!7] = IR.ArrayRead(5, 0, 1, false)
+	if not conditional_facts(changed, types, table, [])
+		return 47
+	changed = code
+	changed[!1] = IR.Constant(3, 0)
+	if not conditional_facts(changed, types, table, [7])
+		return 48
+	# Different ordinary fields cannot inherit a sibling's guard.
+	let columns = IR.intern_record(table, [IR.RecordField("a", array), IR.RecordField("b", array)])
+	var physical = types
+	physical[!0] = columns.id
+	changed = code
+	changed[!0] = IR.ArrayLength(2, 0, [0])
+	changed[!7] = IR.FieldArrayRead(5, 0, 6, [1])
+	if not conditional_facts(changed, physical, columns.table, [])
+		return 49
+	# SoA's sibling columns do share the invariant.
+	let row = IR.intern_record(columns.table, [IR.RecordField("a", i), IR.RecordField("b", i)])
+	let soa = IR.intern_soa(row.table, row.id)
+	physical[!0] = soa.id
+	if not conditional_facts(changed, physical, soa.table, [7])
+		return 50
+	# A stale copy of the index from before a reassignment is not the
+	# same value as the current binding, even if a slot number matches.
+	changed = code
+	changed[!6] = IR.Constant(1, 99)
+	changed[!7] = IR.ArrayRead(5, 0, 1, false)
+	if not conditional_facts(changed, types, table, [])
+		return 51
+	return 0
+
 def main() -> i64
 	let table = IR.runtime_types()
 	let array = IR.find_array(table, IR.TYPE_I64)
@@ -279,5 +348,8 @@ def main() -> i64
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
 	if IR.verify_module(IR.plain_module([bad, entry], 1, nested.table, "", 0)) == ""
 		return 41
-	print("PASS loop range and uniqueness MIR facts")
+	let conditional = conditional_cases()
+	if conditional != 0
+		return conditional
+	print("PASS loop range, uniqueness and conditional MIR facts")
 	return 0

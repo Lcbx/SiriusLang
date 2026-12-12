@@ -12,6 +12,20 @@ def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Arra
 		return false
 	return len(prepared.layout.bounds[!0].field_takes) == wanted
 
+# Use explicit loans to ensure the optimization relies on verified stability,
+# not on the absence of a loan anywhere in a function's slot map.
+def loan_group(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
+	let f = IR.Function("project", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types, borrows)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let raw = IR.plain_module([f, entry], 1, table, "", 0)
+	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	if wanted < 0
+		return IR.verify_module(raw) != "" and prepared.layout.error != ""
+	if prepared.layout.error != ""
+		print(prepared.layout.error)
+		return false
+	return len(prepared.layout.bounds[!0].field_takes) == wanted
+
 def main() -> i64
 	let t = IR.TYPE_STRING
 	let i = IR.TYPE_I64
@@ -35,6 +49,26 @@ def main() -> i64
 		return 4
 	if not group_count([first, IR.ReadField(3, 0, 1, false), suffix[!0], suffix[!1]], types, parameters, record.table, 0)
 		return 5
+	let loan_types = types.append(t).append(t)
+	let loans = [-1, -1, -1, -1, -1, 0, 5]
+	let loan: IR.Instruction = IR.BorrowField(5, 0, 2)
+	let descendant: IR.Instruction = IR.BorrowCopy(6, 5)
+	let observe: IR.Instruction = IR.StringLength(4, 6)
+	let finish: IR.Instruction = IR.ReturnTake(4, [0, 2, 3])
+	# A dead transitive loan before the group cannot observe early moves.
+	if not loan_group([loan, descendant, observe, first, last, finish], loan_types, parameters, loans, record.table, 1)
+		return 8
+	# A loan created after reconstruction refers to the new aggregate.
+	if not loan_group([first, last, IR.MakeRecord(0, r, [2, 3, 2], IR.NoTransfer()), loan, descendant, observe, finish], loan_types, parameters, loans, record.table, 1)
+		return 9
+	# A transitive loan used across the consume is invalid, even if its
+	# borrowed field is not among the early projections.
+	if not loan_group([loan, descendant, first, last, observe, finish], loan_types, parameters, loans, record.table, -1)
+		return 10
+	# A loan observed between projections must not be grouped, even when
+	# its last use precedes the final consume.
+	if not loan_group([loan, descendant, first, observe, last, finish], loan_types, parameters, loans, record.table, 0)
+		return 11
 	# Two distinct fields own the same string, and the unused third field
 	# must still release its independent credit when the record is consumed.
 	let code: Array[IR.Instruction] = [IR.StringConstant(0, "shared"), IR.StringConstant(1, "unused"), IR.MakeRecord(2, r, [0, 0, 1], IR.TransferPositions([1, 2])), IR.ReadField(3, 2, 0, false), IR.ReadField(4, 2, 1, true), IR.Output(3, IR.Text(), false), IR.Output(4, IR.Text(), false), IR.Constant(5, 0), IR.Return(5)]

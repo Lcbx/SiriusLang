@@ -36,6 +36,8 @@ def sum(p: SoA[Row]) -> i64
 	return total
 def optional(p: Box, i: i64) -> Optional[Row]
 	return p.rows[?i]
+def optional_one(p: SoA[One], i: i64) -> Optional[One]
+	return p[?i]
 def main() -> i64
 	var box = Box(make())
 	if len(arguments()) > 1
@@ -85,8 +87,8 @@ def main() -> i64
 	box.rows[!0].b = str(40)
 	print(saved.b)
 	print(box.rows[!0].b)
-	print((SoA[One]().append(One(str(99)))[?-1] or One("missing")).value)
-	print((SoA[One]()[?0] or One("missing")).value)
+	print((optional_one(SoA[One]().append(One(str(99))), -1) or One("missing")).value)
+	print((optional_one(SoA[One](), 0) or One("missing")).value)
 	return 0
 '''
 EXPECTED = b'1\n20\n21\n2.5\nfalse\n35\n35\n0\n10\n11\n30\n31\n20\n20\n10\n99\n30\n20\n10\n10\n10\n10\n10\n10\n20\n30\n10\n30\n20\n30\n20\n10\n30\n40\n99\nmissing\n'
@@ -129,7 +131,10 @@ def main():
             assert 'soa_read_' not in gather and '_explicit(' not in gather, gather
             optional = text.split('S_MIR_FUNCTION(4)\n', 1)[1].split('S_MIR_FUNCTION(5)\n', 1)[0]
             assert 'soa_read_' not in optional and '_explicit(' not in optional, optional
+            # Keep the already-amortized grouped check (measured faster).
             assert optional.count('checked_read_index = s_array_cell_index(') == 1, optional
+            single = text.split('S_MIR_FUNCTION(5)\n', 1)[1].split('S_MIR_FUNCTION(6)\n', 1)[0]
+            assert single.count('s_array_signed_index_proven(') == 1, single
             native(text, ARC_FLAGS)
             native(text, ARC_FLAGS + CHECKED)
         reused = emit('--reuse-slots')

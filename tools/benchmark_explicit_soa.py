@@ -77,14 +77,16 @@ def main():
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=9)
     p.add_argument('--include-optional', action='store_true', help='also measure optional row reads with negative, positive and missing indices')
-    p.add_argument('--column-only', choices=('record', 'soa'), help='compare a column scan with the checked reference or an earlier compiler')
-    p.add_argument('--reference', type=Path, help='earlier compiler (requires --column-only)')
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument('--column-only', choices=('record', 'soa'), help='compare a column scan with the checked reference or an earlier compiler')
+    selection.add_argument('--optional-only', action='store_true', help='compare optional SoA gathering with the checked reference or an earlier compiler')
+    p.add_argument('--reference', type=Path, help='earlier compiler (requires --column-only or --optional-only)')
     p.add_argument('--json', type=Path, required=True)
     args = p.parse_args()
     if not 1 <= args.size <= 2**26 or not 1 <= args.passes <= 127 or args.repeats < 1:
         p.error('invalid benchmark dimensions')
-    if args.reference and not args.column_only:
-        p.error('--reference requires --column-only')
+    if args.reference and not (args.column_only or args.optional_only):
+        p.error('--reference requires --column-only or --optional-only')
     cc = require_cc(args.cc)
     compiler = args.compiler.resolve() if args.compiler else BuildCache(cc).rewrite_compiler()
     common = [cc, '-std=c11', '-O2', '-I', RUNTIME]
@@ -100,6 +102,8 @@ def main():
         workloads = ('build', 'row-scan', 'column-scan')
         if args.column_only:
             workloads = (('record-column-scan' if args.column_only == 'record' else 'column-scan'),)
+        elif args.optional_only:
+            workloads = ('optional-row-scan',)
         elif args.include_optional:
             workloads += ('optional-row-scan',)
         for workload in workloads:
@@ -107,8 +111,8 @@ def main():
             wanted = args.size if workload == 'build' else args.passes * total * ({'row-scan': 4, 'optional-row-scan': 8}.get(workload, 1))
             variants = []
             cases = [('aos', False, [], compiler), ('soa', True, [], compiler)]
-            if args.column_only:
-                soa = args.column_only == 'soa'
+            if args.column_only or args.optional_only:
+                soa = args.optional_only or args.column_only == 'soa'
                 reference_flags = [] if args.reference else ['-DSIRIUS_ARRAY_RANGE_CHECKED']
                 cases = [('current', soa, [], compiler), ('reference', soa, reference_flags, args.reference.resolve() if args.reference else compiler)]
             for name, soa, flags, selected in cases:

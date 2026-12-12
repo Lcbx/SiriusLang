@@ -20,11 +20,37 @@ from build_support import BuildCache, require_cc, link_flags, register_compiler
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import BOOTSTRAP, RUNTIME, RUNTIME_C
 
-CASES = ('f64-map', 'i64-loop', 'record-loop')
+CASES = ('f64-map', 'i64-loop', 'record-loop', 'guarded-managed')
 SLOW = '-DSIRIUS_ARRAY_CELL_SLOW'
 
 
 def program(case, size, passes, intrinsic=False):
+    if case == 'guarded-managed':
+        expected = size * (size + 1) * passes + 2 * size * passes
+        return f'''rec Cell(value: i64, label: string)
+def guarded(values: Array[Cell], i: i64) -> i64
+	let n = len(values)
+	if i >= -n
+		if i < n
+			let cell = values[!i]
+			return cell.value + len(cell.label)
+	return 0
+def main() -> i64
+	var values = Array[Cell]()
+	let label = str(1)
+	for i in 0..{size}
+		values = values.append(Cell(i + 1, label))
+	var total = 0
+	for pass in 0..{passes}
+		for i in -len(values)..2 * len(values)
+			total += guarded(values, i)
+	var errors = 0
+	if total != {expected}
+		errors = 1
+	print(errors)
+	print(len(values))
+	return errors
+'''
     if case == 'f64-map':
         prefix = ('import Std.Functional alias F\n' if not intrinsic else '') + '''def step(x: f64) -> f64
 	return x + 2.0
@@ -68,7 +94,7 @@ def main():
     p.add_argument('--cc', default='clang')
     p.add_argument('--compiler', type=Path)
     p.add_argument('--baseline-compiler', type=Path, required=True)
-    p.add_argument('--cases', nargs='+', choices=CASES, default=list(CASES))
+    p.add_argument('--cases', nargs='+', choices=CASES, default=list(CASES[:-1]))
     p.add_argument('--size', type=int, default=262147)
     p.add_argument('--passes', type=int, default=32)
     p.add_argument('--repeats', type=int, default=11)
@@ -78,6 +104,8 @@ def main():
     a = p.parse_args()
     if not 1 <= a.size <= 2**26 or not 1 <= a.passes <= 2**20 or min(a.repeats, a.compiler_repeats) < 1:
         p.error('invalid dimensions')
+    if 'guarded-managed' in a.cases and a.size * (a.size + 3) * a.passes > 2**63 - 1:
+        p.error('guarded-managed checksum exceeds i64')
     cc = require_cc(a.cc)
     current = register_compiler(a.compiler.resolve()) if a.compiler else BuildCache(cc).rewrite_compiler()
     baseline = register_compiler(a.baseline_compiler.resolve())

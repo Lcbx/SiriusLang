@@ -189,11 +189,22 @@ def main():
             assert 'soa_append_' not in body, body
             assert DIAGNOSTIC not in body, body
             generated.write_text(text)
-            compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
-            r = run_command([binary], capture_output=True, timeout=30)
-            assert r.returncode == 0 and normalize_newlines(r.stdout) == b'1024\n42\n9\n7\n', r
-            counts = checked_profile(r.stderr)['ownership']
+            profiles = []
+            for extra in ((), reference):
+                compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags + extra)
+                r = run_command([binary], capture_output=True, timeout=30)
+                assert r.returncode == 0 and normalize_newlines(r.stdout) == b'1024\n42\n9\n7\n', r
+                profiles.append(checked_profile(r.stderr))
+            optimized, retained = profiles
+            counts = optimized['ownership']
             assert all(counts[k] == 0 for k in ('array_clone', 'array_copied', 'i64_clone', 'i64_copied')), (policy, counts)
+            # Both the spare sibling and the numeric column transfer, even
+            # though later field observations create loans of the rebuilt root.
+            for key in ('i64_retain', 'i64_release'):
+                assert retained['ownership'][key] - counts[key] == 2050, (policy, profiles)
+            assert optimized['memory'] == retained['memory'], (policy, profiles)
+            if not policy or '--reuse-slots' in policy or '--combined-reuse' in policy or '--combined-drops' in policy:
+                assert counts['i64_retain'] == 0, (policy, counts)
     print('PASS ordinary SoA construction/append, mismatched columns, snapshots, unique growth, ARC/loan/slot checks')
 
 

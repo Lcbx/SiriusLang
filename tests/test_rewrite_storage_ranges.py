@@ -25,9 +25,9 @@ def sum(a: Box) -> i64
 def inc(a: Box) -> Box
 	var b = a
 	for i in 0..len(b.columns.x)
-		b.columns.x[!i] = b.columns.x[!i] + 1
+		b.columns.x[!i] += 1
 	for i in 0..len(b.columns.f)
-		b.columns.f[!i] = b.columns.f[!i] + 0.5
+		b.columns.f[!i] += 0.5
 	return b
 def rows(a: Box) -> i64
 	var total = 0

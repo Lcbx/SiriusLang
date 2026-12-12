@@ -24,7 +24,7 @@ CHECKED = '-DSIRIUS_ARRAY_RANGE_CHECKED'
 UNGUARDED = '-DSIRIUS_ARRAY_LOOP_UNGUARDED'
 
 
-def fixture(size, passes, shared, cell='i64', branched=False, soa=False, explicit_bound=False, multi_column=False, record_path=False):
+def fixture(size, passes, shared, cell='i64', branched=False, soa=False, explicit_bound=False, multi_column=False, record_path=False, compound=False):
     floating = cell == 'f64'
     zero = '0.0' if floating else '0'
     one = '1.0' if floating else '1'
@@ -105,13 +105,14 @@ def main() -> i64
                                     f'\t\tif saved.step[!0] != {saved_step} or saved.step[!-1] != {saved_step}\n'
                                     '\t\t\treturn 4\n')
     if record_path:
-        # An ordinary nested record, with no logical SoA invariant. Use an
-        # explicit RHS read so both accesses lower to the same storage path.
+        # An ordinary nested record, with no logical SoA invariant. Compare
+        # explicit RHS reads or parser-generated compound old-value reads.
         source = source.replace(f'a: Array[{cell}]', 'a: Box').replace(f'-> Array[{cell}]', '-> Box')
         for name in ('a', 'b', 'saved'):
             source = source.replace(f'{name}[!', f'{name}.columns.value[!')
             source = source.replace(f'len({name})', f'len({name}.columns.value)')
-        source = source.replace('b.columns.value[!i] += ', 'b.columns.value[!i] = b.columns.value[!i] + ')
+        if not compound:
+            source = source.replace('b.columns.value[!i] += ', 'b.columns.value[!i] = b.columns.value[!i] + ')
         source = source.replace('var a = Array[', 'var raw = Array[')
         source = source.replace(f'a = a.append({item})', f'raw = raw.append({item})\n\tvar a = Box(Columns(raw))')
         source = f'rec Columns(value: Array[{cell}])\nrec Box(columns: Columns)\n\n' + source
@@ -144,6 +145,7 @@ def main():
     p.add_argument('--branched', action='store_true', help='conditional reads and updates with a common latch')
     p.add_argument('--soa', action='store_true', help='explicit two-column SoA, updating one column')
     p.add_argument('--record-path', action='store_true', help='ordinary array nested inside two inline records')
+    p.add_argument('--compound', action='store_true', help='use compound assignments in --record-path instead of explicit RHS reads')
     p.add_argument('--multi-column', action='store_true', help='update both SoA columns independently')
     p.add_argument('--explicit-bound', action='store_true', help='use a separate loop-bound parameter to exercise checked cell accesses, without range proofs')
     p.add_argument('--native', action='store_true')
@@ -153,6 +155,8 @@ def main():
         p.error('invalid dimensions or repeat count')
     if a.record_path and (a.soa or a.multi_column or a.explicit_bound):
         p.error('--record-path is a separate storage and bound case')
+    if a.compound and not a.record_path:
+        p.error('--compound requires --record-path')
     if a.multi_column and not a.soa:
         p.error('--multi-column requires --soa')
     # All floating additions are nonnegative exact integers up to the checksum.
@@ -164,14 +168,14 @@ def main():
     flags = ['-std=c11', '-O2'] + (['-march=native'] if a.native else [])
     report = dict(schema=1, cc=run([cc, '--version'], 30).stdout.decode().splitlines()[0],
                   platform=platform.platform(), flags=flags, size=a.size, passes=a.passes,
-                  repeats=a.repeats, cell=a.cell, branched=a.branched, soa=a.soa, multi_column=a.multi_column, record_path=a.record_path, explicit_bound=a.explicit_bound, compiler_sha256=digest(compiler), bootstrap_sha256=digest(BOOTSTRAP),
+                  repeats=a.repeats, cell=a.cell, branched=a.branched, soa=a.soa, multi_column=a.multi_column, record_path=a.record_path, compound=a.compound, explicit_bound=a.explicit_bound, compiler_sha256=digest(compiler), bootstrap_sha256=digest(BOOTSTRAP),
                   reference_sha256=digest(reference) if reference else None, runtime_sha256=digest(RUNTIME_C), runtime_header_sha256=digest(RUNTIME/'sirius_rewrite_runtime.h'), rows=[])
     want = expected(a.size, a.passes, a.branched)
     with tempfile.TemporaryDirectory(prefix='sirius-array-ranges-') as td:
         root = Path(td)
         for case in a.cases:
             source, generated = root/'main.sirius', root/(case+'.c')
-            source.write_text(fixture(a.size, a.passes, case == 'shared', a.cell, a.branched, a.soa, a.explicit_bound, a.multi_column, a.record_path))
+            source.write_text(fixture(a.size, a.passes, case == 'shared', a.cell, a.branched, a.soa, a.explicit_bound, a.multi_column, a.record_path, a.compound))
             run([compiler, source, generated], 120)
             text = generated.read_text()
             variants = []

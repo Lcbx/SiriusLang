@@ -1,0 +1,157 @@
+import ir alias IR
+
+# Inspect the verified backend facts, independently of parser lowering.
+def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
+	let f = IR.Function("update", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types, borrows)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let raw = IR.plain_module([f, entry], 1, table, "", 0)
+	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	if prepared.layout.error != ""
+		print(prepared.layout.error)
+		return false
+	return len(prepared.layout.bounds[!0].cell_restores) == wanted
+
+def main() -> i64
+	let i = IR.TYPE_I64
+	let b = IR.TYPE_BOOL
+	let inner = IR.intern_array(IR.runtime_types(), i)
+	let rec_type = IR.intern_record(inner.table, [IR.RecordField("values", inner.id), IR.RecordField("text", IR.TYPE_STRING)])
+	let outer = IR.intern_array(rec_type.table, rec_type.id)
+	let pair = IR.intern_record(outer.table, [IR.RecordField("left", outer.id), IR.RecordField("right", outer.id)])
+	let a = outer.id
+	let r = rec_type.id
+	let table = pair.table
+	let types = [a, i, i, i, b, r, r, i]
+	let params = [a, i, i, i, b]
+	let field = IR.storage_field_type(table, r, 1)
+	if field != inner.id
+		return 1
+	let read: IR.Instruction = IR.ArrayRead(5, 0, 1, false)
+	let update: IR.Instruction = IR.FieldUpdate(5, [1], IR.FieldReplace(), 2, 3, IR.NoTransfer())
+	let restore: IR.Instruction = IR.ArraySet(0, 1, 5, true)
+	let finish: IR.Instruction = IR.Return(3)
+	if not group_count([read, update, restore, finish], types, params, [], table, 1)
+		return 2
+	# Different index, including a redefinition of the same index slot.
+	if not group_count([read, update, IR.ArraySet(0, 2, 5, true), finish], types, params, [], table, 0)
+		return 3
+	if not group_count([read, IR.Copy(1, 2), update, restore, finish], types, params, [], table, 0)
+		return 4
+	# Every path may be valid even when it does not enter the update.
+	if not group_count([read, IR.Branch(4, 3), update, restore, finish], types, params, [], table, 0)
+		return 5
+	# A parent observation must see the original cell, not a cleared one.
+	if not group_count([read, IR.ArrayRead(6, 0, 1, false), IR.FieldArrayRead(7, 6, 2, [1]), update, restore, IR.Return(7)], types, params, [], table, 0)
+		return 6
+	if not group_count([read, update, IR.ArraySet(0, 1, 5, false), IR.FieldArrayRead(7, 5, 2, [1]), IR.Return(7)], types, params, [], table, 0)
+		return 7
+	# An indexed parent can be borrowed from an owned record field. Only a
+	# direct loan with an identical writeback path may be moved physically.
+	let root = pair.id
+	let loan_types = [root, i, i, i, b, r, a, i]
+	let loan_params = [root, i, i, i, b]
+	let loans = [-1, -1, -1, -1, -1, -1, 0, -1]
+	let borrow: IR.Instruction = IR.BorrowField(6, 0, 0)
+	let loan_read: IR.Instruction = IR.ArrayRead(5, 6, 1, false)
+	let restore_left: IR.Instruction = IR.FieldUpdate(0, [0], IR.FieldReplace(), 1, 5, IR.TransferPositions([2]))
+	let restore_right: IR.Instruction = IR.FieldUpdate(0, [1], IR.FieldReplace(), 1, 5, IR.TransferPositions([2]))
+	if not group_count([borrow, loan_read, update, restore_left, IR.ReturnTake(3, [0, 5])], loan_types, loan_params, loans, table, 1)
+		return 8
+	if not group_count([borrow, loan_read, update, restore_right, IR.ReturnTake(3, [0, 5])], loan_types, loan_params, loans, table, 0)
+		return 9
+	# A scalar observation of the original parent loan before restoration
+	# is legal MIR but is not eligible for physical extraction.
+	if not group_count([borrow, loan_read, IR.ArrayLength(7, 6, []), update, restore_left, IR.ReturnTake(7, [0, 5])], loan_types, loan_params, loans, table, 0)
+		return 10
+	# Ordinary nested arrays share the same proof and restoration sequence.
+	let nested = IR.intern_array(table, inner.id)
+	let nested_types = [nested.id, i, i, i, inner.id]
+	let nested_read: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
+	let nested_update: IR.Instruction = IR.ArraySet(4, 2, 3, false)
+	let nested_restore: IR.Instruction = IR.ArraySet(0, 1, 4, true)
+	if not group_count([nested_read, nested_update, nested_restore, finish], nested_types, [nested.id, i, i, i], [], nested.table, 1)
+		return 11
+	# The outer proof admits a balanced direct nested extraction, but only
+	# when every enclosing index and receiver remains unchanged.
+	let triple = IR.intern_array(nested.table, nested.id)
+	let deep_types = [triple.id, i, i, i, nested.id, inner.id, i]
+	let deep_params = [triple.id, i, i, i]
+	let outer_read: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
+	let inner_read: IR.Instruction = IR.ArrayRead(5, 4, 2, false)
+	let leaf_update: IR.Instruction = IR.ArraySet(5, 2, 3, false)
+	let inner_restore: IR.Instruction = IR.ArraySet(4, 2, 5, true)
+	let outer_restore: IR.Instruction = IR.ArraySet(0, 1, 4, true)
+	if not group_count([outer_read, inner_read, leaf_update, inner_restore, outer_restore, finish], deep_types, deep_params, [], triple.table, 2)
+		return 12
+	if not group_count([outer_read, inner_read, leaf_update, inner_restore, IR.Copy(1, 3), outer_restore, finish], deep_types, deep_params, [], triple.table, 1)
+		return 13
+	if not group_count([outer_read, inner_read, leaf_update, IR.ArraySet(4, 1, 5, true), outer_restore, finish], deep_types, deep_params, [], triple.table, 0)
+		return 14
+	if not group_count([outer_read, inner_read, leaf_update, inner_restore, IR.ArrayLength(6, 0, []), outer_restore, IR.Return(6)], deep_types, deep_params, [], triple.table, 1)
+		return 15
+	# A managed leaf may consume an owned replacement, but an existing
+	# borrowed operand must stay on the ordinary retained path.
+	let strings = IR.intern_array(triple.table, IR.TYPE_STRING)
+	let rows = IR.intern_array(strings.table, strings.id)
+	let string_types = [rows.id, i, i, IR.TYPE_STRING, strings.id, IR.TYPE_STRING]
+	let string_params = [rows.id, i, i, IR.TYPE_STRING]
+	let string_read: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
+	let string_restore: IR.Instruction = IR.ArraySet(0, 1, 4, true)
+	let string_finish: IR.Instruction = IR.Return(2)
+	if not group_count([string_read, IR.ArraySet(4, 2, 3, true), string_restore, string_finish], string_types, string_params, [], rows.table, 1)
+		return 16
+	let string_loans = [-1, -1, -1, -1, -1, 3]
+	if not group_count([IR.BorrowCopy(5, 3), string_read, IR.ArraySet(4, 2, 5, false), string_restore, IR.ReturnTake(2, [0, 3, 4])], string_types, string_params, string_loans, rows.table, 0)
+		return 17
+	# Mixed paths admit only the local field loan used by the nested read.
+	let mixed = IR.intern_array(rows.table, pair.id)
+	let mixed_types = [mixed.id, i, i, i, pair.id, a, r, i]
+	let mixed_params = [mixed.id, i, i, i]
+	let mixed_loans = [-1, -1, -1, -1, -1, 4, -1, -1]
+	let mixed_outer: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
+	let mixed_borrow: IR.Instruction = IR.BorrowField(5, 4, 0)
+	let mixed_inner: IR.Instruction = IR.ArrayRead(6, 5, 2, false)
+	let mixed_update: IR.Instruction = IR.FieldUpdate(6, [1], IR.FieldReplace(), 2, 3, IR.NoTransfer())
+	let mixed_restore: IR.Instruction = IR.FieldUpdate(4, [0], IR.FieldReplace(), 2, 6, IR.TransferPositions([2]))
+	let mixed_end: IR.Instruction = IR.ArraySet(0, 1, 4, true)
+	let mixed_finish: IR.Instruction = IR.ReturnTake(3, [0, 4, 6])
+	if not group_count([mixed_outer, mixed_borrow, mixed_inner, mixed_update, mixed_restore, mixed_end, mixed_finish], mixed_types, mixed_params, mixed_loans, mixed.table, 2)
+		return 18
+	let wrong_path: IR.Instruction = IR.FieldUpdate(4, [1], IR.FieldReplace(), 2, 6, IR.TransferPositions([2]))
+	if not group_count([mixed_outer, mixed_borrow, mixed_inner, mixed_update, wrong_path, mixed_end, mixed_finish], mixed_types, mixed_params, mixed_loans, mixed.table, 0)
+		return 19
+	# A second observation through the local loan excludes both moves.
+	if not group_count([mixed_outer, mixed_borrow, mixed_inner, IR.ArrayLength(7, 5, []), mixed_update, mixed_restore, mixed_end, IR.ReturnTake(7, [0, 4, 6])], mixed_types, mixed_params, mixed_loans, mixed.table, 0)
+		return 20
+	# Growth uses the same verified in-place field operation as replacement.
+	let append: IR.Instruction = IR.FieldUpdate(5, [1], IR.FieldAppend(), -1, 3, IR.NoTransfer())
+	if not group_count([read, append, restore, finish], types, params, [], table, 1)
+		return 21
+	if not group_count([read, append, IR.ArrayRead(6, 0, 1, false), IR.FieldArrayRead(7, 6, 2, [1]), restore, IR.Return(7)], types, params, [], table, 0)
+		return 22
+	let mapping = IR.intern_dict(mixed.table, IR.TYPE_STRING, IR.TYPE_STRING)
+	let holder = IR.intern_record(mapping.table, [IR.RecordField("mapping", mapping.id)])
+	let holders = IR.intern_array(holder.table, holder.id)
+	let gt = [holders.id, i, IR.TYPE_STRING, IR.TYPE_STRING, holder.id]
+	let gp = [holders.id, i, IR.TYPE_STRING, IR.TYPE_STRING]
+	let gr: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
+	let insert: IR.Instruction = IR.FieldUpdate(4, [0], IR.FieldInsert(), 2, 3, IR.TransferPositions([1, 2]))
+	let gs: IR.Instruction = IR.ArraySet(0, 1, 4, true)
+	if not group_count([gr, insert, gs, IR.Return(1)], gt, gp, [], holders.table, 1)
+		return 23
+	# The leaf itself can be a consuming collection update, not a field.
+	let grow: IR.Instruction = IR.ArrayAppendTake(4, 4, 3, false)
+	if not group_count([nested_read, grow, nested_restore, finish], nested_types, [nested.id, i, i, i], [], nested.table, 1)
+		return 24
+	if not group_count([nested_read, grow, IR.ArraySet(0, 2, 4, true), finish], nested_types, [nested.id, i, i, i], [], nested.table, 0)
+		return 25
+	let maps = IR.intern_array(mapping.table, mapping.id)
+	let mt = [maps.id, i, IR.TYPE_STRING, IR.TYPE_STRING, mapping.id]
+	let mp = [maps.id, i, IR.TYPE_STRING, IR.TYPE_STRING]
+	let put: IR.Instruction = IR.DictInsertTake(4, 4, 2, 3, IR.TransferPositions([1, 2]))
+	if not group_count([gr, put, gs, IR.Return(1)], mt, mp, [], maps.table, 1)
+		return 26
+	if not group_count([outer_read, inner_read, IR.ArrayAppendTake(5, 5, 3, false), inner_restore, outer_restore, finish], deep_types, deep_params, [], triple.table, 2)
+		return 27
+	print("PASS cell restoration MIR proofs")
+	return 0

@@ -223,6 +223,10 @@ const void *s_array_at(const S_Array *a, int64_t i);
 /* Consume receiver on hit or miss. On hit initialize independent output;
    transfer from unique storage, copy from shared storage. On miss leave it untouched. */
 bool s_array_get_take(S_Array *owned, int64_t i, void *out);
+/* Compiler-proven extraction/restoration interval. The caller must restore
+   the same cell before any parent observation. `empty` is the generated
+   typed zero value, valid for element dropping and ARC scanning. */
+void s_array_extract_for_update(S_Array *array, int64_t i, void *out, const void *empty);
 S_Array *s_array_append(S_Array *owned, const void *item);
 /* Taking operands are independent owned cells, never interior pointers.
    The caller clears the moved cells without dropping them after the call. */
@@ -255,6 +259,15 @@ static inline int64_t s_array_cell_index(size_t n, int64_t i) {
     if (i < 0 && n <= INT64_MAX && i >= -(int64_t)n) i += (int64_t)n;
     if (i < 0 || (uint64_t)i >= n) s_panic("index out of bounds");
     return i;
+}
+/* Verified signed interval [-n,n). Keep normalization, not validation.
+   The checked differential build restores validation before the load. */
+static inline int64_t s_array_signed_index_proven(size_t n, int64_t i) {
+#if defined(SIRIUS_ARRAY_CELL_SLOW) || defined(SIRIUS_ARRAY_RANGE_CHECKED)
+    return s_array_cell_index(n, i);
+#else
+    return i < 0 ? i + (int64_t)n : i;
+#endif
 }
 static inline int64_t s_array_i64_read_cell(const S_Array_i64 *a, int64_t i) {
     if (!a) s_panic("null array");
