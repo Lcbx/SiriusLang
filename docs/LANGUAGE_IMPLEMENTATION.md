@@ -502,9 +502,12 @@ Direct indexed self-growth (`arrays[!i] = arrays[!i].append(x)` or
 parent paths and the target index, retaining the final checked RHS read
 at its original evaluation point. It lowers to a consuming append/insert
 into the extracted cell slot and the ordinary reverse indexed writeback.
-The direct form currently requires a plain binding or indexed parent at
-the final level; a final field projection as parent retains the fallback.
-Calls or different index expressions retain independent reads.
+The direct form also accepts a final inline field path when the ordinary
+direct field-replacement matcher verifies its exact reverse writeback. It
+keeps that target projection for the checked RHS read; borrow inference
+can canonicalize it into a loan, and the final consuming field store
+restores the same path. Calls or different index expressions retain
+independent reads or the ordinary retained extraction fallback.
 Replacement uses an i64 index and passes the field cell directly to the
 same checked runtime set helpers as `ArraySet`. Lowering recognizes the
 reverse record writebacks of `state.child.items[!i] = value` and outer
@@ -550,7 +553,16 @@ varies the inner array size; `--kind deep`, `--kind managed` and `--kind mixed`
 measure direct three-level updates, managed replacements and mixed field/index
 paths; `--kind append` and `--kind insert` measure nested field collection
 growth, and `--kind direct-append` / `--kind direct-insert` measure direct
-indexed collection growth.
+indexed collection growth. `--kind field-append` / `--kind field-insert`
+measure direct indexed growth with a record-field parent.
+Source lowering shares the inline-field suffix representation (root, root-first
+selectors and leaf-first projection nodes) between checked field reads and
+indexed replacements. Fused growth and replacement share exact reverse
+field/index writeback predicates. The paired stable-growth matcher separately
+checks binding and selector identity and effect-free index equivalence;
+projection use counts, scope and conversion restrictions remain specific to
+each lowering path. This is source path recognition, not a broader MIR
+restoration proof.
 The verifier checks the record path, leaf
 container and operand types, and definite parent initialization. Paths not matching a verified field-only suffix,
 conversions of the receiver path, chained append/insert updates, nonself

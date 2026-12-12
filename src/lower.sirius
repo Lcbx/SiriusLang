@@ -243,6 +243,51 @@ rec FieldUpdatePattern(owner: i64, path: Array[i64], skipped: Array[i64])
 def no_conversion(checked: Semantic.Checked, id: i64) -> bool
 	return (checked.conversions.get(id) or Semantic.Conversion(IR.NO_TYPE, -1)).type == IR.NO_TYPE
 
+# Inline suffix of a source storage path. Reads are leaf-first, selectors
+# root-first. Callers independently establish eligibility at the root and
+# whether the projections may be skipped.
+rec InlineFieldPath(root: i64, path: Array[i64], reads: Array[i64])
+
+def root_first_fields(reversed: Array[i64]) -> Array[i64]
+	var path = Array[i64]()
+	for j in 0..len(reversed)
+		path = path.append(reversed[!len(reversed) - 1 - j])
+	return path
+
+def inline_field_path(checked: Semantic.Checked, leaf: i64, columns: bool) -> InlineFieldPath
+	let base = checked.node_base
+	var child = leaf
+	var reversed = Array[i64]()
+	var reads = Array[i64]()
+	while true
+		let node = checked.parsed.nodes[!child - base]
+		if not Parser.kind_is(node.kind, Parser.FieldRead()) and not (columns and Parser.kind_is(node.kind, Parser.ColumnReceiver()))
+			break
+		if not no_conversion(checked, child)
+			return InlineFieldPath(-1, [], [])
+		reversed = reversed.append(checked.references[!child - base])
+		reads = reads.append(child)
+		child = node.left
+	return InlineFieldPath(child, root_first_fields(reversed), reads)
+
+# Exact reverse writeback is a parser contract, not just field equivalence.
+def matching_field_writeback(checked: Semantic.Checked, child: i64, writeback: i64, end: i64) -> bool
+	if writeback >= end
+		return false
+	let base = checked.node_base
+	let read = checked.parsed.nodes[!child - base]
+	let back = checked.parsed.nodes[!writeback - base]
+	return Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) and back.left == read.left and back.right == child and checked.references[!writeback - base] == checked.references[!child - base]
+
+def matching_indexed_writeback(checked: Semantic.Checked, child: i64, writeback: i64, end: i64) -> bool
+	if writeback + 1 >= end
+		return false
+	let base = checked.node_base
+	let root = checked.parsed.nodes[!child - base]
+	let back = checked.parsed.nodes[!writeback - base]
+	let store = checked.parsed.nodes[!writeback + 1 - base]
+	return Parser.kind_is(back.kind, Parser.ArrayTarget()) and back.left == root.left and back.right == root.right and Parser.kind_is(store.kind, Parser.ArraySet()) and store.left == writeback and store.right == child
+
 # Only effect-free identical indices may collapse the second checked read.
 # Retain the index expression nodes themselves (including literal diagnostics).
 def same_growth_index(checked: Semantic.Checked, left: i64, right: i64) -> bool
@@ -294,7 +339,7 @@ def stable_growth_path(checked: Semantic.Checked, left: i64, right: i64) -> Arra
 # Retain the checked RHS cell extraction at its original evaluation point.
 rec IndexedGrowth(owner: i64, index: i64, cell: i64, skipped: Array[i64])
 
-def direct_indexed_growth(checked: Semantic.Checked, id: i64) -> IndexedGrowth
+def direct_indexed_growth(checked: Semantic.Checked, id: i64, field_update: FieldUpdatePattern) -> IndexedGrowth
 	let none = IndexedGrowth(-1, -1, -1, [])
 	let base = checked.node_base
 	let nodes = checked.parsed.nodes
@@ -307,7 +352,10 @@ def direct_indexed_growth(checked: Semantic.Checked, id: i64) -> IndexedGrowth
 		return none
 	let parent = nodes[!target.left - base]
 	if not Parser.kind_is(parent.kind, Parser.FieldTarget()) and not Parser.kind_is(parent.kind, Parser.ArrayRead())
-		return none
+		# A field parent must have an exact direct replacement path.
+		# Its projection remains available for the checked RHS extraction.
+		if not Parser.kind_is(parent.kind, Parser.FieldRead()) or field_update.owner < 0
+			return none
 	let type = checked.types[!assignment.right - base]
 	if not ((Parser.kind_is(update.kind, Parser.ArrayAppend()) and IR.is_array(checked.type_table, type)) or (Parser.kind_is(update.kind, Parser.DictInsert()) and IR.is_dict(checked.type_table, type)))
 		return none
@@ -352,10 +400,7 @@ def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUp
 		let target = nodes[!lhs - node_base]
 		if Parser.kind_is(target.kind, Parser.FieldTarget()) or Parser.kind_is(target.kind, Parser.ArrayRead())
 			break
-		if not Parser.kind_is(target.kind, Parser.FieldRead()) or writeback >= end or not no_conversion(checked, lhs)
-			return none
-		let back = nodes[!writeback - node_base]
-		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != target.left or back.right != lhs or checked.references[!writeback - node_base] != checked.references[!lhs - node_base]
+		if not Parser.kind_is(target.kind, Parser.FieldRead()) or not no_conversion(checked, lhs) or not matching_field_writeback(checked, lhs, writeback, end)
 			return none
 		skipped = skipped.append(lhs).append(writeback)
 		writeback += 1
@@ -369,11 +414,7 @@ def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUp
 		let path_reads = stable_growth_path(checked, lhs, rhs)
 		if len(path_reads) == 0 or not IR.is_record_storage(checked.type_table, checked.types[!lhs - node_base])
 			return none
-		if writeback + 1 >= end
-			return none
-		let back = nodes[!writeback - node_base]
-		let store = nodes[!writeback + 1 - node_base]
-		if not Parser.kind_is(back.kind, Parser.ArrayTarget()) or back.left != target.left or back.right != target.right or not Parser.kind_is(store.kind, Parser.ArraySet()) or store.left != writeback or store.right != lhs
+		if not matching_indexed_writeback(checked, lhs, writeback, end)
 			return none
 		owner = lhs
 		for path_read in path_reads
@@ -381,9 +422,7 @@ def direct_field_update(checked: Semantic.Checked, id: i64, end: i64) -> FieldUp
 				skipped = skipped.append(path_read)
 	elif not Parser.kind_is(read.kind, Parser.Variable()) or checked.references[!rhs - node_base] != owner or not no_conversion(checked, rhs)
 		return none
-	var path = Array[i64]()
-	for j in 0..len(reversed)
-		path = path.append(reversed[!len(reversed) - 1 - j])
+	let path = root_first_fields(reversed)
 	var kind: IR.FieldUpdateKind = IR.FieldAppend()
 	if Parser.kind_is(update.kind, Parser.DictInsert())
 		kind = IR.FieldInsert()
@@ -419,26 +458,17 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 	if not Parser.kind_is(target.kind, Parser.ArrayTarget()) or target.left < 0
 		return none
 	let leaf = target.left
-	var child = leaf
+	let suffix = inline_field_path(checked, leaf, false)
+	if suffix.root < 0 or len(suffix.path) == 0
+		return none
+	let child = suffix.root
 	var writeback = id + 1
-	var reversed = Array[i64]()
-	var reads = Array[i64]()
 	var skipped = Array[i64]()
-	while Parser.kind_is(nodes[!child - node_base].kind, Parser.FieldRead())
-		let read = nodes[!child - node_base]
-		if writeback >= end or not no_conversion(checked, child)
+	for read in suffix.reads
+		if not matching_field_writeback(checked, read, writeback, end)
 			return none
-		let back = nodes[!writeback - node_base]
-		let field = checked.references[!child - node_base]
-		if not Parser.kind_is(back.kind, Parser.ArrayFieldUpdate()) or back.left != read.left or back.right != child or checked.references[!writeback - node_base] != field
-			return none
-		reversed = reversed.append(field)
-		reads = reads.append(child)
 		skipped = skipped.append(writeback)
 		writeback += 1
-		child = read.left
-	if len(reversed) == 0
-		return none
 	let root = nodes[!child - node_base]
 	var owner = child
 	if Parser.kind_is(root.kind, Parser.FieldTarget())
@@ -446,19 +476,13 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 	elif Parser.kind_is(root.kind, Parser.ArrayRead())
 		# Keep the indexed parent extraction and its reverse writeback. Only
 		# fuse the inline suffix, never cross an array or dictionary boundary.
-		if writeback + 1 >= end or not no_conversion(checked, child)
-			return none
-		let back = nodes[!writeback - node_base]
-		let store = nodes[!writeback + 1 - node_base]
-		if not Parser.kind_is(back.kind, Parser.ArrayTarget()) or back.left != root.left or back.right != root.right or not Parser.kind_is(store.kind, Parser.ArraySet()) or store.left != writeback or store.right != child
+		if not no_conversion(checked, child) or not matching_indexed_writeback(checked, child, writeback, end)
 			return none
 		if not IR.is_record_storage(checked.type_table, checked.types[!child - node_base])
 			return none
 	else
 		return none
-	var path = Array[i64]()
-	for j in 0..len(reversed)
-		path = path.append(reversed[!len(reversed) - 1 - j])
+	let path = suffix.path
 	let type = IR.field_update_type(checked.type_table, checked.types[!owner - node_base], path, IR.FieldReplace())
 	if not IR.is_row_collection(checked.type_table, type) or type != checked.types[!leaf - node_base]
 		return none
@@ -467,7 +491,7 @@ def direct_field_replace(checked: Semantic.Checked, id: i64, end: i64) -> FieldU
 	let old = compound_field_read(checked, id)
 	# Node operands sometimes encode other coordinates; treating those as
 	# uses as well is deliberately conservative.
-	for read in reads
+	for read in suffix.reads
 		var used = false
 		for j in read + 1..id
 			if j != assignment.left and j != old and not IR.contains_slot(skipped, j)
@@ -488,18 +512,14 @@ def direct_field_array_access(checked: Semantic.Checked, id: i64, uses: Array[i6
 	let node_base = checked.node_base
 	let nodes = checked.parsed.nodes
 	let read = nodes[!id - node_base]
-	var child = read.left
-	var reversed = Array[i64]()
-	var skipped = Array[i64]()
-	while Parser.kind_is(nodes[!child - node_base].kind, Parser.FieldRead()) or Parser.kind_is(nodes[!child - node_base].kind, Parser.ColumnReceiver())
-		let field = nodes[!child - node_base]
-		if field.scope != read.scope or uses[!child - start] != 1 or not no_conversion(checked, child)
-			return none
-		reversed = reversed.append(checked.references[!child - node_base])
-		skipped = skipped.append(child)
-		child = field.left
-	if len(reversed) == 0
+	let suffix = inline_field_path(checked, read.left, true)
+	if suffix.root < 0 or len(suffix.path) == 0
 		return none
+	let child = suffix.root
+	var skipped = suffix.reads
+	for item in suffix.reads
+		if nodes[!item - node_base].scope != read.scope or uses[!item - start] != 1
+			return none
 	var owner = child
 	if Parser.kind_is(nodes[!child - node_base].kind, Parser.Variable())
 		if uses[!child - start] != 1 or not no_conversion(checked, child)
@@ -509,9 +529,7 @@ def direct_field_array_access(checked: Semantic.Checked, id: i64, uses: Array[i6
 	let root = nodes[!owner - node_base]
 	if not Parser.kind_is(root.kind, Parser.Binding()) and not Parser.kind_is(root.kind, Parser.MutableBinding()) and not Parser.kind_is(root.kind, Parser.Parameter())
 		return none
-	var path = Array[i64]()
-	for j in 0..len(reversed)
-		path = path.append(reversed[!len(reversed) - 1 - j])
+	let path = suffix.path
 	let type = IR.field_path_type(checked.type_table, checked.types[!owner - node_base], path)
 	if not IR.is_row_collection(checked.type_table, type)
 		return none
@@ -732,21 +750,24 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				direct_reads = direct_reads.insert(parsed.nodes[!node.left - node_base].left, owner)
 				direct_updates = direct_updates.insert(node.left, owner)
 		elif Parser.kind_is(node.kind, Parser.ArraySet())
-			let growth = direct_indexed_growth(checked, i)
+			let update = direct_field_replace(checked, i, function.end)
+			let growth = direct_indexed_growth(checked, i, update)
 			if growth.owner >= 0
 				growth_reads = growth_reads.insert(growth.cell, growth)
 				direct_updates = direct_updates.insert(node.right, growth.cell)
 				growth_stores = growth_stores.insert(i, growth.cell)
 				for skip in growth.skipped
 					skipped_fields = skipped_fields.insert(skip, true)
-			let update = direct_field_replace(checked, i, function.end)
 			if update.owner >= 0
 				field_updates = field_updates.insert(i, update)
 				let old = compound_field_read(checked, i)
 				if old >= 0
 					field_reads = field_reads.insert(old, update)
 				for skip in update.skipped
-					skipped_fields = skipped_fields.insert(skip, true)
+					# Direct growth still needs the target field projection for
+					# its checked read. Ownership inference can turn it into a loan.
+					if growth.owner < 0 or not Parser.kind_is(parsed.nodes[!skip - node_base].kind, Parser.FieldRead())
+						skipped_fields = skipped_fields.insert(skip, true)
 		elif Parser.kind_is(node.kind, Parser.ArrayFieldUpdate())
 			let update = direct_field_update(checked, i, function.end)
 			if update.owner >= 0

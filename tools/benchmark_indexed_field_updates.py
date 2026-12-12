@@ -41,6 +41,12 @@ def variant_program(n, shared, child_size, kind):
     if kind == 'record':
         return program(n, shared, child_size), f'{n + 2}\n7\n8\n'.encode() + (b'2\n' if shared else b'')
     snapshot = '\tlet saved = a\n' if shared else ''
+    if kind in ('field-append', 'field-insert'):
+        field = 'values' if kind == 'field-append' else 'mapping'
+        value_type = 'Array[i64]' if field == 'values' else 'Dict[i64, i64]'
+        text, expected = variant_program(n, shared, child_size, 'direct-' + kind.removeprefix('field-'))
+        text = f'rec State(cells: Array[{value_type}])\n' + text.replace(f'var a = [{field}]', f'var a = State([{field}])').replace('a[!0]', 'a.cells[!0]').replace('saved[!0]', 'saved.cells[!0]')
+        return text, expected
     if kind in ('direct-append', 'direct-insert'):
         field = 'values' if kind == 'direct-append' else 'mapping'
         text, expected = variant_program(n, shared, child_size, kind.removeprefix('direct-'))
@@ -138,7 +144,7 @@ def main():
     parser.add_argument('--size', type=int, default=1000000)
     parser.add_argument('--repeats', type=int, default=9)
     parser.add_argument('--child-size', type=int, default=4, help='number of cells in the updated inner array')
-    parser.add_argument('--kind', choices=('record', 'deep', 'managed', 'mixed', 'append', 'insert', 'direct-append', 'direct-insert'), default='record')
+    parser.add_argument('--kind', choices=('record', 'deep', 'managed', 'mixed', 'append', 'insert', 'direct-append', 'direct-insert', 'field-append', 'field-insert'), default='record')
     parser.add_argument('--json', type=Path, required=True)
     args = parser.parse_args()
     if not 1 <= args.size <= 2**31 or args.repeats < 1 or not 4 <= args.child_size <= 2**31:
