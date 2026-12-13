@@ -119,6 +119,13 @@ def conditional_cases() -> i64
 	physical[!0] = soa.id
 	if not conditional_facts(changed, physical, soa.table, [7])
 		return 50
+	# Extent equivalence across SoA columns is not storage stability.
+	# A mutation of a sibling invalidates this conservative conditional
+	# proof even though the column lengths remain unchanged.
+	changed[!6] = IR.FieldUpdate(0, [0], IR.FieldReplace(), 1, 1, IR.NoTransfer())
+	changed[!7] = IR.FieldArrayRead(5, 0, 1, [1])
+	if not conditional_facts(changed, physical, soa.table, [])
+		return 52
 	# A stale copy of the index from before a reassignment is not the
 	# same value as the current binding, even if a slot number matches.
 	changed = code

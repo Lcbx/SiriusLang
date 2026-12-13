@@ -153,5 +153,60 @@ def main() -> i64
 		return 26
 	if not group_count([outer_read, inner_read, IR.ArrayAppendTake(5, 5, 3, false), inner_restore, outer_restore, finish], deep_types, deep_params, [], triple.table, 2)
 		return 27
+	# Identical field selectors and types are not enough: restoration to
+	# a distinct root must not clear the originally extracted parent cell.
+	let distinct_types = loan_types.append(root)
+	let distinct_loans = loans.append(-1)
+	let restore_other: IR.Instruction = IR.FieldUpdate(8, [0], IR.FieldReplace(), 1, 5, IR.TransferPositions([2]))
+	if not group_count([IR.CopyRecord(8, 0), borrow, loan_read, update, restore_other, IR.ReturnTake(3, [0, 5, 8])], distinct_types, loan_params, distinct_loans, table, 0)
+		return 28
+	# Multiple local writes can share one extraction and restoration. The
+	# same restrictions apply after the first write, including absent-parent
+	# observations, index definitions and balanced nested writeback.
+	let update_again: IR.Instruction = IR.FieldUpdate(5, [1], IR.FieldReplace(), 3, 2, IR.NoTransfer())
+	if not group_count([read, update, update_again, restore, finish], types, params, [], table, 1)
+		return 29
+	if not group_count([read, update, IR.ArrayRead(6, 0, 1, false), IR.FieldArrayRead(7, 6, 2, [1]), update_again, restore, IR.Return(7)], types, params, [], table, 0)
+		return 30
+	if not group_count([read, update, IR.Copy(1, 2), update_again, restore, finish], types, params, [], table, 0)
+		return 31
+	if not group_count([outer_read, inner_read, leaf_update, leaf_update, inner_restore, outer_restore, finish], deep_types, deep_params, [], triple.table, 2)
+		return 32
+	if not group_count([nested_read, grow, grow, nested_restore, finish], nested_types, [nested.id, i, i, i], [], nested.table, 1)
+		return 33
+	# A managed record can be staged, copied, projected and cleaned up
+	# locally while the parent is absent. Its own ownership may transfer.
+	let stage = IR.intern_record(table, [IR.RecordField("text", IR.TYPE_STRING), IR.RecordField("value", i)])
+	let staged_types = [a, i, i, i, IR.TYPE_STRING, r, stage.id, stage.id, IR.TYPE_STRING, i]
+	let staged_params = [a, i, i, i, IR.TYPE_STRING]
+	let construct: IR.Instruction = IR.MakeRecord(6, stage.id, [4, 3], IR.NoTransfer())
+	let stage_copy: IR.Instruction = IR.CopyRecord(7, 6)
+	let read_scalar: IR.Instruction = IR.ReadField(9, 7, 1, false)
+	let read_managed: IR.Instruction = IR.ReadField(8, 7, 0, true)
+	let staged_update: IR.Instruction = IR.FieldUpdate(5, [1], IR.FieldReplace(), 2, 9, IR.NoTransfer())
+	if not group_count([read, construct, stage_copy, read_scalar, read_managed, IR.Drop(8), staged_update, restore, finish], staged_types, staged_params, [], stage.table, 1)
+		return 34
+	# A managed copy of the absent parent itself is still forbidden.
+	if not group_count([borrow, loan_read, IR.CopyRecord(8, 0), update, restore_left, IR.ReturnTake(3, [0, 5, 8])], distinct_types, loan_params, distinct_loans, table, 0)
+		return 35
+	# A consume without a direct read is still a protected-root effect.
+	# Reinitialization makes the MIR valid but cannot restore an absent cell
+	# to the original parent buffer.
+	if not group_count([read, IR.Clear(0), IR.MakeArray(0, [5], IR.NoTransfer()), update, restore, finish], types, params, [], table, 0)
+		return 36
+	# A nonconsuming field writeback with a later live cell observation
+	# cannot be mistaken for an ownership transfer.
+	let retain_left: IR.Instruction = IR.FieldUpdate(0, [0], IR.FieldReplace(), 1, 5, IR.NoTransfer())
+	if not group_count([borrow, loan_read, update, retain_left, IR.FieldArrayRead(7, 5, 2, [1]), IR.ReturnTake(7, [0, 5])], loan_types, loan_params, loans, table, 0)
+		return 37
+	# The bounded proof is inclusive of the 48th following instruction.
+	# Nops count as instructions even though they have no operand effects.
+	var long_code = [read, update]
+	for n in 0..46
+		long_code = long_code.append(IR.Nop())
+	if not group_count(long_code.append(restore).append(finish), types, params, [], table, 1)
+		return 38
+	if not group_count(long_code.append(IR.Nop()).append(restore).append(finish), types, params, [], table, 0)
+		return 39
 	print("PASS cell restoration MIR proofs")
 	return 0

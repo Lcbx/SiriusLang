@@ -1118,6 +1118,15 @@ export def mutation_slot(instruction: Instruction) -> i64
 		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | MakeArrayCapacity | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | Constant | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringConcatMany | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalDefaultTake | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | FunctionRef | Invoke
 			return -1
 
+# Logical root stability is stronger than extent stability: a cell replacement
+# may preserve length while invalidating a loan or physical storage identity.
+# Secondary scalar writes (DictNext) and lexical exits are separate facts.
+def slot_redefined(flow: Flow, slot: i64) -> bool
+	return flow.dst == slot or contains_flow_slot(flow.consumed, slot)
+
+def storage_changed(instruction: Instruction, flow: Flow, root: i64) -> bool
+	return slot_redefined(flow, root) or mutation_slot(instruction) == root
+
 # The module entry points first verify the canonical, acyclic type table.
 # Standalone Program verification supplies runtime_types(). Thus a valid ID
 # already denotes an admissible runtime type; don't recursively recheck it.
@@ -3264,7 +3273,7 @@ def stable_loan(program: Program, flows: Array[Flow], facts: BorrowFacts, slot: 
 			if not loan_point_active(program, slot, owner, point)
 				return false
 			let flow = flows[!point]
-			if flow.dst == owner or contains_flow_slot(flow.consumed, owner) or mutation_slot(program.instructions[!point]) == owner
+			if storage_changed(program.instructions[!point], flow, owner)
 				return false
 			if point == pc
 				point = -1
@@ -4317,6 +4326,8 @@ def field_loan(instruction: Instruction) -> bool
 	let tag = Instruction.index(instruction)
 	return tag == Instruction.index(BorrowField) or tag == Instruction.index(BorrowPath)
 
+# BorrowCopy has the empty physical path. Callers must establish that an
+# instruction is a projection before interpreting this path.
 def projection_path(instruction: Instruction) -> Array[i64]
 	match instruction
 		BorrowField(dst, input, index)
@@ -5455,6 +5466,11 @@ export def same_storage_path(left: Array[i64], right: Array[i64]) -> bool
 			return false
 	return true
 
+# Exact location identity includes the root, and never normalizes siblings.
+# Equal extents do not imply equal storage or interchangeable ownership.
+def same_storage_location(left_root: i64, left: Array[i64], right_root: i64, right: Array[i64]) -> bool
+	return left_root == right_root and same_storage_path(left, right)
+
 # SoA columns share an extent; ordinary record siblings do not.
 def extent_path(table: TypeTable, root: i64, path: Array[i64]) -> Array[i64]
 	var prefix = Array[i64]()
@@ -5516,7 +5532,7 @@ def range_loop_accesses(function: Function, flows: Array[Flow], blocks: BlockBou
 			return []
 		if pc > length
 			let flow = flows[!pc]
-			if flow.dst == array or contains_flow_slot(flow.consumed, array)
+			if slot_redefined(flow, array)
 				return []
 			if mutation_slot(code[!pc]) == array and range_op(code[!pc]).kind != Instruction.index(ArraySet)
 				return []
@@ -5616,7 +5632,7 @@ def unique_array_loop(function: Function, flows: Array[Flow], blocks: BlockBound
 			continue
 		var found = false
 		for g in 0..len(guards)
-			if same_storage_path(guards[!g].path, op.path)
+			if same_storage_location(guards[!g].receiver, guards[!g].path, op.a, op.path)
 				guards[!g].writes = guards[!g].writes.append(pc)
 				found = true
 				break
@@ -5718,9 +5734,13 @@ def field_take_groups(function: Function, flows: Array[Flow], blocks: BlockBound
 # and a consuming store restores it to exactly the same location.
 # No branches, calls or managed reads of an absent parent can occur.
 # Shared storage uses the normal retained extraction at runtime.
+# Bound both directions of the local proof; each candidate costs at most
+# this many preceding and following instructions, independent of body size.
+let CELL_RESTORE_WINDOW = 48
+
 rec RestoreSource(root: i64, path: Array[i64])
 
-def restore_source(function: Function, flows: Array[Flow], table: TypeTable, first: i64, pc: i64, input: i64) -> RestoreSource
+def restore_source(function: Function, flows: Array[Flow], first: i64, pc: i64, input: i64) -> RestoreSource
 	if borrow_owner(function.borrows, input) < 0
 		return RestoreSource(input, [])
 	let definition = range_definition(flows, first, pc, input)
@@ -5728,62 +5748,55 @@ def restore_source(function: Function, flows: Array[Flow], table: TypeTable, fir
 		return RestoreSource(-1, [])
 	let instruction = function.body.instructions[!definition]
 	let tag = Instruction.index(instruction)
-	if tag != Instruction.index(BorrowCopy) and tag != Instruction.index(BorrowField) and tag != Instruction.index(BorrowPath)
+	if tag != Instruction.index(BorrowCopy) and not field_loan(instruction)
 		return RestoreSource(-1, [])
-	let site = loan_site(instruction, [], function.types, table)
-	if borrow_owner(function.borrows, site.source) >= 0
+	# Verified direct input is the projection source; never infer aliasing
+	# from a retained snapshot or use the independent audit-site decoder.
+	let root = slot_at(flows[!definition].inputs, 0)
+	if borrow_owner(function.borrows, root) >= 0
 		return RestoreSource(-1, [])
-	return RestoreSource(site.source, site.path)
+	return RestoreSource(root, projection_path(instruction))
 
-def restoring_store(instruction: Instruction, source: RestoreSource, index: i64, cell: i64) -> bool
+# Use the decoded direct operands and ownership effects, not a second
+# interpretation of operand-position transfer metadata. Only the storage
+# path and field update kind require the instruction payload.
+def restoring_store(instruction: Instruction, flow: Flow, source: RestoreSource, index: i64, cell: i64) -> bool
 	let tag = Instruction.index(instruction)
 	if tag != Instruction.index(ArraySet) and tag != Instruction.index(FieldUpdate)
 		return false
-	match instruction
-		ArraySet(input, key, item, take_item)
-			return len(source.path) == 0 and input == source.root and key == index and item == cell and take_item
-		FieldUpdate(record, path, kind, key, value, takes)
-			return record == source.root and same_storage_path(path, source.path) and key == index and value == cell and FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace) and len(taken_positions(takes)) == 1
-		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat
-			return false
-
-# The verified field update may replace, append or insert at the leaf.
-# Only its nonreceiver operands may be consumed.
-def cell_update(instruction: Instruction, cell: i64) -> bool
-	let tag = Instruction.index(instruction)
-	if tag != Instruction.index(FieldUpdate) and tag != Instruction.index(ArraySet)
+	if flow.direct_inputs != 3 or slot_count(flow.consumed) != 1 or slot_at(flow.consumed, 0) != cell
+		return false
+	if slot_at(flow.inputs, 0) != source.root or slot_at(flow.inputs, 1) != index or slot_at(flow.inputs, 2) != cell
 		return false
 	if tag == Instruction.index(ArraySet)
-		return mutation_slot(instruction) == cell
+		return len(source.path) == 0
 	match instruction
 		FieldUpdate(record, path, kind, key, value, takes)
-			return record == cell
-		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat
+			return same_storage_path(path, source.path) and FieldUpdateKind.index(kind) == FieldUpdateKind.index(FieldReplace)
+		ArraySet | ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat
 			return false
 
-# A consuming growth writes back to its own initialized receiver slot.
-# The raw verifier checks the receiver transfer and nonaliasing operands.
-def cell_growth(instruction: Instruction, cell: i64) -> bool
-	let tag = Instruction.index(instruction)
-	if tag != Instruction.index(ArrayAppendTake) and tag != Instruction.index(DictInsertTake)
-		return false
-	match instruction
-		ArrayAppendTake(dst, input, item, take_item)
-			return dst == cell and input == cell
-		DictInsertTake(dst, input, key, value, takes)
-			return dst == cell and input == cell
-		ForeignCall | EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | FieldArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ReturnTake | OptionalDefaultTake | StringConcatMany | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity | StringFormat | FieldUpdate
-			return false
+# Restrict mutations to the known leaf operations. The verifier establishes
+# their receiver as direct operand zero and the exact transferred credits.
+def cell_growth(tag: i64, flow: Flow, cell: i64) -> bool
+	return (tag == Instruction.index(ArrayAppendTake) or tag == Instruction.index(DictInsertTake)) and flow.dst == cell and slot_at(flow.inputs, 0) == cell and contains_flow_slot(flow.consumed, cell)
 
-# String temporaries may be constructed, copied and released locally. No
-# calls or aggregate moves are admitted while a cell is absent.
-def restoration_string_work(instruction: Instruction, flow: Flow, types: Array[i64], cleanup_only: bool) -> bool
-	let tag = Instruction.index(instruction)
+# This is intentionally a whitelist: decoded slot effects alone cannot
+# establish that an operation has no external observation or control effect.
+# Before the first mutation, admit local string/record staging and cleanup;
+# after it, only string cleanup is permitted. The caller checks all operands.
+def restoration_local_work(tag: i64, flow: Flow, types: Array[i64], table: TypeTable, updated: bool) -> bool
 	if tag == Instruction.index(Drop) or tag == Instruction.index(Clear)
-		return slot_count(flow.consumed) == 1 and types[!slot_at(flow.consumed, 0)] == TYPE_STRING
-	if cleanup_only or flow.dst < 0 or types[!flow.dst] != TYPE_STRING
+		return not updated or (slot_count(flow.consumed) == 1 and types[!slot_at(flow.consumed, 0)] == TYPE_STRING)
+	if updated
 		return false
-	return tag == Instruction.index(StringConstant) or tag == Instruction.index(StringConcat) or tag == Instruction.index(StringConcatMany) or tag == Instruction.index(Dup) or tag == Instruction.index(DupInit) or tag == Instruction.index(Move) or tag == Instruction.index(MoveInit)
+	if tag == Instruction.index(MakeRecord) or tag == Instruction.index(CopyRecord) or tag == Instruction.index(ReadField)
+		return true
+	if tag == Instruction.index(Dup) or tag == Instruction.index(DupInit) or tag == Instruction.index(Move) or tag == Instruction.index(MoveInit)
+		return flow.dst >= 0 and (types[!flow.dst] == TYPE_STRING or is_record_storage(table, types[!flow.dst]))
+	if tag == Instruction.index(StringConstant) or tag == Instruction.index(StringConcat) or tag == Instruction.index(StringConcatMany)
+		return flow.dst >= 0 and types[!flow.dst] == TYPE_STRING
+	return false
 
 # An owned record/array extraction can contain a balanced indexed
 # extraction, directly or through a local field loan of the active cell.
@@ -5811,9 +5824,9 @@ def cell_restore_groups(function: Function, flows: Array[Flow], blocks: BlockBou
 			first = blocks.starts[!block]
 			end = blocks.starts[!block + 1]
 		# Bound the analysis and reject borrowed roots or ambiguous origins.
-		if pc - first > 48
-			first = pc - 48
-		let source = restore_source(function, flows, table, first, pc, input)
+		if pc - first > CELL_RESTORE_WINDOW
+			first = pc - CELL_RESTORE_WINDOW
+		let source = restore_source(function, flows, first, pc, input)
 		if source.root < 0 or source.root == cell or borrow_owner(function.borrows, source.root) >= 0
 			continue
 		var cells = [cell]
@@ -5823,36 +5836,37 @@ def cell_restore_groups(function: Function, flows: Array[Flow], blocks: BlockBou
 		var pending_path = Array[i64]()
 		var depth = 0
 		var updated = false
-		if end > pc + 49
-			end = pc + 49
+		var restoring = false
+		if end > pc + CELL_RESTORE_WINDOW + 1
+			end = pc + CELL_RESTORE_WINDOW + 1
 		for j in pc + 1..end
 			let instruction = code[!j]
 			let tag = Instruction.index(instruction)
 			let active = cells[!depth]
+			let flow = flows[!j]
 			if depth == 0
-				if restoring_store(instruction, source, index, cell)
+				if restoring_store(instruction, flow, source, index, cell)
 					if updated
 						result = result.append(CellRestore(pc, source.root))
 					break
-			elif restoring_store(instruction, sources[!depth], keys[!depth], active)
+			elif restoring_store(instruction, flow, sources[!depth], keys[!depth], active)
 				if not updated
 					break
 				depth -= 1
+				restoring = true
 				continue
-			let flow = flows[!j]
-			let growth = cell_growth(instruction, active)
+			let growth = cell_growth(tag, flow, active)
 			if flow.dst == input or flow.dst == source.root or (contains_slot(cells, flow.dst) and not growth) or contains_slot(keys, flow.dst)
 				break
 			if flow.dst >= 0 and borrow_owner(function.borrows, flow.dst) >= 0
 				# Admit exactly one direct array field loan from the current
 				# extracted cell. Only the matching nested read may use it.
-				if updated or pending_loan >= 0 or (tag != Instruction.index(BorrowField) and tag != Instruction.index(BorrowPath))
+				if updated or pending_loan >= 0 or not field_loan(instruction)
 					break
-				let site = loan_site(instruction, [], function.types, table)
-				if site.source != active or not is_array(table, function.types[!flow.dst])
+				if slot_at(flow.inputs, 0) != active or not is_array(table, function.types[!flow.dst])
 					break
 				pending_loan = flow.dst
-				pending_path = site.path
+				pending_path = projection_path(instruction)
 				continue
 			let nested_loan_read = pending_loan >= 0 and tag == Instruction.index(ArrayRead) and range_op(instruction).a == pending_loan
 			var safe = true
@@ -5860,16 +5874,21 @@ def cell_restore_groups(function: Function, flows: Array[Flow], blocks: BlockBou
 				let operand = slot_at(flow.inputs, k)
 				if operand == input or operand == source.root or (borrow_owner(function.borrows, operand) >= 0 and not (nested_loan_read and operand == pending_loan)) or (operand != active and contains_slot(cells, operand))
 					safe = false
+			# Clear has a consumed operand but no direct read. Check consumes
+			# independently: an absent parent or active cell must not be
+			# cleared, dropped or transferred during local staging.
+			for k in 0..slot_count(flow.consumed)
+				let operand = slot_at(flow.consumed, k)
+				if operand == input or operand == source.root or borrow_owner(function.borrows, operand) >= 0 or contains_slot(keys, operand) or (contains_slot(cells, operand) and not (growth and operand == active))
+					safe = false
 			if not safe
 				break
 			if tag == Instruction.index(Nop)
 				continue
-			if restoration_string_work(instruction, flow, function.types, updated)
+			if restoration_local_work(tag, flow, function.types, table, updated)
 				continue
-			if updated
-				break
-			if cell_update(instruction, active) or growth
-				if pending_loan >= 0 or slot_at(flow.inputs, 0) != active
+			if ((tag == Instruction.index(FieldUpdate) or tag == Instruction.index(ArraySet)) and slot_at(flow.inputs, 0) == active) or growth
+				if restoring or pending_loan >= 0
 					break
 				var local = true
 				for k in 1..slot_count(flow.inputs)
@@ -5883,6 +5902,10 @@ def cell_restore_groups(function: Function, flows: Array[Flow], blocks: BlockBou
 					break
 				updated = true
 				continue
+			# Consecutive leaf mutations are safe, but do not open a new
+			# extraction or admit new general work once writeback has begun.
+			if updated
+				break
 			if slot_count(flow.consumed) != 0
 				break
 			if tag == Instruction.index(FieldArrayRead) or tag == Instruction.index(ArrayRead)
@@ -5929,7 +5952,7 @@ def conditional_start(function: Function, flows: Array[Flow], predecessors: Arra
 		let tag = Instruction.index(code[!pc])
 		if tag == Instruction.index(DictNext) or tag == Instruction.index(ShortCircuit) or tag == Instruction.index(Jump)
 			break
-		if flow.dst == root or mutation_slot(code[!pc]) == root or contains_flow_slot(flow.consumed, root)
+		if storage_changed(code[!pc], flow, root)
 			break
 		first = pc
 	return first

@@ -41,6 +41,28 @@ def variant_program(n, shared, child_size, kind):
     if kind == 'record':
         return program(n, shared, child_size), f'{n + 2}\n7\n8\n'.encode() + (b'2\n' if shared else b'')
     snapshot = '\tlet saved = a\n' if shared else ''
+    if kind == 'managed-scatter':
+        text, _ = variant_program(n, shared, child_size, 'scatter')
+        text = text.replace('y: i64', 'y: string').replace('Row(j, j+1)', 'Row(j, "old")').replace('Row(k, k+1)', 'Row(k, "new")')
+        return text, f'{n-1}\nnew\n'.encode() + (b'1\nold\n' if shared else b'')
+    if kind == 'scatter':
+        verify = '\tprint(saved[!0].rows[!1].x)\n\tprint(saved[!0].rows[!1].y)\n' if shared else ''
+        text = f'''rec Row(x: i64, y: i64)
+rec Box(rows: SoA[Row])
+def make_rows() -> SoA[Row]
+	var rows = SoA[Row]()
+	for j in 0..{child_size}
+		rows = rows.append(Row(j, j+1))
+	return rows
+def main() -> i64
+	var a = [Box(make_rows())]
+{snapshot}	for k in 0..{n}
+		a[!0].rows[!1] = Row(k, k+1)
+	print(a[!0].rows[!1].x)
+	print(a[!0].rows[!1].y)
+{verify}	return 0
+'''
+        return text, f'{n-1}\n{n}\n'.encode() + (b'1\n2\n' if shared else b'')
     if kind in ('field-append', 'field-insert'):
         field = 'values' if kind == 'field-append' else 'mapping'
         value_type = 'Array[i64]' if field == 'values' else 'Dict[i64, i64]'
@@ -144,7 +166,7 @@ def main():
     parser.add_argument('--size', type=int, default=1000000)
     parser.add_argument('--repeats', type=int, default=9)
     parser.add_argument('--child-size', type=int, default=4, help='number of cells in the updated inner array')
-    parser.add_argument('--kind', choices=('record', 'deep', 'managed', 'mixed', 'append', 'insert', 'direct-append', 'direct-insert', 'field-append', 'field-insert'), default='record')
+    parser.add_argument('--kind', choices=('record', 'deep', 'managed', 'mixed', 'append', 'insert', 'direct-append', 'direct-insert', 'field-append', 'field-insert', 'scatter', 'managed-scatter'), default='record')
     parser.add_argument('--json', type=Path, required=True)
     args = parser.parse_args()
     if not 1 <= args.size <= 2**31 or args.repeats < 1 or not 4 <= args.child_size <= 2**31:

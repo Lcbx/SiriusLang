@@ -524,11 +524,20 @@ array or dictionary cell out of unique parent storage, using the existing owned 
 slot, when a verified single-block sequence restores it to the same unchanged
 index and storage path with a consuming writeback. The bounded proof admits
 scalar and string reads of the extracted value, local scalar arithmetic,
-string construction/concatenation and ownership cleanup, and one leaf
-update: indexed replacement, a verified field append/insert, or a consuming
-array append/dictionary insert with the same extracted receiver and destination
-slot. The leaf may consume nonreceiver operands, including owned dictionary
-keys and values. Only self-growth may consume and reinitialize the receiver.
+string construction/concatenation and ownership cleanup, and consecutive leaf
+updates: indexed replacements, verified field appends/inserts, or consuming
+array appends/dictionary inserts with the same extracted receiver and destination
+slot. Local inline record construction, copying, field staging, explicit record
+ownership transfers and cleanup are permitted before the first update, including
+managed fields. Direct reads, destinations and consumes must avoid absent parents,
+protected indices and borrowed operands; consuming the active extracted cell is
+allowed only for verified self-growth or exact restoration. This covers both
+numeric and managed SoA row scatter without a special SoA rule. Each leaf update
+may consume nonreceiver operands, including owned dictionary keys and values.
+Only self-growth may consume and reinitialize the receiver. No new extraction
+or general local computation is admitted after
+the first mutation, and no further leaf mutation is admitted after reverse
+writeback begins.
 Balanced indexed extractions can nest: the proof tracks enclosing cells,
 root-relative field paths and indices and requires their consuming restorations
 in reverse order. A direct loan of an active owned cell's array field may be
@@ -540,6 +549,21 @@ and alternate control-flow entries retain ordinary extraction. The initial
 extraction can likewise use a direct loan from an owned record field when the
 writeback path matches; borrowed roots and more general managed computations
 retain the existing fallback.
+Restoration and borrow canonicalization share physical projection decoding
+from verified direct inputs and field selectors; restoration does not use
+loan-audit metadata. Writeback and self-growth use decoded direct operands
+and consumed slots, not a second interpretation of ownership flags.
+A separate operation whitelist excludes effects that slot reads and writes
+alone cannot describe. The proof scans at most 48 instructions in either
+direction within a basic block; doubling the limit found no additional
+eligible extraction in the indexed-update benchmarks or compiler source
+graph. Exact storage identity includes the root slot and full
+field path. It must not be confused with extent equivalence (SoA sibling
+columns have equal lengths but independent ownership). Loan stability and
+conditional bounds proofs share root invalidation on definition, consume or
+in-place mutation; loop extent proofs separately admit length-preserving cell
+replacement. Lexical exits and secondary dictionary cursor writes retain their
+analysis-specific checks.
 The runtime checks parent uniqueness and bounds, clears the moved cell with a
 typed zero value, and otherwise retains the ordinary copying path. The
 existing inner write and outer taking store handle child CoW and restoration.
@@ -554,7 +578,9 @@ measure direct three-level updates, managed replacements and mixed field/index
 paths; `--kind append` and `--kind insert` measure nested field collection
 growth, and `--kind direct-append` / `--kind direct-insert` measure direct
 indexed collection growth. `--kind field-append` / `--kind field-insert`
-measure direct indexed growth with a record-field parent.
+measure direct indexed growth with a record-field parent. `--kind scatter`
+and `--kind managed-scatter` measure multiple ordinary field replacements during
+nested numeric and string-bearing row scatter, respectively.
 Source lowering shares the inline-field suffix representation (root, root-first
 selectors and leaf-first projection nodes) between checked field reads and
 indexed replacements. Fused growth and replacement share exact reverse
