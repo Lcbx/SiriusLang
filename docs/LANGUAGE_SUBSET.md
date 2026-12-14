@@ -214,12 +214,16 @@ Type variables are inferred from concrete arguments, including nested `Array`,
 agree on canonical type identity. Type parameters may occur in local type
 annotations and existing typed constructors. They do not escape the defining
 function or become runtime values. Named generic functions may infer their
-result, and every named parameter must occur in an argument annotation.
-Omitted annotations are still allowed independently; unannotated
-structural access, e.g. `def tail_length(animal) -> f64`, works with distinct
-record layouts containing a suitable field. Explicit type arguments, context-free
-generic function values, generic records and inference of empty untyped array arguments
-from other arguments are not implemented. See
+result. Direct calls can supply all named parameters explicitly, in declaration
+order, including through an import alias (`Utility.pair[i64](1, 2)`). Parameters
+used only in the result or body require an explicit list. Explicit types must
+agree with argument patterns and provide context for array/record literals and
+function references. Omitted annotations are still allowed independently;
+unannotated structural access, e.g. `def tail_length(animal) -> f64`, works with
+distinct record layouts containing a suitable field. Partial explicit lists,
+explicit type arguments on method syntax or standalone function references,
+result-context inference, generic records and inference of empty untyped array
+arguments from other arguments are not implemented. See
 [`tests/test_rewrite_named_generics.py`](../tests/test_rewrite_named_generics.py).
 
 For functions without a return annotation, the concrete checker infers the
@@ -341,6 +345,113 @@ The rewrite compiler sources use direct label calls with typed contexts,
 including typed local bindings before enum reassignment for compatibility
 with the original bootstrap. This does not change payload-bearing union
 construction.
+
+`len(Color)` produces a compile-time `i64` constant (3 above), while
+`Color.values()` returns an ordinary `Array[Color]` in declaration order.
+For example, `for c in Color.values()` visits each tag once. The result is
+constructed using the normal array path and supports CoW snapshots; static
+array backing is not implemented. `len(Distance)` similarly counts the
+alternatives of a payload-bearing union, but `Distance.values()` is invalid.
+Exported types support `len(Alias.Color)` and `Alias.Color.values()`.
+An in-scope value shadows a type name in `len`, including a local record
+that shadows an import alias. A concrete generic type parameter may also
+be used as the direct operand of `len`. Type names are not general runtime
+values, and enum instances are not valid length operands. `values` is
+reserved as an enum label. Module-level integer constant declarations
+still accept only their existing restricted initializers, not `len(Type)`.
+Derived enum types can select qualified labels and combine or subtract sets
+from a single canonical parent enum:
+
+```sirius
+enum Royals
+	King
+	Queen
+	Prince
+	Princess
+let Children = Royals.Princess | Royals.Prince
+let Adults = Royals - Children
+let KingOnly = Adults - Adults.Queen
+let Everyone = Children | Adults
+```
+
+The result uses the parent's declaration order, with fresh dense zero-based
+tags. Repeated selections of the same label are deduplicated. Subtraction is
+binary; an absent label or an empty result is an error. Singleton derived
+enums are valid. Subsets may refer to earlier aliases, including exported
+aliases through imports. They do not introduce new unqualified constructors:
+use `Children.Prince()`, not `Prince()` (which still constructs `Royals`).
+Ordinary enum operations (`len`, `index`, `values`, individual-label `match`,
+aggregates and generic specialization) apply unchanged. Runtime type identity
+remains the ordered label sequence. A declaration-only root map preserves the
+parent across imported aliases, even when structurally identical subsets come
+from different parents. Set operands with different canonical parents are
+rejected, even if they have disjoint labels. The syntax requires a set
+operator; a lone qualified name still denotes a module constant reference.
+The same set operators work on subsets of a canonical payload-bearing union,
+including singleton derived unions. Each selected alternative retains its
+parent's exact payload descriptor and declared binding order. Imported and
+re-exported union subsets retain pattern metadata without exposing private
+record constructors. Subsets sharing one parent may contain different payload
+shapes, but a given label's payload type cannot change.
+
+Whole-subset patterns match the intersection with the subject's alternatives:
+
+```sirius
+def classify(value: Royals) -> i64
+	match value
+		Children(child)
+			return Children.index(child)
+		Adults
+			return -1
+```
+
+A subset arm without a binder tests only membership. `Children(child)` binds
+an immutable value with the named subset's type and local tags. For a union,
+the corresponding payload is preserved (ordinary value/CoW semantics). Use
+nested matching to destructure that value. Subset arms can be combined with
+`|` for tag-only matching; a narrowed-value binder requires a single subset
+pattern. Duplicate coverage, non-exhaustive matches, disjoint patterns and
+unrelated or ambiguous parent origins are rejected. Qualified alternatives can
+refer to a parent-sharing type that contains the label. Unqualified label names
+retain precedence over whole type names. If several visible aliases associate
+a subject's structural descriptor with different roots, the compiler rejects
+whole-subset patterns rather than inferring an origin. Tag-only subset matching
+uses ordinary `TagTest`/`TagAny` MIR; bound subset values use existing branches,
+constants, field reads, record construction and union construction.
+
+Named generic type parameters can be used as whole-subset patterns. A
+parameter used in an unqualified pattern takes precedence over an alternative
+with the same spelling. A tag-only `S-T` (including repeated subtraction)
+resolves at specialization using the declaration set rules, rejecting empty
+sets and subtraction of absent labels. Tag-only `|` groups composed of type
+operands and containing a type parameter resolve as set unions, deduplicating
+labels within that arm. Ordinary grouped constructor patterns retain their
+existing duplicate and binding rules. No temporary type or runtime set is
+created for a tag-only expression. For example, the standard library provides
+[`Std.Types.narrow`](../stdlib/Std/Types.sirius):
+
+```sirius
+export def narrow[S, T](value: S) -> Optional[T]
+	match value
+		T(narrowed)
+			return T?(narrowed)
+		S-T
+			return T?()
+```
+
+Call `N.narrow[Royals, Children](royal)` after importing `Std.Types alias N`.
+The target must be a nonempty proper subset of the source with the same parent
+and exact corresponding payload types. For generic patterns, parent origins
+are tracked by canonical type ID across the entire linked source graph, so
+conflicting origins for a structural descriptor are conservatively rejected
+even if the aliases are private to distinct modules. This permits specialization
+in a module that cannot name the concrete types without changing structural
+identity. Mixed operator expressions, compound set-expression bindings,
+qualified generic constructor patterns outside set expressions remain unsupported.
+Cross-parent set operations and implicit subset widening are excluded by design.
+Explicit reconstruction through matching is available; integer-to-enum
+conversion is not implemented.
+
 Record-based labeled unions support ordered alternatives and explicit
 `Union.Label(record)` construction:
 
@@ -485,7 +596,7 @@ ownership to the caller. Duplicate declarations, invalid arguments and mismatche
 returns fail during checking.
 `main` must remain `main() -> i64`; definitions of the builtins `len`, `str`,
 `print` and `eprint` are reserved. Calls are currently expressions; standalone
-call statements are not yet supported. Checked IR carries a shared `IR.TypeTable`:
+call statements are not yet supported. Checked IR carries a shared `Types.TypeTable`:
 type IDs index canonical descriptors, and an `Optional` descriptor contains its
 payload type ID. Interning reuses equivalent types, including nested optionals;
 there is no separate `OptionalI64` kind or optional bit in a type ID. Verification
@@ -526,7 +637,18 @@ types. The root must be a mutable local, not a function parameter or `let`.
 Field/index paths such as `outer.inner.text`, `outer.inner.values[!i]` and
 `records[!i].inner.text` update copied intermediate values and write them back
 to the root. Index expressions are evaluated once; compound assignments read
-the selected element before evaluating the right-hand side. Fields are updated in the
+the selected element before evaluating the right-hand side. Compound dot-call
+assignment (`target .= method(args).other()`) uses the same path machinery.
+It supports built-in collection/string methods and ordinary functions in the
+same module whose first parameter is named `this`, including generic functions
+in module compilation. Ordinary value-receiver dot calls use the same call
+resolution; built-in method spellings retain priority. The final result must
+have exactly the target's canonical type, without implicit injection or
+rewrapping. Destructuring targets, imported extension-method lookup and direct
+function-valued field calls are not supported. An ordinary extension call
+conflicting with a function-valued field is rejected. Run
+`python tests/test_rewrite_dot_assignment.py` for evaluation order, types,
+checked paths, ownership and CoW regressions. Fields are updated in the
 binding's owned record slot, with retain/release for replaced strings, arrays, and
 nested record values. Other copies retain their previous values. Nested
 records, strings and arrays preserve snapshots across copies, calls,
@@ -736,7 +858,12 @@ is visible after the statement; its annotation describes the unwrapped payload t
 `f"...${expression}..."` and `f'...${expression}...'` evaluate embedded
 expressions once from left to right and insert their `str` representation.
 Nested interpolation, quoted strings and ordinary expressions work inside `${}`;
-`\${` escapes the marker. Other braces/dollars and ordinary strings stay literal.
+`\${` escapes the marker in both ordinary and interpolated strings. Other
+braces/dollars stay literal. Unescaped `${` in an ordinary string stays literal
+but emits a compile-time warning with its source location, including inside an
+interpolation expression. Pass `--warnings-as-errors` before other
+compiler flags to reject such markers (also in module checking and dependencies).
+Comments and raw native blocks are unaffected.
 Expressions retain the surrounding scope and original source positions. Strings
 remain single-line, without inline format specifiers. Interpolation lowers to
 formatting and ordinary string concatenation, with the same ownership rules.

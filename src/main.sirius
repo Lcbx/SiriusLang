@@ -2,6 +2,7 @@ import emit_c alias Emit
 import modules alias Modules
 import lower alias Lower
 import ir alias IR
+import parser alias Parser
 
 let EXIT_COMPILE_ERROR = 1
 let EXIT_IO_OR_USAGE_ERROR = 2
@@ -13,14 +14,39 @@ def emit_policy(raw: IR.Module, policy: string, loan_audit: bool, slot_audit: bo
 	let reuse = policy == "--reuse-slots" or policy == "--compile-modules-reuse-slots" or policy == "--combined-reuse" or policy == "--compile-modules-combined-reuse"
 	return Emit.emit_mode_with_escape(raw, not (conservative or scope), scope or combined, reuse, loan_audit, slot_audit, escape_report, static_literals)
 
+# Warnings belong to the driver, not to the pure parser/lowering APIs.
+def report_plain_strings(parsed: Parser.State, name: string, strict: bool) -> bool
+	if parsed.error != ""
+		return true
+	let markers = Parser.plain_string_markers(parsed)
+	var prefix = "WARNING "
+	if strict
+		prefix = "ERROR "
+	for marker in markers
+		eprint(f"${prefix}${name}:${marker.line}:${marker.column}: unescaped interpolation marker in plain string; use an f-string or escape the marker")
+	return not strict or len(markers) == 0
+
+def report_module_warnings(graph: Modules.Graph, strict: bool) -> bool
+	var valid = true
+	for unit in graph.units
+		if not report_plain_strings(unit.parsed, unit.name, strict)
+			valid = false
+	return valid
+
 def main() -> i64
 	var args = arguments()
+	let strict_warnings = len(args) > 1 and args[!1] == "--warnings-as-errors"
+	if strict_warnings
+		let original = args
+		args = [original[!0]]
+		for i in 2..len(original)
+			args .= append(original[!i])
 	let static_literals = len(args) > 1 and args[!1] == "--static-literals"
 	if static_literals
 		let original = args
 		args = [original[!0]]
 		for i in 2..len(original)
-			args = args.append(original[!i])
+			args .= append(original[!i])
 	let loan_audit = len(args) > 1 and args[!1] == "--loan-audit"
 	let slot_audit = len(args) > 1 and args[!1] == "--slot-audit"
 	let escape_report = len(args) > 1 and args[!1] == "--escape-report"
@@ -28,11 +54,13 @@ def main() -> i64
 		let original = args
 		args = [original[!0]]
 		for i in 2..len(original)
-			args = args.append(original[!i])
+			args .= append(original[!i])
 	if not static_literals and not loan_audit and not slot_audit and not escape_report and len(args) == 4 and args[!1] == "--check-modules"
 		let graph = Modules.load(args[!2], args[!3])
 		if graph.error != ""
 			eprint("ERROR " + graph.error)
+			return EXIT_COMPILE_ERROR
+		if not report_module_warnings(graph, strict_warnings)
 			return EXIT_COMPILE_ERROR
 		for unit in graph.units
 			print(unit.name)
@@ -42,17 +70,19 @@ def main() -> i64
 		if graph.error != ""
 			eprint("ERROR " + graph.error)
 			return EXIT_COMPILE_ERROR
+		if not report_module_warnings(graph, strict_warnings)
+			return EXIT_COMPILE_ERROR
 		let raw = Lower.lower_units(graph.units)
 		let result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report, static_literals)
 		if result.error != ""
-			eprint("ERROR " + str(result.line) + ": " + result.error)
+			eprint(f"ERROR ${result.line}: ${result.error}")
 			return EXIT_COMPILE_ERROR
 		if not write_text(args[!4], result.code)
 			eprint("cannot write output: " + args[!4])
 			return EXIT_IO_OR_USAGE_ERROR
 		return 0
 	if len(args) != 3 and not (len(args) == 4 and (args[!1] == "--reuse-slots" or args[!1] == "--early-drops" or args[!1] == "--scope-drops" or args[!1] == "--conservative-ownership" or args[!1] == "--combined-drops" or args[!1] == "--combined-reuse"))
-		eprint("usage: rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] [--conservative-ownership or --scope-drops or --early-drops or --reuse-slots or --combined-drops or --combined-reuse] input.sirius output.c | rewrite --check-modules source-root Entry | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-conservative-ownership source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-reuse-slots source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-early-drops source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-scope-drops source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-drops source-root Entry output.c | rewrite [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-reuse source-root Entry output.c")
+		eprint("usage: rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] [--conservative-ownership or --scope-drops or --early-drops or --reuse-slots or --combined-drops or --combined-reuse] input.sirius output.c | rewrite [--warnings-as-errors] --check-modules source-root Entry | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-conservative-ownership source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-reuse-slots source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-early-drops source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-scope-drops source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-drops source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-reuse source-root Entry output.c")
 		return EXIT_IO_OR_USAGE_ERROR
 	var offset = 0
 	if len(args) == 4
@@ -61,9 +91,12 @@ def main() -> i64
 	var policy = ""
 	if offset == 1
 		policy = args[!1]
-	let result = emit_policy(Lower.lower(contents), policy, loan_audit, slot_audit, escape_report, static_literals)
+	let parsed = Parser.parse(contents)
+	if not report_plain_strings(parsed, args[!1 + offset], strict_warnings)
+		return EXIT_COMPILE_ERROR
+	let result = emit_policy(Lower.lower_parsed(parsed), policy, loan_audit, slot_audit, escape_report, static_literals)
 	if result.error != ""
-		eprint("ERROR " + str(result.line) + ": " + result.error)
+		eprint(f"ERROR ${result.line}: ${result.error}")
 		return EXIT_COMPILE_ERROR
 	if not write_text(args[!2 + offset], result.code)
 		eprint("cannot write output: " + args[!2 + offset])

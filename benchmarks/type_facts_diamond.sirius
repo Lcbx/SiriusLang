@@ -1,13 +1,14 @@
 import ir alias IR
+import types alias Types
 
 def main() -> i64
-	let scalar = IR.intern_record(IR.initial_types(), [IR.RecordField("n", IR.TYPE_I64)])
+	let scalar = Types.intern_record(Types.initial_types(), [Types.RecordField("n", Types.TYPE_I64)])
 	var table = scalar.table
 	var id = scalar.id
 	for level in 0..20
-		let record = IR.intern_record(table, [IR.RecordField("left", id), IR.RecordField("right", id)])
+		let record = Types.intern_record(table, [Types.RecordField("left", id), Types.RecordField("right", id)])
 		table = record.table
 		id = record.id
-	if IR.verify_types(table) != "" or IR.has_managed_children(table, id)
+	if Types.verify_types(table) != "" or Types.has_managed_children(table, id)
 		return 1
 	return 0

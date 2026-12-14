@@ -15,7 +15,7 @@ from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, r
 from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import DRIVERS, SOURCE
+from rewrite_paths import MODULES, DRIVERS
 from test_rewrite_array_layout import POLICIES
 from test_support import run_command
 
@@ -197,7 +197,7 @@ def main():
         assert not native(PARTIAL_EXPECTED)
         check_slots(slot, plain)
 
-    driver = cache.rewrite_driver('invoke-take-ir', DRIVERS/'invoke_take_ir.sirius', extra_modules=(SOURCE/'ir.sirius',))
+    driver = cache.rewrite_driver('invoke-take-ir', DRIVERS/'invoke_take_ir.sirius', extra_modules=MODULES)
     result = run_command([driver], capture_output=True, timeout=30)
     assert (result.returncode, result.stdout, result.stderr) == (0, b'', b''), result
     print('PASS dynamic fold CoW, mixed targets, dispatcher roots and loans, partial transfers, snapshots and malformed MIR')

@@ -1,18 +1,19 @@
 import ir alias IR
+import types alias Types
 import emit_c alias Emit
 
 # A matching wrapper name and signature alone do not prove that the
 # callee can safely execute as an ownership-consuming numeric kernel.
 def main() -> i64
-	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", IR.TYPE_I64)])
-	let soa = IR.intern_soa(row.table, row.id)
-	let array = IR.find_array(soa.table, IR.TYPE_I64)
+	let row = Types.intern_record(Types.runtime_types(), [Types.RecordField("a", Types.TYPE_I64)])
+	let soa = Types.intern_soa(row.table, row.id)
+	let array = Types.find_array(soa.table, Types.TYPE_I64)
 	let callee = IR.owned_function("not_kernel", IR.plain_program([IR.Return(0)], 1, "", 0), [array], array, [array])
 	let body: Array[IR.Instruction] = [IR.ReadField(1, 0, 0, false), IR.Call(2, 0, [1], IR.NoTransfer()), IR.SetField(0, 0, 2, false), IR.Return(0)]
 	let wrapper = IR.owned_function("column_region", IR.plain_program(body, 3, "", 0), [soa.id], soa.id, [soa.id, array, array])
-	let record = IR.intern_record(soa.table, [IR.RecordField("a", array)])
+	let record = Types.intern_record(soa.table, [Types.RecordField("a", array)])
 	let record_wrapper = IR.owned_function("column_region", IR.plain_program(body, 3, "", 0), [record.id], record.id, [record.id, array, array])
-	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let raw = IR.plain_module([callee, wrapper, record_wrapper, entry], 3, record.table, "", 0)
 	let result = Emit.emit_mode(raw, false, false, false, false, false)
 	if result.error != ""

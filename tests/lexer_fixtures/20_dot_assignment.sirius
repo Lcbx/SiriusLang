@@ -1,0 +1,3 @@
+a.=append(1)
+for i in 0..2
+	a[!i].field .= move(1.0, 2.0)

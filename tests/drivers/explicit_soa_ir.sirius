@@ -1,43 +1,46 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_rewrite alias Rewrite
+import types alias Types
 
 # The logical descriptor and operand rules must not depend on the C layout.
-def checked(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> string
-	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.verify_module(IR.plain_module([f], 0, table, "", 0))
+def checked(table: Types.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> string
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
+	return Layout.verify_module(IR.plain_module([f], 0, table, "", 0))
 
 # Inline physical layout must not imply logical compatibility or permit a
 # growing field path through a constrained aggregate.
 def check_storage_classification() -> i64
-	let i = IR.TYPE_I64
-	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("mass", i)])
-	let soa = IR.intern_soa(row.table, row.id)
-	let columns = IR.intern_record(soa.table, IR.storage_fields(soa.table, soa.id))
-	let empty = IR.intern_record(columns.table, [])
-	let holder = IR.intern_record(empty.table, [IR.RecordField("ordinary", columns.id), IR.RecordField("packed", soa.id)])
-	let optional = IR.intern_optional(holder.table, soa.id)
-	let dict = IR.intern_dict(optional.table, i, soa.id)
-	let callable = IR.intern_function(dict.table, [soa.id], i)
-	let variants = IR.intern_union(callable.table, [IR.RecordField("One", row.id), IR.RecordField("Two", empty.id)])
-	let labels = IR.intern_enum(variants.table, ["One", "Two"])
+	let i = Types.TYPE_I64
+	let row = Types.intern_record(Types.runtime_types(), [Types.RecordField("mass", i)])
+	let soa = Types.intern_soa(row.table, row.id)
+	let columns = Types.intern_record(soa.table, Types.storage_fields(soa.table, soa.id))
+	let empty = Types.intern_record(columns.table, [])
+	let holder = Types.intern_record(empty.table, [Types.RecordField("ordinary", columns.id), Types.RecordField("packed", soa.id)])
+	let optional = Types.intern_optional(holder.table, soa.id)
+	let dict = Types.intern_dict(optional.table, i, soa.id)
+	let callable = Types.intern_function(dict.table, [soa.id], i)
+	let variants = Types.intern_union(callable.table, [Types.RecordField("One", row.id), Types.RecordField("Two", empty.id)])
+	let labels = Types.intern_enum(variants.table, ["One", "Two"])
 	let table = labels.table
-	let column = IR.find_array(table, i)
-	if IR.verify_types(table) != ""
+	let column = Types.find_array(table, i)
+	if Types.verify_types(table) != ""
 		return 70
 	for type in [row.id, soa.id, columns.id, empty.id, holder.id]
-		if not IR.is_record_storage(table, type)
+		if not Types.is_record_storage(table, type)
 			return 71
-	for type in [IR.NO_TYPE, len(table.entries), i, IR.TYPE_BOOL, IR.TYPE_F64, IR.TYPE_STRING, column, optional.id, dict.id, callable.id, variants.id, labels.id]
-		if IR.is_record_storage(table, type) or len(IR.storage_fields(table, type)) != 0 or IR.storage_field_type(table, type, 0) != IR.NO_TYPE
+	for type in [Types.NO_TYPE, len(table.entries), i, Types.TYPE_BOOL, Types.TYPE_F64, Types.TYPE_STRING, column, optional.id, dict.id, callable.id, variants.id, labels.id]
+		if Types.is_record_storage(table, type) or len(Types.storage_fields(table, type)) != 0 or Types.storage_field_type(table, type, 0) != Types.NO_TYPE
 			return 72
-	if IR.is_record(table, soa.id) or IR.is_soa(table, columns.id) or IR.compatible(table, soa.id, columns.id) or IR.compatible(table, columns.id, soa.id)
+	if Types.is_record(table, soa.id) or Types.is_soa(table, columns.id) or Types.compatible(table, soa.id, columns.id) or Types.compatible(table, columns.id, soa.id)
 		return 73
-	if IR.storage_field_type(table, soa.id, 0) != IR.storage_field_type(table, columns.id, 0) or IR.field_index(table, soa.id, "mass") != -1 or IR.storage_field_index(table, soa.id, "mass") != 0
+	if Types.storage_field_type(table, soa.id, 0) != Types.storage_field_type(table, columns.id, 0) or Types.field_index(table, soa.id, "mass") != -1 or Types.storage_field_index(table, soa.id, "mass") != 0
 		return 74
-	if IR.field_path_type(table, holder.id, [0, 0]) != column or IR.field_path_type(table, holder.id, [1, 0]) != column
+	if Types.field_path_type(table, holder.id, [0, 0]) != column or Types.field_path_type(table, holder.id, [1, 0]) != column
 		return 75
-	if IR.field_update_type(table, holder.id, [0, 0], IR.FieldAppend()) != column or IR.field_update_type(table, holder.id, [1, 0], IR.FieldAppend()) != IR.NO_TYPE or IR.field_update_type(table, holder.id, [1, 0], IR.FieldReplace()) != column
+	if IR.field_update_type(table, holder.id, [0, 0], IR.FieldAppend()) != column or IR.field_update_type(table, holder.id, [1, 0], IR.FieldAppend()) != Types.NO_TYPE or IR.field_update_type(table, holder.id, [1, 0], IR.FieldReplace()) != column
 		return 76
-	if IR.field_path_type(table, holder.id, [1, 0, 0]) != IR.NO_TYPE or IR.field_path_type(table, holder.id, [0, -1]) != IR.NO_TYPE or IR.field_path_type(table, optional.id, [0]) != IR.NO_TYPE
+	if Types.field_path_type(table, holder.id, [1, 0, 0]) != Types.NO_TYPE or Types.field_path_type(table, holder.id, [0, -1]) != Types.NO_TYPE or Types.field_path_type(table, optional.id, [0]) != Types.NO_TYPE
 		return 77
 	let types = [column, soa.id, columns.id, i]
 	let prefix: Array[IR.Instruction] = [IR.MakeArray(0, [], IR.NoTransfer()), IR.MakeRecord(1, soa.id, [0], IR.NoTransfer()), IR.MakeRecord(2, columns.id, [0], IR.NoTransfer()), IR.Constant(3, 0)]
@@ -45,7 +48,7 @@ def check_storage_classification() -> i64
 		return 78
 	var corrupt = table
 	corrupt.entries[!soa.id].managed = false
-	if IR.verify_types(corrupt) == ""
+	if Types.verify_types(corrupt) == ""
 		return 79
 	return 0
 
@@ -53,30 +56,30 @@ def main() -> i64
 	let classification = check_storage_classification()
 	if classification != 0
 		return classification
-	let i = IR.TYPE_I64
-	let b = IR.TYPE_BOOL
-	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("mass", i), IR.RecordField("valid", b)])
-	let array = IR.intern_array(row.table, row.id)
-	let soa = IR.intern_soa(array.table, row.id)
-	if IR.indexed_cell_type(soa.table, soa.id, []) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [0]) != i or IR.indexed_cell_type(soa.table, soa.id, [1]) != b
+	let i = Types.TYPE_I64
+	let b = Types.TYPE_BOOL
+	let row = Types.intern_record(Types.runtime_types(), [Types.RecordField("mass", i), Types.RecordField("valid", b)])
+	let array = Types.intern_array(row.table, row.id)
+	let soa = Types.intern_soa(array.table, row.id)
+	if Types.indexed_cell_type(soa.table, soa.id, []) != Types.NO_TYPE or Types.indexed_cell_type(soa.table, soa.id, [0]) != i or Types.indexed_cell_type(soa.table, soa.id, [1]) != b
 		return 50
-	if IR.indexed_cell_type(soa.table, array.id, []) != row.id or IR.indexed_cell_type(soa.table, array.id, [0]) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [-2]) != IR.NO_TYPE or IR.indexed_cell_type(soa.table, soa.id, [2]) != IR.NO_TYPE
+	if Types.indexed_cell_type(soa.table, array.id, []) != row.id or Types.indexed_cell_type(soa.table, array.id, [0]) != Types.NO_TYPE or Types.indexed_cell_type(soa.table, soa.id, [-2]) != Types.NO_TYPE or Types.indexed_cell_type(soa.table, soa.id, [2]) != Types.NO_TYPE
 		return 51
-	if soa.id == array.id or IR.find_soa(soa.table, row.id) != soa.id or IR.find_array(soa.table, row.id) != array.id
+	if soa.id == array.id or Types.find_soa(soa.table, row.id) != soa.id or Types.find_array(soa.table, row.id) != array.id
 		return 1
-	if IR.can_rewrap(soa.table, soa.id, array.id) or IR.can_rewrap(soa.table, array.id, soa.id)
+	if Types.can_rewrap(soa.table, soa.id, array.id) or Types.can_rewrap(soa.table, array.id, soa.id)
 		return 8
-	if IR.intern_soa(soa.table, i).id != IR.NO_TYPE or IR.intern_soa(soa.table, soa.id).id != IR.NO_TYPE
+	if Types.intern_soa(soa.table, i).id != Types.NO_TYPE or Types.intern_soa(soa.table, soa.id).id != Types.NO_TYPE
 		return 9
 	var corrupt = soa.table
 	corrupt.entries[!soa.id].payload = i
-	if IR.verify_types(corrupt) == ""
+	if Types.verify_types(corrupt) == ""
 		return 10
 	corrupt = soa.table
 	corrupt.entries = corrupt.entries.append(soa.table.entries[!soa.id])
-	if IR.verify_types(corrupt) == ""
+	if Types.verify_types(corrupt) == ""
 		return 11
-	let types = [i, b, row.id, soa.id, i, i, IR.find_array(soa.table, i), IR.find_array(soa.table, b)]
+	let types = [i, b, row.id, soa.id, i, i, Types.find_array(soa.table, i), Types.find_array(soa.table, b)]
 	let code: Array[IR.Instruction] = [IR.Constant(0, 23), IR.Constant(1, 1), IR.MakeRecord(2, row.id, [0, 1], IR.NoTransfer()), IR.MakeArray(6, [0], IR.NoTransfer()), IR.MakeArray(7, [1], IR.NoTransfer()), IR.MakeRecord(3, soa.id, [6, 7], IR.TransferPositions([0, 1])), IR.Constant(4, 0), IR.FieldArrayRead(5, 3, 4, [0]), IR.Return(5)]
 	let error = checked(soa.table, code, types)
 	if error != ""
@@ -125,7 +128,7 @@ def main() -> i64
 	let loan_prefix = prefix.append(IR.BorrowCopy(8, 3))
 	let valid_loan_body = IR.plain_program(loan_prefix.append(IR.FieldArrayRead(5, 8, 4, [0])).append(IR.ReturnTake(5, [2, 3, 6, 7])), len(loan_types), "", 0)
 	let valid_loan = IR.Function("main", valid_loan_body, [], i, loan_types, loans)
-	let loan_error = IR.verify_module(IR.plain_module([valid_loan], 0, soa.table, "", 0))
+	let loan_error = Layout.verify_module(IR.plain_module([valid_loan], 0, soa.table, "", 0))
 	if loan_error != ""
 		print(loan_error)
 		return 17
@@ -134,7 +137,7 @@ def main() -> i64
 	for instruction in invalid_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.FieldArrayRead(5, 8, 4, [0])).append(IR.ReturnTake(5, [2, 3, 6, 7])), len(loan_types), "", 0)
 		let f = IR.Function("main", body, [], i, loan_types, loans)
-		let failure = IR.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
+		let failure = Layout.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
 		var wanted = "main: mutation of borrowed slot"
 		if loan_case == 1
 			wanted = "main: borrow outlives stable owner or lexical lifetime"
@@ -144,12 +147,12 @@ def main() -> i64
 		loan_case += 1
 	let transfer_modes: Array[IR.OperandOwnership] = [IR.NoTransfer(), IR.TransferPositions([2])]
 	for takes in transfer_modes
-		if IR.remap_instruction(IR.FieldUpdate(13, [42], IR.FieldReplace(), 11, 12, takes), [7, 4, 9, 2], [], 10) != IR.Instruction.FieldUpdate(IR.FieldUpdate(2, [42], IR.FieldReplace(), 4, 9, takes))
+		if Rewrite.remap_instruction(IR.FieldUpdate(13, [42], IR.FieldReplace(), 11, 12, takes), [7, 4, 9, 2], [], 10) != IR.Instruction.FieldUpdate(IR.FieldUpdate(2, [42], IR.FieldReplace(), 4, 9, takes))
 			return 16
 	# Owned projection has a canonical Array[field] destination. It does not
 	# consume the receiver, so ordinary ownership elaboration can retain it.
-	let mass = IR.find_array(soa.table, i)
-	let flags = IR.find_array(soa.table, b)
+	let mass = Types.find_array(soa.table, i)
+	let flags = Types.find_array(soa.table, b)
 	let projected_types = types.append(mass).append(flags)
 	let projected = prefix.append(IR.ReadField(8, 3, 0, false)).append(IR.ReadField(9, 3, 1, false)).append(IR.ArrayRead(5, 8, 4, false)).append(IR.Return(5))
 	if checked(soa.table, projected, projected_types) != ""
@@ -158,7 +161,7 @@ def main() -> i64
 	for instruction in bad_projections
 		if checked(soa.table, prefix.append(instruction).append(IR.Return(0)), projected_types) == ""
 			return 19
-	if IR.remap_instruction(IR.ReadField(12, 10, 4, false), [8, 7, 6], [], 10) != IR.Instruction.ReadField(IR.ReadField(6, 8, 4, false))
+	if Rewrite.remap_instruction(IR.ReadField(12, 10, 4, false), [8, 7, 6], [], 10) != IR.Instruction.ReadField(IR.ReadField(6, 8, 4, false))
 		return 20
 	# A consumed projection transfers the selected column, not the row scalar.
 	let take = prefix.append(IR.ReadField(8, 3, 0, true))
@@ -176,17 +179,17 @@ def main() -> i64
 		let valid = borrowed.append(IR.ArrayRead(5, 8, 4, false)).append(IR.ReturnTake(5, column_cleanup))
 		let body = IR.plain_program(valid, len(projected_types), "", 0)
 		let f = IR.Function("main", body, [], i, projected_types, column_loans)
-		let failure = IR.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
+		let failure = Layout.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
 		if failure != ""
 			print(failure)
 			return 54
 		let invalid = borrowed.append(IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())).append(IR.ArrayRead(5, 8, 4, false)).append(IR.ReturnTake(5, column_cleanup))
 		let stale = IR.Function("main", IR.plain_program(invalid, len(projected_types), "", 0), [], i, projected_types, column_loans)
-		if IR.verify_module(IR.plain_module([stale], 0, soa.table, "", 0)) == ""
+		if Layout.verify_module(IR.plain_module([stale], 0, soa.table, "", 0)) == ""
 			return 55
 		let consumed = borrowed.append(IR.ArrayRead(5, 8, 4, true)).append(IR.ReturnTake(5, column_cleanup))
 		let bad = IR.Function("main", IR.plain_program(consumed, len(projected_types), "", 0), [], i, projected_types, column_loans)
-		if IR.verify_module(IR.plain_module([bad], 0, soa.table, "", 0)) == ""
+		if Layout.verify_module(IR.plain_module([bad], 0, soa.table, "", 0)) == ""
 			return 56
 	# Whole-column replacement reuses the SetField mutation/transfer contract.
 	let replacement = prefix.append(IR.MakeArray(8, [0], IR.NoTransfer())).append(IR.MakeArray(9, [1], IR.NoTransfer()))
@@ -204,7 +207,7 @@ def main() -> i64
 	let cleanup = [2, 3, 6, 7, 8, 9]
 	let positive_body = IR.plain_program(replace_loan.append(IR.FieldArrayRead(5, 10, 4, [0])).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
 	let positive = IR.Function("main", positive_body, [], i, replacement_loan_types, replacement_loans)
-	let positive_error = IR.verify_module(IR.plain_module([positive], 0, soa.table, "", 0))
+	let positive_error = Layout.verify_module(IR.plain_module([positive], 0, soa.table, "", 0))
 	if positive_error != ""
 		print(positive_error)
 		return 23
@@ -212,7 +215,7 @@ def main() -> i64
 	for expected in ["main: mutation of borrowed slot", "main: borrow outlives stable owner or lexical lifetime"]
 		let body = IR.plain_program(replace_loan.append(IR.SetField(loan_target, 0, 8, false)).append(IR.FieldArrayRead(5, 10, 4, [0])).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
 		let invalid_loan = IR.Function("main", body, [], i, replacement_loan_types, replacement_loans)
-		let error = IR.verify_module(IR.plain_module([invalid_loan], 0, soa.table, "", 0))
+		let error = Layout.verify_module(IR.plain_module([invalid_loan], 0, soa.table, "", 0))
 		if error != expected
 			print(error)
 			return 24

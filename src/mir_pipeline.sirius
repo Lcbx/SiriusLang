@@ -1,0 +1,50 @@
+import ir alias IR
+import mir_callbacks alias Callbacks
+import mir_columns alias Columns
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import mir_regions alias Regions
+import types alias Types
+
+# The ownership passes preserve the exact type-table value. Validate it once
+# at the raw MIR boundary, then recheck signatures, bodies and borrow maps at
+# their existing boundaries. The checked helpers are internal pipeline APIs:
+# standalone pass entry points still validate their own type table.
+export def prepare_emission_with_kernels(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, kernels: bool) -> Layout.PreparedEmission
+	let error = Layout.verify_module(raw)
+	if error != ""
+		return Layout.PreparedEmission(raw, Layout.VerifiedLayout([], [], [], error))
+	var input = Callbacks.specialize_callbacks(raw)
+	if Types.has_function_types(raw.type_table)
+		let callback_error = Layout.verify_module(input)
+		if callback_error != ""
+			return Layout.PreparedEmission(input, Layout.VerifiedLayout([], [], [], "callback specialization: " + callback_error))
+	let original_count = len(input.functions)
+	if kernels
+		input = Regions.outline_array_regions(input)
+		if len(input.functions) != original_count
+			let region_error = Layout.verify_module(input)
+			if region_error != ""
+				return Layout.PreparedEmission(input, Layout.VerifiedLayout([], [], [], "kernel outlining: " + region_error))
+	var module = Ownership.elaborate_ownership(Columns.elaborate_column_checks(input))
+	if scope_drops
+		module = Ownership.drop_lexical_values_checked(module, false)
+	if early_drops and module.error == ""
+		module = Ownership.infer_borrows_checked(module, false, kernels)
+		if module.error == ""
+			module = Ownership.drop_dead_values_checked(module, false)
+	if module.error != ""
+		return Layout.PreparedEmission(module, Layout.VerifiedLayout([], [], [], "ownership elaboration: " + module.error))
+	let prepared = Layout.check_emission_layout(module, reuse, early_drops, false, early_drops and scope_drops, kernels)
+	let verified = prepared.layout
+	if verified.error != ""
+		var phase = "ownership elaboration: "
+		if early_drops
+			phase = "early drops: "
+		elif scope_drops
+			phase = "scope drops: "
+		return Layout.PreparedEmission(module, Layout.VerifiedLayout([], [], [], phase + verified.error))
+	return prepared
+
+export def prepare_emission(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool) -> Layout.PreparedEmission
+	return prepare_emission_with_kernels(raw, early_drops, scope_drops, reuse, false)

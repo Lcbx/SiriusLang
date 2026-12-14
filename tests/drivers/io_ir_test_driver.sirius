@@ -1,27 +1,29 @@
 import ir alias IR
+import mir_layout alias Layout
+import types alias Types
 
 # Directly exercise the typed verifier, independent of source-level checks.
-def verify(body: IR.Program, types: Array[i64], table: IR.TypeTable) -> string
-	let main = IR.owned_function("main", body, [], IR.TYPE_I64, types)
-	return IR.verify_module(IR.plain_module([main], 0, table, "", 0))
+def verify(body: IR.Program, types: Array[i64], table: Types.TypeTable) -> string
+	let main = IR.owned_function("main", body, [], Types.TYPE_I64, types)
+	return Layout.verify_module(IR.plain_module([main], 0, table, "", 0))
 
 def main() -> i64
-	let optional = IR.intern_optional(IR.runtime_types(), IR.TYPE_STRING)
-	let args = IR.find_array(optional.table, IR.TYPE_STRING)
+	let optional = Types.intern_optional(Types.runtime_types(), Types.TYPE_STRING)
+	let args = Types.find_array(optional.table, Types.TYPE_STRING)
 	let code = IR.plain_program([IR.Arguments(0), IR.StringConstant(1, "path"), IR.ReadText(2, 1), IR.OptionalDefault(3, 2, 5), IR.StringConstant(3, ""), IR.WriteText(4, 1, 3), IR.Constant(5, 0), IR.Return(5)], 6, "", 0)
-	let types = [args, IR.TYPE_STRING, optional.id, IR.TYPE_STRING, IR.TYPE_BOOL, IR.TYPE_I64]
+	let types = [args, Types.TYPE_STRING, optional.id, Types.TYPE_STRING, Types.TYPE_BOOL, Types.TYPE_I64]
 	if verify(code, types, optional.table) != ""
 		return 1
 	var wrong = types
-	wrong[!0] = IR.TYPE_I64
+	wrong[!0] = Types.TYPE_I64
 	if verify(code, wrong, optional.table) != "main: slot type mismatch"
 		return 2
 	wrong = types
-	wrong[!2] = IR.TYPE_STRING
+	wrong[!2] = Types.TYPE_STRING
 	if verify(code, wrong, optional.table) != "main: slot type mismatch"
 		return 3
 	wrong = types
-	wrong[!4] = IR.TYPE_I64
+	wrong[!4] = Types.TYPE_I64
 	if verify(code, wrong, optional.table) != "main: slot type mismatch"
 		return 4
 	var bad = code

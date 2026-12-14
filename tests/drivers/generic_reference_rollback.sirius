@@ -1,11 +1,12 @@
 import parser alias Parser
 import semantic alias Semantic
 import ir alias IR
+import types alias Types
 
 def main() -> i64
 	let source = "def chain[T, U, R](after: Fn[U, R], before: Fn[T, U], value: T)\n\treturn after(before(value))\ndef box[T](value: T)\n\treturn {value = value}\ndef bad[T](value: T)\n\treturn value.missing\ndef root[T](value: T)\n\treturn chain(bad, box, value)\ndef entry() -> i64\n\treturn root(1)\ndef good() -> i64\n\tlet result = box(1)\n\treturn result.value\ndef fail_after[T](value: T)\n\tlet result = chain(box, box, value)\n\treturn result.missing\ndef entry_late() -> i64\n\treturn fail_after(1)\ndef good_chain() -> i64\n\tlet result = chain(box, box, 1)\n\treturn result.value.value\n"
 	let parsed = Semantic.prepare_constants(Parser.parse(source), Dict[string, i64]())
-	let prepared = Semantic.prepare_declarations(parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let prepared = Semantic.prepare_declarations(parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	if prepared.error != ""
 		return 1
 	let resolver = Semantic.register_results(Semantic.empty_resolver(), "Callbacks", parsed, prepared.declarations, 100)

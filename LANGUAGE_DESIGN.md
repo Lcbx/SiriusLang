@@ -199,8 +199,20 @@ def move(this, dx, dy)
 	}
 
 var p = Point(3.0, 4.0)
-p = p.move(1.0, 2.0)
+p .= move(1.0, 2.0)
 ```
+
+Compound dot-call assignment (`target .= method(args)`) evaluates the mutable
+assignment target once, calls the method with its current value as the first
+argument, and assigns the returned value back. Chained calls such as
+`xs .= filter(f).sorted()` use the target as the receiver of the first call;
+only the final result must have exactly the target's type. Field paths and
+checked indexed paths use the same evaluation and writeback rules as other
+compound assignments. No caller binding is mutated by the method, and no
+implicit result coercion or destructuring target is permitted. This is syntactic
+sugar for an ordinary call and assignment, not a separate mutation primitive;
+it should expose the same ownership-transfer opportunities as the equivalent
+explicit assignment while retaining once-only target evaluation.
 
 ### 5.4 Control flow: guards, loops, and recursion
 
@@ -331,13 +343,70 @@ enum Color
 
 `UnionType.index(value_or_label) -> i64` returns the zero-based declaration-order index from a union value, a direct constructor call, or a label name (`Color.index(Green)`). Indices are discriminants, not permanent wire identifiers: inserting or reordering alternatives renumbers them. There is no separate `variant` declaration.
 
+`len(EnumOrUnionType) -> i64` is a compile-time count of the type's
+ordered alternatives, not the size or tag of a runtime value. `EnumType.values()`
+returns an `Array[EnumType]` containing every enum value in declaration order.
+The array has ordinary value semantics; an implementation may share immutable
+backing storage as long as updates preserve independent snapshots. The operation
+is not defined for payload-bearing unions, since a tag alone cannot construct
+a payload. In `len(name)`, an in-scope value binding takes precedence over a
+type name. Exported types can be qualified by their module alias. `values` is
+a reserved enum member, like `index`.
+
+**Derived enums, unions and type sets.** A type-set alias may select qualified enum
+labels (`let Children = Royals.Prince | Royals.Princess`), combine sets using
+`|`, or subtract a set (`let Adults = Royals - Children`). For sets originating
+in one parent enum or union, order follows the parent's declared labels, independently
+of operand order; each resulting type has dense local tags. Repeated selection
+of the same constructor is idempotent, subtraction must remove only present
+constructors, and empty sets are rejected. Singleton subsets are valid. An
+alias does not introduce additional unqualified constructors. As with ordinary
+enums and unions, runtime type compatibility is structural over ordered label
+and payload sequences. A derived union preserves the exact payload type of
+each parent alternative, for example `let Errors = Result.Network | Result.Parse`.
+Same-parent union sets may contain heterogeneous payloads; the type of each
+corresponding constructor must agree. Combining structurally identical parents
+whose selected constructors disagree on positional field order is an error.
+Type-set algebra is restricted to subsets of one canonical parent; sets
+spanning distinct parents are invalid. Matching names, tag positions or
+payload layouts alone do not establish compatibility between different
+enum or union types. Existing structural identity rules are unchanged.
+
+A match arm may name a parent-sharing subset, expanding to the intersection
+of its labels with the subject type. An empty intersection is invalid.
+Existing duplicate and exhaustiveness checks apply to the expanded tags.
+Prefer explicitly selected alternatives or named positive subsets in concrete
+exhaustive matches. A remainder pattern (`Parent - Handled`), even through a
+named alias, automatically includes newly declared alternatives and therefore
+weakens exhaustiveness checking across edits, just like a default arm. Reserve
+complements for algorithms whose contract intentionally handles the entire
+remaining set (for example generic narrowing in §6.4); this is a coding
+standard, not a restriction on type-set expressions.
+`Children(child)` explicitly binds a value of the named subset type with
+its own dense tags and unchanged payload. A binding of a whole subset names
+one value, not a list of constructor fields; use an inner match to destructure
+it. Qualified individual alternatives may also refer to the same parent if
+the label is present in both types. The subject's static type does not change.
+Implicit subset widening is not supported or planned. Narrowing is expressed by explicit
+subset matching; no dedicated `Subset.from(value)` operation is needed.
+Generic type-set patterns (§6.4) allow an ordinary library function to return
+an optional narrowed value. If structural identity makes a subject's visible
+parent origin ambiguous, a parent-sharing subset arm is rejected rather than
+choosing a parent arbitrarily.
+
+Conversions between distinct tagged types require explicit reconstruction
+through matching. For enums, an explicit integer conversion may be useful
+when the programmer deliberately relies on tag ordering; a future
+integer-to-enum conversion must check the destination tag range. No
+implicit integer or positional enum conversion is defined.
+
 **Construction and injection**
 
 - A record is implicitly injected when exactly one alternative has its structural type; with several same-shaped alternatives the label must be explicit.
 - A direct constructor call keeps its label in a contextually typed `let`, `return`, typed array literal, typed function argument, or `append`/`insert` into `Array[Union]` or `Dict[Key, Union]`. Qualified constructors (`C.Red()`) use the defining constructor's label across re-exports; module qualification never changes type identity.
 - Storing a record first erases its constructor name, so no label can be inferred from it later.
 - `Length.Meters(data)` accepts any structurally compatible record and builds a new tagged value. It does not relabel an existing tagged union: destructure first.
-- Implicit union coercions traverse records, homogeneous arrays, `Optional` payloads, and dictionary values (identical key types). Dictionary-key conversion and unrelated record layouts are unsupported.
+- Implicit record-to-union injections traverse records, homogeneous arrays, `Optional` payloads, and dictionary values (identical key types); this does not permit conversions between distinct tagged types. Dictionary-key conversion and unrelated record layouts are unsupported.
 
 **Newtypes (proposed, D14).** A union with a single alternative is a nominal wrapper: `let UserId = UserId(value: i64)` style declarations need no new syntax, and layout elides the tag. Conversion is explicit construction and destructuring. Generic unions, nested patterns, and the exact form of refutable bindings need separate design (D14); nested patterns would desugar to nested matches.
 
@@ -379,10 +448,50 @@ patterns. Repeated occurrences of a named parameter must agree on one
 canonical type. Type parameters are local to the function, and may be used in
 its annotations and typed constructors. This is static specialization, not
 runtime type reflection. Named and omitted parameter annotations may coexist.
-Named parameters must be inferable from arguments. Return annotations are
-optional for named and blind generic functions; omitted results are inferred
-from their concrete bodies. Explicitly supplied type arguments and generic
+Named parameters must be inferable from arguments or explicitly supplied at
+the call site. Return annotations are optional for named and blind generic
+functions; omitted results are inferred from their concrete bodies. Generic
 record declarations remain separate design work.
+
+**Explicit function type arguments and generic type expressions (D26).**
+`name[A, B](...)` supplies the concrete types of the named parameters in
+declaration order. A type parameter used only in the result or body is valid
+when explicitly supplied. Explicit types must agree with the ordinary argument
+type checks; omitting the type argument list retains argument-based inference.
+Partial type argument lists and result-context inference are separate decisions.
+
+Type parameters and type-set expressions may be used in match patterns.
+After substitution of concrete type arguments, `S | T` and `S - T` are
+resolved as compile-time type expressions using the same constructor identity,
+parent, payload and ordering rules as type-set aliases (§6.3). The expression
+is not a runtime value or a dynamic type test. `T(narrowed)` is a whole-subset
+binding, and `S - T` is a tag-only pattern covering the complementary set.
+The ordinary overlap and exhaustiveness checks apply to the specialized
+patterns. Parent provenance must remain available during specialization;
+ambiguous origins are rejected rather than inferred from structural equality.
+
+These features permit narrowing to be an ordinary library function:
+
+```sirius
+def narrow[S, T](value: S) -> Optional[T]
+	match value
+		T(narrowed)
+			return T?(narrowed)
+		S-T
+			return T?()
+
+let child = narrow[Royals, Children](royal)
+```
+
+This definition requires `S` and `T` to share a parent and `T` to be a
+nonempty proper subset of `S`, with identical corresponding payload types.
+Existing rules reject subtraction of absent constructors and empty type sets,
+so equal or unrelated types are not valid instantiations of this definition.
+The two arms partition `S`; the complementary arm intentionally handles every
+nonmember of `T`. This is a type-set algorithm, not a default policy for concrete
+matches. No special narrowing operation is required. The same rules apply to enums and
+payload-bearing unions. Specialization introduces no runtime type reflection
+or implicit widening.
 
 - Structural compatibility is checked at compile time. Functions specialize for concrete argument types; implementation-specific caching and layout specialization are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
 - Constraints are named capabilities such as `Eq`, `Hash`, `Ord`, `Num`, and `Format`. They give early, readable errors and are satisfied **structurally**, by the existence of the required operations, with no `impl` declarations (provisional; section 14). `Format` means a type has `str` (section 9).
@@ -609,7 +718,7 @@ let message = f"Hello ${name}; numbers: ${numbers}"
 let literal = f"Braces: {x}; marker: \${name}"
 ```
 
-`str()` is defined for every type, including scalars, records, arrays, dictionaries, optionals, and tagged unions. Composite values format recursively, with embedded strings quoted and escaped, whereas `str(string)` returns the string unchanged. Custom representations use ordinary functions returning strings, not inline format specifiers. Only `${` begins an interpolation; other braces and dollar signs are literal, and `\${` produces a literal `${`.
+`str()` is defined for every type, including scalars, records, arrays, dictionaries, optionals, and tagged unions. Composite values format recursively, with embedded strings quoted and escaped, whereas `str(string)` returns the string unchanged. Custom representations use ordinary functions returning strings, not inline format specifiers. Only `${` begins an interpolation; other braces and dollar signs are literal, and `\${` produces a literal `${` in both ordinary and interpolated strings. An unescaped `${` in an ordinary string is still literal, but warns by default; strict warning mode promotes it to a compilation error.
 
 ## 10. Standard Library
 
@@ -752,7 +861,7 @@ IDs (D1 to D33) are stable references. The deferred `OrderedDict` equality and A
 **Syntax**
 
 - **D25 Multi-line lambda bodies.** *Proposed:* not supported. Use a nested `def`, which may be a scoped closure (5.5), and pass it by name. (`fn(x) x + 1` itself is settled.)
-- **D26 Generic syntax.** *Accepted for functions:* `def name[T, R](...) -> ...`, with named type parameters inferred from argument types, alongside unannotated structural specialization (§6.4). *Proposed for other applications:* parse `Name[a, b]` as a subscript with a comma list, and let name resolution decide between type application and indexing. `Fn[i64, i64]` and `Array[f32, 2]` fit that shape. Angle brackets are rejected because of the collision with comparison. Open: explicit type arguments, generic record types, value parameters and broader compile-time type expressions.
+- **D26 Generic syntax.** *Accepted for functions:* `def name[T, R](...) -> ...`, with named type parameters inferred from argument types or explicitly supplied as `name[A, B](...)`, alongside unannotated structural specialization (§6.4). Type parameters and type-set expressions (`|`, `-`) are allowed in match patterns and resolved at specialization, so optional narrowing can be implemented in the library. *Proposed for other applications:* parse `Name[a, b]` as a subscript with a comma list, and let name resolution decide between type application and indexing. `Fn[i64, i64]` and `Array[f32, 2]` fit that shape. Angle brackets are rejected because of the collision with comparison. Open: partial type argument lists, result-context inference, generic record types, value parameters and broader compile-time type expressions.
 - **D27 Tab handling edge cases.** *Proposed (4):* blank and comment-only lines are ignored for indentation, leading spaces are an error, and continuation happens only inside brackets.
 - **D28 Compile-time execution.** *Proposed (11, 13):* pure by default, with effects behind an explicit per-package opt-in; imported operator overloads are visible only through the defining module's import, and ambiguity is a use-site error (6.5). Open: the syntax and staging of explicit compile-time execution.
 

@@ -1,9 +1,12 @@
 import lower alias Lower
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 
 # Focused IR dump for the benchmark's container ownership and receiver reads.
 def dump(module: IR.Module) -> i64
-	let error = IR.verify_module(module)
+	let error = Layout.verify_module(module)
 	if error != ""
 		eprint(error)
 		return 1
@@ -21,7 +24,7 @@ def dump(module: IR.Module) -> i64
 						op = "move"
 					elif tag == IR.Instruction.index(IR.DupInit) or tag == IR.Instruction.index(IR.Dup)
 						op = "dup"
-					if IR.is_array(module.type_table, function.types[!dst]) or IR.is_dict(module.type_table, function.types[!dst])
+					if Types.is_array(module.type_table, function.types[!dst]) or Types.is_dict(module.type_table, function.types[!dst])
 						print(prefix + op + " " + str(dst) + " <- " + str(input))
 				IR.ArrayAppend(dst, input, item)
 					print(prefix + "append " + str(dst) + " <- " + str(input) + " item=" + str(item))
@@ -57,4 +60,4 @@ def main() -> i64
 	if dump(module) != 0
 		return 1
 	print("elaborated")
-	return dump(IR.elaborate_ownership(module))
+	return dump(Ownership.elaborate_ownership(module))

@@ -1,11 +1,14 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 import emit_c alias Emit
 
 # Direct repeated logical operands exercise the call ABI independently of
 # source lowering, which now reuses slots for bare unconverted managed names.
 def main() -> i64
-	let i = IR.TYPE_I64
-	let array = IR.intern_array(IR.runtime_types(), i)
+	let i = Types.TYPE_I64
+	let array = Types.intern_array(Types.runtime_types(), i)
 	let a = array.id
 	let helper_code: Array[IR.Instruction] = [IR.Constant(2, 10), IR.ArrayAppendTake(0, 0, 2, false), IR.Constant(2, 20), IR.ArrayAppendTake(1, 1, 2, false), IR.Constant(2, 1), IR.ArrayRead(3, 0, 2, false), IR.ArrayRead(4, 1, 2, false), IR.Add(5, 3, 4), IR.Return(5)]
 	let helper = IR.owned_function("advance", IR.plain_program(helper_code, 6, "", 0), [a, a], i, [a, a, i, i, i, i])
@@ -13,9 +16,9 @@ def main() -> i64
 	let types = [a, i, i, i]
 	let entry = IR.owned_function("main", IR.plain_program(code, 4, "", 0), [], i, types)
 	let raw = IR.plain_module([helper, entry], 1, array.table, "", 0)
-	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
-	if IR.verify_module(optimized) != ""
-		print(IR.verify_module(optimized))
+	let optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
+	if Layout.verify_module(optimized) != ""
+		print(Layout.verify_module(optimized))
 		return 1
 	var taken = 0
 	var copied = 0

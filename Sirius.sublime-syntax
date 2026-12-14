@@ -152,7 +152,7 @@ contexts:
       scope: punctuation.separator.return-type.sirius
     - match: '(?:==|!=|<=|>=|<|>)'
       scope: keyword.operator.comparison.sirius
-    - match: '(?:\+=|-=|\*=|/=|%=|=)'
+    - match: '(?:\.=|\+=|-=|\*=|/=|%=|=)'
       scope: keyword.operator.assignment.sirius
     - match: '(?:\*\*|//|<<|>>|[+*/%&|^~\-])'
       scope: keyword.operator.arithmetic.sirius

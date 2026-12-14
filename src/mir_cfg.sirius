@@ -1,0 +1,145 @@
+import mir_flow alias Effects
+import types alias Types
+
+export def initialized(facts: Array[i64], slot: i64) -> bool
+	return (facts[!(slot / Types.INTEGER_BITS)] & (1 << (slot % Types.INTEGER_BITS))) != 0
+
+# Value liveness, not ownership balance: exit cleanup and conditional Clear
+# do not read a value. Explicit Drop does, because it requires availability.
+# Borrow-owner dependencies are appended to decoded reads.
+rec LiveBlock(start: i64, end: i64, gen: Array[i64], kill: Array[i64])
+
+export rec Liveness(blocks: Array[LiveBlock], block_ids: Array[i64], incoming: Array[Array[i64]], outgoing: Array[Array[i64]])
+
+export def zero_words(slots: i64) -> Array[i64]
+	var result = Array[i64]()
+	for slot in 0..slots
+		if slot % Types.INTEGER_BITS == 0
+			result .= append(0)
+	return result
+
+export def live_set(facts: Array[i64], slot: i64) -> Array[i64]
+	var result = facts
+	let word = slot / Types.INTEGER_BITS
+	result[!word] = result[!word] | (1 << (slot % Types.INTEGER_BITS))
+	return result
+
+export def live_remove(facts: Array[i64], slot: i64) -> Array[i64]
+	var result = facts
+	let word = slot / Types.INTEGER_BITS
+	let bit = 1 << (slot % Types.INTEGER_BITS)
+	result[!word] = result[!word] - (result[!word] & bit)
+	return result
+
+export def live_before(flow: Effects.Flow, after: Array[i64]) -> Array[i64]
+	var live = after
+	if flow.dst >= 0
+		live = live_remove(live, flow.dst)
+	for flow_operand in 0..Effects.slot_count(flow.consumed)
+		let consumed_slot = Effects.slot_at(flow.consumed, flow_operand)
+		live = live_remove(live, consumed_slot)
+	for flow_operand in 0..Effects.slot_count(flow.inputs)
+		let input = Effects.slot_at(flow.inputs, flow_operand)
+		live = live_set(live, input)
+	return live
+
+# Solve the least fixed point at basic-block boundaries. A descending sweep
+# handles acyclic edges in one pass; loop backedges may require more sweeps.
+# The instruction transfer is recovered by scanning one block backwards.
+export rec BlockBoundaries(starts: Array[i64], ids: Array[i64])
+
+export def block_boundaries(flows: Array[Effects.Flow]) -> BlockBoundaries
+	let count = len(flows)
+	# Reuse the ID storage as temporary leader marks. All marks are read
+	# once in PC order, then replaced by their final block IDs.
+	var ids = Array[i64]()
+	for i in 0..count
+		ids .= append(0)
+	ids[!0] = 1
+	for i in 0..count
+		let flow = flows[!i]
+		if flow.next != i + 1 or flow.other >= 0
+			if i + 1 < count
+				ids[!i + 1] = 1
+			if flow.next >= 0 and flow.next < count
+				ids[!flow.next] = 1
+			if flow.other >= 0
+				ids[!flow.other] = 1
+	var starts = Array[i64]()
+	for i in 0..count
+		if ids[!i] != 0
+			starts .= append(i)
+		ids[!i] = len(starts) - 1
+	starts .= append(count)
+	return BlockBoundaries(starts, ids)
+
+# Decode errors have no valid flow to partition. Straight-line verification
+# does not need a partition unless a later analysis requests one.
+export def verification_boundaries(decoded: Effects.DecodedFlow, required: bool) -> BlockBoundaries
+	if decoded.error != "" or not (decoded.has_control or required)
+		return BlockBoundaries([], [])
+	return block_boundaries(decoded.flows)
+
+export def block_liveness(flows: Array[Effects.Flow], slots: i64, boundaries: BlockBoundaries) -> Liveness
+	let blank = zero_words(slots)
+	let starts = boundaries.starts
+	let ids = boundaries.ids
+	var blocks = Array[LiveBlock]()
+	var incoming = Array[Array[i64]]()
+	var outgoing = Array[Array[i64]]()
+	for b in 0..len(starts) - 1
+		let start = starts[!b]
+		let end = starts[!b + 1]
+		var gen = blank
+		var kill = blank
+		for offset in 0..end - start
+			let flow = flows[!end - 1 - offset]
+			gen = live_before(flow, gen)
+			if flow.dst >= 0
+				kill = live_set(kill, flow.dst)
+			for flow_operand in 0..Effects.slot_count(flow.consumed)
+				let consumed_slot = Effects.slot_at(flow.consumed, flow_operand)
+				kill = live_set(kill, consumed_slot)
+		blocks .= append(LiveBlock(start, end, gen, kill))
+		incoming .= append(gen)
+		outgoing .= append(blank)
+	var changed = true
+	while changed
+		changed = false
+		for offset in 0..len(blocks)
+			let b = len(blocks) - 1 - offset
+			let block = blocks[!b]
+			let terminal = flows[!block.end - 1]
+			# Most blocks have one successor. Share its immutable input row;
+			# only a join may need to materialize a new union.
+			var after = blank
+			if terminal.next >= 0
+				after = incoming[!ids[!terminal.next]]
+			if terminal.other >= 0
+				let other = incoming[!ids[!terminal.other]]
+				if terminal.next < 0
+					after = other
+				else
+					for word in 0..len(blank)
+						let merged = after[!word] | other[!word]
+						if merged != after[!word]
+							after[!word] = merged
+			# Incoming rows start at gen, i.e. F(bottom). An unchanged
+			# outgoing row cannot change this block's transfer result.
+			let previous = outgoing[!b]
+			var same = true
+			for word in 0..len(blank)
+				if after[!word] != previous[!word]
+					same = false
+					break
+			if same
+				continue
+			outgoing[!b] = after
+			var before = incoming[!b]
+			for word in 0..len(blank)
+				let live = block.gen[!word] | (after[!word] - (after[!word] & block.kill[!word]))
+				if live != before[!word]
+					before[!word] = live
+					changed = true
+			incoming[!b] = before
+	return Liveness(blocks, ids, incoming, outgoing)

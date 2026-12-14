@@ -1,29 +1,32 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 
 # Check inference, independently verified explicit loans, and last-use rewriting.
-def inferred(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable, slot: i64, owner: i64) -> bool
-	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+def inferred(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable, slot: i64, owner: i64) -> bool
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	let raw = IR.plain_module([f], 0, table, "", 0)
-	if IR.verify_module(raw) != ""
-		print(IR.verify_module(raw))
+	if Layout.verify_module(raw) != ""
+		print(Layout.verify_module(raw))
 		return false
-	let result = IR.infer_borrows(IR.elaborate_ownership(raw))
-	if IR.verify_module(result) != ""
-		print(IR.verify_module(result))
+	let result = Ownership.infer_borrows(Ownership.elaborate_ownership(raw))
+	if Layout.verify_module(result) != ""
+		print(Layout.verify_module(result))
 		return false
 	if IR.borrow_owner(result.functions[!0].borrows, slot) != owner
 		return false
-	let dropped = IR.drop_dead_values(result)
-	if IR.verify_module(dropped) != ""
-		print(IR.verify_module(dropped))
+	let dropped = Ownership.drop_dead_values(result)
+	if Layout.verify_module(dropped) != ""
+		print(Layout.verify_module(dropped))
 		return false
 	return true
 
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let b = IR.TYPE_BOOL
-	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let b = Types.TYPE_BOOL
+	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("text", t)])
 	let r = record.id
 	let types = [t, r, t, b, i]
 	# A write on the sibling path cannot affect the loan's read.
@@ -38,7 +41,7 @@ def main() -> i64
 	invalid[!2] = IR.BorrowField(2, 1, 0)
 	invalid[!7] = IR.ReturnTake(4, [0, 1])
 	let bad = IR.Function("main", IR.plain_program(invalid, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
-	if IR.verify_module(IR.plain_module([bad], 0, record.table, "", 0)) == ""
+	if Layout.verify_module(IR.plain_module([bad], 0, record.table, "", 0)) == ""
 		return 3
 	# Four predecessors force the packed predecessor list to spill. Every
 	# incoming path must be visited, including the last fallthrough edge.
@@ -53,7 +56,7 @@ def main() -> i64
 		changed[!2] = IR.BorrowField(2, 1, 0)
 		changed[!16] = IR.ReturnTake(4, [0, 1])
 		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
-		if IR.verify_module(IR.plain_module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+		if Layout.verify_module(IR.plain_module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 			return 16
 	# Long paths, multiple seeds and repeated joins: process each path once,
 	# but do not stop the proof after a stable first read. Pending alternatives
@@ -83,7 +86,7 @@ def main() -> i64
 		changed[!second - 1] = IR.ReturnTake(4, [0, 1])
 		changed[!len(changed) - 1] = IR.ReturnTake(4, [0, 1])
 		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
-		if IR.verify_module(IR.plain_module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+		if Layout.verify_module(IR.plain_module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 			return 19
 	# Reexecuting the definition on the backedge refreshes the loan.
 	var loop: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.ReadField(2, 1, 0, false), IR.Constant(3, 1), IR.Branch(3, 7), IR.SetField(1, 0, 0, false), IR.Jump(2), IR.StringLength(4, 2), IR.Return(4)]
@@ -98,7 +101,7 @@ def main() -> i64
 	if not inferred(reordered, types, record.table, 2, 1)
 		return 6
 	# Ancestor stability must include uses of a descendant after a branch.
-	let outer = IR.intern_record(record.table, [IR.RecordField("inner", r)])
+	let outer = Types.intern_record(record.table, [Types.RecordField("inner", r)])
 	let o = outer.id
 	let nested_types = [t, r, o, r, t, b, i]
 	let nested: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.MakeRecord(2, o, [1], IR.NoTransfer()), IR.ReadField(3, 2, 0, false), IR.ReadField(4, 3, 0, false), IR.Constant(5, 1), IR.Branch(5, 8), IR.SetField(2, 0, 1, false), IR.StringLength(6, 4), IR.Return(6)]
@@ -108,7 +111,7 @@ def main() -> i64
 	let lexical_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Jump(4), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
 	let lexical = IR.Lexical([IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(2, 8), IR.Lifetime(0, 8), IR.Lifetime(0, 8)], [0, 1, 2, 3, 6, 4, 7], 8)
 	let scoped_bad = IR.Function("main", IR.Program(lexical_code, len(types), "", 0, lexical), [], i, types, [-1, -1, 1, -1, -1])
-	if IR.verify_module(IR.plain_module([scoped_bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+	if Layout.verify_module(IR.plain_module([scoped_bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 		return 8
 	# A destination with multiple definitions and different candidate owners
 	# cannot become a single-definition loan, even with filtered histories.
@@ -119,15 +122,15 @@ def main() -> i64
 	# decoder must still reject consumes or writes to that parameter.
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
 	let reader = IR.Function("reader", IR.plain_program([IR.StringLength(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
-	if IR.verify_module(IR.plain_module([entry, reader], 0, record.table, "", 0)) != ""
+	if Layout.verify_module(IR.plain_module([entry, reader], 0, record.table, "", 0)) != ""
 		return 10
 	let invalid_reader = IR.Function("reader", IR.plain_program([IR.Drop(0), IR.Constant(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
-	if IR.verify_module(IR.plain_module([entry, invalid_reader], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
+	if Layout.verify_module(IR.plain_module([entry, invalid_reader], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
 		return 11
 	# All three in-place mutation families must reject a borrowed receiver.
 	# The same instruction on an owned parameter is valid.
-	let array = IR.intern_array(record.table, i)
-	let collection = IR.intern_record(array.table, [IR.RecordField("items", array.id)])
+	let array = Types.intern_array(record.table, i)
+	let collection = Types.intern_record(array.table, [Types.RecordField("items", array.id)])
 	let receivers = [array.id, r, collection.id]
 	let mutations: Array[IR.Instruction] = [IR.ArraySet(0, 1, 2, false), IR.SetField(0, 0, 2, false), IR.FieldUpdate(0, [0], IR.FieldReplace(), 1, 2, IR.NoTransfer())]
 	for n in 0..len(mutations)
@@ -143,7 +146,7 @@ def main() -> i64
 		if n == 1
 			cleanup = [2]
 		let loan = IR.Function("mutator", IR.plain_program(code.append(IR.ReturnTake(1, cleanup)), 3, "", 0), [receiver], i, slots, [0, -1, -1])
-		let bad_error = IR.verify_module(IR.plain_module([entry, loan], 0, collection.table, "", 0))
+		let bad_error = Layout.verify_module(IR.plain_module([entry, loan], 0, collection.table, "", 0))
 		if bad_error != "mutator: mutation of borrowed slot"
 			print(bad_error)
 			return 12
@@ -151,7 +154,7 @@ def main() -> i64
 		if n == 1
 			owned_cleanup = owned_cleanup.append(2)
 		let owned = IR.owned_function("mutator", IR.plain_program(code.append(IR.ReturnTake(1, owned_cleanup)), 3, "", 0), [receiver], i, slots)
-		let good_error = IR.verify_module(IR.plain_module([entry, owned], 0, collection.table, "", 0))
+		let good_error = Layout.verify_module(IR.plain_module([entry, owned], 0, collection.table, "", 0))
 		if good_error != ""
 			print(good_error)
 			return 13

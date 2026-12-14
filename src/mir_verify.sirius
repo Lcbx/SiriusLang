@@ -1,0 +1,420 @@
+import ir alias IR
+import mir_cfg alias CFG
+import mir_flow alias Effects
+import mir_ownership_analysis alias Loans
+import types alias Types
+
+# Reachable predecessors contribute definite initialization by intersection.
+# A worklist revisits joins when a loop or a later predecessor removes a fact.
+export def verify(program: IR.Program) -> string
+	return verify_body(program, [], [], Types.TYPE_I64, [], Types.runtime_types(), [])
+
+def verify_body(program: IR.Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[IR.CallSignature], table: Types.TypeTable, borrows: Array[i64]) -> string
+	let decoded = Effects.decode_body(program, types, parameters, result, functions, table, borrows)
+	let boundaries = CFG.verification_boundaries(decoded, false)
+	let error = verify_decoded_plan(program, parameters, table, decoded, [], false, false, boundaries).error
+	if error != ""
+		return error
+	return Loans.verify_borrows(program, parameters, borrows, decoded.flows, boundaries.ids)
+
+# Final verification can also collect sparse emission cleanup. Raw MIR keeps
+# its complete cleanup lists; the optional plan is derived only from verified
+# may-initialization facts, never from ordinary value liveness.
+export rec CleanupPlan(empty_clears: Array[i64], returns: Array[Array[i64]], initial_writes: Array[i64], entry_zeros: Array[i64])
+
+# Only retained for the final reuse layout, and only for one function.
+# Rows are the verifier's packed must/may state; mask selects owning slots.
+export rec MayOwnership(incoming: Array[Array[i64]], outgoing: Array[Array[i64]], offset: i64, mask: Array[i64])
+
+rec CheckedBody(error: string, cleanup: CleanupPlan, owned: MayOwnership)
+
+def no_ownership_boundaries() -> MayOwnership
+	return MayOwnership([], [], 0, [])
+
+def invalid_body(error: string) -> CheckedBody
+	return CheckedBody(error, CleanupPlan([], [], [], []), no_ownership_boundaries())
+
+# The tracked may bits contain all owning slots when collecting a plan.
+# ReturnTake transfers exactly its one input; raw Return transfers none.
+def return_owners(state: Array[i64], words: i64, transferred: i64, tracked: bool) -> Array[i64]
+	var slots = Array[i64]()
+	if not tracked
+		return slots
+	for word in 0..words
+		var pending = state[!words + word]
+		if transferred >= 0 and transferred / Types.INTEGER_BITS == word
+			pending = pending - (pending & (1 << (transferred % Types.INTEGER_BITS)))
+		if pending != 0
+			for bit in 0..Types.INTEGER_BITS
+				if pending == 0
+					break
+				let mask = 1 << bit
+				if (pending & mask) != 0
+					slots .= append(word * Types.INTEGER_BITS + bit)
+					pending = pending - (pending & mask)
+	return slots
+
+export def verify_decoded_body(program: IR.Program, parameters: Array[i64], table: Types.TypeTable, decoded: Effects.DecodedFlow) -> string
+	return verify_decoded_plan(program, parameters, table, decoded, [], false, false, CFG.verification_boundaries(decoded, false)).error
+
+export def verify_decoded_plan(program: IR.Program, parameters: Array[i64], table: Types.TypeTable, decoded: Effects.DecodedFlow, owned_slots: Array[i64], collect: bool, reuse: bool, boundaries: CFG.BlockBoundaries) -> CheckedBody
+	if decoded.error != ""
+		return invalid_body(decoded.error)
+	let flows = decoded.flows
+	let count = len(flows)
+	let has_control = decoded.has_control
+	var checks_empty = decoded.checks_empty
+	if len(decoded.legacy) == 0
+		# Exact input/output types were checked by decode_body. Still
+		# reject statically undefined slots even in unreachable instructions;
+		# the reachability-sensitive check below cannot replace this proof.
+		var defined = CFG.zero_words(program.slots)
+		for slot in 0..len(parameters)
+			let word = slot / Types.INTEGER_BITS
+			defined[!word] = defined[!word] | (1 << (slot % Types.INTEGER_BITS))
+		for flow in flows
+			if flow.dst >= 0
+				let word = flow.dst / Types.INTEGER_BITS
+				defined[!word] = defined[!word] | (1 << (flow.dst % Types.INTEGER_BITS))
+		for flow in flows
+			for flow_operand in 0..Effects.slot_count(flow.inputs)
+				let input = Effects.slot_at(flow.inputs, flow_operand)
+				if not CFG.initialized(defined, input)
+					return invalid_body("undefined input slot")
+	else
+		# Each legacy slot has one storage kind, even in unreachable code.
+		let uninitialized: Effects.StorageKind = Effects.Uninitialized()
+		var kinds = Array[Effects.StorageKind]()
+		for i in 0..program.slots
+			kinds .= append(uninitialized)
+		for i in 0..len(parameters)
+			kinds[!i] = Effects.storage(table, parameters[!i])
+		for i in 0..count
+			let dst = flows[!i].dst
+			if dst >= 0
+				let kind = Effects.storage(table, decoded.legacy[!i].output)
+				if kinds[!dst] != uninitialized and kinds[!dst] != kind
+					return invalid_body("slot type mismatch")
+				kinds[!dst] = kind
+		for i in 0..count
+			let flow = flows[!i]
+			for operand in 0..Effects.slot_count(flow.inputs)
+				let input = Effects.slot_at(flow.inputs, operand)
+				let expected = Effects.storage(table, decoded.legacy[!i].inputs[!operand])
+				if kinds[!input] == uninitialized
+					return invalid_body("undefined input slot")
+				if kinds[!input] != expected
+					return invalid_body("slot type mismatch")
+	# One word holds 64 facts, including bit 63 in the signed i64 sign bit.
+	var words = program.slots / Types.INTEGER_BITS
+	if program.slots % Types.INTEGER_BITS != 0
+		words += 1
+	# Normal verification tracks possible initialization only for destinations
+	# whose emptiness is not established by a local clearing predecessor.
+	# Final cleanup planning additionally tracks every owning slot.
+	# A jump to the init itself invalidates this local proof. Other init
+	# destinations (including borrowed-update temporaries) need CFG may facts.
+	var may_mask = Array[i64]()
+	if checks_empty
+		var targets = Array[bool]()
+		for i in 0..count
+			targets .= append(false)
+		for i in 0..count
+			let flow = flows[!i]
+			if flow.next >= 0 and flow.next < count and flow.next != i + 1
+				targets[!flow.next] = true
+			if flow.other >= 0
+				targets[!flow.other] = true
+		for i in 0..words
+			may_mask .= append(0)
+		checks_empty = false
+		for i in 0..count
+			let flow = flows[!i]
+			if not flow.requires_empty
+				continue
+			if i > 0 and not targets[!i]
+				let prev = flows[!i - 1]
+				if prev.next == i and Effects.contains_flow_slot(prev.consumed, flow.dst) and prev.dst != flow.dst
+					continue
+			let word = flow.dst / Types.INTEGER_BITS
+			may_mask[!word] = may_mask[!word] | (1 << (flow.dst % Types.INTEGER_BITS))
+			checks_empty = true
+	if (collect or reuse) and len(owned_slots) != 0
+		if len(may_mask) == 0
+			may_mask = CFG.zero_words(program.slots)
+		for slot in owned_slots
+			let word = slot / Types.INTEGER_BITS
+			may_mask[!word] = may_mask[!word] | (1 << (slot % Types.INTEGER_BITS))
+		checks_empty = true
+	var owner_mask = Array[i64]()
+	if reuse and len(owned_slots) != 0
+		owner_mask = CFG.zero_words(program.slots)
+		for slot in owned_slots
+			let word = slot / Types.INTEGER_BITS
+			owner_mask[!word] = owner_mask[!word] | (1 << (slot % Types.INTEGER_BITS))
+	var owned = no_ownership_boundaries()
+	var empty_clears = Array[i64]()
+	var initial_writes = Array[i64]()
+	var returns = Array[Array[i64]]()
+	var entry_zeros = Array[i64]()
+	# The optional second half tracks possible initialization (union at joins).
+	var fact_words = words
+	if checks_empty
+		fact_words += words
+	var blank = Array[i64]()
+	for i in 0..fact_words
+		blank .= append(0)
+	for i in 0..len(parameters)
+		blank[!(i / Types.INTEGER_BITS)] = blank[!(i / Types.INTEGER_BITS)] | (1 << (i % Types.INTEGER_BITS))
+		if checks_empty and (may_mask[!(i / Types.INTEGER_BITS)] & (1 << (i % Types.INTEGER_BITS))) != 0
+			blank[!(words + i / Types.INTEGER_BITS)] = blank[!(words + i / Types.INTEGER_BITS)] | (1 << (i % Types.INTEGER_BITS))
+	# Straight-line code has one predecessor per instruction; no matrix needed.
+	if not has_control
+		var entry = Array[Array[i64]]()
+		if len(owner_mask) != 0
+			entry = [blank]
+		var finished = false
+		for i in 0..count
+			let flow = flows[!i]
+			if finished
+				return invalid_body("unreachable instruction")
+			for flow_operand in 0..Effects.slot_count(flow.inputs)
+				let input = Effects.slot_at(flow.inputs, flow_operand)
+				if input >= 0 and not CFG.initialized(blank, input)
+					return invalid_body("undefined input slot")
+			if checks_empty and flow.requires_empty and CFG.initialized(blank, words * Types.INTEGER_BITS + flow.dst)
+				return invalid_body("initialization requires empty destination")
+			if collect
+				# Only whole-slot writes use this proof; mutation has no dst.
+				if checks_empty and flow.dst >= 0 and not flow.requires_empty and CFG.initialized(may_mask, flow.dst)
+					if not CFG.initialized(blank, words * Types.INTEGER_BITS + flow.dst) or Effects.contains_flow_slot(flow.consumed, flow.dst)
+						initial_writes .= append(i)
+				if Effects.slot_count(flow.inputs) == 0 and Effects.slot_count(flow.consumed) == 1 and IR.Instruction.index(program.instructions[!i]) == IR.Instruction.index(IR.Clear)
+					if not checks_empty or not CFG.initialized(blank, words * Types.INTEGER_BITS + Effects.slot_at(flow.consumed, 0))
+						empty_clears .= append(i)
+				if flow.next < 0 and Effects.slot_count(flow.inputs) != 0
+					var transferred = -1
+					if Effects.slot_count(flow.consumed) != 0
+						transferred = Effects.slot_at(flow.consumed, 0)
+					returns .= append(return_owners(blank, words, transferred, checks_empty))
+			for flow_operand in 0..Effects.slot_count(flow.consumed)
+				let consumed_slot = Effects.slot_at(flow.consumed, flow_operand)
+				let word = consumed_slot / Types.INTEGER_BITS
+				let bit = 1 << (consumed_slot % Types.INTEGER_BITS)
+				blank[!word] = blank[!word] - (blank[!word] & bit)
+				if checks_empty and (may_mask[!word] & bit) != 0
+					blank[!(words + word)] = blank[!(words + word)] - (blank[!(words + word)] & bit)
+			if flow.dst >= 0
+				let word = flow.dst / Types.INTEGER_BITS
+				blank[!word] = blank[!word] | (1 << (flow.dst % Types.INTEGER_BITS))
+				if checks_empty and (may_mask[!word] & (1 << (flow.dst % Types.INTEGER_BITS))) != 0
+					blank[!(words + word)] = blank[!(words + word)] | (1 << (flow.dst % Types.INTEGER_BITS))
+			finished = flow.next < 0
+		if len(owner_mask) != 0
+			owned = MayOwnership(entry, [blank], words, owner_mask)
+		return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes, entry_zeros), owned)
+	# Keep dataflow rows only at block entries. Interior instructions have
+	# exactly one predecessor, so transfer through them in a local state.
+	# Replay each reachable block after convergence for instruction-level
+	# diagnostics and cleanup facts, in the original instruction order.
+	let starts = boundaries.starts
+	let blocks = len(starts) - 1
+	var incoming = Array[Array[i64]]()
+	var reached = Array[bool]()
+	for b in 0..blocks
+		incoming .= append(blank)
+		reached .= append(false)
+	reached[!0] = true
+	var queue = [0]
+	var cursor = 0
+	while cursor < len(queue)
+		let b = queue[!cursor]
+		cursor += 1
+		var outgoing = incoming[!b]
+		let end = starts[!b + 1]
+		for i in starts[!b]..end
+			let flow = flows[!i]
+			for flow_operand in 0..Effects.slot_count(flow.consumed)
+				let consumed_slot = Effects.slot_at(flow.consumed, flow_operand)
+				let word = consumed_slot / Types.INTEGER_BITS
+				let bit = 1 << (consumed_slot % Types.INTEGER_BITS)
+				outgoing[!word] = outgoing[!word] - (outgoing[!word] & bit)
+				if checks_empty and (may_mask[!word] & bit) != 0
+					outgoing[!(words + word)] = outgoing[!(words + word)] - (outgoing[!(words + word)] & bit)
+			if flow.dst >= 0
+				let word = flow.dst / Types.INTEGER_BITS
+				outgoing[!word] = outgoing[!word] | (1 << (flow.dst % Types.INTEGER_BITS))
+				if checks_empty and (may_mask[!word] & (1 << (flow.dst % Types.INTEGER_BITS))) != 0
+					outgoing[!(words + word)] = outgoing[!(words + word)] | (1 << (flow.dst % Types.INTEGER_BITS))
+		let terminal = flows[!end - 1]
+		for edge in 0..2
+			var successor = terminal.next
+			if edge == 1
+				successor = terminal.other
+			if successor < 0
+				continue
+			if successor >= count
+				return invalid_body("path falls off program")
+			successor = boundaries.ids[!successor]
+			var changed = not reached[!successor]
+			if changed
+				incoming[!successor] = outgoing
+				reached[!successor] = true
+			else
+				var merged = incoming[!successor]
+				for word in 0..words
+					let common = merged[!word] & outgoing[!word]
+					if common != merged[!word]
+						merged[!word] = common
+						changed = true
+				if checks_empty
+					for word in words..fact_words
+						let possible = merged[!word] | outgoing[!word]
+						if possible != merged[!word]
+							merged[!word] = possible
+							changed = true
+				incoming[!successor] = merged
+			if changed
+				queue .= append(successor)
+	var owner_exits = Array[Array[i64]]()
+	for b in 0..blocks
+		if not reached[!b]
+			return invalid_body("unreachable instruction")
+		var state = incoming[!b]
+		for i in starts[!b]..starts[!b + 1]
+			let flow = flows[!i]
+			if checks_empty and flow.requires_empty and CFG.initialized(state, words * Types.INTEGER_BITS + flow.dst)
+				return invalid_body("initialization requires empty destination")
+			for flow_operand in 0..Effects.slot_count(flow.inputs)
+				let input = Effects.slot_at(flow.inputs, flow_operand)
+				if input >= 0 and not CFG.initialized(state, input)
+					return invalid_body("undefined input slot")
+			if collect
+				# Only whole-slot writes use this proof; mutation has no dst.
+				if checks_empty and flow.dst >= 0 and not flow.requires_empty and CFG.initialized(may_mask, flow.dst)
+					if not CFG.initialized(state, words * Types.INTEGER_BITS + flow.dst) or Effects.contains_flow_slot(flow.consumed, flow.dst)
+						initial_writes .= append(i)
+					elif not CFG.initialized(state, flow.dst)
+						# Replacement reads old storage on paths that may never have written it.
+						entry_zeros .= append(flow.dst)
+				if Effects.slot_count(flow.inputs) == 0 and Effects.slot_count(flow.consumed) == 1 and IR.Instruction.index(program.instructions[!i]) == IR.Instruction.index(IR.Clear)
+					if not checks_empty or not CFG.initialized(state, words * Types.INTEGER_BITS + Effects.slot_at(flow.consumed, 0))
+						empty_clears .= append(i)
+					elif not CFG.initialized(state, Effects.slot_at(flow.consumed, 0))
+						entry_zeros .= append(Effects.slot_at(flow.consumed, 0))
+				if flow.next < 0 and Effects.slot_count(flow.inputs) != 0
+					var transferred = -1
+					if Effects.slot_count(flow.consumed) != 0
+						transferred = Effects.slot_at(flow.consumed, 0)
+					let owners = return_owners(state, words, transferred, checks_empty)
+					for slot in owners
+						if not CFG.initialized(state, slot)
+							entry_zeros .= append(slot)
+					returns .= append(owners)
+			for flow_operand in 0..Effects.slot_count(flow.consumed)
+				let consumed_slot = Effects.slot_at(flow.consumed, flow_operand)
+				let word = consumed_slot / Types.INTEGER_BITS
+				let bit = 1 << (consumed_slot % Types.INTEGER_BITS)
+				state[!word] = state[!word] - (state[!word] & bit)
+				if checks_empty and (may_mask[!word] & bit) != 0
+					state[!(words + word)] = state[!(words + word)] - (state[!(words + word)] & bit)
+			if flow.dst >= 0
+				let word = flow.dst / Types.INTEGER_BITS
+				state[!word] = state[!word] | (1 << (flow.dst % Types.INTEGER_BITS))
+				if checks_empty and (may_mask[!word] & (1 << (flow.dst % Types.INTEGER_BITS))) != 0
+					state[!(words + word)] = state[!(words + word)] | (1 << (flow.dst % Types.INTEGER_BITS))
+		if len(owner_mask) != 0
+			owner_exits .= append(state)
+	if len(owner_mask) != 0
+		owned = MayOwnership(incoming, owner_exits, words, owner_mask)
+	return CheckedBody("", CleanupPlan(empty_clears, returns, initial_writes, entry_zeros), owned)
+
+export def verify_module_signatures(module: IR.Module, check_types: bool) -> string
+	if module.error != ""
+		return module.error
+	if check_types
+		let type_error = Types.verify_types(module.type_table)
+		if type_error != ""
+			return type_error
+	if not Types.in_bounds(module.entry, len(module.functions))
+		return "invalid entry function"
+	let entry = module.functions[!module.entry]
+	if len(entry.parameters) != 0 or entry.result != Types.TYPE_I64
+		return "invalid entry signature"
+	# verify_types establishes runtime admissibility for every descriptor:
+	# the currently supported kinds refer only to validated earlier IDs.
+	# Validate all signatures before inspecting recursive calls.
+	for function in module.functions
+		if not Types.valid_type(module.type_table, function.result)
+			return "invalid result type"
+		if len(function.types) != function.body.slots or len(function.parameters) > function.body.slots
+			return "invalid function slots"
+		for i in 0..len(function.parameters)
+			let type = function.parameters[!i]
+			if not Types.valid_type(module.type_table, type) or function.types[!i] != type
+				return "invalid parameter type"
+		if len(function.borrows) != 0
+			if len(function.borrows) != function.body.slots
+				return "invalid borrow map size"
+			for slot in 0..len(function.borrows)
+				let owner = function.borrows[!slot]
+				if owner == -1
+					continue
+				if not Types.in_bounds(owner, function.body.slots) or not Types.ownership_type(module.type_table, function.types[!slot])
+					return "invalid borrow owner"
+				if (slot < len(function.parameters)) != (owner == slot)
+					return "invalid borrowed parameter"
+				var cursor = owner
+				var steps = 0
+				while cursor >= 0
+					if not Types.in_bounds(cursor, function.body.slots) or steps > function.body.slots
+						return "cyclic or invalid borrow owner"
+					let parent = function.borrows[!cursor]
+					if parent == cursor
+						break
+					cursor = parent
+					steps += 1
+		for type in function.types
+			if type != Types.NO_TYPE and not Types.valid_type(module.type_table, type)
+				return "invalid slot type"
+	return ""
+
+# Map targets and all first-class function references require purity.
+# Traverse their transitive call graph once;
+# cycles do not require a fixed-point iteration. ForeignCall is trusted (D33).
+# This check runs after ABI/slot verification so all target IDs are valid.
+export def verify_map_purity(module: IR.Module) -> string
+	var pending = Array[i64]()
+	for function in module.functions
+		for instruction in function.body.instructions
+			if IR.Instruction.index(instruction) != IR.Instruction.index(IR.ElementwiseCall) and IR.Instruction.index(instruction) != IR.Instruction.index(IR.FunctionRef)
+				continue
+			match instruction
+				IR.ElementwiseCall(dst, target, arguments)
+					pending .= append(target)
+				IR.FunctionRef(dst, target)
+					pending .= append(target)
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.Invoke
+					continue
+	if len(pending) == 0
+		return ""
+	var checked = Dict[i64, bool]()
+	var cursor = 0
+	while cursor < len(pending)
+		let target = pending[!cursor]
+		cursor += 1
+		if checked.get(target) or false
+			continue
+		checked .= insert(target, true)
+		let function = module.functions[!target]
+		for instruction in function.body.instructions
+			match instruction
+				IR.Call(dst, callee, arguments, takes)
+					pending .= append(callee)
+				IR.ElementwiseCall(dst, callee, arguments)
+					pending .= append(callee)
+				IR.Output | IR.Arguments | IR.ReadText | IR.WriteText
+					return "map callback must be pure: " + function.name + " performs I/O or reads process arguments (purity also required for Fn values)"
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
+					continue
+	return ""

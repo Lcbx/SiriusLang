@@ -1,15 +1,18 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 import emit_c alias Emit
 
-def entry(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
-	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)], 0, table, "", 0)
+def entry(table: Types.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)], 0, table, "", 0)
 
 def invalid(module: IR.Module) -> bool
-	return IR.verify_module(module) == "main: undefined input slot" and Emit.emit_conservative(module).error != ""
+	return Layout.verify_module(module) == "main: undefined input slot" and Emit.emit_conservative(module).error != ""
 
 # Verify strict consumption of string slots independently of buffer updates.
-def invalid_values(table: IR.TypeTable) -> bool
-	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_BOOL]
+def invalid_values(table: Types.TypeTable) -> bool
+	let types = [Types.TYPE_I64, Types.TYPE_STRING, Types.TYPE_STRING, Types.TYPE_BOOL]
 	let double_drop = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Drop(1), IR.Drop(1), IR.Return(0)], types)
 	let after_move = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Move(2, 1), IR.Output(1, IR.Text(), false), IR.Return(0)], types)
 	let uninitialized = entry(table, [IR.Constant(0, 0), IR.Drop(1), IR.Return(0)], types)
@@ -19,45 +22,45 @@ def invalid_values(table: IR.TypeTable) -> bool
 	let scalar_drop = entry(table, [IR.Constant(0, 0), IR.Drop(0), IR.Return(0)], types)
 	let bad_slot = entry(table, [IR.Constant(0, 0), IR.Drop(-1), IR.Return(0)], types)
 	let reinit = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.Drop(1), IR.StringConstant(1, "y"), IR.Drop(1), IR.Return(0)], types)
-	return invalid(double_drop) and invalid(after_move) and invalid(uninitialized) and invalid(join) and invalid(loop) and IR.verify_module(wrong_type) == "main: slot type mismatch" and IR.verify_module(scalar_drop) == "main: ownership operation requires managed or aggregate type" and IR.verify_module(bad_slot) == "main: invalid ownership slot" and IR.verify_module(reinit) == ""
+	return invalid(double_drop) and invalid(after_move) and invalid(uninitialized) and invalid(join) and invalid(loop) and Layout.verify_module(wrong_type) == "main: slot type mismatch" and Layout.verify_module(scalar_drop) == "main: ownership operation requires managed or aggregate type" and Layout.verify_module(bad_slot) == "main: invalid ownership slot" and Layout.verify_module(reinit) == ""
 
 # All copies lower to Clear + DupInit. Explicit moves/drops transfer only owned children,
 # including the nonzero union alternative and a present/absent optional.
-def values(table: IR.TypeTable, array: i64, dictionary: i64) -> IR.Module
-	let integer = IR.intern_record(table, [IR.RecordField("n", IR.TYPE_I64)])
-	let record = IR.intern_record(integer.table, [IR.RecordField("text", IR.TYPE_STRING)])
-	let optional = IR.intern_optional(record.table, record.id)
-	let union = IR.intern_union(optional.table, [IR.RecordField("Int", integer.id), IR.RecordField("Text", record.id)])
-	let strings = IR.find_array(union.table, IR.TYPE_STRING)
-	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_STRING, record.id, record.id, record.id, optional.id, optional.id, union.id, union.id, union.id, IR.TYPE_STRING, array, array, dictionary, dictionary, strings, strings]
+def values(table: Types.TypeTable, array: i64, dictionary: i64) -> IR.Module
+	let integer = Types.intern_record(table, [Types.RecordField("n", Types.TYPE_I64)])
+	let record = Types.intern_record(integer.table, [Types.RecordField("text", Types.TYPE_STRING)])
+	let optional = Types.intern_optional(record.table, record.id)
+	let union = Types.intern_union(optional.table, [Types.RecordField("Int", integer.id), Types.RecordField("Text", record.id)])
+	let strings = Types.find_array(union.table, Types.TYPE_STRING)
+	let types = [Types.TYPE_I64, Types.TYPE_STRING, Types.TYPE_STRING, Types.TYPE_STRING, record.id, record.id, record.id, optional.id, optional.id, union.id, union.id, union.id, Types.TYPE_STRING, array, array, dictionary, dictionary, strings, strings]
 	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "old"), IR.StringConstant(2, "new"), IR.StringCopy(3, 1), IR.Move(2, 3), IR.Drop(1), IR.Clear(1), IR.Clear(1), IR.Move(2, 2), IR.Dup(2, 2), IR.Output(2, IR.Text(), false), IR.StringConstant(3, "next"), IR.MakeRecord(4, record.id, [2], IR.NoTransfer()), IR.MakeRecord(5, record.id, [3], IR.NoTransfer()), IR.CopyRecord(6, 4), IR.Move(5, 6), IR.Drop(4), IR.MakeOptional(7, 5, false), IR.OptionalCopy(8, 7), IR.Move(7, 8), IR.Drop(5), IR.OptionalUnwrap(4, 7, false), IR.Drop(7), IR.MakeOptional(8, -1, false), IR.Move(7, 8), IR.Drop(7), IR.MakeUnion(9, 4, 1, false), IR.CopyUnion(10, 9), IR.Move(11, 10), IR.Drop(9), IR.UnionField(12, 11, 1, 0, false), IR.Drop(11), IR.Output(12, IR.Text(), false), IR.Drop(12), IR.Drop(4), IR.Drop(2), IR.Drop(3), IR.MakeArray(13, [0], IR.NoTransfer()), IR.CopyArray(14, 13), IR.Move(13, 14), IR.Drop(13), IR.MakeDict(15), IR.CopyDict(16, 15), IR.Move(15, 16), IR.Drop(15), IR.MakeArray(17, [], IR.NoTransfer()), IR.Dup(18, 17), IR.Move(17, 18), IR.Drop(17), IR.Return(0)]
 	return entry(union.table, code, types)
 
 # Empty-destination verification is a may fact, not the negation of the
 # definite-availability fact: one initialized predecessor is enough to reject.
-def invalid_initialization(table: IR.TypeTable) -> bool
-	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_BOOL]
+def invalid_initialization(table: Types.TypeTable) -> bool
+	let types = [Types.TYPE_I64, Types.TYPE_STRING, Types.TYPE_STRING, Types.TYPE_BOOL]
 	let busy = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.StringConstant(2, "y"), IR.DupInit(2, 1), IR.Return(0)], types)
 	let join = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.StringConstant(2, "y"), IR.MoveInit(2, 1), IR.Return(0)], types)
 	let loop = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.DupInit(2, 1), IR.Branch(3, 3), IR.Return(0)], types)
 	let self = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.MoveInit(1, 1), IR.Return(0)], types)
 	let bypass = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.StringConstant(2, "y"), IR.Constant(3, 0), IR.Branch(3, 6), IR.Clear(2), IR.DupInit(2, 1), IR.Return(0)], types)
 	for module in [busy, join, loop, self, bypass]
-		if IR.verify_module(module) != "main: initialization requires empty destination" or Emit.emit_conservative(module).error == ""
+		if Layout.verify_module(module) != "main: initialization requires empty destination" or Emit.emit_conservative(module).error == ""
 			return false
 	let after_clear = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Clear(1), IR.DupInit(2, 1), IR.Return(0)], types)
 	let bad_clear = entry(table, [IR.Constant(0, 0), IR.Clear(0), IR.Return(0)], types)
 	let good = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.Constant(3, 0), IR.Branch(3, 5), IR.StringConstant(2, "y"), IR.Clear(2), IR.DupInit(2, 1), IR.Branch(3, 5), IR.Drop(2), IR.MoveInit(2, 1), IR.Return(0)], types)
 	# A parameter owns its entry value, even before any body instruction writes it.
-	let helper = IR.owned_function("helper", IR.plain_program([IR.DupInit(0, 1), IR.Return(0)], 2, "", 0), [IR.TYPE_STRING, IR.TYPE_STRING], IR.TYPE_STRING, [IR.TYPE_STRING, IR.TYPE_STRING])
+	let helper = IR.owned_function("helper", IR.plain_program([IR.DupInit(0, 1), IR.Return(0)], 2, "", 0), [Types.TYPE_STRING, Types.TYPE_STRING], Types.TYPE_STRING, [Types.TYPE_STRING, Types.TYPE_STRING])
 	let with_parameter = IR.plain_module([good.functions[!0], helper], 0, table, "", 0)
-	return invalid(after_clear) and IR.verify_module(bad_clear) == "main: ownership operation requires managed or aggregate type" and IR.verify_module(good) == "" and IR.verify_module(with_parameter) == "helper: initialization requires empty destination"
+	return invalid(after_clear) and Layout.verify_module(bad_clear) == "main: ownership operation requires managed or aggregate type" and Layout.verify_module(good) == "" and Layout.verify_module(with_parameter) == "helper: initialization requires empty destination"
 
 # Both arms exercise a different initialization state at the same Clear.
-def overwrite_values(table: IR.TypeTable) -> IR.Module
-	let t = IR.TYPE_STRING
-	let b = IR.TYPE_BOOL
-	let i = IR.TYPE_I64
+def overwrite_values(table: Types.TypeTable) -> IR.Module
+	let t = Types.TYPE_STRING
+	let b = Types.TYPE_BOOL
+	let i = Types.TYPE_I64
 	let types = [b, t, t, t]
 	let helper = IR.owned_function("helper", IR.plain_program([IR.StringConstant(1, "new"), IR.Branch(0, 3), IR.StringConstant(2, "old"), IR.Clear(2), IR.DupInit(2, 1), IR.Clear(3), IR.MoveInit(3, 2), IR.Clear(2), IR.Return(3)], 4, "", 0), [b], t, types)
 	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 1), IR.Call(1, 0, [0], IR.NoTransfer()), IR.Output(1, IR.Text(), false), IR.Constant(0, 0), IR.Call(1, 0, [0], IR.NoTransfer()), IR.Output(1, IR.Text(), false), IR.Constant(2, 0), IR.Return(2)], 3, "", 0), [], i, [b, t, i])
@@ -65,27 +68,27 @@ def overwrite_values(table: IR.TypeTable) -> IR.Module
 
 # Exit lists cover all owned slots, including uninitialized and consumed ones.
 # Reject missing, duplicate, reordered, scalar and out-of-range cleanup entries.
-def invalid_returns(table: IR.TypeTable) -> bool
-	let types = [IR.TYPE_I64, IR.TYPE_STRING, IR.TYPE_STRING]
+def invalid_returns(table: Types.TypeTable) -> bool
+	let types = [Types.TYPE_I64, Types.TYPE_STRING, Types.TYPE_STRING]
 	for cleanup in [[1], [1, 1], [2, 1], [0, 1], [1, 99]]
 		let module = entry(table, [IR.Constant(0, 0), IR.StringConstant(1, "x"), IR.ReturnTake(0, cleanup)], types)
-		if IR.verify_module(module) != "main: invalid return cleanup slots" or Emit.emit_conservative(module).error == ""
+		if Layout.verify_module(module) != "main: invalid return cleanup slots" or Emit.emit_conservative(module).error == ""
 			return false
 	let missing_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(0, [1, 2])], types)
 	let invalid_slot = entry(table, [IR.Constant(0, 0), IR.ReturnTake(-1, [1, 2])], types)
 	let wrong_result = entry(table, [IR.StringConstant(1, "x"), IR.ReturnTake(1, [1, 2])], types)
-	let consumed_result = IR.owned_function("helper", IR.plain_program([IR.StringConstant(0, "x"), IR.Drop(0), IR.ReturnTake(0, [0])], 1, "", 0), [], IR.TYPE_STRING, [IR.TYPE_STRING])
-	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let consumed_result = IR.owned_function("helper", IR.plain_program([IR.StringConstant(0, "x"), IR.Drop(0), IR.ReturnTake(0, [0])], 1, "", 0), [], Types.TYPE_STRING, [Types.TYPE_STRING])
+	let main = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.ReturnTake(0, [])], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let module = IR.plain_module([main, consumed_result], 0, table, "", 0)
-	return invalid(missing_result) and IR.verify_module(invalid_slot) == "main: invalid return transfer slot" and IR.verify_module(wrong_result) == "main: slot type mismatch" and IR.verify_module(module) == "helper: undefined input slot"
+	return invalid(missing_result) and Layout.verify_module(invalid_slot) == "main: invalid return transfer slot" and Layout.verify_module(wrong_result) == "main: slot type mismatch" and Layout.verify_module(module) == "helper: undefined input slot"
 
-def return_values(table: IR.TypeTable) -> IR.Module
-	let record = IR.intern_record(table, [IR.RecordField("text", IR.TYPE_STRING)])
-	let union = IR.intern_union(record.table, [IR.RecordField("A", record.id), IR.RecordField("B", record.id)])
-	let optional = IR.intern_optional(union.table, union.id)
-	let b = IR.TYPE_BOOL
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
+def return_values(table: Types.TypeTable) -> IR.Module
+	let record = Types.intern_record(table, [Types.RecordField("text", Types.TYPE_STRING)])
+	let union = Types.intern_union(record.table, [Types.RecordField("A", record.id), Types.RecordField("B", record.id)])
+	let optional = Types.intern_optional(union.table, union.id)
+	let b = Types.TYPE_BOOL
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
 	let r = record.id
 	# The true path leaves the string in slot 1 and constructs a union/optional.
 	# The false path explicitly drops slot 3; slot 4 is never initialized.
@@ -100,30 +103,30 @@ def return_values(table: IR.TypeTable) -> IR.Module
 
 # The fused operation has no observable partial-parent state. Check path,
 # operand typing and the parent's definite availability on all incoming edges.
-def invalid_field_updates(table: IR.TypeTable, array: i64, dictionary: i64) -> bool
-	let inner = IR.intern_record(table, [IR.RecordField("items", array)])
-	let outer = IR.intern_record(inner.table, [IR.RecordField("child", inner.id), IR.RecordField("map", dictionary)])
-	let types = [IR.TYPE_I64, array, inner.id, dictionary, outer.id, IR.TYPE_BOOL]
+def invalid_field_updates(table: Types.TypeTable, array: i64, dictionary: i64) -> bool
+	let inner = Types.intern_record(table, [Types.RecordField("items", array)])
+	let outer = Types.intern_record(inner.table, [Types.RecordField("child", inner.id), Types.RecordField("map", dictionary)])
+	let types = [Types.TYPE_I64, array, inner.id, dictionary, outer.id, Types.TYPE_BOOL]
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeRecord(2, inner.id, [1], IR.NoTransfer()), IR.MakeDict(3), IR.MakeRecord(4, outer.id, [2, 3], IR.NoTransfer())]
 	let valid = entry(outer.table, prefix.append(IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), -1, 0, IR.NoTransfer())).append(IR.FieldUpdate(4, [1], IR.FieldInsert(), 0, 0, IR.NoTransfer())).append(IR.Return(0)), types)
-	if IR.verify_module(valid) != "" or Emit.emit_conservative(valid).error != ""
+	if Layout.verify_module(valid) != "" or Emit.emit_conservative(valid).error != ""
 		return false
 	let bad: Array[IR.Instruction] = [IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), 0, 0, IR.NoTransfer()), IR.FieldUpdate(4, [1], IR.FieldInsert(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(4, [], IR.FieldAppend(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(4, [2], IR.FieldAppend(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(4, [0], IR.FieldAppend(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(4, [0, 0, 0], IR.FieldAppend(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(4, [0, 0], IR.FieldInsert(), 0, 0, IR.NoTransfer()), IR.FieldUpdate(4, [1], IR.FieldAppend(), -1, 0, IR.NoTransfer()), IR.FieldUpdate(4, [1], IR.FieldInsert(), -2, 0, IR.NoTransfer()), IR.FieldUpdate(4, [1], IR.FieldInsert(), 99, 0, IR.NoTransfer()), IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), -1, 4, IR.NoTransfer()), IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), -1, 1, IR.NoTransfer())]
 	for instruction in bad
 		let module = entry(outer.table, prefix.append(instruction).append(IR.Return(0)), types)
-		if IR.verify_module(module) == "" or Emit.emit_conservative(module).error == ""
+		if Layout.verify_module(module) == "" or Emit.emit_conservative(module).error == ""
 			return false
 	let dropped = entry(outer.table, prefix.append(IR.Drop(4)).append(IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), -1, 0, IR.NoTransfer())).append(IR.Return(0)), types)
 	let join = entry(outer.table, prefix.append(IR.Constant(5, 0)).append(IR.Branch(5, 8)).append(IR.Drop(4)).append(IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), -1, 0, IR.NoTransfer())).append(IR.Return(0)), types)
 	return invalid(dropped) and invalid(join)
 
 def main() -> i64
-	let array = IR.find_array(IR.runtime_types(), IR.TYPE_I64)
-	let dict = IR.intern_dict(IR.runtime_types(), IR.TYPE_I64, IR.TYPE_I64)
+	let array = Types.find_array(Types.runtime_types(), Types.TYPE_I64)
+	let dict = Types.intern_dict(Types.runtime_types(), Types.TYPE_I64, Types.TYPE_I64)
 	let table = dict.table
 	if not invalid_field_updates(table, array, dict.id)
 		return 30
-	let types = [IR.TYPE_I64, array, array, IR.TYPE_I64, IR.TYPE_BOOL, dict.id, dict.id]
+	let types = [Types.TYPE_I64, array, array, Types.TYPE_I64, Types.TYPE_BOOL, dict.id, dict.id]
 	# Consuming a separate receiver must make it unreadable even if its C cell
 	# was initialized at an earlier instruction. Re-initialization is legal.
 	let use_after = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.ArrayAppendTake(2, 1, 0, false), IR.ArrayLength(3, 1, []), IR.Return(0)], types)
@@ -142,18 +145,18 @@ def main() -> i64
 	if not invalid(loop)
 		return 5
 	let bad_dup = entry(table, [IR.Constant(0, 0), IR.Dup(3, 0), IR.Return(0)], types)
-	if IR.verify_module(bad_dup) != "main: ownership operation requires managed or aggregate type"
+	if Layout.verify_module(bad_dup) != "main: ownership operation requires managed or aggregate type"
 		return 6
 	let wrong_dup = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Dup(5, 1), IR.Return(0)], types)
-	if IR.verify_module(wrong_dup) != "main: slot type mismatch"
+	if Layout.verify_module(wrong_dup) != "main: slot type mismatch"
 		return 7
 	# Branch directly to a borrowed update: expansion must target Dup, not Take.
 	# The old destination may alias the receiver; Dup preserves the old value.
 	let raw = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeDict(5), IR.Constant(4, 0), IR.Branch(4, 6), IR.Nop(), IR.ArrayAppend(1, 1, 0), IR.DictInsert(5, 5, 0, 0), IR.ArrayLength(3, 1, []), IR.Output(3, IR.Integer(), false), IR.DictLength(3, 5), IR.Output(3, IR.Integer(), false), IR.Return(0)], types)
-	if IR.verify_module(raw) != ""
+	if Layout.verify_module(raw) != ""
 		return 8
-	let expanded = IR.elaborate_ownership(raw)
-	if IR.verify_module(expanded) != "" or expanded.functions[!0].body.slots != len(types) + 2
+	let expanded = Ownership.elaborate_ownership(raw)
+	if Layout.verify_module(expanded) != "" or expanded.functions[!0].body.slots != len(types) + 2
 		return 9
 	let code = expanded.functions[!0].body.instructions
 	if len(code) != 15 or IR.Instruction.index(code[!6]) != IR.Instruction.index(IR.DupInit) or IR.Instruction.index(code[!7]) != IR.Instruction.index(IR.ArrayAppendTake) or IR.Instruction.index(code[!8]) != IR.Instruction.index(IR.DupInit) or IR.Instruction.index(code[!9]) != IR.Instruction.index(IR.DictInsertTake)
@@ -170,20 +173,20 @@ def main() -> i64
 	# Test bit 63 in both straight-line and CFG paths.
 	var wide = Array[i64]()
 	for i in 0..64
-		wide = wide.append(IR.NO_TYPE)
-	wide[!0] = IR.TYPE_I64
+		wide = wide.append(Types.NO_TYPE)
+	wide[!0] = Types.TYPE_I64
 	wide[!1] = array
-	wide[!2] = IR.TYPE_I64
-	wide[!3] = IR.TYPE_BOOL
+	wide[!2] = Types.TYPE_I64
+	wide[!3] = Types.TYPE_BOOL
 	wide[!63] = array
 	let high = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, [], IR.NoTransfer()), IR.ArrayAppendTake(1, 63, 0, false), IR.ArrayLength(2, 63, []), IR.Return(0)], wide)
 	if not invalid(high)
 		return 13
 	let high_init = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeArray(63, [], IR.NoTransfer()), IR.DupInit(63, 1), IR.Return(0)], wide)
-	if IR.verify_module(high_init) != "main: initialization requires empty destination"
+	if Layout.verify_module(high_init) != "main: initialization requires empty destination"
 		return 30
 	let high_clear = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.MakeArray(63, [], IR.NoTransfer()), IR.Clear(63), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
-	if IR.verify_module(high_clear) != ""
+	if Layout.verify_module(high_clear) != ""
 		return 31
 	let high_cfg = entry(table, [IR.Constant(0, 0), IR.MakeArray(63, [], IR.NoTransfer()), IR.Constant(3, 1), IR.Branch(3, 5), IR.ArrayAppendTake(1, 63, 0, false), IR.ArrayLength(2, 63, []), IR.Return(0)], wide)
 	if not invalid(high_cfg)
@@ -192,13 +195,13 @@ def main() -> i64
 	# has been visited. Replay must reject an interior init, not just the
 	# first instruction of a block. Exercise the sign bit in that fact.
 	let late_may = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Constant(3, 0), IR.Branch(3, 6), IR.Nop(), IR.Jump(10), IR.Branch(3, 8), IR.Jump(8), IR.MakeArray(63, [], IR.NoTransfer()), IR.Jump(10), IR.Nop(), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
-	if IR.verify_module(late_may) != "main: initialization requires empty destination"
+	if Layout.verify_module(late_may) != "main: initialization requires empty destination"
 		return 32
 	# Clearing at the interior instruction makes the following init legal.
 	# The first clear can own a value, the second is definitely empty;
 	# sparse cleanup must also record the conditional slot's entry zero.
 	let replay = entry(table, [IR.Constant(0, 0), IR.MakeArray(1, [], IR.NoTransfer()), IR.Constant(3, 0), IR.Branch(3, 6), IR.Nop(), IR.Jump(10), IR.Branch(3, 8), IR.Jump(8), IR.MakeArray(63, [], IR.NoTransfer()), IR.Jump(10), IR.Nop(), IR.Clear(63), IR.Clear(63), IR.DupInit(63, 1), IR.Drop(63), IR.Return(0)], wide)
-	let layout = IR.verify_emission_layout(replay, false, true)
+	let layout = Layout.verify_emission_layout(replay, false, true)
 	if layout.error != ""
 		return 33
 	let cleanup = layout.cleanups[!0]
@@ -209,8 +212,8 @@ def main() -> i64
 	if not invalid_values(table)
 		return 16
 	let value_module = values(table, array, dict.id)
-	let value_expanded = IR.elaborate_ownership(value_module)
-	if IR.verify_module(value_module) != "" or IR.verify_module(value_expanded) != ""
+	let value_expanded = Ownership.elaborate_ownership(value_module)
+	if Layout.verify_module(value_module) != "" or Layout.verify_module(value_expanded) != ""
 		return 17
 	var duplicates = 0
 	for instruction in value_expanded.functions[!0].body.instructions
@@ -227,8 +230,8 @@ def main() -> i64
 	if not invalid_returns(table)
 		return 21
 	let returns = return_values(table)
-	let return_expanded = IR.elaborate_ownership(returns)
-	if IR.verify_module(returns) != "" or IR.verify_module(return_expanded) != ""
+	let return_expanded = Ownership.elaborate_ownership(returns)
+	if Layout.verify_module(returns) != "" or Layout.verify_module(return_expanded) != ""
 		return 22
 	let choose = return_expanded.functions[!0]
 	if choose.body.slots != 7 or len(choose.body.instructions) != 10
@@ -247,7 +250,7 @@ def main() -> i64
 		return 24
 	let overwrite = overwrite_values(table)
 	let overwrite_c = Emit.emit_conservative(overwrite)
-	if overwrite_c.error != "" or Emit.emit_conservative(IR.elaborate_ownership(overwrite)).code != overwrite_c.code
+	if overwrite_c.error != "" or Emit.emit_conservative(Ownership.elaborate_ownership(overwrite)).code != overwrite_c.code
 		return 28
 	let args = arguments()
 	if not write_text(args[!5], overwrite_c.code)

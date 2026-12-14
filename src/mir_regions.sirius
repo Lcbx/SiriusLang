@@ -1,0 +1,367 @@
+import ir alias IR
+import mir_cfg alias CFG
+import mir_flow alias Effects
+import mir_rewrite alias Rewrite
+import types alias Types
+
+# Outline a verified, single-block numeric region as an ordinary MIR helper.
+# Original PCs and lexical points remain stable; only private temporaries vanish.
+rec RegionOutline(start: i64, output: i64, arguments: Array[i64], helper: IR.Function)
+
+def no_region() -> RegionOutline
+	return RegionOutline(-1, -1, [], IR.owned_function("", IR.plain_program([], 0, "", 0), [], Types.TYPE_I64, []))
+
+def numeric_region_op(instruction: IR.Instruction) -> bool
+	let tag = IR.Instruction.index(instruction)
+	return tag == IR.Instruction.index(IR.Constant) or tag == IR.Instruction.index(IR.Copy) or tag == IR.Instruction.index(IR.CopyArray) or tag == IR.Instruction.index(IR.Negate) or tag == IR.Instruction.index(IR.Add) or tag == IR.Instruction.index(IR.Subtract) or tag == IR.Instruction.index(IR.Multiply) or tag == IR.Instruction.index(IR.ElementwiseIntrinsic)
+
+def array_region_arithmetic(instruction: IR.Instruction, types: Array[i64], array: i64) -> bool
+	match instruction
+		IR.Negate(dst, input)
+			return types[!dst] == array
+		(IR.Add | IR.Subtract | IR.Multiply)(dst, left, right)
+			return types[!dst] == array
+		IR.ElementwiseIntrinsic(dst, kind, arguments)
+			return types[!dst] == array
+		IR.ForeignCall | IR.ElementwiseCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.Not | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringSlice | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.FunctionRef | IR.Invoke
+			return false
+
+# A bounded dependency-closed suffix of a numeric run. No intervening
+# independent operation, escaping intermediate, redefinition or input whose
+# lexical scope ends before the call. Count reads by operand occurrence.
+def plan_array_region(function: IR.Function, flows: Array[Effects.Flow], writes: Array[i64], reads: Array[i64], first: i64, last: i64, array: i64) -> RegionOutline
+	let output = flows[!last].dst
+	var needed = [output]
+	var start = last
+	var operations = 0
+	var cursor = last + 1
+	while cursor > first
+		cursor -= 1
+		let flow = flows[!cursor]
+		if not IR.contains_slot(needed, flow.dst)
+			continue
+		if flow.dst < len(function.parameters) or writes[!flow.dst] != 1
+			return no_region()
+		start = cursor
+		if array_region_arithmetic(function.body.instructions[!cursor], function.types, array)
+			operations += 1
+		for operand in 0..Effects.slot_count(flow.inputs)
+			let input = Effects.slot_at(flow.inputs, operand)
+			if not IR.contains_slot(needed, input)
+				needed .= append(input)
+	if operations < 2
+		return no_region()
+	var defined = Array[i64]()
+	var arguments = Array[i64]()
+	for pc in start..last + 1
+		let flow = flows[!pc]
+		if flow.dst < 0
+			continue
+		if not IR.contains_slot(needed, flow.dst) or IR.contains_slot(defined, flow.dst)
+			return no_region()
+		for operand in 0..Effects.slot_count(flow.inputs)
+			let input = Effects.slot_at(flow.inputs, operand)
+			if not IR.contains_slot(defined, input) and not IR.contains_slot(arguments, input)
+				arguments .= append(input)
+		defined .= append(flow.dst)
+	for slot in defined
+		if slot == output
+			continue
+		var count = 0
+		for pc in start..last + 1
+			let flow = flows[!pc]
+			for operand in 0..Effects.slot_count(flow.inputs)
+				if Effects.slot_at(flow.inputs, operand) == slot
+					count += 1
+		if count != reads[!slot]
+			return no_region()
+	let lexical = function.body.lexical
+	for slot in arguments
+		if IR.contains_slot(defined, slot)
+			return no_region()
+		if len(lexical.points) != 0
+			for pc in start..last + 1
+				if not IR.lexical_active(lexical.ranges[!slot], lexical.points[!pc])
+					return no_region()
+	var slots = Array[i64]()
+	for slot in function.types
+		slots .= append(-1)
+	var types = Array[i64]()
+	for slot in arguments
+		slots[!slot] = len(types)
+		types .= append(function.types[!slot])
+	let parameters = types
+	var code = Array[IR.Instruction]()
+	for pc in start..last + 1
+		let dst = flows[!pc].dst
+		if dst < 0
+			continue
+		slots[!dst] = len(types)
+		types .= append(function.types[!dst])
+		code .= append(Rewrite.remap_instruction(function.body.instructions[!pc], slots, [], 0))
+	code .= append(IR.Return(slots[!output]))
+	let helper = IR.owned_function("array_region", IR.plain_program(code, len(types), "", function.body.line), parameters, array, types)
+	return RegionOutline(start, output, arguments, helper)
+
+# Keep the existing whole-function planner in charge of pure numeric functions.
+def region_candidate(function: IR.Function, array: i64) -> bool
+	if len(function.borrows) != 0
+		return false
+	var count = 0
+	for instruction in function.body.instructions
+		if array_region_arithmetic(instruction, function.types, array)
+			count += 1
+			if count == 2
+				break
+	if count < 2
+		return false
+	if function.result != array
+		return true
+	for instruction in function.body.instructions
+		let tag = IR.Instruction.index(instruction)
+		if not numeric_region_op(instruction) and tag != IR.Instruction.index(IR.Nop) and tag != IR.Instruction.index(IR.Return)
+			return true
+	return false
+
+# Outline a self-field transformation as an owned aggregate call. Ordinary
+# consuming decomposition transfers the numeric field and reconstructs its
+# siblings. A single-column SoA additionally preserves the previous extent.
+rec ColumnRegion(projection: i64, replacement: i64, receiver: i64, arguments: Array[i64], helper: IR.Function)
+
+def no_column_region() -> ColumnRegion
+	return ColumnRegion(-1, -1, -1, [], IR.owned_function("", IR.plain_program([], 0, "", 0), [], Types.TYPE_I64, []))
+
+def plan_column_region(function: IR.Function, flows: Array[Effects.Flow], writes: Array[i64], reads: Array[i64], region: RegionOutline, start: i64, end: i64, last: i64, target: i64, table: Types.TypeTable) -> ColumnRegion
+	# Require the first contributing kernel argument to be a private projection.
+	# No other instructions (except Nops) may separate these three operations.
+	if len(region.arguments) == 0 or reads[!region.output] != 1
+		return no_column_region()
+	var projection = region.start - 1
+	while projection >= start and IR.Instruction.index(function.body.instructions[!projection]) == IR.Instruction.index(IR.Nop)
+		projection -= 1
+	if projection < start
+		return no_column_region()
+	var receiver = -1
+	var field = -1
+	var projected = -1
+	match function.body.instructions[!projection]
+		IR.ReadField(dst, input, index, take_input)
+			if not take_input
+				projected = dst
+				receiver = input
+				field = index
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.FunctionRef | IR.Invoke
+			let unused = 0
+	if receiver < 0 or Types.storage_field_type(table, function.types[!receiver], field) != region.helper.result or writes[!projected] != 1
+		return no_column_region()
+	# Only the first array leaf is preferred for consumption. Scalar leaves
+	# may precede it in the numeric helper's first-use argument ordering.
+	var selected = -1
+	for position in 0..len(region.arguments)
+		if region.arguments[!position] == projected
+			selected = position
+			break
+		if region.helper.parameters[!position] != Types.array_element(table, region.helper.result)
+			return no_column_region()
+	if selected < 0
+		return no_column_region()
+	# Lowering may snapshot the receiver before projecting a field. Eliminate
+	# only a private, immediately preceding copy with no other readers.
+	var copy_pc = -1
+	if projection > start and reads[!receiver] == 1 and writes[!receiver] == 1
+		let previous = function.body.instructions[!projection - 1]
+		match previous
+			IR.CopyRecord(dst, input)
+				if dst == receiver
+					copy_pc = projection - 1
+					receiver = input
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.Invoke
+				let unused = 0
+	var replacement = last + 1
+	while replacement < end and IR.Instruction.index(function.body.instructions[!replacement]) == IR.Instruction.index(IR.Nop)
+		replacement += 1
+	if replacement >= end
+		return no_column_region()
+	var matches = false
+	match function.body.instructions[!replacement]
+		IR.SetField(record, index, input, take_input)
+			matches = record == receiver and index == field and input == region.output and not take_input
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.Invoke
+			let unused = 0
+	if not matches
+		return no_column_region()
+	var count = 0
+	for pc in region.start..last + 1
+		let flow = flows[!pc]
+		for operand in 0..Effects.slot_count(flow.inputs)
+			if Effects.slot_at(flow.inputs, operand) == projected
+				count += 1
+	if reads[!projected] != count
+		return no_column_region()
+	if copy_pc >= 0
+		projection = copy_pc
+	let lexical = function.body.lexical
+	if len(lexical.points) != 0
+		for pc in projection..replacement + 1
+			if not IR.lexical_active(lexical.ranges[!receiver], lexical.points[!pc])
+				return no_column_region()
+	# The original numeric output becomes a private aggregate temporary in
+	# the caller. Its only read is the subsequent writeback.
+	let array = region.helper.parameters[!selected]
+	let aggregate = function.types[!receiver]
+	var arguments = [receiver]
+	var parameters = [aggregate]
+	let column = len(region.arguments)
+	let output = column + 1
+	var inputs = Array[i64]()
+	for position in 0..column
+		if position == selected
+			inputs .= append(column)
+		else
+			inputs .= append(len(parameters))
+			parameters .= append(region.helper.parameters[!position])
+			arguments .= append(region.arguments[!position])
+	var types = parameters.append(array).append(array)
+	var code = Array[IR.Instruction]()
+	let descriptors = Types.storage_fields(table, aggregate)
+	# A dependency-closed numeric region with exactly one array argument
+	# preserves its extent: every array operation broadcasts only scalars
+	# or arrays derived from that same extent (including empty arrays).
+	# Independent array arguments may expand a singleton, so save its length
+	# before consuming the receiver and check after the numeric call.
+	var check_extent = false
+	if Types.is_soa(table, aggregate) and len(descriptors) == 1
+		for position in 0..column
+			if position != selected and region.helper.parameters[!position] == array
+				check_extent = true
+	var expected = -1
+	if check_extent
+		expected = len(types)
+		types .= append(Types.TYPE_I64)
+		code .= append(IR.ArrayLength(expected, 0, [field]))
+	var fields = Array[i64]()
+	var takes = Array[i64]()
+	for j in 0..len(descriptors)
+		let type = descriptors[!j].type
+		if j == field
+			fields .= append(output)
+		else
+			let sibling = len(types)
+			types .= append(type)
+			fields .= append(sibling)
+			code .= append(IR.ReadField(sibling, 0, j, false))
+		if Types.has_managed_children(table, type)
+			takes .= append(j)
+	code .= append(IR.ReadField(column, 0, field, true))
+	code .= append(IR.Call(output, target, inputs, IR.TransferPositions([selected])))
+	if check_extent
+		let actual = len(types)
+		let mismatch = actual + 1
+		types .= append(Types.TYPE_I64).append(Types.TYPE_BOOL)
+		code .= append(IR.ArrayLength(actual, output, []))
+		code .= append(IR.Compare(mismatch, expected, actual, "!="))
+		code .= append(IR.Branch(mismatch, len(code) + 2))
+		code .= append(IR.Trap("SoA column length mismatch"))
+	let restored = len(types)
+	types .= append(aggregate)
+	code .= append(IR.MakeRecord(restored, aggregate, fields, IR.TransferPositions(takes)))
+	code .= append(IR.Return(restored))
+	let helper = IR.owned_function("field_region", IR.plain_program(code, len(types), "", function.body.line), parameters, aggregate, types)
+	return ColumnRegion(projection, replacement, receiver, arguments, helper)
+
+rec RegionFunction(function: IR.Function, helpers: Array[IR.Function])
+
+def outline_function_regions(function: IR.Function, signatures: Array[IR.CallSignature], table: Types.TypeTable, integers: i64, floats: i64, base: i64) -> RegionFunction
+	let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, table, function.borrows)
+	let flows = decoded.flows
+	let blocks = CFG.block_boundaries(flows)
+	var reads = Array[i64]()
+	var writes = Array[i64]()
+	for type in function.types
+		reads .= append(0)
+		writes .= append(0)
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst >= 0
+			writes[!flow.dst] += 1
+		let mutation = Effects.mutation_slot(function.body.instructions[!pc])
+		if mutation >= 0
+			writes[!mutation] += 1
+		for operand in 0..Effects.slot_count(flow.inputs)
+			reads[!Effects.slot_at(flow.inputs, operand)] += 1
+	var result = function
+	var helpers = Array[IR.Function]()
+	for block in 0..len(blocks.starts) - 1
+		let start = blocks.starts[!block]
+		let end = blocks.starts[!block + 1]
+		var cursor = end
+		while cursor > start
+			cursor -= 1
+			let dst = flows[!cursor].dst
+			if dst < 0
+				continue
+			let array = function.types[!dst]
+			if array == Types.NO_TYPE or (array != integers and array != floats)
+				continue
+			if not array_region_arithmetic(function.body.instructions[!cursor], function.types, array)
+				continue
+			let cell = Types.array_element(table, array)
+			var first = cursor
+			while first > start and cursor - first < 24
+				let previous = first - 1
+				let flow = flows[!previous]
+				let instruction = function.body.instructions[!previous]
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Nop)
+					first = previous
+					continue
+				if flow.dst < 0 or not numeric_region_op(instruction)
+					break
+				let type = function.types[!flow.dst]
+				if type != array and type != cell
+					break
+				first = previous
+			let region = plan_array_region(function, flows, writes, reads, first, cursor, array)
+			if region.start < 0
+				continue
+			let target = base + len(helpers)
+			let column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
+			for pc in region.start..cursor
+				result.body.instructions[!pc] = IR.Nop()
+			helpers .= append(region.helper)
+			if column.projection >= 0
+				for pc in column.projection..region.start
+					result.body.instructions[!pc] = IR.Nop()
+				result.types[!region.output] = function.types[!column.receiver]
+				result.body.instructions[!cursor] = IR.Call(region.output, target + 1, column.arguments, IR.NoTransfer())
+				result.body.instructions[!column.replacement] = IR.CopyRecord(column.receiver, region.output)
+				helpers .= append(column.helper)
+				cursor = column.projection
+			else
+				result.body.instructions[!cursor] = IR.Call(region.output, target, region.arguments, IR.NoTransfer())
+				cursor = region.start
+	return RegionFunction(result, helpers)
+
+# Called after raw verification. Append helpers to preserve original IDs.
+export def outline_array_regions(raw: IR.Module) -> IR.Module
+	let integers = Types.find_array(raw.type_table, Types.TYPE_I64)
+	let floats = Types.find_array(raw.type_table, Types.TYPE_F64)
+	if integers == Types.NO_TYPE and floats == Types.NO_TYPE
+		return raw
+	var result = raw
+	let count = len(result.functions)
+	var signatures = Array[IR.CallSignature]()
+	for id in 0..count
+		let function = result.functions[!id]
+		let integer_candidate = integers != Types.NO_TYPE and IR.contains_slot(function.types, integers) and region_candidate(function, integers)
+		let float_candidate = floats != Types.NO_TYPE and IR.contains_slot(function.types, floats) and region_candidate(function, floats)
+		if not integer_candidate and not float_candidate
+			continue
+		if len(signatures) == 0
+			signatures = IR.call_signatures(result.functions)
+		let outlined = outline_function_regions(function, signatures, result.type_table, integers, floats, len(result.functions))
+		if len(outlined.helpers) == 0
+			continue
+		result.functions[!id] = outlined.function
+		for helper in outlined.helpers
+			result.functions .= append(helper)
+	return result

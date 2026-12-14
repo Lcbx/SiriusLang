@@ -165,8 +165,8 @@ def operator_length(c: i64, n: i64, third: i64) -> i64
 	# .., ->
 	if (c == ASCII_DOT and n == ASCII_DOT) or (c == ASCII_MINUS and n == ASCII_GREATER)
 		return 2
-	# ==, !=, <=, >=, +=, -=, *=, /=, %=, &=, |=, ^=
-	if n == ASCII_EQUAL and (c == ASCII_EQUAL or c == ASCII_BANG or c == ASCII_LESS or c == ASCII_GREATER or c == ASCII_PLUS or c == ASCII_MINUS or c == ASCII_STAR or c == ASCII_SLASH or c == ASCII_PERCENT or c == ASCII_AMPERSAND or c == ASCII_PIPE or c == ASCII_CARET)
+	# ==, !=, <=, >=, +=, -=, *=, /=, %=, &=, |=, ^=, .=
+	if n == ASCII_EQUAL and (c == ASCII_EQUAL or c == ASCII_BANG or c == ASCII_LESS or c == ASCII_GREATER or c == ASCII_PLUS or c == ASCII_MINUS or c == ASCII_STAR or c == ASCII_SLASH or c == ASCII_PERCENT or c == ASCII_AMPERSAND or c == ASCII_PIPE or c == ASCII_CARET or c == ASCII_DOT)
 		return 2
 	# **, &&, ||, <<, >>, //
 	if c == n and (c == ASCII_STAR or c == ASCII_AMPERSAND or c == ASCII_PIPE or c == ASCII_LESS or c == ASCII_GREATER or c == ASCII_SLASH)
@@ -203,10 +203,10 @@ export def tokenize(source: string) -> Array[Token]
 				if spaces or tabs > indent + 1
 					return tokens.append(Token(TokenKind.index(InvalidIndent), pos, pos, line, column))
 				if tabs > indent
-					tokens = tokens.append(Token(TokenKind.index(Indent), pos, pos, line, 1))
+					tokens .= append(Token(TokenKind.index(Indent), pos, pos, line, 1))
 					indent += 1
 				while indent > tabs
-					tokens = tokens.append(Token(TokenKind.index(Dedent), pos, pos, line, 1))
+					tokens .= append(Token(TokenKind.index(Dedent), pos, pos, line, 1))
 					indent -= 1
 			at_line_start = false
 		let c = byte(source, pos)
@@ -217,7 +217,7 @@ export def tokenize(source: string) -> Array[Token]
 			else
 				pos += 1
 			if depth == 0 and has_code
-				tokens = tokens.append(Token(TokenKind.index(Newline), start, pos, line, column))
+				tokens .= append(Token(TokenKind.index(Newline), start, pos, line, column))
 			line += 1
 			column = 1
 			at_line_start = true
@@ -282,7 +282,7 @@ export def tokenize(source: string) -> Array[Token]
 				return tokens.append(Token(TokenKind.index(UnclosedString), start, start + 3, begin_line, begin_column))
 			pos += 3
 			column += 3
-			tokens = tokens.append(Token(TokenKind.index(NativeBlock), start, pos, begin_line, begin_column))
+			tokens .= append(Token(TokenKind.index(NativeBlock), start, pos, begin_line, begin_column))
 			has_code = true
 			continue
 		elif c == ASCII_DOUBLE_QUOTE or c == ASCII_SINGLE_QUOTE # double quote, single quote
@@ -313,7 +313,7 @@ export def tokenize(source: string) -> Array[Token]
 			pos += width
 			if c == ASCII_OPEN_PAREN or c == ASCII_OPEN_BRACKET or c == ASCII_OPEN_BRACE # (, [, {
 				if depth == len(brackets)
-					brackets = brackets.append(c)
+					brackets .= append(c)
 				else
 					brackets[!depth] = c
 				depth += 1
@@ -324,14 +324,14 @@ export def tokenize(source: string) -> Array[Token]
 				if (c == ASCII_CLOSE_PAREN and opening != ASCII_OPEN_PAREN) or (c == ASCII_CLOSE_BRACKET and opening != ASCII_OPEN_BRACKET) or (c == ASCII_CLOSE_BRACE and opening != ASCII_OPEN_BRACE) # (), [], {}
 					return tokens.append(Token(TokenKind.index(InvalidBracket), start, pos, line, column))
 				depth -= 1
-		tokens = tokens.append(Token(kind, start, pos, line, column))
+		tokens .= append(Token(kind, start, pos, line, column))
 		column += pos - start
 		has_code = true
 	if depth != 0
 		return tokens.append(Token(TokenKind.index(UnclosedBracket), size, size, line, column))
 	if has_code
-		tokens = tokens.append(Token(TokenKind.index(Newline), size, size, line, column))
+		tokens .= append(Token(TokenKind.index(Newline), size, size, line, column))
 	while indent > 0
-		tokens = tokens.append(Token(TokenKind.index(Dedent), size, size, line, 1))
+		tokens .= append(Token(TokenKind.index(Dedent), size, size, line, 1))
 		indent -= 1
 	return tokens.append(Token(TokenKind.index(Eof), size, size, line, column))

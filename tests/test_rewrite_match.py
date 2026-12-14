@@ -693,6 +693,191 @@ VALID.extend([
 ])
 
 
+# Subset patterns expand against the subject's own local tag numbering. A
+# named binding explicitly constructs the subset, rather than changing the
+# subject's static type or performing an implicit union conversion.
+VALID.extend([
+    ('subenum arms and narrowed values', """enum Royals
+    King
+    Queen
+    Prince
+    Princess
+let Children = Royals.Princess | Royals.Prince
+let Adults = Royals - Children
+let RoyalPair = Royals.King | Royals.Prince
+def classify(value: Royals) -> i64
+    match value
+        Children(child)
+            return 10 + Children.index(child)
+        Adults(adult)
+            return Adults.index(adult)
+def sibling(value: RoyalPair) -> i64
+    match value
+        Children(child)
+            return 10 + Children.index(child)
+        Adults(adult)
+            return Adults.index(adult)
+def main() -> i64
+    for value in Royals.values()
+        print(classify(value))
+    print(sibling(RoyalPair.King()))
+    print(sibling(RoyalPair.Prince()))
+    match Royals.Princess()
+        Children | Adults.King
+            print(99)
+        Adults.Queen
+            print(0)
+    return 0
+""", b'0\n1\n10\n11\n0\n10\n99\n'),
+    ('union subset binding retains exact payloads and snapshots', """rec Empty()
+rec Message(text: string, values: Array[i64])
+rec Error(code: i64)
+let Result = Empty | Message | Error
+let Selected = Result.Error | Result.Message
+let Remaining = Result - Selected
+def classify(value: Result) -> i64
+    match value
+        Selected(selected)
+            print(Selected.index(selected))
+            match selected
+                Result.Message(text, values)
+                    print(text)
+                    var copy = values
+                    copy[!0] = 77
+                    print(copy[!0])
+                    return values[!0]
+                Selected.Error(code)
+                    return code
+        Remaining(empty)
+            return Remaining.index(empty)
+def main() -> i64
+    let message = Result.Message(Message("payload", [5, 6]))
+    print(classify(message))
+    print(classify(Result.Error(Error(42))))
+    print(classify(Result.Empty(Empty())))
+    match message
+        Selected
+            print(99)
+        Remaining
+            print(0)
+    return 0
+""", b'0\npayload\n77\n5\n1\n42\n0\n99\n'),
+    ('singleton managed union subset, alias recombination', """rec A(text: string)
+rec B(text: string)
+let Both = A | B
+let Left = Both - Both.B
+let Right = Both - Left
+let Again = Right | Left
+def classify(value: Again) -> i64
+    match value
+        Left(item)
+            match item
+                A(text)
+                    print(text)
+                    return len(Left)
+        Right(item)
+            match item
+                B(text)
+                    print(text)
+                    return Right.index(item)
+def main() -> i64
+    print(classify(Again.A(A("left"))))
+    print(classify(Again.B(B("right"))))
+    return 0
+""", b'left\n1\nright\n0\n'),
+])
+
+SUBSET_ENUM = """enum Parent
+    A
+    B
+    C
+let Pair = Parent.A | Parent.C
+let Single = Parent - Pair
+"""
+INVALID.extend([
+    ('subset overlap with individual tag', SUBSET_ENUM + """def main() -> i64
+    match Parent.A()
+        Pair
+            return 1
+        A | Single
+            return 2
+""", b'duplicate match alternative'),
+    ('subset missing coverage', SUBSET_ENUM + """def main() -> i64
+    match Parent.A()
+        Pair
+            return 1
+""", b'non-exhaustive match'),
+    ('disjoint sibling subsets', SUBSET_ENUM + """def main() -> i64
+    match Pair.A()
+        Single
+            return 1
+        Pair
+            return 2
+""", b'no alternatives in subject'),
+    ('unrelated parents even with common labels', SUBSET_ENUM + """enum Other
+    A
+    C
+    D
+let OtherPair = Other.A | Other.C
+def main() -> i64
+    match Parent.A()
+        OtherPair
+            return 1
+        B
+            return 2
+""", b'share an unambiguous canonical parent'),
+    ('ambiguous structural subject parent', SUBSET_ENUM + """enum Other
+    A
+    C
+    D
+let OtherPair = Other.A | Other.C
+def main() -> i64
+    match Pair.A()
+        Pair
+            return 1
+""", b'share an unambiguous canonical parent'),
+    ('subset does not implicitly widen', SUBSET_ENUM + """def main() -> i64
+    let value: Parent = Pair.A()
+    return 0
+""", b'type mismatch'),
+    ('narrowing binder has one value, not payload fields', SUBSET_ENUM + """def main() -> i64
+    match Parent.A()
+        Pair(a, b)
+            return 1
+        Single
+            return 2
+""", b'one narrowed value binding'),
+    ('qualifier excludes subject label', SUBSET_ENUM + """def main() -> i64
+    match Parent.A()
+        Pair.B
+            return 1
+        Pair
+            return 2
+""", b'unknown match alternative in qualifier'),
+    ('union subset does not implicitly widen', """rec A(n: i64)
+rec B(n: i64)
+let Both = A | B
+let Left = Both - Both.B
+def main() -> i64
+    let value: Both = Left.A(A(1))
+    return 0
+""", b'type mismatch'),
+    ('unrelated union with shared payload type and labels', """rec A(n: i64)
+rec B(n: i64)
+rec C(n: i64)
+let One = A | B
+let Two = A | C
+let Left = Two - Two.C
+def main() -> i64
+    match One.A(A(1))
+        Left
+            return 1
+        B
+            return 2
+""", b'share an unambiguous canonical parent'),
+])
+
+
 def sirius(program):
     return '\n'.join('\t' * ((len(line) - len(line.lstrip(' '))) // 4) + line.lstrip(' ')
                      for line in program.splitlines()) + '\n'

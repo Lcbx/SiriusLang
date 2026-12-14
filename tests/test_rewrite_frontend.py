@@ -14,7 +14,7 @@ from rewrite_paths import MODULES as REWRITE_MODULES, DRIVERS
 
 def main() -> None:
 	cache = BuildCache(require_cc())
-	modules = REWRITE_MODULES[:4]
+	modules = REWRITE_MODULES
 	driver = DRIVERS / 'frontend_test_driver.sirius'
 	native = cache.rewrite_driver('rewrite-frontend', driver, extra_modules=modules)
 	valid = [

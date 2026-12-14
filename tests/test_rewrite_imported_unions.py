@@ -265,6 +265,79 @@ def main() -> i64
     print(M.Type.slice(0, 2))
     return 0
 '''}, b'0\nab\n'),
+    ({'Lib': '''export enum State
+    Start
+    Wait
+    Done
+rec HiddenA(n: i64)
+rec HiddenB(s: string)
+export let Result = HiddenA | HiddenB
+''', 'Main': '''import Lib alias L
+rec Box(State: string)
+def count[T](value: T) -> i64
+    return len(T)
+def main() -> i64
+    print(len(L.State))
+    print(len(L.Result))
+    print(count(L.State.Done()))
+    for tag in L.State.values()
+        print(L.State.index(tag))
+    let L = Box("local")
+    print(len(L.State))
+    return 0
+'''}, b'3\n2\n3\n0\n1\n2\n5\n'),
+    ({'Colors': '''export enum Royals
+    King
+    Queen
+    Prince
+    Princess
+export let Children = Royals.Princess | Royals.Prince
+export let Adults = Royals - Children
+export let LIMIT = 7
+''', 'Bridge': '''import Colors alias C
+export let QueenOnly = C.Adults - C.Royals.King
+export let Pair = C.Children | QueenOnly
+''', 'Main': '''import Colors alias C
+import Colors alias D
+import Bridge alias B
+let REMAINDER = D.Royals - B.Pair
+let Children = C.Royals.Princess | D.Children.Prince
+let LIMIT = C.LIMIT
+def cardinality[T](xs: Array[T]) -> i64
+    return len(T)
+def main() -> i64
+    print(cardinality(B.Pair.values()))
+    print(B.Pair.index(B.Pair.Queen()))
+    print(B.Pair.index(B.Pair.Princess()))
+    print(len(REMAINDER))
+    print(REMAINDER.index(REMAINDER.King()))
+    print(Children.index(Children.Prince()))
+    print(C.Royals.index(C.Prince()))
+    print(LIMIT)
+    match C.Children.Prince()
+        C.Children.Prince
+            print(8)
+        C.Children.Princess
+            print(9)
+    return 0
+'''}, b'3\n0\n2\n1\n0\n0\n2\n7\n8\n'),
+    ({'Colors': '''enum Hidden
+    A
+    B
+    C
+    D
+export let AB = Hidden.B | Hidden.A
+export let CD = Hidden.C | Hidden.D
+''', 'Main': '''import Colors alias C
+let All = C.CD | C.AB
+let AOnly = C.AB - C.AB.B
+def main() -> i64
+    print(len(All))
+    print(All.index(All.A()))
+    print(All.index(All.D()))
+    print(len(AOnly))
+    return 0
+'''}, b'4\n0\n3\n1\n'),
 ]
 
 INVALID = [
@@ -496,7 +569,148 @@ def main() -> i64
             print(n)
     return 0
 '''}, b'non-exhaustive match'),
+    ({'Lib': 'enum Hidden\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    return len(L.Hidden)\n'}, b'unknown or private constant'),
+    ({'Lib': 'enum Hidden\n    A\n    B\n', 'Main': 'import Lib alias L\ndef main() -> i64\n    let x = L.Hidden.values()\n    return 0\n'}, b'unknown enum'),
+    ({'Colors': 'enum Hidden\n    Red\n    Blue\n    Green\nexport let Visible = Hidden.Red | Hidden.Green\n', 'Main': 'import Colors alias C\nlet Bad = C.Hidden - C.Visible\ndef main() -> i64\n    return 0\n'}, b'enum set operand'),
+    ({'Colors': 'enum Hidden\n    Red\n    Blue\n    Green\nexport let Visible = Hidden.Red | Hidden.Green\n', 'Main': 'import Colors alias C\ndef main() -> i64\n    let x = C.Red()\n    return 0\n'}, b'unknown or ambiguous'),
+    ({'Colors': '''enum First
+    A
+    B
+    C
+export let AB = First.A | First.B
+''', 'Other': '''enum Second
+    A
+    B
+    D
+export let AB = Second.A | Second.B
+''', 'Main': '''import Colors alias C
+import Other alias O
+let Bad = C.AB | O.AB
+def main() -> i64
+    return 0
+'''}, b'share a canonical parent'),
 ]
+
+
+VALID.append(({
+    'SubsetLib': """rec Ignore()
+export rec A(text: string)
+export rec B(text: string)
+export let All = Ignore | A | B
+export let Pair = All.A | All.B
+export let Rest = All - Pair
+export def make() -> All
+    return All.B(B("imported"))
+""",
+    'Main': """import SubsetLib alias S
+def classify(value: S.All) -> i64
+    match value
+        S.Pair(pair)
+            print(S.Pair.index(pair))
+            match pair
+                (S.Pair.A | S.Pair.B)(text)
+                    print(text)
+                    return len(S.Pair)
+        S.Rest
+            return 0
+def main() -> i64
+    print(classify(S.make()))
+    return 0
+""",
+}, b'1\nimported\n2\n'))
+
+
+# The canonical parent can be private while exported sibling aliases and a
+# function result expose enough declaration information to match safely.
+VALID.append(({
+    'PrivateColors': """enum Hidden
+    A
+    B
+    C
+export let Pair = Hidden.C | Hidden.A
+export let Rest = Hidden - Pair
+export def make() -> Hidden
+    return Hidden.C()
+""",
+    'Main': """import PrivateColors alias P
+def main() -> i64
+    match P.make()
+        P.Pair(item)
+            print(P.Pair.index(item))
+            match item
+                P.Pair.A
+                    print(1)
+                P.Pair.C
+                    print(3)
+        P.Rest
+            print(2)
+    return 0
+""",
+}, b'1\n3\n'))
+
+# Union subset aliases can be built from imported private constructors and
+# exported again without accidentally publishing callable record names.
+VALID.append(({
+    'PrivateBase': """rec Skip()
+rec Left(z: i64, a: string)
+rec Right(z: i64, a: string)
+export let All = Skip | Left | Right
+export def make() -> All
+    return All.Right(Right(73, "private"))
+""",
+    'SubsetBridge': """import PrivateBase alias P
+export let Pair = P.All.Right | P.All.Left
+export let Rest = P.All - Pair
+export def fetch() -> P.All
+    return P.make()
+""",
+    'Main': """import SubsetBridge alias S
+def inspect[T](value: T) -> i64
+    match value
+        S.Pair(narrowed)
+            match narrowed
+                (S.Pair.Left | S.Pair.Right)(number, text)
+                    print(text)
+                    return number
+        S.Rest
+            return 0
+def main() -> i64
+    print(inspect(S.fetch()))
+    return 0
+""",
+}, b'private\n73\n'))
+
+INVALID.append(({
+    'PrivateBase': """rec A(z: i64, a: string)
+rec B(z: i64, a: string)
+export let All = A | B
+export let Single = All - All.B
+""",
+    'Main': """import PrivateBase alias P
+def main() -> i64
+    let value = P.A(1, "private")
+    return 0
+""",
+}, b'unknown or ambiguous'))
+
+# Identical structural parents can expose different source binding orders.
+# Deduplicating such a constructor must not silently choose one order.
+INVALID.append(({
+    'First': """rec A(z: i64, a: string)
+rec B()
+export let All = A | B
+""",
+    'Second': """rec A(a: string, z: i64)
+rec B()
+export let All = A | B
+""",
+    'Main': """import First alias F
+import Second alias S
+let Conflict = F.All | S.All
+def main() -> i64
+    return 0
+""",
+}, b'constructor payload positions disagree'))
 
 
 def main():

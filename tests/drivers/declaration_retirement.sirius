@@ -1,6 +1,7 @@
 import parser alias Parser
 import semantic alias Semantic
 import ir alias IR
+import types alias Types
 
 def live_environment(resolver: Semantic.ResultResolver, index: i64) -> bool
 	let environment = resolver.environments[!index] else return false
@@ -17,7 +18,7 @@ def all_values(values: Array[i64], count: i64, expected: i64) -> bool
 def main() -> i64
 	let good_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn wrap(true)\n"
 	let good_parsed = Semantic.prepare_constants(Parser.parse(good_source), Dict[string, i64]())
-	let good = Semantic.prepare_declarations(good_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let good = Semantic.prepare_declarations(good_parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let good_resolver = Semantic.register_results(Semantic.empty_resolver(), "Good", good_parsed, good.declarations, 90)
 	let good_batch = Semantic.check_resolving(good_parsed, good.table, good.declarations, -1, [], good_resolver, 90)
 	if good_batch.checked.error != "" or good_batch.resolver.generic_count != 1
@@ -35,9 +36,9 @@ def main() -> i64
 	let bad = Semantic.prepare_declarations(bad_parsed, good_batch.checked.type_table, [foreign], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let bad_resolver = Semantic.register_results(kept, "Bad", bad_parsed, bad.declarations, 95)
 	let rejected = Semantic.check_resolving(bad_parsed, bad.table, bad.declarations, -1, [], bad_resolver, 95)
-	if rejected.checked.error == "" or not all_values(rejected.resolver.local_results, 2, IR.NO_TYPE) or rejected.resolver.generic_count != kept.generic_count or rejected.resolver.results != kept.results
+	if rejected.checked.error == "" or not all_values(rejected.resolver.local_results, 2, Types.NO_TYPE) or rejected.resolver.generic_count != kept.generic_count or rejected.resolver.results != kept.results
 		return 14
-	if len(rejected.checked.type_table.entries) != len(bad.table.entries) or not all_values(bad_resolver.local_results, 2, IR.NO_TYPE)
+	if len(rejected.checked.type_table.entries) != len(bad.table.entries) or not all_values(bad_resolver.local_results, 2, Types.NO_TYPE)
 		return 15
 	let plain_source = "import Good alias G\nexport def ordinary(x: i64)\n\treturn [x]\ndef forward(x: i64)\n\treturn ordinary(x)\ndef via_generic(x: i64)\n\treturn G.wrap(x)\n"
 	let plain_parsed = Semantic.prepare_constants(Parser.parse(plain_source), Dict[string, i64]())
@@ -47,24 +48,24 @@ def main() -> i64
 	if plain_checked.checked.error != "" or not live_environment(plain_checked.resolver, 1)
 		return 3
 	let array_type = plain_checked.checked.signatures[!0].result
-	if plain_resolver.local_base != 100 or not all_values(plain_resolver.local_results, 3, IR.NO_TYPE)
+	if plain_resolver.local_base != 100 or not all_values(plain_resolver.local_results, 3, Types.NO_TYPE)
 		return 9
 	if not all_values(plain_checked.resolver.local_results, 3, array_type) or plain_checked.resolver.generic_count != kept.generic_count + 1
 		return 10
 	# The generic child belongs to a different, retained environment and its
 	# result must survive retirement of this ordinary scratch cache.
-	let generic_key = Semantic.specialization_key(90, [IR.TYPE_I64])
-	if (plain_checked.resolver.results.get(generic_key) or IR.NO_TYPE) != array_type
+	let generic_key = Semantic.specialization_key(90, [Types.TYPE_I64])
+	if (plain_checked.resolver.results.get(generic_key) or Types.NO_TYPE) != array_type
 		return 11
 	let retired = Semantic.release_completed_environment(plain_checked.resolver, 100)
 	if not live_environment(retired, 0) or live_environment(retired, 1) or not live_environment(plain_checked.resolver, 1)
 		return 4
-	let ordinary_key = Semantic.specialization_key(100, [IR.TYPE_I64])
-	if (retired.results.get(ordinary_key) or IR.NO_TYPE) != IR.NO_TYPE or retired.generic_count != plain_checked.resolver.generic_count
+	let ordinary_key = Semantic.specialization_key(100, [Types.TYPE_I64])
+	if (retired.results.get(ordinary_key) or Types.NO_TYPE) != Types.NO_TYPE or retired.generic_count != plain_checked.resolver.generic_count
 		return 5
 	if retired.local_base != -1 or len(retired.local_results) != 0 or plain_checked.resolver.local_base != 100 or plain_checked.resolver.local_results[!0] != array_type
 		return 12
-	if (retired.results.get(generic_key) or IR.NO_TYPE) != array_type or len(retired.results) != len(plain_checked.resolver.results)
+	if (retired.results.get(generic_key) or Types.NO_TYPE) != array_type or len(retired.results) != len(plain_checked.resolver.results)
 		return 13
 	let exported = Semantic.External("P.ordinary", plain_checked.checked.signatures[!0], 100)
 	let last_source = "import Plain alias P\ndef helper(x: i64)\n\treturn P.ordinary(x)\ndef template(x)\n\treturn helper(x)\n"
@@ -78,8 +79,8 @@ def main() -> i64
 	let last_kept = Semantic.release_completed_environment(last_checked.resolver, 110)
 	if not live_environment(last_kept, 0) or live_environment(last_kept, 1) or not live_environment(last_kept, 2)
 		return 7
-	let old_template = Semantic.check_resolving(good_parsed, last_checked.checked.type_table, good.declarations, 0, [IR.TYPE_I64], last_kept, 90)
-	let new_template = Semantic.check_resolving(last_parsed, old_template.checked.type_table, last.declarations, 1, [IR.TYPE_I64], old_template.resolver, 110)
+	let old_template = Semantic.check_resolving(good_parsed, last_checked.checked.type_table, good.declarations, 0, [Types.TYPE_I64], last_kept, 90)
+	let new_template = Semantic.check_resolving(last_parsed, old_template.checked.type_table, last.declarations, 1, [Types.TYPE_I64], old_template.resolver, 110)
 	if old_template.checked.error != "" or new_template.checked.error != "" or Semantic.checked_signature(new_template.checked, 1).result != plain_checked.checked.signatures[!0].result
 		return 8
 	print("declaration environments retired")

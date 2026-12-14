@@ -1,21 +1,24 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 import emit_c alias Emit
 
 # Explicit MIR exercises both key/value positions even if source lowering
 # happened to create independent temporaries. Each repeated source is dead
 # after insertion; a different key slot is used for lookup.
-def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
-	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+def module(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([f], 0, table, "", 0)
 
 def output_value(code: Array[IR.Instruction], dictionary: i64, key: string) -> Array[IR.Instruction]
 	return code.append(IR.StringConstant(3, key)).append(IR.DictRead(4, dictionary, 3, false)).append(IR.Output(4, IR.Text(), false))
 
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let d = IR.intern_dict(IR.runtime_types(), t, t)
-	let r = IR.intern_record(d.table, [IR.RecordField("entries", d.id)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let d = Types.intern_dict(Types.runtime_types(), t, t)
+	let r = Types.intern_record(d.table, [Types.RecordField("entries", d.id)])
 	let types = [d.id, d.id, t, t, t, i, r.id, r.id]
 	let no: IR.OperandOwnership = IR.NoTransfer()
 	# Four standalone dictionary cases: new entry, unique overwrite,
@@ -50,9 +53,9 @@ def main() -> i64
 	code = code.append(IR.ReadField(0, 6, 0, false)).append(IR.DictLength(5, 0)).append(IR.Output(5, IR.Integer(), false)).append(IR.Drop(0))
 	code = code.append(IR.Constant(5, 0)).append(IR.Return(5))
 	let raw = module(code, types, r.table)
-	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
-	if IR.verify_module(optimized) != ""
-		print(IR.verify_module(optimized))
+	let optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
+	if Layout.verify_module(optimized) != ""
+		print(Layout.verify_module(optimized))
 		return 1
 	var direct = 0
 	var nested = 0

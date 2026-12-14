@@ -1,23 +1,26 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 
-def module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
-	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+def module(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([f], 0, table, "", 0)
 
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let r = IR.intern_record(IR.runtime_types(), [IR.RecordField("n", i), IR.RecordField("text", t)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let r = Types.intern_record(Types.runtime_types(), [Types.RecordField("n", i), Types.RecordField("text", t)])
 	let types = [t, r.id, t, i, t, r.id]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(3, 0), IR.MakeRecord(1, r.id, [3, 0], IR.NoTransfer()), IR.StringConstant(2, "replacement")]
 	let valid = prefix.append(IR.SetField(1, 1, 2, true)).append(IR.ReadField(4, 1, 1, false)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3))
-	if IR.verify_module(module(valid, types, r.table)) != ""
+	if Layout.verify_module(module(valid, types, r.table)) != ""
 		return 1
 	let invalid: Array[IR.Instruction] = [IR.SetField(1, 0, 3, true), IR.SetField(1, 1, 3, true), IR.SetField(1, 1, 4, true), IR.SetField(1, 2, 2, true), IR.SetField(1, 1, 1, true), IR.SetField(0, 0, 2, true)]
 	for instruction in invalid
-		if IR.verify_module(module(prefix.append(instruction).append(IR.Return(3)), types, r.table)) == ""
+		if Layout.verify_module(module(prefix.append(instruction).append(IR.Return(3)), types, r.table)) == ""
 			return 2
-	if IR.verify_module(module(prefix.append(IR.SetField(1, 1, 2, true)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(3)), types, r.table)) == ""
+	if Layout.verify_module(module(prefix.append(IR.SetField(1, 1, 2, true)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(3)), types, r.table)) == ""
 		return 3
 	# Borrowed RHS and borrowed receiver are invalid, as are live loans of
 	# either the replacement or the receiver across the update.
@@ -27,13 +30,13 @@ def main() -> i64
 	let errors = ["main: consume of borrowed slot", "main: mutation of borrowed slot", "main: undefined input slot", "main: borrow outlives stable owner or lexical lifetime"]
 	for n in 0..len(codes)
 		let f = IR.Function("main", IR.plain_program(codes[!n].append(IR.ReturnTake(3, cleanups[!n])), len(types), "", 0), [], i, types, loans[!n])
-		let error = IR.verify_module(IR.plain_module([f], 0, r.table, "", 0))
+		let error = Layout.verify_module(IR.plain_module([f], 0, r.table, "", 0))
 		if error != errors[!n]
 			print(error)
 			return 4
 	let loan_ends = prefix.append(IR.BorrowCopy(4, 2)).append(IR.Output(4, IR.Text(), false)).append(IR.SetField(1, 1, 2, true)).append(IR.ReturnTake(3, cleanups[!0]))
 	let good_loan = IR.Function("main", IR.plain_program(loan_ends, len(types), "", 0), [], i, types, loans[!0])
-	if IR.verify_module(IR.plain_module([good_loan], 0, r.table, "", 0)) != ""
+	if Layout.verify_module(IR.plain_module([good_loan], 0, r.table, "", 0)) != ""
 		return 7
 	# A borrowed replacement is still a copy. A live loan of an owned RHS
 	# must keep that credit alive past the store, not turn it into a take.
@@ -42,10 +45,10 @@ def main() -> i64
 	for n in 0..len(copies)
 		let f = IR.Function("main", IR.plain_program(copies[!n].append(IR.ReturnTake(3, cleanups[!0])), len(types), "", 0), [], i, types, copy_loans[!n])
 		let original = IR.plain_module([f], 0, r.table, "", 0)
-		if IR.verify_module(original) != ""
+		if Layout.verify_module(original) != ""
 			return 8
-		let lowered = IR.drop_dead_values(original)
-		if IR.verify_module(lowered) != ""
+		let lowered = Ownership.drop_dead_values(original)
+		if Layout.verify_module(lowered) != ""
 			return 9
 		for instruction in lowered.functions[!0].body.instructions
 			match instruction
@@ -57,9 +60,9 @@ def main() -> i64
 	# Live RHS keeps its credit; the second replacement takes it even if
 	# the receiver is now dead. The receiver's cleanup must still run.
 	let raw = module(prefix.append(IR.SetField(1, 1, 2, false)).append(IR.Output(2, IR.Text(), false)).append(IR.SetField(1, 1, 2, false)).append(IR.Return(3)), types, r.table)
-	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
-	if IR.verify_module(optimized) != ""
-		print(IR.verify_module(optimized))
+	let optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
+	if Layout.verify_module(optimized) != ""
+		print(Layout.verify_module(optimized))
 		return 5
 	var plain = 0
 	var take = 0

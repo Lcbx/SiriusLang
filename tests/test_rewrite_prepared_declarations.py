@@ -21,7 +21,7 @@ def main(drivers=(('prepared_declarations', b'prepared declarations preserved\n'
     compiler = compiler_override() or cache.rewrite_compiler()
     with tempfile.TemporaryDirectory(prefix='prepared-declarations-') as td:
         root = Path(td)
-        for name in ('lexer', 'parser', 'semantic', 'ir'):
+        for name in ('lexer', 'parser', 'semantic', 'ir', 'types'):
             shutil.copyfile(ROOT / 'src' / (name + '.sirius'), root / (name + '.sirius'))
         for driver, expected in drivers:
             shutil.copyfile(ROOT / 'tests/drivers' / (driver + '.sirius'), root / 'Main.sirius')

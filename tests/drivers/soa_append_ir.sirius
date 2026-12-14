@@ -1,15 +1,18 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_pipeline alias Pipeline
+import types alias Types
 import lower alias Lower
 import emit_c alias Emit
 
-def module(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
-	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+def module(table: Types.TypeTable, code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
+	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([f], 0, table, "", 0)
 
 def main() -> i64
 	let source = "rec Row(a: i64, b: string)\ndef build(n: i64) -> SoA[Row]\n\tvar a = SoA[Row]()\n\tfor j in 0..n\n\t\ta = a.append(Row(j, str(j)))\n\treturn a\ndef main() -> i64\n\treturn 0\n"
 	let raw = Lower.lower(source)
-	if raw.error != "" or IR.verify_module(raw) != ""
+	if raw.error != "" or Layout.verify_module(raw) != ""
 		print(raw.error)
 		return 1
 	let f = raw.functions[!0]
@@ -28,7 +31,7 @@ def main() -> i64
 			return 5
 	if arrays != 2 or appends != 2 or constructors != 3
 		return 6
-	let built = IR.prepare_emission(raw, false, false, false)
+	let built = Pipeline.prepare_emission(raw, false, false, false)
 	if built.layout.error != ""
 		print(built.layout.error)
 		return 14
@@ -37,7 +40,7 @@ def main() -> i64
 			return 15
 	# Exercise general extent propagation before optional kernel outlining.
 	let numeric = Lower.lower("rec Numeric(a: i64, b: i64)\ndef same(p: SoA[Numeric]) -> SoA[Numeric]\n\tvar result = p\n\tresult.a = result.a * 3 + 1\n\tresult.b = result.a + result.b\n\treturn result\ndef unknown(p: SoA[Numeric], offsets: Array[i64]) -> SoA[Numeric]\n\tvar result = p\n\tresult.a = result.a + offsets\n\treturn result\ndef main() -> i64\n\treturn 0\n")
-	let numeric_prepared = IR.prepare_emission(numeric, false, false, false)
+	let numeric_prepared = Pipeline.prepare_emission(numeric, false, false, false)
 	if numeric_prepared.layout.error != ""
 		print(numeric_prepared.layout.error)
 		return 19
@@ -50,16 +53,16 @@ def main() -> i64
 			return 20
 	# The MIR constructor checks canonical physical types and count; runtime
 	# equality of unproven lengths is checked before installing ownership credits.
-	let row = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", IR.TYPE_I64), IR.RecordField("b", IR.TYPE_BOOL)])
-	let soa = IR.intern_soa(row.table, row.id)
-	let a = IR.find_array(soa.table, IR.TYPE_I64)
-	let b = IR.find_array(soa.table, IR.TYPE_BOOL)
-	let types = [IR.TYPE_I64, IR.TYPE_BOOL, a, b, soa.id]
+	let row = Types.intern_record(Types.runtime_types(), [Types.RecordField("a", Types.TYPE_I64), Types.RecordField("b", Types.TYPE_BOOL)])
+	let soa = Types.intern_soa(row.table, row.id)
+	let a = Types.find_array(soa.table, Types.TYPE_I64)
+	let b = Types.find_array(soa.table, Types.TYPE_BOOL)
+	let types = [Types.TYPE_I64, Types.TYPE_BOOL, a, b, soa.id]
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(1, 1), IR.MakeArray(2, [0], IR.NoTransfer()), IR.MakeArray(3, [1], IR.NoTransfer())]
 	let modes: Array[IR.OperandOwnership] = [IR.NoTransfer(), IR.TransferPositions([0, 1])]
 	for takes in modes
 		let good = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], takes)).append(IR.Return(0))
-		let prepared = IR.prepare_emission(module(soa.table, good, types), false, false, false)
+		let prepared = Pipeline.prepare_emission(module(soa.table, good, types), false, false, false)
 		if prepared.layout.error != ""
 			return 7
 		for instruction in prepared.module.functions[!0].body.instructions
@@ -67,11 +70,11 @@ def main() -> i64
 				return 16
 	for inputs in [[2], [3, 2], [0, 3], [2, 3, 2]]
 		let bad = prefix.append(IR.MakeRecord(4, soa.id, inputs, IR.NoTransfer())).append(IR.Return(0))
-		if IR.verify_module(module(soa.table, bad, types)) == ""
+		if Layout.verify_module(module(soa.table, bad, types)) == ""
 			return 8
 	# Cell replacement, copies, and equal increments preserve extent.
 	let grown = prefix.append(IR.ArraySet(2, 0, 0, false)).append(IR.CopyArray(2, 2)).append(IR.ArrayAppendTake(2, 2, 0, false)).append(IR.ArrayAppend(3, 3, 1)).append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.Return(0))
-	let grown_prepared = IR.prepare_emission(module(soa.table, grown, types), false, false, false)
+	let grown_prepared = Pipeline.prepare_emission(module(soa.table, grown, types), false, false, false)
 	if grown_prepared.layout.error != ""
 		print(grown_prepared.layout.error)
 		return 17
@@ -109,9 +112,9 @@ def main() -> i64
 		checks = 2
 		let loan_types = types.append(a)
 		let loan_code = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.MakeArray(2, [], IR.NoTransfer())).append(IR.BorrowCopy(5, 2)).append(IR.SetField(4, 0, 5, false)).append(IR.ReturnTake(0, [2, 3, 4]))
-		let f = IR.Function("main", IR.plain_program(loan_code, len(loan_types), "", 0), [], IR.TYPE_I64, loan_types, [-1, -1, -1, -1, -1, 2])
+		let f = IR.Function("main", IR.plain_program(loan_code, len(loan_types), "", 0), [], Types.TYPE_I64, loan_types, [-1, -1, -1, -1, -1, 2])
 		raw_module = IR.plain_module([f], 0, soa.table, "", 0)
-	let prepared = IR.prepare_emission(raw_module, false, false, false)
+	let prepared = Pipeline.prepare_emission(raw_module, false, false, false)
 	if prepared.layout.error != ""
 		print(prepared.layout.error)
 		return 9

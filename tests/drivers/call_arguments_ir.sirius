@@ -1,4 +1,7 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 import lower alias Lower
 
 # Inspect the actual source-lowered calls, not just hand-constructed MIR.
@@ -6,12 +9,12 @@ def main() -> i64
 	let args = arguments()
 	let source = read_text(args[!1]) else return 1
 	let raw = Lower.lower(source)
-	if IR.verify_module(raw) != ""
-		print(IR.verify_module(raw))
+	if Layout.verify_module(raw) != ""
+		print(Layout.verify_module(raw))
 		return 2
-	let optimized = IR.drop_dead_values(IR.infer_borrows(IR.elaborate_ownership(raw)))
-	if IR.verify_module(optimized) != ""
-		print(IR.verify_module(optimized))
+	let optimized = Ownership.drop_dead_values(Ownership.infer_borrows(Ownership.elaborate_ownership(raw)))
+	if Layout.verify_module(optimized) != ""
+		print(Layout.verify_module(optimized))
 		return 3
 	var direct = 0
 	var transferred = 0
@@ -31,7 +34,7 @@ def main() -> i64
 									return 4
 								direct += 1
 							elif f.name == "converted"
-								if len(arguments) != 1 or arguments[!0] == 0 or not IR.is_union(raw.type_table, f.types[!arguments[!0]])
+								if len(arguments) != 1 or arguments[!0] == 0 or not Types.is_union(raw.type_table, f.types[!arguments[!0]])
 									return 5
 								converted += 1
 						elif f.name == "forward"

@@ -56,7 +56,8 @@ def main():
                 assert baseline[key] == optimized[key], (key, measurements)
         for kind in ('i64', 'array', 'dict', 'string'):
             assert optimized[kind + '_new'] == optimized[kind + '_free'], measurements
-        assert (optimized['i64_retain'], optimized['string_retain']) == (25, 32), measurements
+        # The incoming compiler already eliminates one more i64 retain.
+        assert (optimized['i64_retain'], optimized['string_retain']) == (24, 32), measurements
         assert (optimized['i64_clone'], optimized['array_clone'], optimized['dict_clone']) == (1, 1, 1), measurements
         print(f'PASS collection takes: strings {baseline["string_retain"]} -> {optimized["string_retain"]}, '
               f'i64 arrays {baseline["i64_retain"]} -> {optimized["i64_retain"]}; ARC, CoW and reuse', flush=True)

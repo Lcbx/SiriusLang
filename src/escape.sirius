@@ -2,6 +2,9 @@
 # possible propagation of backing identities, including inline aggregates.
 # Joining all definitions (even unreachable ones) is intentionally conservative.
 import ir alias IR
+import mir_audit alias Audit
+import mir_flow alias Effects
+import types alias Types
 
 let RETURNS = 1
 let BORROWED_CALL = 2
@@ -15,41 +18,41 @@ export rec Report(text: string, error: string)
 # Extent is payload bytes for literal strings, element count for arrays.
 # -1 means no fixed extent established here. Dictionary capacity is not its
 # logical length. Do not count allocations hidden inside other runtime helpers.
-def allocation(instruction: IR.Instruction, function: IR.Function, table: IR.TypeTable) -> Site
+def allocation(instruction: IR.Instruction, function: IR.Function, table: Types.TypeTable) -> Site
 	match instruction
 		IR.StringConstant(dst, value)
 			return Site("string-literal", len(value))
 		IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin
 			return Site("string-computed", -1)
 		IR.MakeArrayCapacity(dst, capacity)
-			if IR.array_element(table, function.types[!dst]) == IR.TYPE_I64
+			if Types.array_element(table, function.types[!dst]) == Types.TYPE_I64
 				return Site("array-i64-reserved", -1)
 			return Site("array-reserved", -1)
 		IR.MakeArray(dst, inputs, takes)
-			let element = IR.array_element(table, function.types[!dst])
-			if element == IR.TYPE_I64
+			let element = Types.array_element(table, function.types[!dst])
+			if element == Types.TYPE_I64
 				return Site("array-i64", len(inputs))
-			if IR.has_managed_children(table, element)
+			if Types.has_managed_children(table, element)
 				return Site("array-managed", len(inputs))
 			return Site("array-trivial", len(inputs))
 		(IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder)(dst, left, right)
-			let element = IR.array_element(table, function.types[!dst])
-			if element == IR.TYPE_I64
+			let element = Types.array_element(table, function.types[!dst])
+			if element == Types.TYPE_I64
 				return Site("array-i64-computed", -1)
-			if element == IR.TYPE_F64
+			if element == Types.TYPE_F64
 				return Site("array-f64-computed", -1)
 			return Site("", -1)
 		IR.ElementwiseCall(dst, target, arguments)
 			return Site("array-map", -1)
 		IR.ElementwiseIntrinsic(dst, kind, arguments)
-			if IR.array_element(table, function.types[!dst]) == IR.TYPE_F64
+			if Types.array_element(table, function.types[!dst]) == Types.TYPE_F64
 				return Site("array-f64-computed", -1)
 			return Site("", -1)
 		IR.Negate(dst, input)
-			let element = IR.array_element(table, function.types[!dst])
-			if element == IR.TYPE_I64
+			let element = Types.array_element(table, function.types[!dst])
+			if element == Types.TYPE_I64
 				return Site("array-i64-computed", -1)
-			if element == IR.TYPE_F64
+			if element == Types.TYPE_F64
 				return Site("array-f64-computed", -1)
 			return Site("", -1)
 		IR.MakeDict
@@ -76,24 +79,24 @@ def update_receiver(instruction: IR.Instruction) -> i64
 		IR.DictInsertTake(dst, input, key, value, takes)
 			return input
 		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArraySet | IR.FieldUpdate | IR.SetField | IR.ArrayGet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ReturnTake | IR.OptionalDefaultTake | IR.FunctionRef | IR.Invoke
-			return IR.mutation_slot(instruction)
+			return Effects.mutation_slot(instruction)
 
 # Iterative Kosaraju on logical PCs. A backwards edge alone does not
 # imply a cycle: early-drop edge trampolines often jump backwards into
 # otherwise acyclic code. Mark exactly the sites in cyclic SCCs, including
 # self-edges. This still says nothing about a loop's lifetime/iteration bound.
-def cyclic_sites(steps: Array[IR.SlotAuditStep]) -> Array[bool]
+def cyclic_sites(steps: Array[Audit.SlotAuditStep]) -> Array[bool]
 	var predecessors = Array[Array[i64]]()
 	var state = Array[i64]()
 	var stack = Array[i64]()
 	var assigned = Array[bool]()
 	var cyclic = Array[bool]()
 	for step in steps
-		predecessors = predecessors.append([])
-		state = state.append(0)
-		stack = stack.append(0)
-		assigned = assigned.append(false)
-		cyclic = cyclic.append(false)
+		predecessors .= append([])
+		state .= append(0)
+		stack .= append(0)
+		assigned .= append(false)
+		cyclic .= append(false)
 	for pc in 0..len(steps)
 		let step = steps[!pc]
 		if step.next >= 0
@@ -117,7 +120,7 @@ def cyclic_sites(steps: Array[IR.SlotAuditStep]) -> Array[bool]
 				target = steps[!pc].other
 				state[!pc] = 3
 			else
-				order = order.append(pc)
+				order .= append(pc)
 				depth -= 1
 			if target >= 0 and state[!target] == 0
 				state[!target] = 1
@@ -148,15 +151,15 @@ def cyclic_sites(steps: Array[IR.SlotAuditStep]) -> Array[bool]
 # The report consumes verified, ownership-elaborated MIR and its decoded
 # logical reads (including loan owners). It is independent of slot layout.
 # No allocation policy, liveness or cleanup is changed by this analysis.
-export def report_function(function: IR.Function, functions: Array[IR.CallSignature], table: IR.TypeTable, id: i64) -> Report
-	let plan = IR.slot_audit_plan(function, functions, table)
+export def report_function(function: IR.Function, functions: Array[IR.CallSignature], table: Types.TypeTable, id: i64) -> Report
+	let plan = Audit.slot_audit_plan(function, functions, table)
 	if plan.error != ""
 		return Report("", plan.error)
 	var flags = Array[i64]()
 	var managed = Array[bool]()
 	for type in function.types
-		flags = flags.append(0)
-		managed = managed.append(IR.has_managed_children(table, type))
+		flags .= append(0)
+		managed .= append(Types.has_managed_children(table, type))
 	var edges = Array[Edge]()
 	let loops = cyclic_sites(plan.steps)
 	for pc in 0..len(plan.steps)
@@ -166,12 +169,12 @@ export def report_function(function: IR.Function, functions: Array[IR.CallSignat
 		if receiver >= 0
 			flags[!receiver] = flags[!receiver] | UPDATE
 		var dst = step.dst
-		if IR.mutation_slot(instruction) >= 0
+		if Effects.mutation_slot(instruction) >= 0
 			dst = receiver
 		if dst >= 0 and managed[!dst] and not fresh_without_children(instruction)
 			for source in step.reads
 				if source != dst and managed[!source]
-					edges = edges.append(Edge(source, dst))
+					edges .= append(Edge(source, dst))
 		let tag = IR.Instruction.index(instruction)
 		if tag == IR.Instruction.index(IR.Return) or tag == IR.Instruction.index(IR.ReturnTake)
 			for source in step.reads
@@ -209,12 +212,12 @@ export def report_function(function: IR.Function, functions: Array[IR.CallSignat
 			if merged != flags[!edge.source]
 				flags[!edge.source] = merged
 				changed = true
-	var lines = ["/* S_ESCAPE_FUNCTION " + str(id) + " " + function.name + " */\n"]
+	var lines = [f"/* S_ESCAPE_FUNCTION ${id} ${function.name} */\n"]
 	for pc in 0..len(plan.steps)
 		let site = allocation(function.body.instructions[!pc], function, table)
 		if site.kind != ""
 			let dst = plan.steps[!pc].dst
 			if dst < 0 or not managed[!dst]
 				return Report("", "invalid backing allocation destination")
-			lines = lines.append("/* S_ESCAPE_SITE " + str(id) + " " + str(pc) + " " + site.kind + " " + str(site.extent) + " " + str(flags[!dst]) + " " + str(loops[!pc]) + " */\n")
+			lines .= append(f"/* S_ESCAPE_SITE ${id} ${pc} ${site.kind} ${site.extent} ${flags[!dst]} ${loops[!pc]} */\n")
 	return Report("".join(lines), "")

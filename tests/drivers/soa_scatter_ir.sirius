@@ -1,14 +1,16 @@
 import ir alias IR
+import mir_audit alias Audit
+import mir_layout alias Layout
 import lower alias Lower
 
 def main() -> i64
 	let source = "rec Row(a: i64, b: string, c: Array[i64])\nrec Box(rows: SoA[Row])\ndef scatter(p: Box, i: i64, item: Row) -> Box\n\tvar q = p\n\tq.rows[!i] = item\n\treturn q\ndef main() -> i64\n\treturn 0\n"
 	let raw = Lower.lower(source)
-	if raw.error != "" or IR.verify_module(raw) != ""
+	if raw.error != "" or Layout.verify_module(raw) != ""
 		print(raw.error)
 		return 1
 	let f = raw.functions[!0]
-	let audit = IR.slot_audit_plan(f, IR.call_signatures(raw.functions), raw.type_table)
+	let audit = Audit.slot_audit_plan(f, IR.call_signatures(raw.functions), raw.type_table)
 	if audit.error != ""
 		print(audit.error)
 		return 2

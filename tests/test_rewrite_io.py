@@ -86,7 +86,8 @@ def main() -> i64
         result = run([str(binary), str(source)])
         assert result.returncode == 0 and b'NAME 0:3 1:1 let' in result.stdout and not result.stderr, result
         # Verify malformed I/O instructions through a rewrite-compiled Sirius driver.
-        copyfile(SOURCE / 'ir.sirius', root / 'ir.sirius')
+        for module in MODULES:
+            copyfile(module, root / module.name)
         copyfile(DRIVERS / 'io_ir_test_driver.sirius', root / 'Main.sirius')
         result = run([str(compiler), '--compile-modules', str(root), 'Main', str(generated)])
         assert result.returncode == 0, result

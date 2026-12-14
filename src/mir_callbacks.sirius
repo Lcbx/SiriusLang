@@ -1,0 +1,122 @@
+import ir alias IR
+import mir_flow alias Effects
+import types alias Types
+
+# A slot with precisely one static definition (including entry parameters)
+# is constant if that definition is a reference or a copy of a known slot.
+# Verified definite initialization ensures the definition precedes every
+# read, including at loop/branch joins. Repeated mutable writes stay unknown.
+def known_function_slots(function: IR.Function, flows: Array[Effects.Flow], table: Types.TypeTable, entry: Array[i64]) -> Array[i64]
+	var writes = Array[i64]()
+	var known = Array[i64]()
+	for slot in 0..len(function.types)
+		var count = 0
+		if slot < len(function.parameters)
+			count = 1
+		writes .= append(count)
+		known .= append(-1)
+	for flow in flows
+		if flow.dst >= 0 and Types.is_function(table, function.types[!flow.dst])
+			writes[!flow.dst] += 1
+	for slot in 0..len(entry)
+		if writes[!slot] == 1
+			known[!slot] = entry[!slot]
+	# Forward copies normally resolve in one pass. Iterate to handle verified
+	# backedges without assuming physical instruction order is execution order.
+	for pass in 0..len(function.types)
+		var progress = false
+		for pc in 0..len(flows)
+			let dst = flows[!pc].dst
+			if dst < 0 or writes[!dst] != 1 or known[!dst] >= 0 or not Types.is_function(table, function.types[!dst])
+				continue
+			let instruction = function.body.instructions[!pc]
+			var target = -1
+			match instruction
+				IR.FunctionRef(output, callee)
+					target = callee
+				IR.Copy(output, input)
+					target = known[!input]
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.ElementwiseCall | IR.Invoke
+					continue
+			if target >= 0
+				known[!dst] = target
+				progress = true
+		if not progress
+			break
+	return known
+
+rec CallbackInstance(function: i64, entry: Array[i64])
+
+# Bounded whole-module devirtualization. Keep the ordinary dynamic function
+# and its ABI; clones differ only in which invocation targets are proven.
+# The specialization budget is an optimization limit, never a source error.
+export def specialize_callbacks(raw: IR.Module) -> IR.Module
+	if not Types.has_function_types(raw.type_table)
+		return raw
+	var result = raw
+	let signatures = IR.call_signatures(raw.functions)
+	var jobs = Dict[i64, CallbackInstance]()
+	var instances = Dict[string, i64]()
+	var cursor = 0
+	var budget = 8192
+	while cursor < len(result.functions)
+		let job = jobs.get(cursor) or CallbackInstance(cursor, [])
+		var function = raw.functions[!job.function]
+		var relevant = false
+		for type in function.types
+			if Types.is_function(raw.type_table, type)
+				relevant = true
+				break
+		if not relevant
+			cursor += 1
+			continue
+		let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, raw.type_table, function.borrows)
+		if decoded.error != ""
+			return raw
+		let known = known_function_slots(function, decoded.flows, raw.type_table, job.entry)
+		var changed = false
+		for pc in 0..len(function.body.instructions)
+			match function.body.instructions[!pc]
+				IR.Invoke(dst, inputs, takes)
+					let target = known[!inputs[!0]]
+					if target >= 0 and not IR.has_transfers(takes)
+						var arguments = Array[i64]()
+						for position in 1..len(inputs)
+							arguments .= append(inputs[!position])
+						function.body.instructions[!pc] = IR.Call(dst, target, arguments, IR.NoTransfer())
+						changed = true
+				IR.Call(dst, target, arguments, takes)
+					var entry = Array[i64]()
+					var has_known = false
+					for input in arguments
+						let callee = known[!input]
+						entry .= append(callee)
+						if callee >= 0
+							has_known = true
+					if not has_known
+						continue
+					var key = str(target)
+					for callee in entry
+						key += ":" + str(callee)
+					var instance = instances.get(key) or -1
+					if instance < 0
+						let callee = raw.functions[!target]
+						let cost = len(callee.body.instructions)
+						if len(result.functions) - len(raw.functions) >= 64 or cost > budget
+							continue
+						budget -= cost
+						instance = len(result.functions)
+						instances .= insert(key, instance)
+						jobs .= insert(instance, CallbackInstance(target, entry))
+						result.functions .= append(callee)
+					function.body.instructions[!pc] = IR.Call(dst, instance, arguments, takes)
+					changed = true
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.ElementwiseCall | IR.FunctionRef
+					continue
+		if cursor != job.function
+			function.name += "$callback" + str(cursor)
+			changed = true
+		if changed
+			result.functions[!cursor] = function
+		cursor += 1
+	return result

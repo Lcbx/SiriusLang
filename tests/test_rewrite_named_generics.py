@@ -117,8 +117,6 @@ INVALID_CALLS = [
 INVALID_DECLARATIONS = [
     ('def invalid[T, T](x: T) -> T\n\treturn x\n', 'duplicate or reserved type parameter'),
     ('def invalid[i64](x: i64) -> i64\n\treturn x\n', 'duplicate or reserved type parameter'),
-    ('def invalid[T, R](x: T) -> R\n\treturn x\n', 'type parameters must be inferable'),
-    ('def invalid[T](x)\n\treturn x\n', 'type parameters must be inferable'),
     ('def invalid[T](x: T) -> Missing\n\treturn x\n', 'unknown type'),
     ('def invalid[T](x: T, y: Dict[bool, i64]) -> T\n\treturn x\n', 'invalid generic type annotation'),
     ('extern C def invalid[T](x: T) -> T\n', 'require an ordinary function'),

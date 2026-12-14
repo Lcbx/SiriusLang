@@ -1,20 +1,24 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import mir_rewrite alias Rewrite
+import types alias Types
 import emit_c alias Emit
 
 # The raw constructor/extractor chain exercises each taking opcode. Mixed
 # and repeated fields must retain only the credits that cannot be moved.
-def make_module(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> IR.Module
-	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+def make_module(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable) -> IR.Module
+	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([function], 0, table, "", 0)
 
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", t), IR.RecordField("b", t), IR.RecordField("c", t)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("a", t), Types.RecordField("b", t), Types.RecordField("c", t)])
 	let r = record.id
-	let union = IR.intern_union(record.table, [IR.RecordField("A", r), IR.RecordField("B", r)])
+	let union = Types.intern_union(record.table, [Types.RecordField("A", r), Types.RecordField("B", r)])
 	let u = union.id
-	let optional = IR.intern_optional(union.table, u)
+	let optional = Types.intern_optional(union.table, u)
 	let o = optional.id
 	let table = optional.table
 	let types = [t, t, t, r, t, i, u, o, u]
@@ -23,9 +27,9 @@ def main() -> i64
 	code = code.append(IR.StringConstant(0, "a")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "union")).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 1, false)).append(IR.MakeOptional(7, 6, false)).append(IR.OptionalUnwrap(8, 7, false)).append(IR.UnionField(4, 8, 1, 2, false)).append(IR.Output(4, IR.Text(), false))
 	code = code.append(IR.StringConstant(0, "group")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "c")).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 0, false)).append(IR.UnionFields(4, 6, [0, 1], [0, 2], false)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(5, 0)).append(IR.Return(5))
 	let raw = make_module(code, types, table)
-	let optimized = IR.drop_dead_values(IR.elaborate_ownership(raw))
-	if IR.verify_module(optimized) != ""
-		print(IR.verify_module(optimized))
+	let optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
+	if Layout.verify_module(optimized) != ""
+		print(Layout.verify_module(optimized))
 		return 1
 	let instructions = optimized.functions[!0].body.instructions
 	var mixed = false
@@ -71,8 +75,8 @@ def main() -> i64
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.StringConstant(1, "y"), IR.StringConstant(2, "z"), IR.Constant(5, 0)]
 	# Explicit fresh-child drops are folded only within the constructor block.
 	let fresh = prefix.append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.Drop(0)).append(IR.Drop(1)).append(IR.Output(2, IR.Text(), false)).append(IR.Return(5))
-	let folded = IR.drop_dead_values(IR.elaborate_ownership(make_module(fresh, types, table)))
-	if IR.verify_module(folded) != ""
+	let folded = Ownership.drop_dead_values(Ownership.elaborate_ownership(make_module(fresh, types, table)))
+	if Layout.verify_module(folded) != ""
 		return 9
 	var found = false
 	for instruction in folded.functions[!0].body.instructions
@@ -84,8 +88,8 @@ def main() -> i64
 		return 11
 	# Another predecessor can reach the explicit drop without constructing.
 	let branching = prefix.append(IR.Constant(9, 1)).append(IR.Branch(9, 7)).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.Drop(0)).append(IR.Return(5))
-	let split = IR.drop_dead_values(IR.elaborate_ownership(make_module(branching, types.append(IR.TYPE_BOOL), table)))
-	if IR.verify_module(split) != ""
+	let split = Ownership.drop_dead_values(Ownership.elaborate_ownership(make_module(branching, types.append(Types.TYPE_BOOL), table)))
+	if Layout.verify_module(split) != ""
 		return 12
 	for instruction in split.functions[!0].body.instructions
 		match instruction
@@ -98,13 +102,13 @@ def main() -> i64
 				let unused = 0
 	let invalid: Array[IR.Instruction] = [IR.MakeRecord(3, r, [0, 1, 2], IR.TransferPositions([])), IR.MakeRecord(3, r, [0, 1, 2], IR.TransferPositions([1, 1])), IR.MakeRecord(3, r, [0, 0, 1], IR.TransferPositions([0, 1])), IR.MakeRecord(3, r, [0, 0, 1], IR.TransferPositions([-1])), IR.MakeRecord(3, r, [0, 1, 2], IR.TransferPositions([5])), IR.MakeOptional(7, -1, true)]
 	for instruction in invalid
-		if IR.verify_module(make_module(prefix.append(instruction).append(IR.Return(5)), types, table)) == ""
+		if Layout.verify_module(make_module(prefix.append(instruction).append(IR.Return(5)), types, table)) == ""
 			return 3
 	let use_after = prefix.append(IR.MakeRecord(3, r, [0, 1, 2], IR.TransferPositions([1, 2]))).append(IR.Output(2, IR.Text(), false)).append(IR.Return(5))
-	if IR.verify_module(make_module(use_after, types, table)) != "main: undefined input slot"
+	if Layout.verify_module(make_module(use_after, types, table)) != "main: undefined input slot"
 		return 4
 	let parent_after = prefix.append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.ReadField(4, 3, 1, true)).append(IR.ReadField(4, 3, 2, false)).append(IR.Return(5))
-	if IR.verify_module(make_module(parent_after, types, table)) != "main: undefined input slot"
+	if Layout.verify_module(make_module(parent_after, types, table)) != "main: undefined input slot"
 		return 5
 	# A borrowed operand cannot be moved, nor can its owner be taken at
 	# the same instruction (even if no subsequent use of the loan exists).
@@ -112,18 +116,18 @@ def main() -> i64
 	for take in [0, 1]
 		let body = IR.plain_program(borrowed_prefix.append(IR.MakeRecord(3, r, [0, 1, 2], IR.TransferPositions([take]))).append(IR.ReturnTake(5, [0, 2, 3, 4, 6, 7, 8])), len(types), "", 0)
 		let function = IR.Function("main", body, [], i, types, [-1, 0, -1, -1, -1, -1, -1, -1, -1])
-		if IR.verify_module(IR.plain_module([function], 0, table, "", 0)) == ""
+		if Layout.verify_module(IR.plain_module([function], 0, table, "", 0)) == ""
 			return 6
 	for position in [0, 1]
 		let repeated_code = prefix.append(IR.MakeRecord(3, r, [0, 0, 1], IR.TransferPositions([position, 2]))).append(IR.Return(5))
-		if IR.verify_module(make_module(repeated_code, types, table)) != ""
+		if Layout.verify_module(make_module(repeated_code, types, table)) != ""
 			return 14
 		let after = prefix.append(IR.MakeRecord(3, r, [0, 0, 1], IR.TransferPositions([position]))).append(IR.Output(0, IR.Text(), false)).append(IR.Return(5))
-		if IR.verify_module(make_module(after, types, table)) != "main: undefined input slot"
+		if Layout.verify_module(make_module(after, types, table)) != "main: undefined input slot"
 			return 15
 	let repeat_fresh = prefix.append(IR.MakeRecord(3, r, [0, 0, 1], IR.NoTransfer())).append(IR.Drop(0)).append(IR.Output(1, IR.Text(), false)).append(IR.Return(5))
-	let repeat_folded = IR.drop_dead_values(IR.elaborate_ownership(make_module(repeat_fresh, types, table)))
-	if IR.verify_module(repeat_folded) != ""
+	let repeat_folded = Ownership.drop_dead_values(Ownership.elaborate_ownership(make_module(repeat_fresh, types, table)))
+	if Layout.verify_module(repeat_folded) != ""
 		return 16
 	var repeat_found = false
 	for instruction in repeat_folded.functions[!0].body.instructions
@@ -143,16 +147,16 @@ def main() -> i64
 	let relocated_copies: Array[IR.Instruction] = [IR.ReadField(4, 5, 1, false), IR.OptionalUnwrap(0, 1, false), IR.UnionField(4, 2, 0, 2, false), IR.UnionFields(4, 2, [0, 1], [0, 2], false)]
 	let sources = [3, 7, 6, 6]
 	for n in 0..len(takes)
-		if IR.remap_instruction(takes[!n], slots, [], 0) != relocated_takes[!n] or IR.remap_instruction(copies[!n], slots, [], 0) != relocated_copies[!n]
+		if Rewrite.remap_instruction(takes[!n], slots, [], 0) != relocated_takes[!n] or Rewrite.remap_instruction(copies[!n], slots, [], 0) != relocated_copies[!n]
 			return 19
 		let consuming = extraction_prefix.append(takes[!n]).append(IR.Return(5))
-		if IR.verify_module(make_module(consuming, types, table)) != ""
+		if Layout.verify_module(make_module(consuming, types, table)) != ""
 			return 20
 		let after = extraction_prefix.append(takes[!n]).append(copies[!n]).append(IR.Return(5))
-		if IR.verify_module(make_module(after, types, table)) != "main: undefined input slot"
+		if Layout.verify_module(make_module(after, types, table)) != "main: undefined input slot"
 			return 21
 		let copied = extraction_prefix.append(copies[!n]).append(copies[!n]).append(IR.Return(5))
-		if IR.verify_module(make_module(copied, types, table)) != ""
+		if Layout.verify_module(make_module(copied, types, table)) != ""
 			return 22
 		# Consuming a borrowed alias is illegal; copying it is permitted and
 		# canonicalization may replace the alias by the original owner.
@@ -162,14 +166,14 @@ def main() -> i64
 		let loan_types = types.append(types[!source])
 		let loan_owners = [-1, -1, -1, -1, -1, -1, -1, -1, -1, source]
 		let loan_prefix = extraction_prefix.append(IR.BorrowCopy(9, source))
-		let bad_loan = loan_prefix.append(IR.remap_instruction(takes[!n], aliases, [], 0)).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7, 8]))
+		let bad_loan = loan_prefix.append(Rewrite.remap_instruction(takes[!n], aliases, [], 0)).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7, 8]))
 		let bad_function = IR.Function("main", IR.plain_program(bad_loan, len(loan_types), "", 0), [], i, loan_types, loan_owners)
-		if IR.verify_module(IR.plain_module([bad_function], 0, table, "", 0)) != "main: consume of borrowed slot"
+		if Layout.verify_module(IR.plain_module([bad_function], 0, table, "", 0)) != "main: consume of borrowed slot"
 			return 23
-		let copy_loan = loan_prefix.append(IR.remap_instruction(copies[!n], aliases, [], 0)).append(copies[!n]).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7, 8]))
+		let copy_loan = loan_prefix.append(Rewrite.remap_instruction(copies[!n], aliases, [], 0)).append(copies[!n]).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7, 8]))
 		let copy_function = IR.Function("main", IR.plain_program(copy_loan, len(loan_types), "", 0), [], i, loan_types, loan_owners)
-		let canonical = IR.drop_dead_values(IR.plain_module([copy_function], 0, table, "", 0))
-		if IR.verify_module(canonical) != "" or canonical.functions[!0].types[!9] != IR.NO_TYPE
+		let canonical = Ownership.drop_dead_values(IR.plain_module([copy_function], 0, table, "", 0))
+		if Layout.verify_module(canonical) != "" or canonical.functions[!0].types[!9] != Types.NO_TYPE
 			return 24
 		var canonical_copy = false
 		for instruction in canonical.functions[!0].body.instructions
@@ -180,8 +184,8 @@ def main() -> i64
 	# A taking field read must remain an owned extraction even when ordinary
 	# read-only projections in the same function can become loans.
 	let inferred_code = extraction_prefix.append(IR.ReadField(9, 3, 0, false)).append(IR.Output(9, IR.Text(), false)).append(IR.ReadField(4, 3, 1, true)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(5))
-	let inferred = IR.infer_borrows(IR.elaborate_ownership(make_module(inferred_code, types.append(t), table)))
-	if IR.verify_module(inferred) != ""
+	let inferred = Ownership.infer_borrows(Ownership.elaborate_ownership(make_module(inferred_code, types.append(t), table)))
+	if Layout.verify_module(inferred) != ""
 		return 26
 	var inferred_take = false
 	for instruction in inferred.functions[!0].body.instructions
@@ -191,23 +195,23 @@ def main() -> i64
 		return 27
 	# Five distinct credits cross the inline consumed-list capacity. Verify
 	# all positions, preserve the last two kills and reject late duplicates.
-	let array = IR.intern_array(table, t)
+	let array = Types.intern_array(table, t)
 	let wide_types = [t, t, t, t, t, array.id, i]
 	let wide_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "a"), IR.StringConstant(1, "b"), IR.StringConstant(2, "c"), IR.StringConstant(3, "d"), IR.StringConstant(4, "e"), IR.Constant(6, 0)]
 	let wide_take: IR.Instruction = IR.MakeArray(5, [0, 1, 2, 3, 4], IR.TransferPositions([0, 1, 2, 3, 4]))
 	let wide = make_module(wide_prefix.append(wide_take).append(IR.Return(6)), wide_types, array.table)
-	if IR.verify_module(wide) != "" or IR.verify_module(IR.drop_dead_values(IR.elaborate_ownership(wide))) != ""
+	if Layout.verify_module(wide) != "" or Layout.verify_module(Ownership.drop_dead_values(Ownership.elaborate_ownership(wide))) != ""
 		return 28
 	for slot in [3, 4]
 		let late_use = wide_prefix.append(wide_take).append(IR.Output(slot, IR.Text(), false)).append(IR.Return(6))
-		if IR.verify_module(make_module(late_use, wide_types, array.table)) != "main: undefined input slot"
+		if Layout.verify_module(make_module(late_use, wide_types, array.table)) != "main: undefined input slot"
 			return 29
 	let duplicate = wide_prefix.append(IR.MakeArray(5, [0, 1, 2, 3, 4], IR.TransferPositions([0, 1, 2, 3, 4, 3]))).append(IR.Return(6))
-	if IR.verify_module(make_module(duplicate, wide_types, array.table)) != "main: duplicate transfer source"
+	if Layout.verify_module(make_module(duplicate, wide_types, array.table)) != "main: duplicate transfer source"
 		return 30
 	let wide_raw = make_module(wide_prefix.append(IR.MakeArray(5, [0, 1, 2, 3, 4], IR.NoTransfer())).append(IR.Return(6)), wide_types, array.table)
-	let wide_optimized = IR.drop_dead_values(IR.elaborate_ownership(wide_raw))
-	if IR.verify_module(wide_optimized) != ""
+	let wide_optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(wide_raw))
+	if Layout.verify_module(wide_optimized) != ""
 		return 31
 	var wide_found = false
 	for instruction in wide_optimized.functions[!0].body.instructions

@@ -1,41 +1,43 @@
 import ir alias IR
+import mir_layout alias Layout
+import types alias Types
 import emit_c alias Emit
 
-def entry(table: IR.TypeTable, instructions: Array[IR.Instruction], slots: Array[i64]) -> IR.Module
-	return IR.plain_module([IR.owned_function("main", IR.plain_program(instructions, len(slots), "", 0), [], IR.TYPE_I64, slots)], 0, table, "", 0)
+def entry(table: Types.TypeTable, instructions: Array[IR.Instruction], slots: Array[i64]) -> IR.Module
+	return IR.plain_module([IR.owned_function("main", IR.plain_program(instructions, len(slots), "", 0), [], Types.TYPE_I64, slots)], 0, table, "", 0)
 
 def main() -> i64
-	let table = IR.intern_record(IR.runtime_types(), [IR.RecordField("x", IR.TYPE_I64)])
-	let good = entry(table.table, [IR.Constant(0, 7), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.CopyRecord(2, 1), IR.ValueCompare(3, 1, 2, "=="), IR.Return(0)], [IR.TYPE_I64, table.id, table.id, IR.TYPE_BOOL])
-	if IR.verify_module(good) != "" or Emit.emit(good).error != ""
+	let table = Types.intern_record(Types.runtime_types(), [Types.RecordField("x", Types.TYPE_I64)])
+	let good = entry(table.table, [IR.Constant(0, 7), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.CopyRecord(2, 1), IR.ValueCompare(3, 1, 2, "=="), IR.Return(0)], [Types.TYPE_I64, table.id, table.id, Types.TYPE_BOOL])
+	if Layout.verify_module(good) != "" or Emit.emit(good).error != ""
 		return 1
-	let wrong_source = entry(table.table, [IR.Constant(0, 1), IR.Constant(1, 2), IR.ValueCompare(2, 0, 1, "=="), IR.Return(0)], [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_BOOL])
-	if IR.verify_module(wrong_source) != "main: invalid structural comparison"
+	let wrong_source = entry(table.table, [IR.Constant(0, 1), IR.Constant(1, 2), IR.ValueCompare(2, 0, 1, "=="), IR.Return(0)], [Types.TYPE_I64, Types.TYPE_I64, Types.TYPE_BOOL])
+	if Layout.verify_module(wrong_source) != "main: invalid structural comparison"
 		return 2
-	let wrong_output = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "=="), IR.Return(0)], [IR.TYPE_I64, table.id, IR.TYPE_I64])
-	if IR.verify_module(wrong_output) != "main: slot type mismatch"
+	let wrong_output = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "=="), IR.Return(0)], [Types.TYPE_I64, table.id, Types.TYPE_I64])
+	if Layout.verify_module(wrong_output) != "main: slot type mismatch"
 		return 3
-	let wrong_op = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "<"), IR.Return(0)], [IR.TYPE_I64, table.id, IR.TYPE_BOOL])
-	if IR.verify_module(wrong_op) != "main: invalid structural comparison operator"
+	let wrong_op = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "<"), IR.Return(0)], [Types.TYPE_I64, table.id, Types.TYPE_BOOL])
+	if Layout.verify_module(wrong_op) != "main: invalid structural comparison operator"
 		return 4
-	let out_of_bounds = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 99, "=="), IR.Return(0)], [IR.TYPE_I64, table.id, IR.TYPE_BOOL])
-	if IR.verify_module(out_of_bounds) != "main: undefined input slot"
+	let out_of_bounds = entry(table.table, [IR.Constant(0, 1), IR.MakeRecord(1, table.id, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 99, "=="), IR.Return(0)], [Types.TYPE_I64, table.id, Types.TYPE_BOOL])
+	if Layout.verify_module(out_of_bounds) != "main: undefined input slot"
 		return 5
-	let dict = IR.intern_dict(table.table, IR.TYPE_STRING, IR.TYPE_I64)
-	let other = IR.intern_dict(dict.table, IR.TYPE_I64, IR.TYPE_I64)
+	let dict = Types.intern_dict(table.table, Types.TYPE_STRING, Types.TYPE_I64)
+	let other = Types.intern_dict(dict.table, Types.TYPE_I64, Types.TYPE_I64)
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.MakeDict(1), IR.MakeDict(2)]
 	let code = prefix.append(IR.ValueCompare(3, 1, 2, "==")).append(IR.Return(0))
-	let good_dict = entry(other.table, code, [IR.TYPE_I64, dict.id, dict.id, IR.TYPE_BOOL])
-	if IR.verify_module(good_dict) != "" or Emit.emit(good_dict).error != ""
+	let good_dict = entry(other.table, code, [Types.TYPE_I64, dict.id, dict.id, Types.TYPE_BOOL])
+	if Layout.verify_module(good_dict) != "" or Emit.emit(good_dict).error != ""
 		return 6
-	let mismatch = entry(other.table, code, [IR.TYPE_I64, dict.id, other.id, IR.TYPE_BOOL])
-	if IR.verify_module(mismatch) != "main: invalid structural comparison"
+	let mismatch = entry(other.table, code, [Types.TYPE_I64, dict.id, other.id, Types.TYPE_BOOL])
+	if Layout.verify_module(mismatch) != "main: invalid structural comparison"
 		return 7
-	let ordered = entry(other.table, prefix.append(IR.ValueCompare(3, 1, 2, "<")).append(IR.Return(0)), [IR.TYPE_I64, dict.id, dict.id, IR.TYPE_BOOL])
-	if IR.verify_module(ordered) != "main: invalid structural comparison operator"
+	let ordered = entry(other.table, prefix.append(IR.ValueCompare(3, 1, 2, "<")).append(IR.Return(0)), [Types.TYPE_I64, dict.id, dict.id, Types.TYPE_BOOL])
+	if Layout.verify_module(ordered) != "main: invalid structural comparison operator"
 		return 8
-	let array = IR.find_array(other.table, IR.TYPE_I64)
-	let direct_array = entry(other.table, [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "=="), IR.Return(0)], [IR.TYPE_I64, array, IR.TYPE_BOOL])
-	if IR.verify_module(direct_array) != "main: invalid structural comparison"
+	let array = Types.find_array(other.table, Types.TYPE_I64)
+	let direct_array = entry(other.table, [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "=="), IR.Return(0)], [Types.TYPE_I64, array, Types.TYPE_BOOL])
+	if Layout.verify_module(direct_array) != "main: invalid structural comparison"
 		return 9
 	return 0

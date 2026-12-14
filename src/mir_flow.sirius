@@ -1,0 +1,1280 @@
+import ir alias IR
+import types alias Types
+
+let FIRST_INPUT_MASK = 1
+
+let FIRST_TWO_INPUTS_MASK = 3
+
+let FIXED_INPUT_COUNT = 3
+
+export enum StorageKind
+	Uninitialized
+	Scalar
+	StringReference
+	OptionalValue
+	RecordValue
+	UnionValue
+	ArrayReference
+	DictionaryReference
+
+# The three inline slot IDs use 20 bits each; the count occupies bits 60-61.
+# Full-width (including invalid negative) IDs always use ordinary arrays.
+# The representation imposes no new program slot limit.
+let SLOT_BITS = 20
+
+let SLOT_MASK = 1048575
+
+let SLOT_COUNT_SHIFT = 60
+
+rec SmallSlots(word: i64)
+
+rec ManySlots(values: Array[i64])
+
+export let FlowSlots = SmallSlots | ManySlots
+
+def fits_inline_slot(slot: i64) -> bool
+	return slot >= 0 and slot <= SLOT_MASK
+
+# Explicit union construction keeps assignment contexts seed-compatible.
+def packed_slots(word: i64) -> FlowSlots
+	return FlowSlots.SmallSlots(SmallSlots(word))
+
+def large_slots(values: Array[i64]) -> FlowSlots
+	return FlowSlots.ManySlots(ManySlots(values))
+
+export def inline_slots(count: i64, first: i64, second: i64, third: i64) -> FlowSlots
+	if count == 0
+		return packed_slots(0)
+	if count == 1
+		if fits_inline_slot(first)
+			return packed_slots((1 << SLOT_COUNT_SHIFT) | first)
+		return large_slots([first])
+	if count == 2
+		if fits_inline_slot(first) and fits_inline_slot(second)
+			return packed_slots((2 << SLOT_COUNT_SHIFT) | first | (second << SLOT_BITS))
+		return large_slots([first, second])
+	if fits_inline_slot(first) and fits_inline_slot(second) and fits_inline_slot(third)
+		return packed_slots((3 << SLOT_COUNT_SHIFT) | first | (second << SLOT_BITS) | (third << (2 * SLOT_BITS)))
+	return large_slots([first, second, third])
+
+export def array_slots(values: Array[i64]) -> FlowSlots
+	let count = len(values)
+	if count == 0
+		return packed_slots(0)
+	if count == 1 and fits_inline_slot(values[!0])
+		return packed_slots((1 << SLOT_COUNT_SHIFT) | values[!0])
+	if count == 2 and fits_inline_slot(values[!0]) and fits_inline_slot(values[!1])
+		return packed_slots((2 << SLOT_COUNT_SHIFT) | values[!0] | (values[!1] << SLOT_BITS))
+	if count == 3 and fits_inline_slot(values[!0]) and fits_inline_slot(values[!1]) and fits_inline_slot(values[!2])
+		return packed_slots((3 << SLOT_COUNT_SHIFT) | values[!0] | (values[!1] << SLOT_BITS) | (values[!2] << (2 * SLOT_BITS)))
+	return large_slots(values)
+
+export def slot_count(slots: FlowSlots) -> i64
+	match slots
+		SmallSlots(word)
+			return word >> SLOT_COUNT_SHIFT
+		ManySlots(values)
+			return len(values)
+
+# Internal indexed accessor: callers establish 0 <= index < slot_count.
+export def slot_at(slots: FlowSlots, index: i64) -> i64
+	match slots
+		SmallSlots(word)
+			return (word >> (index * SLOT_BITS)) & SLOT_MASK
+		ManySlots(values)
+			return values[!index]
+
+export def append_slot(slots: FlowSlots, slot: i64) -> FlowSlots
+	match slots
+		SmallSlots(word)
+			let count = word >> SLOT_COUNT_SHIFT
+			if count < 3 and fits_inline_slot(slot)
+				return packed_slots((word + (1 << SLOT_COUNT_SHIFT)) | (slot << (count * SLOT_BITS)))
+			if count == 0
+				return large_slots([slot])
+			let first = word & SLOT_MASK
+			if count == 1
+				return large_slots([first, slot])
+			let second = (word >> SLOT_BITS) & SLOT_MASK
+			if count == 2
+				return large_slots([first, second, slot])
+			let third = (word >> (2 * SLOT_BITS)) & SLOT_MASK
+			return large_slots([first, second, third, slot])
+		ManySlots(values)
+			return large_slots(values.append(slot))
+
+export def contains_flow_slot(slots: FlowSlots, slot: i64) -> bool
+	for index in 0..slot_count(slots)
+		if slot_at(slots, index) == slot
+			return true
+	return false
+
+# Resolve a direct operand, rejecting every implicit loan-owner occurrence.
+# Older slot-based transfer forms require a unique occurrence; position-based
+# forms may choose the last repeated direct read as the credit recipient.
+export def transfer_operand(inputs: FlowSlots, direct_inputs: i64, slot: i64, repeated: bool) -> i64
+	var found = -1
+	for i in 0..slot_count(inputs)
+		if slot_at(inputs, i) == slot
+			if i >= direct_inputs or (found >= 0 and not repeated)
+				return -1
+			found = i
+	return found
+
+# A repeated borrowed callee parameter cannot rely on a credit that the
+# owned parameter may release before its last read.
+export def call_transfer_safe(arguments: FlowSlots, borrows: Array[i64], slot: i64) -> bool
+	if len(borrows) == 0
+		return true
+	for arg in 0..slot_count(arguments)
+		if slot_at(arguments, arg) == slot and IR.borrow_owner(borrows, arg) >= 0
+			return false
+	return true
+
+# The dispatcher owns transferred credits, adapting to each target's ABI.
+# Repeated slots remain excluded: a borrowed occurrence must not depend on
+# a credit consumed by another parameter.
+def invoke_transfer_safe(inputs: FlowSlots, position: i64) -> bool
+	return position > 0 and transfer_operand(inputs, slot_count(inputs), slot_at(inputs, position), false) == position
+
+export rec Flow(dst: i64, inputs: FlowSlots, next: i64, other: i64, consumed: FlowSlots, requires_empty: bool, direct_inputs: i64)
+
+export def storage(table: Types.TypeTable, type: i64) -> StorageKind
+	if type == Types.TYPE_STRING
+		return StringReference()
+	if Types.is_optional(table, type)
+		return OptionalValue()
+	if Types.is_record_storage(table, type)
+		return RecordValue()
+	if Types.is_union(table, type)
+		return UnionValue()
+	if Types.is_array(table, type)
+		return ArrayReference()
+	if Types.is_dict(table, type)
+		return DictionaryReference()
+	return Scalar()
+
+def lexical_error(program: IR.Program) -> string
+	let lexical = program.lexical
+	if len(lexical.ranges) == 0 and len(lexical.points) == 0 and lexical.end == 0
+		return ""
+	if lexical.end <= 0 or len(lexical.ranges) != program.slots or len(lexical.points) != len(program.instructions)
+		return "invalid lexical metadata shape"
+	for lifetime in lexical.ranges
+		if lifetime.start < 0 or lifetime.start >= lifetime.end or lifetime.end > lexical.end
+			return "invalid lexical lifetime"
+	for point in lexical.points
+		if point < 0 or point >= lexical.end
+			return "invalid lexical point"
+	return ""
+
+# Storage-inferred Program verification is a legacy API. Exact types in
+# typed module bodies need no persistent per-operand type metadata.
+rec LegacyTypes(output: i64, inputs: Array[i64])
+
+export rec DecodedFlow(flows: Array[Flow], has_control: bool, checks_empty: bool, error: string, legacy: Array[LegacyTypes])
+
+def invalid_flow(error: string) -> DecodedFlow
+	return DecodedFlow([], false, false, error, [])
+
+# In-place writes do not have a Flow destination.
+export def mutation_slot(instruction: IR.Instruction) -> i64
+	# Most instructions do not mutate a receiver. Avoid the large exhaustive
+	# negative tag group on this hot path; retain exhaustive payload dispatch.
+	let tag = IR.Instruction.index(instruction)
+	if tag != IR.Instruction.index(IR.ArraySet) and tag != IR.Instruction.index(IR.SetField) and tag != IR.Instruction.index(IR.FieldUpdate)
+		return -1
+	match instruction
+		IR.ArraySet(input, index, item, take_item)
+			return input
+		IR.SetField(record, index, input, take_input)
+			return record
+		IR.FieldUpdate(record, path, kind, key, value, takes)
+			return record
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.ReturnTake | IR.FunctionRef | IR.Invoke
+			return -1
+
+# Logical root stability is stronger than extent stability: a cell replacement
+# may preserve length while invalidating a loan or physical storage identity.
+# Secondary scalar writes (DictNext) and lexical exits are separate facts.
+export def slot_redefined(flow: Flow, slot: i64) -> bool
+	return flow.dst == slot or contains_flow_slot(flow.consumed, slot)
+
+export def storage_changed(instruction: IR.Instruction, flow: Flow, root: i64) -> bool
+	return slot_redefined(flow, root) or mutation_slot(instruction) == root
+
+# The module entry points first verify the canonical, acyclic type table.
+# Standalone Program verification supplies runtime_types(). Thus a valid ID
+# already denotes an admissible runtime type; don't recursively recheck it.
+export def decode_body(program: IR.Program, types: Array[i64], parameters: Array[i64], result: i64, functions: Array[IR.CallSignature], table: Types.TypeTable, borrows: Array[i64]) -> DecodedFlow
+	if program.error != ""
+		return invalid_flow(program.error)
+	if program.slots < 0
+		return invalid_flow("negative slot count")
+	let scope_error = lexical_error(program)
+	if scope_error != ""
+		return invalid_flow(scope_error)
+	let count = len(program.instructions)
+	if count == 0
+		return invalid_flow("missing return")
+	var flows = Array[Flow]()
+	var legacy = Array[LegacyTypes]()
+	var returned = false
+	var has_control = false
+	var checks_empty = false
+	let integer = Types.TYPE_I64
+	let boolean = Types.TYPE_BOOL
+	let text = Types.TYPE_STRING
+	let optional = Types.find_optional(table, Types.TYPE_I64)
+	let typed = len(types) != 0
+	var cleanup_slots = Array[i64]()
+	var cleanup_known = false
+	let no_consumed: FlowSlots = inline_slots(0, -1, -1, -1)
+	for i in 0..count
+		var dst = -1
+		var first = -1
+		var second = -1
+		var third = -1
+		var next = i + 1
+		var other = -1
+		var writes = false
+		var consumed = no_consumed
+		var requires_empty = false
+		var strings = 0
+		var optionals = 0
+		var inputs: FlowSlots = inline_slots(0, -1, -1, -1)
+		# Fixed operands carry scalar expectations. Variadic operands use
+		# their existing descriptor/signature or a repeated element type.
+		var expected_first = integer
+		var expected_second = integer
+		var expected_third = integer
+		var repeated_type = Types.NO_TYPE
+		var intrinsic_inputs = false
+		var record_type = Types.NO_TYPE
+		var output_type = integer
+		let instruction = program.instructions[!i]
+		var position_takes: IR.OperandOwnership = IR.NoTransfer()
+		var position_start = 0
+		var call_target = -1
+		var invoke_type = Types.NO_TYPE
+		var aggregate_take = false
+		var aggregate_start = 0
+		var aggregate_receiver = -1
+		match instruction
+			IR.MakeDict(target)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.is_dict(table, types[!target])
+					return invalid_flow("invalid dictionary type")
+				dst = target
+				writes = true
+				output_type = types[!target]
+			(IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.BorrowCopy)(target, input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.in_bounds(target, program.slots)
+					return invalid_flow("invalid ownership slot")
+				if not Types.ownership_type(table, types[!input])
+					return invalid_flow("ownership operation requires managed or aggregate type")
+				dst = target
+				writes = true
+				output_type = types[!input]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = output_type
+				let tag = IR.Instruction.index(instruction)
+				if tag == IR.Instruction.index(IR.BorrowCopy) and IR.borrow_owner(borrows, target) != input
+					return invalid_flow("invalid borrow copy owner")
+				if tag == IR.Instruction.index(IR.Move) or tag == IR.Instruction.index(IR.MoveInit)
+					consumed = inline_slots(1, input, -1, -1)
+				requires_empty = tag == IR.Instruction.index(IR.DupInit) or tag == IR.Instruction.index(IR.MoveInit)
+				if requires_empty
+					checks_empty = true
+			IR.Clear(input)
+				if not typed or not Types.in_bounds(input, program.slots)
+					return invalid_flow("invalid ownership slot")
+				if not Types.ownership_type(table, types[!input])
+					return invalid_flow("ownership operation requires managed or aggregate type")
+				consumed = inline_slots(1, input, -1, -1)
+			IR.Drop(input)
+				if not typed or not Types.in_bounds(input, program.slots)
+					return invalid_flow("invalid ownership slot")
+				if not Types.ownership_type(table, types[!input])
+					return invalid_flow("ownership operation requires managed or aggregate type")
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+				consumed = inline_slots(1, input, -1, -1)
+			IR.CopyDict(target, input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.in_bounds(target, program.slots) or not Types.is_dict(table, types[!target])
+					return invalid_flow("dictionary copy requires dictionary")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = output_type
+			IR.DictLength(target, input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input])
+					return invalid_flow("dictionary length requires dictionary")
+				dst = target
+				writes = true
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.DictInsert(target, input, key, value)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input]) or not Types.in_bounds(key, program.slots) or not Types.in_bounds(value, program.slots)
+					return invalid_flow("dictionary insert requires dictionary")
+				dst = target
+				writes = true
+				output_type = types[!input]
+				inputs = inline_slots(3, input, key, value)
+				expected_first = types[!input]
+				expected_second = Types.dict_key(table, types[!input])
+				expected_third = Types.dict_value(table, types[!input])
+			IR.DictInsertTake(target, input, key, value, takes)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input]) or not Types.in_bounds(key, program.slots) or not Types.in_bounds(value, program.slots)
+					return invalid_flow("dictionary insert requires dictionary")
+				dst = target
+				writes = true
+				output_type = types[!input]
+				inputs = inline_slots(3, input, key, value)
+				expected_first = types[!input]
+				expected_second = Types.dict_key(table, types[!input])
+				expected_third = Types.dict_value(table, types[!input])
+				if input == key or input == value
+					return invalid_flow("consumed receiver aliases borrowed operand")
+				consumed = inline_slots(1, input, -1, -1)
+				position_takes = takes
+				position_start = 1
+			IR.DictGet(target, input, key, take_input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input]) or not Types.in_bounds(key, program.slots)
+					return invalid_flow("dictionary get requires dictionary")
+				dst = target
+				writes = true
+				output_type = Types.find_optional(table, Types.dict_value(table, types[!input]))
+				if output_type == Types.NO_TYPE
+					return invalid_flow("missing optional dictionary value type")
+				inputs = inline_slots(2, input, key, -1)
+				expected_first = types[!input]
+				expected_second = Types.dict_key(table, types[!input])
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+			IR.DictNext(target, input, cursor)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input]) or not Types.in_bounds(cursor, program.slots) or cursor == target
+					return invalid_flow("invalid dictionary iteration")
+				dst = target
+				writes = true
+				output_type = Types.TYPE_BOOL
+				inputs = inline_slots(2, input, cursor, -1)
+				expected_first = types[!input]
+				expected_second = Types.TYPE_I64
+			IR.DictKey(target, input, cursor)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input]) or not Types.in_bounds(cursor, program.slots)
+					return invalid_flow("invalid dictionary key iteration")
+				dst = target
+				writes = true
+				output_type = Types.dict_key(table, types[!input])
+				inputs = inline_slots(2, input, cursor, -1)
+				expected_first = types[!input]
+				expected_second = Types.TYPE_I64
+			IR.DictRead(target, input, key, take_input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_dict(table, types[!input]) or not Types.in_bounds(key, program.slots)
+					return invalid_flow("dictionary read requires dictionary")
+				dst = target
+				writes = true
+				output_type = Types.dict_value(table, types[!input])
+				inputs = inline_slots(2, input, key, -1)
+				expected_first = types[!input]
+				expected_second = Types.dict_key(table, types[!input])
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+			IR.MakeArrayCapacity(target, capacity)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.is_array(table, types[!target]) or not Types.in_bounds(capacity, program.slots)
+					return invalid_flow("invalid array capacity allocation")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, capacity, -1, -1)
+				expected_first = Types.TYPE_I64
+			IR.MakeArray(target, fields, takes)
+				if not Types.in_bounds(target, program.slots)
+					return invalid_flow("invalid destination slot")
+				if not typed or not Types.is_array(table, types[!target])
+					return invalid_flow("invalid array type")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = array_slots(fields)
+				repeated_type = Types.array_element(table, output_type)
+				for input in fields
+					if not Types.in_bounds(input, program.slots)
+						return invalid_flow("undefined input slot")
+				position_takes = takes
+			IR.CopyArray(target, input)
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.is_array(table, types[!target])
+					return invalid_flow("array copy requires array")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!target]
+			IR.ArrayLength(target, input, path)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_array(table, Types.indexed_storage_type(table, types[!input], path))
+					return invalid_flow("array length requires array")
+				dst = target
+				writes = true
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.ArrayGet(target, input, index, take_input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_array(table, types[!input]) or not Types.in_bounds(index, program.slots)
+					return invalid_flow("optional array read requires array")
+				dst = target
+				writes = true
+				output_type = Types.find_optional(table, Types.array_element(table, types[!input]))
+				if output_type == Types.NO_TYPE
+					return invalid_flow("missing optional array element type")
+				inputs = inline_slots(2, input, index, -1)
+				expected_first = types[!input]
+				expected_second = Types.TYPE_I64
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+			IR.ArrayRead(target, input, index, take_input)
+				if not Types.in_bounds(index, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_array(table, types[!input])
+					return invalid_flow("array read requires array")
+				dst = target
+				writes = true
+				inputs = inline_slots(2, input, index, -1)
+				expected_first = types[!input]
+				expected_second = Types.TYPE_I64
+				output_type = Types.array_element(table, types[!input])
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+			IR.FieldArrayRead(target, input, index, path)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.in_bounds(index, program.slots)
+					return invalid_flow("field array read requires aggregate and i64 index")
+				let array = Types.field_path_type(table, types[!input], path)
+				if not Types.is_array(table, array)
+					return invalid_flow("invalid field array read path")
+				let scalar = Types.array_element(table, array)
+				dst = target
+				writes = true
+				inputs = inline_slots(2, input, index, -1)
+				expected_first = types[!input]
+				expected_second = Types.TYPE_I64
+				output_type = scalar
+			IR.ArrayAppend(target, input, item)
+				if not Types.in_bounds(item, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_array(table, types[!input])
+					return invalid_flow("array append requires array")
+				dst = target
+				writes = true
+				output_type = types[!input]
+				inputs = inline_slots(2, input, item, -1)
+				expected_first = types[!input]
+				expected_second = Types.array_element(table, types[!input])
+			IR.ArrayAppendTake(target, input, item, take_item)
+				if not Types.in_bounds(item, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_array(table, types[!input])
+					return invalid_flow("array append requires array")
+				dst = target
+				writes = true
+				output_type = types[!input]
+				inputs = inline_slots(2, input, item, -1)
+				expected_first = types[!input]
+				expected_second = Types.array_element(table, types[!input])
+				if input == item
+					return invalid_flow("consumed receiver aliases borrowed operand")
+				consumed = inline_slots(1, input, -1, -1)
+				if take_item
+					aggregate_take = true
+					aggregate_start = 1
+					consumed = inline_slots(2, input, item, -1)
+			IR.ArraySet(input, index, item, take_item)
+				if not Types.in_bounds(index, program.slots) or not Types.in_bounds(item, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_array(table, types[!input])
+					return invalid_flow("array set requires array")
+				inputs = inline_slots(3, input, index, item)
+				expected_first = types[!input]
+				expected_second = Types.TYPE_I64
+				expected_third = Types.array_element(table, types[!input])
+				if take_item
+					aggregate_take = true
+					aggregate_receiver = input
+					consumed = inline_slots(1, item, -1, -1)
+			IR.MakeRecord(target, type, fields, takes)
+				if not typed or not Types.is_record_storage(table, type)
+					return invalid_flow("invalid record type")
+				if len(fields) != len(Types.storage_fields(table, type))
+					return invalid_flow("record field count mismatch")
+				dst = target
+				writes = true
+				output_type = type
+				inputs = array_slots(fields)
+				record_type = type
+				for input in fields
+					if not Types.in_bounds(input, program.slots)
+						return invalid_flow("undefined input slot")
+				position_takes = takes
+			IR.CopyRecord(target, input)
+				if not Types.in_bounds(target, program.slots)
+					return invalid_flow("invalid destination slot")
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.is_record_storage(table, types[!target]) or not Types.is_record_storage(table, types[!input])
+					return invalid_flow("record copy requires records")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!target]
+			IR.BorrowField(target, input, index)
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed
+					return invalid_flow("field read requires typed aggregate")
+				let field_type = Types.storage_field_type(table, types[!input], index)
+				if field_type == Types.NO_TYPE
+					return invalid_flow("invalid record field index")
+				dst = target
+				writes = true
+				output_type = field_type
+				if not Types.in_bounds(target, program.slots) or IR.borrow_owner(borrows, target) != input
+					return invalid_flow("invalid borrow field owner")
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.ReadField(target, input, index, take_input)
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed
+					return invalid_flow("field read requires typed aggregate")
+				let field_type = Types.storage_field_type(table, types[!input], index)
+				if field_type == Types.NO_TYPE
+					return invalid_flow("invalid record field index")
+				dst = target
+				writes = true
+				output_type = field_type
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.BorrowPath(target, input, path)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.in_bounds(target, program.slots) or IR.borrow_owner(borrows, target) != input
+					return invalid_flow("invalid borrow path owner")
+				let leaf = Types.field_path_type(table, types[!input], path)
+				if leaf == Types.NO_TYPE
+					return invalid_flow("invalid borrow field path")
+				dst = target
+				writes = true
+				output_type = leaf
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.FieldUpdate(record, path, kind, key, value, takes)
+				if not typed or not Types.in_bounds(record, program.slots) or not Types.in_bounds(value, program.slots) or record == value or record == key
+					return invalid_flow("invalid field update operands")
+				let leaf = IR.field_update_type(table, types[!record], path, kind)
+				if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldAppend) and key == -1 and Types.is_array(table, leaf)
+					inputs = inline_slots(2, record, value, -1)
+					expected_first = types[!record]
+					expected_second = Types.array_element(table, leaf)
+				elif IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert) and Types.in_bounds(key, program.slots) and Types.is_dict(table, leaf)
+					inputs = inline_slots(3, record, key, value)
+					expected_first = types[!record]
+					expected_second = Types.dict_key(table, leaf)
+					expected_third = Types.dict_value(table, leaf)
+				elif IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldReplace) and Types.in_bounds(key, program.slots) and Types.is_array(table, leaf)
+					inputs = inline_slots(3, record, key, value)
+					expected_first = types[!record]
+					expected_second = integer
+					expected_third = Types.array_element(table, leaf)
+				else
+					return invalid_flow("invalid field update path or key")
+				position_takes = takes
+				position_start = 1
+			IR.SetField(record, index, input, take_input)
+				if not Types.in_bounds(record, program.slots) or not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not typed or not Types.is_record_storage(table, types[!record])
+					return invalid_flow("field update requires record or SoA")
+				let field_type = Types.storage_field_type(table, types[!record], index)
+				if field_type == Types.NO_TYPE
+					return invalid_flow("invalid record or SoA field index")
+				inputs = inline_slots(2, record, input, -1)
+				expected_first = types[!record]
+				expected_second = field_type
+				if take_input
+					aggregate_take = true
+					aggregate_receiver = record
+					consumed = inline_slots(1, input, -1, -1)
+			IR.Call(target, function, arguments, takes)
+				if not Types.in_bounds(function, len(functions))
+					return invalid_flow("invalid call target")
+				let callee = functions[!function]
+				if len(arguments) != len(callee.parameters)
+					return invalid_flow("argument count mismatch")
+				dst = target
+				writes = true
+				output_type = callee.result
+				inputs = array_slots(arguments)
+				for input in arguments
+					if not Types.in_bounds(input, program.slots)
+						return invalid_flow("undefined input slot")
+				position_takes = takes
+				call_target = function
+			IR.StringFormat(target, input, type)
+				dst = target
+				first = input
+				writes = true
+				output_type = text
+				if type == IR.FormatType.OptionalInteger(IR.OptionalInteger())
+					optionals = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+			(IR.StringByteAt | IR.StringFind)(target, left, right)
+				dst = target
+				first = left
+				second = right
+				writes = true
+				output_type = optional
+				strings = FIRST_INPUT_MASK
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringFind)
+					strings = FIRST_TWO_INPUTS_MASK
+				if not Types.in_bounds(left, program.slots) or not Types.in_bounds(right, program.slots)
+					return invalid_flow("undefined input slot")
+			IR.MakeOptional(target, input, take_input)
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.is_optional(table, types[!target])
+					return invalid_flow("optional constructor requires optional destination")
+				if input < -1 or input >= program.slots
+					return invalid_flow("invalid optional payload slot")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				if input >= 0
+					inputs = inline_slots(1, input, -1, -1)
+					expected_first = Types.optional_payload(table, output_type)
+			IR.OptionalCopy(target, input)
+				dst = target
+				first = input
+				writes = true
+				output_type = optional
+				optionals = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+			IR.OptionalUnwrap(target, input, take_input)
+				dst = target
+				first = input
+				writes = true
+				output_type = integer
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				optionals = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+			(IR.OptionalDefault | IR.OptionalDefaultTake)(target_slot, input, target)
+				has_control = true
+				dst = target_slot
+				writes = true
+				first = input
+				other = target
+				optionals = FIRST_INPUT_MASK
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.OptionalDefaultTake)
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not Types.in_bounds(target, count)
+					return invalid_flow("invalid jump target")
+			IR.Arguments(target)
+				if not typed
+					return invalid_flow("arguments requires typed IR")
+				dst = target
+				writes = true
+				output_type = Types.find_array(table, text)
+			IR.ReadText(target, path)
+				if not typed or not Types.in_bounds(path, program.slots)
+					return invalid_flow("invalid read_text operands")
+				dst = target
+				writes = true
+				output_type = Types.find_optional(table, text)
+				inputs = inline_slots(1, path, -1, -1)
+				expected_first = text
+			IR.WriteText(target, path, value)
+				if not typed or not Types.in_bounds(path, program.slots) or not Types.in_bounds(value, program.slots)
+					return invalid_flow("invalid write_text operands")
+				dst = target
+				writes = true
+				output_type = boolean
+				inputs = inline_slots(2, path, value, -1)
+				expected_first = text
+				expected_second = text
+			IR.StringConcatMany(target, parts)
+				if len(parts) < 3
+					return invalid_flow("concat requires at least three parts")
+				dst = target
+				writes = true
+				output_type = text
+				inputs = array_slots(parts)
+				repeated_type = text
+				for input in parts
+					if not Types.in_bounds(input, program.slots)
+						return invalid_flow("undefined input slot")
+			IR.StringJoin(target, separator, parts)
+				if not typed or not Types.in_bounds(separator, program.slots) or not Types.in_bounds(parts, program.slots) or not Types.is_array(table, types[!parts]) or Types.array_element(table, types[!parts]) != text
+					return invalid_flow("join requires Array[string]")
+				dst = target
+				writes = true
+				output_type = text
+				inputs = inline_slots(2, separator, parts, -1)
+				expected_first = text
+				expected_second = types[!parts]
+			IR.StringSlice(target, input, start, end)
+				dst = target
+				first = input
+				second = start
+				third = end
+				writes = true
+				output_type = text
+				strings = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots) or not Types.in_bounds(start, program.slots) or not Types.in_bounds(end, program.slots)
+					return invalid_flow("undefined input slot")
+			IR.StringConstant(target, value)
+				dst = target
+				writes = true
+				output_type = text
+			IR.EnumConstant(target, tag)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.is_enum(table, types[!target]) or tag < 0 or tag >= len(table.entries[!types[!target]].fields)
+					return invalid_flow("invalid enum tag")
+				dst = target
+				writes = true
+				output_type = types[!target]
+			IR.MakeUnion(target, input, tag, take_input)
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!target]) or Types.union_payload(table, types[!target], tag) == Types.NO_TYPE
+					return invalid_flow("invalid union construction")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = Types.union_payload(table, output_type, tag)
+			IR.RewrapValue(target, input, take_input)
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.in_bounds(input, program.slots)
+					return invalid_flow("invalid rewrap slots")
+				if types[!target] == types[!input] or not Types.can_rewrap(table, types[!input], types[!target])
+					return invalid_flow("invalid value rewrap")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.CopyUnion(target, input)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!target])
+					return invalid_flow("union copy requires union")
+				dst = target
+				writes = true
+				output_type = types[!target]
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = output_type
+			IR.TagTest(target, input, tag)
+				if not typed or not Types.in_bounds(input, program.slots) or (not Types.is_union(table, types[!input]) and not Types.is_enum(table, types[!input])) or tag < 0 or tag >= len(table.entries[!types[!input]].fields)
+					return invalid_flow("invalid match tag test")
+				dst = target
+				writes = true
+				output_type = Types.TYPE_BOOL
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.UnionField(target, input, tag, field, take_input)
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!input]) or Types.union_payload(table, types[!input], tag) == Types.NO_TYPE
+					return invalid_flow("invalid union payload read")
+				let payload = Types.union_payload(table, types[!input], tag)
+				if field < 0 or field >= len(table.entries[!payload].fields)
+					return invalid_flow("invalid union payload field")
+				dst = target
+				writes = true
+				output_type = table.entries[!payload].fields[!field].type
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.TagAny(target, input, tags)
+				if not typed or not Types.in_bounds(input, program.slots) or (not Types.is_union(table, types[!input]) and not Types.is_enum(table, types[!input])) or len(tags) == 0
+					return invalid_flow("invalid grouped match tag test")
+				for j in 0..len(tags)
+					let tag = tags[!j]
+					if tag < 0 or tag >= len(table.entries[!types[!input]].fields)
+						return invalid_flow("invalid grouped match tag")
+					for earlier in 0..j
+						if tags[!earlier] == tag
+							return invalid_flow("duplicate grouped match tag")
+				dst = target
+				writes = true
+				output_type = Types.TYPE_BOOL
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.UnionFields(target, input, tags, fields, take_input)
+				if take_input
+					aggregate_take = true
+					consumed = inline_slots(1, input, -1, -1)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!input]) or len(tags) == 0 or len(tags) != len(fields)
+					return invalid_flow("invalid grouped match payload read")
+				output_type = Types.NO_TYPE
+				for j in 0..len(tags)
+					let tag = tags[!j]
+					let payload = Types.union_payload(table, types[!input], tag)
+					if payload == Types.NO_TYPE or fields[!j] < 0 or fields[!j] >= len(table.entries[!payload].fields)
+						return invalid_flow("invalid grouped match payload field")
+					for earlier in 0..j
+						if tags[!earlier] == tag
+							return invalid_flow("duplicate grouped match tag")
+					let field_type = table.entries[!payload].fields[!fields[!j]].type
+					if output_type != Types.NO_TYPE and output_type != field_type
+						return invalid_flow("grouped match payload type mismatch")
+					output_type = field_type
+				dst = target
+				writes = true
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.UnionIndex(target, input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!input])
+					return invalid_flow("union index requires union")
+				dst = target
+				writes = true
+				output_type = integer
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.EnumIndex(target, input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_enum(table, types[!input])
+					return invalid_flow("enum index requires enum")
+				dst = target
+				writes = true
+				output_type = integer
+				inputs = inline_slots(1, input, -1, -1)
+				expected_first = types[!input]
+			IR.FunctionRef(target, function)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.in_bounds(function, len(functions)) or not Types.is_function(table, types[!target])
+					return invalid_flow("invalid function reference")
+				let descriptor = table.entries[!types[!target]]
+				let signature = functions[!function]
+				if descriptor.payload != signature.result or len(descriptor.fields) != len(signature.parameters)
+					return invalid_flow("function reference signature mismatch")
+				for position in 0..len(signature.parameters)
+					if descriptor.fields[!position].type != signature.parameters[!position]
+						return invalid_flow("function reference signature mismatch")
+				dst = target
+				writes = true
+				output_type = types[!target]
+			IR.Invoke(target, arguments, takes)
+				if not typed or not Types.in_bounds(target, program.slots) or len(arguments) == 0
+					return invalid_flow("invalid function invocation")
+				let receiver = arguments[!0]
+				if not Types.in_bounds(receiver, program.slots) or not Types.is_function(table, types[!receiver])
+					return invalid_flow("invocation requires function value")
+				let descriptor = table.entries[!types[!receiver]]
+				if len(arguments) != len(descriptor.fields) + 1
+					return invalid_flow("function invocation arity mismatch")
+				for position in 1..len(arguments)
+					let input = arguments[!position]
+					if not Types.in_bounds(input, program.slots) or types[!input] != descriptor.fields[!position - 1].type
+						return invalid_flow("function invocation argument mismatch")
+				dst = target
+				writes = true
+				output_type = descriptor.payload
+				inputs = array_slots(arguments)
+				intrinsic_inputs = true
+				position_takes = takes
+				position_start = 1
+				invoke_type = types[!receiver]
+			IR.ForeignCall(target, symbol, arguments)
+				if not typed or not Types.in_bounds(target, program.slots) or not IR.foreign_symbol(symbol)
+					return invalid_flow("invalid external call")
+				output_type = types[!target]
+				if not IR.foreign_scalar(output_type)
+					return invalid_flow("invalid external result type")
+				for input in arguments
+					if not Types.in_bounds(input, program.slots) or not IR.foreign_scalar(types[!input])
+						return invalid_flow("invalid external operand")
+				dst = target
+				writes = true
+				inputs = array_slots(arguments)
+				intrinsic_inputs = true
+			IR.ElementwiseCall(target, function, arguments)
+				if not typed or not Types.in_bounds(target, program.slots) or not Types.in_bounds(function, len(functions))
+					return invalid_flow("invalid map target")
+				let callee = functions[!function]
+				if not IR.foreign_scalar(callee.result) or len(arguments) != len(callee.parameters) or len(arguments) == 0
+					return invalid_flow("invalid map signature")
+				var has_array = false
+				for position in 0..len(arguments)
+					let input = arguments[!position]
+					let expected = callee.parameters[!position]
+					if not Types.in_bounds(input, program.slots) or not IR.foreign_scalar(expected) or Types.numeric_cell_type(table, types[!input]) != expected
+						return invalid_flow("invalid map operand")
+					if Types.has_kind(table, types[!input], Types.Array())
+						has_array = true
+				output_type = Types.find_array(table, callee.result)
+				if not has_array or output_type == Types.NO_TYPE
+					return invalid_flow("map requires an array result and input")
+				dst = target
+				writes = true
+				inputs = array_slots(arguments)
+				intrinsic_inputs = true
+			IR.ElementwiseIntrinsic(target, kind, arguments)
+				if not typed or not Types.in_bounds(target, program.slots)
+					return invalid_flow("invalid intrinsic destination")
+				var argument_types = Array[i64]()
+				for input in arguments
+					if not Types.in_bounds(input, program.slots)
+						return invalid_flow("invalid intrinsic operand")
+					argument_types .= append(types[!input])
+				output_type = Types.intrinsic_type(table, kind, argument_types)
+				if output_type == Types.NO_TYPE
+					return invalid_flow("invalid intrinsic types or arity")
+				dst = target
+				writes = true
+				inputs = array_slots(arguments)
+				intrinsic_inputs = true
+			IR.NumericConvert(target, input)
+				if not typed or not Types.in_bounds(input, program.slots) or not Types.in_bounds(target, program.slots)
+					return invalid_flow("invalid numeric conversion slots")
+				dst = target
+				first = input
+				writes = true
+			IR.Constant(target, value)
+				dst = target
+				writes = true
+			(IR.Negate | IR.Not | IR.Copy | IR.StringCopy | IR.StringLength)(target, input)
+				dst = target
+				first = input
+				writes = true
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringCopy)
+					output_type = text
+					strings = FIRST_INPUT_MASK
+				elif IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringLength)
+					strings = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+			(IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.StringConcat | IR.StringStarts | IR.StringEnds)(target, left, right)
+				dst = target
+				first = left
+				second = right
+				writes = true
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringConcat)
+					output_type = text
+					strings = FIRST_TWO_INPUTS_MASK
+				elif IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringStarts) or IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringEnds)
+					strings = FIRST_TWO_INPUTS_MASK
+				if not Types.in_bounds(left, program.slots) or not Types.in_bounds(right, program.slots)
+					return invalid_flow("undefined input slot")
+			(IR.Compare | IR.StringCompare | IR.ValueCompare)(target, left, right, op)
+				dst = target
+				first = left
+				second = right
+				writes = true
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringCompare)
+					strings = FIRST_TWO_INPUTS_MASK
+				if not Types.in_bounds(left, program.slots) or not Types.in_bounds(right, program.slots)
+					return invalid_flow("undefined input slot")
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.ValueCompare)
+					if not typed or types[!left] != types[!right] or not Types.structural_comparison_type(table, types[!left])
+						return invalid_flow("invalid structural comparison")
+					if op != "==" and op != "!="
+						return invalid_flow("invalid structural comparison operator")
+				if op != "==" and op != "!=" and op != "<" and op != "<=" and op != ">" and op != ">="
+					return invalid_flow("invalid comparison")
+			IR.Output(input, type, stderr)
+				first = input
+				if type == IR.OutputType.Text(IR.Text())
+					strings = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+			IR.ReturnTake(input, cleanup)
+				if not typed or not Types.in_bounds(input, program.slots)
+					return invalid_flow("invalid return transfer slot")
+				if not cleanup_known
+					cleanup_slots = IR.ownership_slots(table, types, borrows)
+					cleanup_known = true
+				# Canonical full coverage is deliberately conservative. It also
+				# covers any may-owned slot without computing a second CFG matrix.
+				if len(cleanup) != len(cleanup_slots)
+					return invalid_flow("invalid return cleanup slots")
+				for slot in 0..len(cleanup)
+					if cleanup[!slot] != cleanup_slots[!slot]
+						return invalid_flow("invalid return cleanup slots")
+				first = input
+				consumed = inline_slots(1, input, -1, -1)
+				next = -1
+				returned = true
+			IR.Return(input)
+				if len(borrows) != 0
+					return invalid_flow("borrowed function requires explicit return ownership")
+				first = input
+				next = -1
+				returned = true
+				if result == text
+					strings = FIRST_INPUT_MASK
+				elif result == optional
+					optionals = FIRST_INPUT_MASK
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+			IR.Branch(input, target)
+				has_control = true
+				first = input
+				other = target
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not Types.in_bounds(target, count)
+					return invalid_flow("invalid jump target")
+			IR.ShortCircuit(target_slot, input, target, when_true)
+				has_control = true
+				dst = target_slot
+				writes = true
+				first = input
+				other = target
+				if not Types.in_bounds(input, program.slots)
+					return invalid_flow("undefined input slot")
+				if not Types.in_bounds(target, count)
+					return invalid_flow("invalid jump target")
+			IR.Jump(target)
+				has_control = true
+				next = target
+				if not Types.in_bounds(target, count)
+					return invalid_flow("invalid jump target")
+			IR.Trap
+				next = -1
+				returned = true
+			IR.Nop
+				next = i + 1
+		if writes and not Types.in_bounds(dst, program.slots)
+			return invalid_flow("invalid destination slot")
+		for operand in 0..FIXED_INPUT_COUNT
+			var input = first
+			if operand == 1
+				input = second
+			elif operand == 2
+				input = third
+			if input < 0
+				continue
+			var type = integer
+			if (strings & (1 << operand)) != 0
+				type = text
+			elif (optionals & (1 << operand)) != 0
+				type = optional
+			inputs = append_slot(inputs, input)
+			if operand == 0
+				expected_first = type
+			elif operand == 1
+				expected_second = type
+			else
+				expected_third = type
+		# Preserve bool/i64 distinctions in typed functions; legacy Program tests
+		# retain their storage-only contract.
+		match instruction
+			IR.Constant(target, value)
+				if typed
+					output_type = types[!target]
+					if output_type != integer and output_type != boolean and output_type != Types.TYPE_F64
+						return invalid_flow("slot type mismatch")
+					if output_type == boolean and value != 0 and value != 1
+						return invalid_flow("invalid boolean constant")
+			IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.ForeignCall | IR.FunctionRef | IR.Invoke
+				let unused = 0
+			IR.NumericConvert(target, input)
+				output_type = types[!target]
+				expected_first = types[!input]
+				if (output_type != integer and output_type != Types.TYPE_F64) or (expected_first != integer and expected_first != Types.TYPE_F64)
+					return invalid_flow("invalid numeric conversion types")
+			IR.Copy(target, input)
+				if typed
+					output_type = types[!target]
+					if output_type != integer and output_type != boolean and output_type != Types.TYPE_F64 and not Types.is_enum(table, output_type) and not Types.is_function(table, output_type)
+						return invalid_flow("slot type mismatch")
+					expected_first = output_type
+			IR.OptionalCopy(target, input)
+				if typed
+					output_type = types[!input]
+					if not Types.is_optional(table, output_type)
+						return invalid_flow("optional copy requires optional")
+					expected_first = output_type
+			IR.OptionalUnwrap(target, input, take_input)
+				if typed
+					let input_type = types[!input]
+					if not Types.is_optional(table, input_type)
+						return invalid_flow("optional unwrap requires optional")
+					expected_first = input_type
+					output_type = Types.optional_payload(table, input_type)
+			(IR.OptionalDefault | IR.OptionalDefaultTake)(target, input, branch)
+				if typed
+					let input_type = types[!input]
+					if not Types.is_optional(table, input_type)
+						return invalid_flow("optional default requires optional")
+					expected_first = input_type
+					output_type = Types.optional_payload(table, input_type)
+			(IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder)(target, left, right)
+				if typed
+					output_type = Types.numeric_arithmetic_type(table, types[!left], types[!right])
+					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Remainder) and Types.numeric_cell_type(table, output_type) == Types.TYPE_F64
+						return invalid_flow("invalid floating remainder")
+					if output_type == Types.NO_TYPE
+						return invalid_flow("slot type mismatch")
+					expected_first = types[!left]
+					expected_second = types[!right]
+			IR.Negate(target, input)
+				if typed
+					output_type = Types.numeric_negation_type(table, types[!input])
+					if output_type == Types.NO_TYPE
+						return invalid_flow("slot type mismatch")
+					expected_first = types[!input]
+			IR.Not
+				output_type = boolean
+				expected_first = boolean
+			(IR.Compare | IR.ValueCompare)(target, left, right, op)
+				output_type = boolean
+				if typed and (IR.Instruction.index(instruction) == IR.Instruction.index(IR.ValueCompare) or types[!left] == Types.TYPE_F64 or ((types[!left] == boolean or Types.is_enum(table, types[!left])) and (op == "==" or op == "!=")))
+					expected_first = types[!left]
+					expected_second = types[!left]
+			IR.StringCompare | IR.StringStarts | IR.StringEnds
+				output_type = boolean
+			IR.Branch
+				expected_first = boolean
+			IR.ShortCircuit
+				output_type = boolean
+				expected_first = boolean
+			IR.Return | IR.ReturnTake
+				expected_first = result
+			IR.Output(input, type, stderr)
+				if type == IR.OutputType.Boolean(IR.Boolean())
+					expected_first = boolean
+				elif type == IR.OutputType.Floating(IR.Floating())
+					expected_first = Types.TYPE_F64
+			IR.StringFormat(target, input, type)
+				if type == IR.FormatType.Boolean(IR.Boolean())
+					expected_first = boolean
+				elif type == IR.FormatType.Floating(IR.Floating())
+					expected_first = Types.TYPE_F64
+			IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringSlice | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText
+				if not Types.valid_type(table, output_type)
+					return invalid_flow("invalid instruction type")
+		if typed
+			if dst >= 0 and types[!dst] != output_type
+				return invalid_flow("slot type mismatch")
+			for operand in 0..slot_count(inputs)
+				var expected = expected_first
+				if call_target >= 0
+					expected = functions[!call_target].parameters[!operand]
+				elif repeated_type != Types.NO_TYPE
+					expected = repeated_type
+				elif record_type != Types.NO_TYPE
+					expected = Types.storage_field_type(table, record_type, operand)
+				elif operand == 1
+					expected = expected_second
+				elif operand == 2
+					expected = expected_third
+				if not intrinsic_inputs and types[!slot_at(inputs, operand)] != expected
+					return invalid_flow("slot type mismatch")
+		else
+			# Only the storage-inferred Program API needs these lists.
+			# Its sole variadic operation is StringConcatMany.
+			var expected = Array[i64]()
+			for operand in 0..slot_count(inputs)
+				var type = expected_first
+				if repeated_type != Types.NO_TYPE
+					type = repeated_type
+				elif operand == 1
+					type = expected_second
+				elif operand == 2
+					type = expected_third
+				expected .= append(type)
+			legacy .= append(LegacyTypes(output_type, expected))
+		if len(program.lexical.points) != 0
+			let point = program.lexical.points[!i]
+			if dst >= 0 and not IR.lexical_active(program.lexical.ranges[!dst], point)
+				return invalid_flow("destination outside lexical lifetime")
+			for flow_operand in 0..slot_count(inputs)
+				let input = slot_at(inputs, flow_operand)
+				if not IR.lexical_active(program.lexical.ranges[!input], point)
+					return invalid_flow("input outside lexical lifetime")
+		# Position metadata selects one ownership credit per source slot.
+		# Direct repeated reads are allowed; implicit loan-owner reads are not.
+		if IR.has_transfers(position_takes)
+			let positions = IR.taken_positions(position_takes)
+			if len(positions) == 0
+				return invalid_flow("empty transfer positions")
+			for position in positions
+				if not typed or position < position_start or not Types.in_bounds(position, slot_count(inputs))
+					return invalid_flow("invalid transfer operand position")
+				let slot = slot_at(inputs, position)
+				if slot == dst or not Types.ownership_type(table, types[!slot])
+					return invalid_flow("invalid transfer source")
+				if contains_flow_slot(consumed, slot)
+					return invalid_flow("duplicate transfer source")
+				if call_target >= 0
+					if not call_transfer_safe(inputs, functions[!call_target].borrows, slot)
+						return invalid_flow("cannot transfer alongside borrowed parameter")
+				elif not Types.has_managed_children(table, types[!slot])
+					return invalid_flow("invalid transfer source")
+				if invoke_type != Types.NO_TYPE and not invoke_transfer_safe(inputs, position)
+					return invalid_flow("cannot transfer dynamic invocation argument")
+				consumed = append_slot(consumed, slot)
+		if aggregate_take
+			if not typed or slot_count(consumed) <= aggregate_start or (aggregate_receiver < 0 and (dst < 0 or not Types.has_managed_children(table, output_type)))
+				return invalid_flow("invalid aggregate transfer")
+			for index in aggregate_start..slot_count(consumed)
+				let take = slot_at(consumed, index)
+				if not Types.in_bounds(take, program.slots) or take == dst or take == aggregate_receiver or not Types.has_managed_children(table, types[!take])
+					return invalid_flow("invalid aggregate transfer source")
+				for previous in 0..index
+					if slot_at(consumed, previous) == take
+						return invalid_flow("duplicate aggregate transfer source")
+
+		let direct_inputs = slot_count(inputs)
+		if len(borrows) != 0
+			let tag = IR.Instruction.index(instruction)
+			if dst >= 0 and IR.borrow_owner(borrows, dst) >= 0 and (dst < len(parameters) or (tag != IR.Instruction.index(IR.BorrowCopy) and tag != IR.Instruction.index(IR.BorrowField) and tag != IR.Instruction.index(IR.BorrowPath)))
+				return invalid_flow("write to borrowed slot")
+			for flow_operand in 0..slot_count(consumed)
+				let slot = slot_at(consumed, flow_operand)
+				if IR.borrow_owner(borrows, slot) >= 0
+					return invalid_flow("consume of borrowed slot")
+			let mutated = mutation_slot(instruction)
+			if mutated >= 0 and IR.borrow_owner(borrows, mutated) >= 0
+				return invalid_flow("mutation of borrowed slot")
+			for operand in 0..direct_inputs
+				let input = slot_at(inputs, operand)
+				var owner = IR.borrow_owner(borrows, input)
+				var child = input
+				while owner >= 0 and owner != child
+					if len(program.lexical.points) != 0 and not IR.lexical_active(program.lexical.ranges[!owner], program.lexical.points[!i])
+						return invalid_flow("borrow owner outside lexical lifetime")
+					inputs = append_slot(inputs, owner)
+					child = owner
+					owner = IR.borrow_owner(borrows, child)
+		if IR.has_transfers(position_takes)
+			for operand in direct_inputs..slot_count(inputs)
+				if contains_flow_slot(consumed, slot_at(inputs, operand))
+					return invalid_flow("transfer source has implicit loan dependency")
+		if aggregate_take
+			for index in aggregate_start..slot_count(consumed)
+				let take = slot_at(consumed, index)
+				let operand = transfer_operand(inputs, slot_count(inputs), take, false)
+				if operand < 0
+					return invalid_flow("aggregate transfer source must occur once")
+				# An implicit owner is never a direct operand.
+				if operand >= direct_inputs
+					return invalid_flow("aggregate transfer requires direct operand")
+		flows .= append(Flow(dst, inputs, next, other, consumed, requires_empty, direct_inputs))
+	if not returned
+		return invalid_flow("missing return")
+	return DecodedFlow(flows, has_control, checks_empty, "", legacy)

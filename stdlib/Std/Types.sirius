@@ -1,0 +1,8 @@
+# Narrow a parent-sharing sum to a nonempty proper subset. The compiler
+# verifies both arms after specializing S and T; no runtime type reflection.
+export def narrow[S, T](value: S) -> Optional[T]
+	match value
+		T(narrowed)
+			return T?(narrowed)
+		S-T
+			return T?()

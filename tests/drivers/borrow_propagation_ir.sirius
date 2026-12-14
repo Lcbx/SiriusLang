@@ -1,12 +1,15 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 
 # Direct explicit-MIR fixture: identity loans surround a projection, the
 # definitions are not in textual dominance order, and a call has repeated
 # canonical operands. Its first parameter is consuming, second borrowed.
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("text", t)])
 	let r = record.id
 	let callee = IR.Function("pair", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(4, 2, 3), IR.ReturnTake(4, [0])], 5, "", 0), [t, t], i, [t, t, i, i, i], [-1, 1, -1, -1, -1])
 	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowCopy(3, 2), IR.Call(4, 1, [2, 3], IR.NoTransfer()), IR.ReturnTake(4, []), IR.BorrowCopy(1, 0), IR.BorrowField(2, 1, 0), IR.Jump(1)]
@@ -14,31 +17,31 @@ def main() -> i64
 	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowCopy(2, 1), IR.Call(3, 2, [2], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
 	let entry = IR.Function("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, r, r, i], [-1, -1, 1, -1])
 	let raw = IR.plain_module([entry, callee, reader], 0, record.table, "", 0)
-	let error = IR.verify_module(raw)
+	let error = Layout.verify_module(raw)
 	if error != ""
 		print(error)
 		return 1
-	let optimized = IR.drop_dead_values(raw)
+	let optimized = Ownership.drop_dead_values(raw)
 	# Rewriting an owned flow must not change a caller-retained MIR snapshot.
 	let original = raw.functions[!2]
-	if len(original.body.instructions) != len(code) or IR.verify_module(raw) != ""
+	if len(original.body.instructions) != len(code) or Layout.verify_module(raw) != ""
 		return 18
 	for pc in 0..len(code)
 		if original.body.instructions[!pc] != code[!pc]
 			return 19
 	if original.borrows[!1] != 0 or original.borrows[!2] != 1 or original.borrows[!3] != 2
 		return 20
-	let optimized_error = IR.verify_module(optimized)
+	let optimized_error = Layout.verify_module(optimized)
 	if optimized_error != ""
 		print(optimized_error)
 		return 2
 	let f = optimized.functions[!2]
-	let expected_types = [r, IR.NO_TYPE, t, IR.NO_TYPE, i]
+	let expected_types = [r, Types.NO_TYPE, t, Types.NO_TYPE, i]
 	let expected_borrows = [0, -1, 0, -1, -1]
 	for slot in 0..5
 		if f.types[!slot] != expected_types[!slot] or f.borrows[!slot] != expected_borrows[!slot]
 			return 3
-	if optimized.functions[!0].types[!2] != IR.NO_TYPE
+	if optimized.functions[!0].types[!2] != Types.NO_TYPE
 		return 4
 	var projection = false
 	var call = false
@@ -58,10 +61,10 @@ def main() -> i64
 	# The original root must not be transferred to the consuming parameter.
 	let repeated_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.Jump(4), IR.BorrowCopy(3, 1), IR.Jump(6), IR.BorrowCopy(1, 0), IR.Jump(2), IR.Call(2, 1, [0, 3], IR.NoTransfer()), IR.ReturnTake(2, [0])]
 	let repeated = IR.Function("main", IR.plain_program(repeated_code, 4, "", 0), [], i, [t, t, i, t], [-1, 0, -1, 1])
-	let repeated_result = IR.drop_dead_values(IR.plain_module([repeated, callee], 0, record.table, "", 0))
-	if IR.verify_module(repeated_result) != ""
+	let repeated_result = Ownership.drop_dead_values(IR.plain_module([repeated, callee], 0, record.table, "", 0))
+	if Layout.verify_module(repeated_result) != ""
 		return 7
-	if repeated_result.functions[!0].types[!1] != IR.NO_TYPE or repeated_result.functions[!0].types[!3] != IR.NO_TYPE
+	if repeated_result.functions[!0].types[!1] != Types.NO_TYPE or repeated_result.functions[!0].types[!3] != Types.NO_TYPE
 		return 11
 	var found = false
 	for instruction in repeated_result.functions[!0].body.instructions
@@ -78,8 +81,8 @@ def main() -> i64
 	# the implicit owner suffix must not count the eliminated alias twice.
 	let single_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.StringConstant(1, "world"), IR.BorrowCopy(2, 0), IR.Call(3, 1, [2, 1], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
 	let single = IR.Function("main", IR.plain_program(single_code, 4, "", 0), [], i, [t, t, t, i], [-1, -1, 0, -1])
-	let single_result = IR.drop_dead_values(IR.plain_module([single, callee], 0, record.table, "", 0))
-	if IR.verify_module(single_result) != ""
+	let single_result = Ownership.drop_dead_values(IR.plain_module([single, callee], 0, record.table, "", 0))
+	if Layout.verify_module(single_result) != ""
 		return 12
 	var taken = false
 	for instruction in single_result.functions[!0].body.instructions
@@ -95,7 +98,7 @@ def main() -> i64
 	# Reject invalid loans before propagation can erase their definitions.
 	let invalid_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.BorrowCopy(1, 0), IR.StringConstant(0, "new"), IR.StringLength(2, 1), IR.ReturnTake(2, [0])]
 	let invalid = IR.Function("main", IR.plain_program(invalid_code, 3, "", 0), [], i, [t, t, i], [-1, 0, -1])
-	if IR.drop_dead_values(IR.plain_module([invalid], 0, record.table, "", 0)).error == ""
+	if Ownership.drop_dead_values(IR.plain_module([invalid], 0, record.table, "", 0)).error == ""
 		return 10
 	# A fixed one-input instruction expands beyond three dependencies when
 	# its loan has four ancestors. The last root cannot be lost in a spill.
@@ -105,17 +108,17 @@ def main() -> i64
 	let chain_code = chain.append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
 	let chain_function = IR.Function("main", IR.plain_program(chain_code, 6, "", 0), [], i, chain_types, chain_loans)
 	let chain_module = IR.plain_module([chain_function], 0, record.table, "", 0)
-	if IR.verify_module(chain_module) != "" or IR.verify_module(IR.drop_dead_values(chain_module)) != ""
+	if Layout.verify_module(chain_module) != "" or Layout.verify_module(Ownership.drop_dead_values(chain_module)) != ""
 		return 15
 	var invalid_chain = chain_function
 	invalid_chain.body.instructions = chain.append(IR.Drop(0)).append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
-	if IR.verify_module(IR.plain_module([invalid_chain], 0, record.table, "", 0)) != "main: undefined input slot"
+	if Layout.verify_module(IR.plain_module([invalid_chain], 0, record.table, "", 0)) != "main: undefined input slot"
 		return 16
 	# A variadic dependency list can also grow past its direct operands. The
 	# root is a direct operand AND the last implicit loan dependency.
-	let array = IR.intern_array(record.table, t)
+	let array = Types.intern_array(record.table, t)
 	let array_code = chain.append(IR.MakeArray(6, [4, 4, 0], IR.TransferPositions([2]))).append(IR.Constant(5, 0)).append(IR.ReturnTake(5, [0, 6]))
 	let array_function = IR.Function("main", IR.plain_program(array_code, 7, "", 0), [], i, chain_types.append(array.id), chain_loans.append(-1))
-	if IR.verify_module(IR.plain_module([array_function], 0, array.table, "", 0)) != "main: transfer source has implicit loan dependency"
+	if Layout.verify_module(IR.plain_module([array_function], 0, array.table, "", 0)) != "main: transfer source has implicit loan dependency"
 		return 17
 	return 0

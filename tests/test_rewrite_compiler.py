@@ -255,6 +255,7 @@ def main() -> None:
 		]
 		# Design features absent from the old compiler use independent expectations.
 		interpolation_cases = [
+			('print("\\${name}")\n\treturn 0', b'${name}\n', b''),
 			('print(f"")\n\tprint(f"{braces} $name $$")\n\tprint("${unknown}")\n\treturn 0', b'\n{braces} $name $$\n${unknown}\n', b''),
 			('let name = "Alice"\n\tprint(f"Hello ${name}; ${6 * 7}; ${true}; ${false}")\n\tprint(f\'single ${-2}\')\n\treturn 0', b'Hello Alice; 42; true; false\nsingle -2\n', b''),
 			('print(f"${"}" + "{"}:${len("ab")}:${"abc".find("b") or -1}")\n\treturn 0', b'}{:2:1\n', b''),
@@ -274,7 +275,7 @@ def main() -> None:
 			'print(f"${(1]}")\n\treturn 0', 'print(f"bad\\q")\n\treturn 0',
 			'print(f"${f"${unknown}"}")\n\treturn 0', 'print(f"${true + 1}")\n\treturn 0',
 			'print(f"${1; 2}")\n\treturn 0', 'print(f"${1 # hidden}")\n\treturn 0',
-			'print(f"${"unclosed}")\n\treturn 0', 'print("\\${name}")\n\treturn 0']
+			'print(f"${"unclosed}")\n\treturn 0']
 		cases = interpolation_cases + [(body, expected, b'') for body, expected in valid] + io_cases
 		# Audit the generated ownership operations as well as the runtime itself.
 		audit_runtime = root / 'audit-runtime.o'

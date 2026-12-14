@@ -1,0 +1,240 @@
+import ir alias IR
+import mir_cfg alias CFG
+import mir_flow alias Effects
+import types alias Types
+
+# Single-definition loans may cross CFG edges. Keep the common block-local
+# proof cheap, and walk predecessors only for cross-block reads.
+rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Effects.FlowSlots])
+
+# Only loan destinations need read/definition histories, and only their
+# immediate owners need change histories. Keep slot-indexed storage so the
+# stability proof works unchanged for both proposed and explicit loans.
+# Only block entries need predecessor lists. Interior PCs have exactly one
+# predecessor, pc - 1. Pack entry lists inline, spilling high fan-in or wide
+# PCs exactly as for decoded operands. Preserve all edges and their order.
+# A candidate with multiple definitions will be rejected before its owner
+# history is consulted, so one proposed owner per destination suffices.
+export def borrow_facts(program: IR.Program, flows: Array[Effects.Flow], candidates: Array[i64], parameters: i64, block_ids: Array[i64]) -> BorrowFacts
+	var owners = Array[bool]()
+	for slot in 0..program.slots
+		owners .= append(false)
+	for slot in parameters..len(candidates)
+		let owner = candidates[!slot]
+		if owner >= 0
+			owners[!owner] = true
+	var ids = block_ids
+	if len(ids) == 0
+		ids = CFG.block_boundaries(flows).ids
+	var first = Array[i64]()
+	var last = Array[i64]()
+	var definitions = Array[i64]()
+	var changes = Array[Array[i64]]()
+	var reads = Array[Array[i64]]()
+	var predecessors = Array[Effects.FlowSlots]()
+	for slot in 0..program.slots
+		first .= append(len(flows))
+		last .= append(-1)
+		definitions .= append(0)
+		changes .= append([])
+		reads .= append([])
+	for block in 0..ids[!len(ids) - 1] + 1
+		predecessors .= append(Effects.inline_slots(0, -1, -1, -1))
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		for flow_operand in 0..Effects.slot_count(flow.inputs)
+			let slot = Effects.slot_at(flow.inputs, flow_operand)
+			if slot >= parameters and candidates[!slot] >= 0
+				if first[!slot] > pc
+					first[!slot] = pc
+				last[!slot] = pc
+				reads[!slot] = reads[!slot].append(pc)
+		if flow.dst >= 0
+			if flow.dst >= parameters and candidates[!flow.dst] >= 0
+				definitions[!flow.dst] += 1
+			if owners[!flow.dst]
+				changes[!flow.dst] = changes[!flow.dst].append(pc)
+		for flow_operand in 0..Effects.slot_count(flow.consumed)
+			let slot = Effects.slot_at(flow.consumed, flow_operand)
+			if owners[!slot]
+				changes[!slot] = changes[!slot].append(pc)
+		let mutated = Effects.mutation_slot(program.instructions[!pc])
+		if mutated >= 0 and owners[!mutated]
+			changes[!mutated] = changes[!mutated].append(pc)
+		for edge in 0..2
+			var successor = flow.next
+			if edge == 1
+				successor = flow.other
+			if successor >= 0 and (successor != pc + 1 or ids[!successor] != ids[!pc])
+				let block = ids[!successor]
+				predecessors[!block] = Effects.append_slot(predecessors[!block], pc)
+	return BorrowFacts(first, last, definitions, changes, ids, reads, predecessors)
+
+# Add effective reads from proposed descendants. Use original direct reads
+# for each chain, so traversal order cannot omit a nested dependency.
+# Single-definition candidates in verified MIR cannot form a cycle: the
+# first executed definition in such a cycle would read an undefined slot.
+export def expand_borrow_reads(facts: BorrowFacts, borrows: Array[i64], parameters: i64) -> BorrowFacts
+	var first = facts.first
+	var last = facts.last
+	var reads = facts.reads
+	for slot in parameters..len(borrows)
+		var owner = borrows[!slot]
+		# Only local loans are checked for stability. An owned root or a
+		# borrowed parameter never needs a descendant read history.
+		while owner >= parameters and borrows[!owner] >= 0
+			for pc in facts.reads[!slot]
+				reads[!owner] = reads[!owner].append(pc)
+			if facts.first[!slot] < first[!owner]
+				first[!owner] = facts.first[!slot]
+			if facts.last[!slot] > last[!owner]
+				last[!owner] = facts.last[!slot]
+			owner = borrows[!owner]
+	return BorrowFacts(first, last, facts.definitions, facts.changes, facts.blocks, reads, facts.predecessors)
+
+def loan_point_active(program: IR.Program, slot: i64, owner: i64, pc: i64) -> bool
+	if len(program.lexical.points) == 0
+		return true
+	let point = program.lexical.points[!pc]
+	return IR.lexical_active(program.lexical.ranges[!owner], point) and IR.lexical_active(program.lexical.ranges[!slot], point)
+
+# Traverse the live region backwards from every effective use. Stop at the
+# defining instruction, including when a loop executes it again. A write,
+# consume or scope exit on ANY path from that definition invalidates the loan.
+# A sibling branch not leading to a use is irrelevant. Definite initialization
+# was already verified on the original owned (or explicit borrowed) MIR.
+export def stable_loan(program: IR.Program, flows: Array[Effects.Flow], facts: BorrowFacts, slot: i64, owner: i64, pc: i64) -> bool
+	if slot == owner or facts.definitions[!slot] != 1
+		return false
+	var end = facts.last[!slot]
+	if end < pc
+		end = pc
+	if facts.first[!slot] >= pc and facts.blocks[!end] == facts.blocks[!pc]
+		for point in pc..end + 1
+			if not loan_point_active(program, slot, owner, point)
+				return false
+		for change in facts.changes[!owner]
+			if change >= pc and change <= end
+				return false
+		return true
+	var visited = CFG.zero_words(len(flows))
+	# Seed directly from read history, rather than copying it into a queue.
+	# Walk linear predecessors in place; only defer alternatives at joins.
+	# Reuse popped stack cells so capacity tracks pending paths, not visits.
+	let reads = facts.reads[!slot]
+	var pending = Array[i64]()
+	var depth = 0
+	for seed in 0..len(reads) + 1
+		var point = pc
+		if seed < len(reads)
+			point = reads[!seed]
+		while point >= 0 or depth > 0
+			if point < 0
+				depth -= 1
+				point = pending[!depth]
+			if CFG.initialized(visited, point)
+				point = -1
+				continue
+			visited = CFG.live_set(visited, point)
+			if not loan_point_active(program, slot, owner, point)
+				return false
+			let flow = flows[!point]
+			if Effects.storage_changed(program.instructions[!point], flow, owner)
+				return false
+			if point == pc
+				point = -1
+				continue
+			# Entry is a predecessor even when it also has loop backedges.
+			if point == 0
+				return false
+			let block = facts.blocks[!point]
+			if facts.blocks[!point - 1] == block
+				point -= 1
+			else
+				let predecessors = facts.predecessors[!block]
+				point = -1
+				for edge in 0..Effects.slot_count(predecessors)
+					let previous = Effects.slot_at(predecessors, edge)
+					if CFG.initialized(visited, previous)
+						continue
+					if point < 0
+						point = previous
+					else
+						if depth == len(pending)
+							pending .= append(previous)
+						else
+							pending[!depth] = previous
+						depth += 1
+	return true
+
+export def verify_borrows(program: IR.Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Effects.Flow], block_ids: Array[i64]) -> string
+	if len(borrows) == 0
+		return ""
+	var local = false
+	for slot in len(parameters)..len(borrows)
+		if borrows[!slot] >= 0
+			local = true
+			break
+	if not local
+		return ""
+	# Decoded inputs already include all transitive owners.
+	let facts = borrow_facts(program, flows, borrows, len(parameters), block_ids)
+	for slot in len(parameters)..len(borrows)
+		if borrows[!slot] >= 0 and facts.definitions[!slot] != 1
+			return "borrow requires one definition"
+	for pc in 0..len(flows)
+		let dst = flows[!pc].dst
+		if dst < len(parameters) or IR.borrow_owner(borrows, dst) < 0
+			continue
+		if not stable_loan(program, flows, facts, dst, borrows[!dst], pc)
+			return "borrow outlives stable owner or lexical lifetime"
+	return ""
+
+# Index only managed/inline aggregate slots by their lifetime boundaries.
+# A forward edge crosses ends; a backward edge crosses starts (including
+# continue to a loop header). The other endpoint filters skipped declarations.
+export rec LexicalBoundaries(starts: Array[Array[i64]], ends: Array[Array[i64]])
+
+export def lexical_boundaries(function: IR.Function, table: Types.TypeTable) -> LexicalBoundaries
+	let lexical = function.body.lexical
+	var starts = Array[Array[i64]]()
+	var ends = Array[Array[i64]]()
+	for point in 0..lexical.end + 1
+		starts .= append([])
+		ends .= append([])
+	for slot in IR.ownership_slots(table, function.types, function.borrows)
+		let lifetime = lexical.ranges[!slot]
+		starts[!lifetime.start] = starts[!lifetime.start].append(slot)
+		ends[!lifetime.end] = ends[!lifetime.end].append(slot)
+	return LexicalBoundaries(starts, ends)
+
+export def scope_edge_slots(lexical: IR.Lexical, boundaries: LexicalBoundaries, source: i64, target: i64) -> Array[i64]
+	var slots = Array[i64]()
+	if source < target
+		for point in source + 1..target + 1
+			for slot in boundaries.ends[!point]
+				if IR.lexical_active(lexical.ranges[!slot], source)
+					slots .= append(slot)
+	elif target < source
+		for point in target + 1..source + 1
+			for slot in boundaries.starts[!point]
+				if IR.lexical_active(lexical.ranges[!slot], source)
+					slots .= append(slot)
+	return slots
+
+# Only read-only record projections participate. Stop at an owned slot or
+# caller-owned parameter; a retained snapshot is not an alias of its source.
+export def field_loan(instruction: IR.Instruction) -> bool
+	let tag = IR.Instruction.index(instruction)
+	return tag == IR.Instruction.index(IR.BorrowField) or tag == IR.Instruction.index(IR.BorrowPath)
+
+# BorrowCopy has the empty physical path. Callers must establish that an
+# instruction is a projection before interpreting this path.
+export def projection_path(instruction: IR.Instruction) -> Array[i64]
+	match instruction
+		IR.BorrowField(dst, input, index)
+			return [index]
+		IR.BorrowPath(dst, input, path)
+			return path
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef | IR.Invoke
+			return []

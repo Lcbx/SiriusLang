@@ -92,10 +92,10 @@ def visit(graph: Graph, root: string, name: string) -> Graph
 	if status == 2
 		return state
 	let path = file_path(root, name)
-	let contents = read_text(path) else return Graph(state.units, state.visits, "cannot read module: " + name + " (" + path + ")")
+	let contents = read_text(path) else return Graph(state.units, state.visits, f"cannot read module: ${name} (${path})")
 	let parsed = Parser.parse(contents)
 	if parsed.error != ""
-		state.error = name + ":" + str(parsed.error_line) + ": " + parsed.error
+		state.error = f"${name}:${parsed.error_line}: ${parsed.error}"
 		return state
 	var declarations = Dict[string, bool]()
 	for function in parsed.functions
@@ -103,42 +103,42 @@ def visit(graph: Graph, root: string, name: string) -> Graph
 		if declarations.get(symbol) or false
 			state.error = name + ": duplicate declaration: " + symbol
 			return state
-		declarations = declarations.insert(symbol, true)
+		declarations .= insert(symbol, true)
 	for record in parsed.records
 		let symbol = token_text(parsed, record.token)
 		if declarations.get(symbol) or false
 			state.error = name + ": duplicate declaration: " + symbol
 			return state
-		declarations = declarations.insert(symbol, true)
+		declarations .= insert(symbol, true)
 	for enumeration in parsed.enums
 		let symbol = token_text(parsed, enumeration.token)
 		if declarations.get(symbol) or false
 			state.error = name + ": duplicate declaration: " + symbol
 			return state
-		declarations = declarations.insert(symbol, true)
+		declarations .= insert(symbol, true)
 	for alias in parsed.unions
 		let symbol = token_text(parsed, alias.token)
 		if declarations.get(symbol) or false
 			state.error = name + ": duplicate declaration: " + symbol
 			return state
-		declarations = declarations.insert(symbol, true)
+		declarations .= insert(symbol, true)
 	for constant in parsed.constants
 		let symbol = token_text(parsed, constant.token)
 		if declarations.get(symbol) or false
 			state.error = name + ": duplicate declaration: " + symbol
 			return state
-		declarations = declarations.insert(symbol, true)
+		declarations .= insert(symbol, true)
 	for imported in parsed.imports
 		if declarations.get(imported.alias) or false
 			state.error = name + ": import alias conflicts with declaration: " + imported.alias
 			return state
-	state.visits = state.visits.insert(name, 1)
+	state.visits .= insert(name, 1)
 	for imported in parsed.imports
 		state = visit(state, root, imported.path)
 		if state.error != ""
 			return state
-	state.visits = state.visits.insert(name, 2)
-	state.units = state.units.append(Unit(name, parsed))
+	state.visits .= insert(name, 2)
+	state.units .= append(Unit(name, parsed))
 	return state
 
 export def load(root: string, entry: string) -> Graph

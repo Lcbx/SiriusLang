@@ -1,0 +1,184 @@
+import ir alias IR
+import mir_cfg alias CFG
+import mir_flow alias Effects
+import mir_rewrite alias Rewrite
+import types alias Types
+
+# Logical aggregate checks are mandatory elaboration, not an optional optimization.
+# Raw MIR accepts checked MakeRecord/SetField; every native entry passes through
+# this expansion after outlining and before ownership/liveness analysis.
+rec ColumnCheck(first: i64, path: Array[i64], others: Array[i64])
+
+def column_check(instruction: IR.Instruction, types: Array[i64], table: Types.TypeTable) -> ColumnCheck
+	match instruction
+		IR.MakeRecord(dst, type, inputs, takes)
+			if Types.is_soa(table, type) and len(inputs) > 1
+				var others = Array[i64]()
+				for j in 1..len(inputs)
+					others .= append(inputs[!j])
+				return ColumnCheck(inputs[!0], [], others)
+		IR.SetField(record, index, input, take_input)
+			if Types.is_soa(table, types[!record])
+				return ColumnCheck(record, [0], [input])
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Call | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.FunctionRef | IR.Invoke | IR.Branch | IR.Jump | IR.ShortCircuit | IR.OptionalDefault | IR.OptionalDefaultTake
+			return ColumnCheck(-1, [], [])
+	return ColumnCheck(-1, [], [])
+
+# Block-local symbolic extents: origin zero denotes an exact length;
+# positive origins identify a value at block entry or at a defining PC.
+rec ArrayExtent(origin: i64, offset: i64)
+
+def defined_extent(instruction: IR.Instruction, facts: Array[ArrayExtent], types: Array[i64], table: Types.TypeTable, unknown: ArrayExtent) -> ArrayExtent
+	match instruction
+		IR.MakeArray(dst, inputs, takes)
+			return ArrayExtent(0, len(inputs))
+		IR.MakeArrayCapacity(dst, capacity)
+			return ArrayExtent(0, 0)
+		IR.ArrayAppend(dst, input, item)
+			let source = facts[!input]
+			return ArrayExtent(source.origin, source.offset + 1)
+		IR.ArrayAppendTake(dst, input, item, take_item)
+			let source = facts[!input]
+			return ArrayExtent(source.origin, source.offset + 1)
+		(IR.CopyArray | IR.CopyRecord | IR.Copy | IR.Dup | IR.Move | IR.DupInit | IR.MoveInit | IR.Negate | IR.NumericConvert)(dst, input)
+			return facts[!input]
+		IR.ReadField(dst, input, field, take_input)
+			if Types.is_soa(table, types[!input])
+				return facts[!input]
+		IR.MakeRecord(dst, type, inputs, takes)
+			# Continuing past a checked construction establishes equality.
+			if Types.is_soa(table, type)
+				return facts[!inputs[!0]]
+		(IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder)(dst, left, right)
+			if not Types.is_array(table, types[!left])
+				return facts[!right]
+			if not Types.is_array(table, types[!right]) or facts[!left] == facts[!right]
+				return facts[!left]
+		IR.ElementwiseIntrinsic(dst, kind, arguments)
+			var first = -1
+			for input in arguments
+				if Types.is_array(table, types[!input])
+					if first < 0
+						first = input
+					elif facts[!first] != facts[!input]
+						return unknown
+			if first >= 0
+				return facts[!first]
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.CopyDict | IR.Drop | IR.Clear | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArraySet | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Call | IR.Constant | IR.ElementwiseCall | IR.Not | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalUnwrap | IR.FunctionRef | IR.Invoke | IR.Branch | IR.Jump | IR.ShortCircuit | IR.OptionalDefault | IR.OptionalDefaultTake | IR.SetField
+			return unknown
+	return unknown
+
+# Existing loan maps conservatively retain all checks. No fact survives a
+# control-flow edge; independent block-entry slots have distinct origins.
+def proven_column_checks(function: IR.Function, table: Types.TypeTable, signatures: Array[IR.CallSignature]) -> Array[ColumnCheck]
+	var prove = true
+	for owner in function.borrows
+		if owner >= 0
+			prove = false
+			break
+	var checks = Array[ColumnCheck]()
+	let code = function.body.instructions
+	if not prove
+		for instruction in code
+			checks .= append(column_check(instruction, function.types, table))
+		return checks
+	let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, table, function.borrows)
+	if decoded.error != ""
+		for instruction in code
+			checks .= append(column_check(instruction, function.types, table))
+		return checks
+	let blocks = CFG.block_boundaries(decoded.flows)
+	var entry = Array[ArrayExtent]()
+	for slot in 0..len(function.types)
+		entry .= append(ArrayExtent(slot + 1, 0))
+	var facts = entry
+	for pc in 0..len(code)
+		if pc == blocks.starts[!blocks.ids[!pc]]
+			facts = entry
+		let instruction = code[!pc]
+		let check = column_check(instruction, function.types, table)
+		if check.first >= 0
+			var remaining = Array[i64]()
+			for other in check.others
+				if facts[!check.first] != facts[!other]
+					remaining .= append(other)
+			if len(remaining) == 0
+				checks .= append(ColumnCheck(-1, [], []))
+			else
+				checks .= append(ColumnCheck(check.first, check.path, remaining))
+		else
+			checks .= append(check)
+		let dst = decoded.flows[!pc].dst
+		if dst >= 0 and Types.is_row_collection(table, function.types[!dst])
+			let unknown = ArrayExtent(len(entry) + pc + 1, 0)
+			facts[!dst] = defined_extent(instruction, facts, function.types, table, unknown)
+		# ArraySet preserves extent. Successful checked SetField on SoA
+		# preserves extent; FieldUpdate cannot independently grow columns.
+	return checks
+
+def elaborate_column_function(function: IR.Function, table: Types.TypeTable, signatures: Array[IR.CallSignature]) -> IR.Function
+	var has_columns = false
+	for type in function.types
+		if Types.is_soa(table, type)
+			has_columns = true
+			break
+	if not has_columns
+		return function
+	let body = function.body
+	let checks = proven_column_checks(function, table, signatures)
+	var starts = Array[i64]()
+	var position = 0
+	var changed = false
+	for check in checks
+		starts .= append(position)
+		if check.first >= 0
+			# One reference length, then length/compare/branch/trap per sibling.
+			position += 1 + 4 * len(check.others)
+			changed = true
+		position += 1
+	if not changed
+		return function
+	var types = function.types
+	var borrows = function.borrows
+	var ranges = body.lexical.ranges
+	var points = Array[i64]()
+	var slots = Array[i64]()
+	for slot in 0..len(types)
+		slots .= append(slot)
+	var code = Array[IR.Instruction]()
+	for pc in 0..len(body.instructions)
+		let instruction = body.instructions[!pc]
+		let begin = len(code)
+		let check = checks[!pc]
+		if check.first >= 0
+			let expected = len(types)
+			let actual = expected + 1
+			let mismatch = expected + 2
+			types .= append(Types.TYPE_I64).append(Types.TYPE_I64).append(Types.TYPE_BOOL)
+			if len(borrows) != 0
+				borrows .= append(-1).append(-1).append(-1)
+			if len(body.lexical.points) != 0
+				let point = body.lexical.points[!pc]
+				for j in 0..3
+					ranges .= append(IR.Lifetime(point, point + 1))
+			code .= append(IR.ArrayLength(expected, check.first, check.path))
+			for other in check.others
+				code .= append(IR.ArrayLength(actual, other, []))
+				code .= append(IR.Compare(mismatch, expected, actual, "!="))
+				code .= append(IR.Branch(mismatch, len(code) + 2))
+				code .= append(IR.Trap("SoA column length mismatch"))
+		code .= append(Rewrite.remap_instruction(instruction, slots, starts, 0))
+		if len(body.lexical.points) != 0
+			for j in begin..len(code)
+				points .= append(body.lexical.points[!pc])
+	return IR.Function(function.name, IR.Program(code, len(types), body.error, body.line, IR.Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types, borrows)
+
+export def elaborate_column_checks(module: IR.Module) -> IR.Module
+	var result = module
+	let signatures = IR.call_signatures(module.functions)
+	for id in 0..len(result.functions)
+		let function = result.functions[!id]
+		let checked = elaborate_column_function(function, module.type_table, signatures)
+		if len(checked.types) != len(function.types)
+			result.functions[!id] = checked
+	return result

@@ -1,29 +1,31 @@
 import ir alias IR
+import mir_pipeline alias Pipeline
+import types alias Types
 
 # Inspect the verified backend facts, independently of parser lowering.
-def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
-	let f = IR.Function("update", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types, borrows)
-	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: Types.TypeTable, wanted: i64) -> bool
+	let f = IR.Function("update", IR.plain_program(code, len(types), "", 0), parameters, Types.TYPE_I64, types, borrows)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let raw = IR.plain_module([f, entry], 1, table, "", 0)
-	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	let prepared = Pipeline.prepare_emission_with_kernels(raw, false, false, false, true)
 	if prepared.layout.error != ""
 		print(prepared.layout.error)
 		return false
 	return len(prepared.layout.bounds[!0].cell_restores) == wanted
 
 def main() -> i64
-	let i = IR.TYPE_I64
-	let b = IR.TYPE_BOOL
-	let inner = IR.intern_array(IR.runtime_types(), i)
-	let rec_type = IR.intern_record(inner.table, [IR.RecordField("values", inner.id), IR.RecordField("text", IR.TYPE_STRING)])
-	let outer = IR.intern_array(rec_type.table, rec_type.id)
-	let pair = IR.intern_record(outer.table, [IR.RecordField("left", outer.id), IR.RecordField("right", outer.id)])
+	let i = Types.TYPE_I64
+	let b = Types.TYPE_BOOL
+	let inner = Types.intern_array(Types.runtime_types(), i)
+	let rec_type = Types.intern_record(inner.table, [Types.RecordField("values", inner.id), Types.RecordField("text", Types.TYPE_STRING)])
+	let outer = Types.intern_array(rec_type.table, rec_type.id)
+	let pair = Types.intern_record(outer.table, [Types.RecordField("left", outer.id), Types.RecordField("right", outer.id)])
 	let a = outer.id
 	let r = rec_type.id
 	let table = pair.table
 	let types = [a, i, i, i, b, r, r, i]
 	let params = [a, i, i, i, b]
-	let field = IR.storage_field_type(table, r, 1)
+	let field = Types.storage_field_type(table, r, 1)
 	if field != inner.id
 		return 1
 	let read: IR.Instruction = IR.ArrayRead(5, 0, 1, false)
@@ -64,7 +66,7 @@ def main() -> i64
 	if not group_count([borrow, loan_read, IR.ArrayLength(7, 6, []), update, restore_left, IR.ReturnTake(7, [0, 5])], loan_types, loan_params, loans, table, 0)
 		return 10
 	# Ordinary nested arrays share the same proof and restoration sequence.
-	let nested = IR.intern_array(table, inner.id)
+	let nested = Types.intern_array(table, inner.id)
 	let nested_types = [nested.id, i, i, i, inner.id]
 	let nested_read: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
 	let nested_update: IR.Instruction = IR.ArraySet(4, 2, 3, false)
@@ -73,7 +75,7 @@ def main() -> i64
 		return 11
 	# The outer proof admits a balanced direct nested extraction, but only
 	# when every enclosing index and receiver remains unchanged.
-	let triple = IR.intern_array(nested.table, nested.id)
+	let triple = Types.intern_array(nested.table, nested.id)
 	let deep_types = [triple.id, i, i, i, nested.id, inner.id, i]
 	let deep_params = [triple.id, i, i, i]
 	let outer_read: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
@@ -91,10 +93,10 @@ def main() -> i64
 		return 15
 	# A managed leaf may consume an owned replacement, but an existing
 	# borrowed operand must stay on the ordinary retained path.
-	let strings = IR.intern_array(triple.table, IR.TYPE_STRING)
-	let rows = IR.intern_array(strings.table, strings.id)
-	let string_types = [rows.id, i, i, IR.TYPE_STRING, strings.id, IR.TYPE_STRING]
-	let string_params = [rows.id, i, i, IR.TYPE_STRING]
+	let strings = Types.intern_array(triple.table, Types.TYPE_STRING)
+	let rows = Types.intern_array(strings.table, strings.id)
+	let string_types = [rows.id, i, i, Types.TYPE_STRING, strings.id, Types.TYPE_STRING]
+	let string_params = [rows.id, i, i, Types.TYPE_STRING]
 	let string_read: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
 	let string_restore: IR.Instruction = IR.ArraySet(0, 1, 4, true)
 	let string_finish: IR.Instruction = IR.Return(2)
@@ -104,7 +106,7 @@ def main() -> i64
 	if not group_count([IR.BorrowCopy(5, 3), string_read, IR.ArraySet(4, 2, 5, false), string_restore, IR.ReturnTake(2, [0, 3, 4])], string_types, string_params, string_loans, rows.table, 0)
 		return 17
 	# Mixed paths admit only the local field loan used by the nested read.
-	let mixed = IR.intern_array(rows.table, pair.id)
+	let mixed = Types.intern_array(rows.table, pair.id)
 	let mixed_types = [mixed.id, i, i, i, pair.id, a, r, i]
 	let mixed_params = [mixed.id, i, i, i]
 	let mixed_loans = [-1, -1, -1, -1, -1, 4, -1, -1]
@@ -129,11 +131,11 @@ def main() -> i64
 		return 21
 	if not group_count([read, append, IR.ArrayRead(6, 0, 1, false), IR.FieldArrayRead(7, 6, 2, [1]), restore, IR.Return(7)], types, params, [], table, 0)
 		return 22
-	let mapping = IR.intern_dict(mixed.table, IR.TYPE_STRING, IR.TYPE_STRING)
-	let holder = IR.intern_record(mapping.table, [IR.RecordField("mapping", mapping.id)])
-	let holders = IR.intern_array(holder.table, holder.id)
-	let gt = [holders.id, i, IR.TYPE_STRING, IR.TYPE_STRING, holder.id]
-	let gp = [holders.id, i, IR.TYPE_STRING, IR.TYPE_STRING]
+	let mapping = Types.intern_dict(mixed.table, Types.TYPE_STRING, Types.TYPE_STRING)
+	let holder = Types.intern_record(mapping.table, [Types.RecordField("mapping", mapping.id)])
+	let holders = Types.intern_array(holder.table, holder.id)
+	let gt = [holders.id, i, Types.TYPE_STRING, Types.TYPE_STRING, holder.id]
+	let gp = [holders.id, i, Types.TYPE_STRING, Types.TYPE_STRING]
 	let gr: IR.Instruction = IR.ArrayRead(4, 0, 1, false)
 	let insert: IR.Instruction = IR.FieldUpdate(4, [0], IR.FieldInsert(), 2, 3, IR.TransferPositions([1, 2]))
 	let gs: IR.Instruction = IR.ArraySet(0, 1, 4, true)
@@ -145,9 +147,9 @@ def main() -> i64
 		return 24
 	if not group_count([nested_read, grow, IR.ArraySet(0, 2, 4, true), finish], nested_types, [nested.id, i, i, i], [], nested.table, 0)
 		return 25
-	let maps = IR.intern_array(mapping.table, mapping.id)
-	let mt = [maps.id, i, IR.TYPE_STRING, IR.TYPE_STRING, mapping.id]
-	let mp = [maps.id, i, IR.TYPE_STRING, IR.TYPE_STRING]
+	let maps = Types.intern_array(mapping.table, mapping.id)
+	let mt = [maps.id, i, Types.TYPE_STRING, Types.TYPE_STRING, mapping.id]
+	let mp = [maps.id, i, Types.TYPE_STRING, Types.TYPE_STRING]
 	let put: IR.Instruction = IR.DictInsertTake(4, 4, 2, 3, IR.TransferPositions([1, 2]))
 	if not group_count([gr, put, gs, IR.Return(1)], mt, mp, [], maps.table, 1)
 		return 26
@@ -176,9 +178,9 @@ def main() -> i64
 		return 33
 	# A managed record can be staged, copied, projected and cleaned up
 	# locally while the parent is absent. Its own ownership may transfer.
-	let stage = IR.intern_record(table, [IR.RecordField("text", IR.TYPE_STRING), IR.RecordField("value", i)])
-	let staged_types = [a, i, i, i, IR.TYPE_STRING, r, stage.id, stage.id, IR.TYPE_STRING, i]
-	let staged_params = [a, i, i, i, IR.TYPE_STRING]
+	let stage = Types.intern_record(table, [Types.RecordField("text", Types.TYPE_STRING), Types.RecordField("value", i)])
+	let staged_types = [a, i, i, i, Types.TYPE_STRING, r, stage.id, stage.id, Types.TYPE_STRING, i]
+	let staged_params = [a, i, i, i, Types.TYPE_STRING]
 	let construct: IR.Instruction = IR.MakeRecord(6, stage.id, [4, 3], IR.NoTransfer())
 	let stage_copy: IR.Instruction = IR.CopyRecord(7, 6)
 	let read_scalar: IR.Instruction = IR.ReadField(9, 7, 1, false)

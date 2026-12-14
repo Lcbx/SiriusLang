@@ -1,9 +1,12 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 import lower alias Lower
 import modules alias Modules
 
 def stats(name: string, module: IR.Module) -> i64
-	let error = IR.verify_module(module)
+	let error = Layout.verify_module(module)
 	if error != ""
 		print(error)
 		return 1
@@ -20,7 +23,7 @@ def stats(name: string, module: IR.Module) -> i64
 			max_slots = f.body.slots
 		instructions += len(f.body.instructions)
 		for type in f.types
-			if type == IR.NO_TYPE
+			if type == Types.NO_TYPE
 				holes += 1
 		for instruction in f.body.instructions
 			if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Nop)
@@ -33,8 +36,8 @@ def main() -> i64
 	let raw = Lower.lower_graph(Modules.load(args[!1], "main"))
 	if stats("raw", raw) != 0
 		return 1
-	let inferred = IR.infer_borrows(IR.elaborate_ownership(raw))
+	let inferred = Ownership.infer_borrows(Ownership.elaborate_ownership(raw))
 	if stats("inferred", inferred) != 0
 		return 2
-	let final = IR.drop_dead_values(inferred)
+	let final = Ownership.drop_dead_values(inferred)
 	return stats("final", final)

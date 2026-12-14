@@ -1,27 +1,28 @@
 import parser alias Parser
 import semantic alias Semantic
 import ir alias IR
+import types alias Types
 
 # The declaration snapshot belongs to the defining module. Its type IDs must
 # remain valid after new caller and instance descriptors have been interned.
 def main() -> i64
 	let source = "let STEP = 7\nrec Private(value: i64)\ndef box[T](value: T) -> Array[T]\n\tlet p = Private(STEP)\n\treturn Array[T]().append(value)\ndef tail(animal) -> f64\n\treturn animal.tail_length\ndef identity(x)\n\treturn x\n"
 	let parsed = Semantic.prepare_constants(Parser.parse(source), Dict[string, i64]())
-	let prepared = Semantic.prepare_declarations(parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let prepared = Semantic.prepare_declarations(parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	if prepared.error != "" or len(prepared.declarations.signatures) != 3
 		return 1
 	let declarations = prepared.declarations
-	let private_type = declarations.record_types.get("Private") or IR.NO_TYPE
-	if private_type == IR.NO_TYPE or declarations.signatures[!0].result != IR.NO_TYPE
+	let private_type = declarations.record_types.get("Private") or Types.NO_TYPE
+	if private_type == Types.NO_TYPE or declarations.signatures[!0].result != Types.NO_TYPE
 		return 2
-	let dog = IR.intern_record(prepared.table, [IR.RecordField("barking", IR.TYPE_F64), IR.RecordField("tail_length", IR.TYPE_F64)])
+	let dog = Types.intern_record(prepared.table, [Types.RecordField("barking", Types.TYPE_F64), Types.RecordField("tail_length", Types.TYPE_F64)])
 	let boxed = Semantic.check_prepared(parsed, dog.table, declarations, 0, [dog.id])
 	if boxed.error != "" or Semantic.checked_signature(boxed, 0).parameters[!0] != dog.id
 		return 3
 	let result = Semantic.checked_signature(boxed, 0).result
-	if IR.array_element(boxed.type_table, result) != dog.id
+	if Types.array_element(boxed.type_table, result) != dog.id
 		return 4
-	let cat = IR.intern_record(boxed.type_table, [IR.RecordField("laziness", IR.TYPE_F64), IR.RecordField("tail_length", IR.TYPE_F64)])
+	let cat = Types.intern_record(boxed.type_table, [Types.RecordField("laziness", Types.TYPE_F64), Types.RecordField("tail_length", Types.TYPE_F64)])
 	let first = Semantic.check_prepared(parsed, cat.table, declarations, 1, [dog.id])
 	let second = Semantic.check_prepared(parsed, first.type_table, declarations, 1, [cat.id])
 	if first.error != "" or second.error != "" or Semantic.checked_signature(first, 1).parameters[!0] != dog.id or Semantic.checked_signature(second, 1).parameters[!0] != cat.id
@@ -30,10 +31,10 @@ def main() -> i64
 	if not bad.error.starts_with("unknown record field") or bad.signature_base != 0 or len(bad.signatures) != len(declarations.signatures)
 		return 6
 	let again = Semantic.check_prepared(parsed, bad.type_table, declarations, 0, [cat.id])
-	if again.error != "" or IR.array_element(again.type_table, Semantic.checked_signature(again, 0).result) != cat.id or IR.array_element(again.type_table, result) != dog.id
+	if again.error != "" or Types.array_element(again.type_table, Semantic.checked_signature(again, 0).result) != cat.id or Types.array_element(again.type_table, result) != dog.id
 		return 7
-	let identity = Semantic.check_prepared(parsed, again.type_table, declarations, 2, [IR.TYPE_STRING])
-	if identity.error != "" or Semantic.checked_signature(identity, 2).result != IR.TYPE_STRING
+	let identity = Semantic.check_prepared(parsed, again.type_table, declarations, 2, [Types.TYPE_STRING])
+	if identity.error != "" or Semantic.checked_signature(identity, 2).result != Types.TYPE_STRING
 		return 8
 	# A nonzero-base selected body retains only its own nodes and facts.
 	# References still carry absolute source IDs, not body-relative IDs.
@@ -56,9 +57,9 @@ def main() -> i64
 				return 38
 	if not saw_variable
 		return 39
-	if declarations.signatures[!0].result != IR.NO_TYPE or declarations.signatures[!1].parameters[!0] != IR.NO_TYPE or declarations.signatures[!2].result != IR.NO_TYPE
+	if declarations.signatures[!0].result != Types.NO_TYPE or declarations.signatures[!1].parameters[!0] != Types.NO_TYPE or declarations.signatures[!2].result != Types.NO_TYPE
 		return 9
-	if len(prepared.table.entries) >= len(identity.type_table.entries) or (declarations.record_types.get("Private") or IR.NO_TYPE) != private_type
+	if len(prepared.table.entries) >= len(identity.type_table.entries) or (declarations.record_types.get("Private") or Types.NO_TYPE) != private_type
 		return 10
 	# Inspect requests before MIR exists. Fixed union arguments are converted
 	# first, and a local function reference uses its template signature ID.
@@ -74,18 +75,18 @@ def main() -> i64
 		return 40
 	if call_checked.error != "" or len(call_checked.requests) != 2
 		return 12
-	let union_type = call_prepared.declarations.record_types.get("U") or IR.NO_TYPE
+	let union_type = call_prepared.declarations.record_types.get("U") or Types.NO_TYPE
 	let first_call = call_checked.requests[!0]
 	let next_call = call_checked.requests[!1]
-	if first_call.caller != 2 or first_call.target != 0 or first_call.result != IR.TYPE_I64 or len(first_call.arguments) != 2 or first_call.arguments[!0] != IR.TYPE_STRING or first_call.arguments[!1] != union_type
+	if first_call.caller != 2 or first_call.target != 0 or first_call.result != Types.TYPE_I64 or len(first_call.arguments) != 2 or first_call.arguments[!0] != Types.TYPE_STRING or first_call.arguments[!1] != union_type
 		return 13
-	if next_call.caller != 2 or next_call.target != 1 or next_call.result != IR.TYPE_I64 or next_call.origin <= first_call.origin or next_call.arguments[!0] != IR.TYPE_I64 or next_call.arguments[!1] != IR.TYPE_I64
+	if next_call.caller != 2 or next_call.target != 1 or next_call.result != Types.TYPE_I64 or next_call.origin <= first_call.origin or next_call.arguments[!0] != Types.TYPE_I64 or next_call.arguments[!1] != Types.TYPE_I64
 		return 14
-	let selected = Semantic.check_prepared(call_parsed, call_checked.type_table, call_prepared.declarations, 1, [IR.TYPE_STRING, IR.TYPE_I64])
+	let selected = Semantic.check_prepared(call_parsed, call_checked.type_table, call_prepared.declarations, 1, [Types.TYPE_STRING, Types.TYPE_I64])
 	if selected.error != "" or len(selected.requests) != 1 or selected.signature_base != 1 or len(selected.signatures) != 1
 		return 15
 	let recursive = selected.requests[!0]
-	if recursive.caller != 1 or recursive.target != 1 or recursive.arguments[!0] != IR.TYPE_STRING or recursive.result != IR.TYPE_I64
+	if recursive.caller != 1 or recursive.target != 1 or recursive.arguments[!0] != Types.TYPE_STRING or recursive.result != Types.TYPE_I64
 		return 16
 	# Failed checks must not publish the earlier request as a valid dependency.
 	let bad_source = "def identity(value) -> i64\n\treturn 1\ndef main() -> i64\n\tlet x = identity(1)\n\treturn missing\n"
@@ -108,11 +109,11 @@ def main() -> i64
 	if resolved.checked.error != "" or len(resolved.resolver.results) != 2 or len(resolved.checked.requests) != 2 or len(resolver.results) != 0
 		return 20
 	let type = resolved.checked.requests[!0].result
-	if IR.array_element(resolved.checked.type_table, type) != IR.TYPE_BOOL or resolved.checked.requests[!1].result != type
+	if Types.array_element(resolved.checked.type_table, type) != Types.TYPE_BOOL or resolved.checked.requests[!1].result != type
 		return 21
-	if (resolved.resolver.results.get(Semantic.specialization_key(40, [IR.TYPE_BOOL])) or IR.NO_TYPE) != type or (resolved.resolver.results.get(Semantic.specialization_key(41, [IR.TYPE_BOOL])) or IR.NO_TYPE) != type
+	if (resolved.resolver.results.get(Semantic.specialization_key(40, [Types.TYPE_BOOL])) or Types.NO_TYPE) != type or (resolved.resolver.results.get(Semantic.specialization_key(41, [Types.TYPE_BOOL])) or Types.NO_TYPE) != type
 		return 22
-	let rechecked = Semantic.check_resolving(demand_parsed, resolved.checked.type_table, demand.declarations, 1, [IR.TYPE_BOOL], resolved.resolver, 40)
+	let rechecked = Semantic.check_resolving(demand_parsed, resolved.checked.type_table, demand.declarations, 1, [Types.TYPE_BOOL], resolved.resolver, 40)
 	if rechecked.checked.error != "" or Semantic.checked_signature(rechecked.checked, 1).result != type or len(rechecked.resolver.results) != 2
 		return 23
 	# A successful ordinary result must not escape a failed module check.
@@ -124,19 +125,19 @@ def main() -> i64
 	let ordinary_bad = Semantic.check_resolving(ordinary_parsed, ordinary.table, ordinary.declarations, -1, [], ordinary_resolver, 50)
 	if ordinary_bad.checked.error == "" or len(ordinary_bad.resolver.results) != 0 or ordinary_bad.resolver.generic_count != 0 or len(ordinary_bad.checked.requests) != 0
 		return 24
-	if ordinary.declarations.signatures[!0].result != IR.NO_TYPE or len(ordinary_resolver.results) != 0
+	if ordinary.declarations.signatures[!0].result != Types.NO_TYPE or len(ordinary_resolver.results) != 0
 		return 25
 	if ordinary_bad.resolver.local_base != 50 or len(ordinary_bad.resolver.local_results) != 2 or len(ordinary_resolver.local_results) != 2
 		return 34
 	for i in 0..2
-		if ordinary_bad.resolver.local_results[!i] != IR.NO_TYPE or ordinary_resolver.local_results[!i] != IR.NO_TYPE
+		if ordinary_bad.resolver.local_results[!i] != Types.NO_TYPE or ordinary_resolver.local_results[!i] != Types.NO_TYPE
 			return 34
 	# A blocked body can resolve a child that interns a fresh descriptor,
 	# then fail while resolving a sibling. Neither child nor active parent
 	# may escape the transaction; retrying the original resolver must work.
 	let walk_source = "def wrap(value)\n\treturn [value]\ndef invalid(value)\n\treturn missing\ndef broken(value)\n\tlet xs = wrap([value])\n\treturn invalid(xs)\ndef entry() -> i64\n\treturn broken(true)\ndef valid() -> i64\n\treturn len(wrap([true]))\n"
 	let walk_parsed = Semantic.prepare_constants(Parser.parse(walk_source), Dict[string, i64]())
-	let walk = Semantic.prepare_declarations(walk_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let walk = Semantic.prepare_declarations(walk_parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let walk_resolver = Semantic.register_results(Semantic.empty_resolver(), "Walk", walk_parsed, walk.declarations, 60)
 	let walk_bad = Semantic.check_resolving(walk_parsed, walk.table, walk.declarations, 3, [], walk_resolver, 60)
 	if not walk_bad.checked.error.starts_with("Walk.broken:7: Walk.invalid:4: unknown name: missing") or len(walk_bad.resolver.results) != 0 or walk_bad.resolver.generic_count != 0 or len(walk_bad.checked.type_table.entries) != len(walk.table.entries)
@@ -149,7 +150,7 @@ def main() -> i64
 	# untouched. On success a root resolved as a dependency is reused.
 	let batch_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn second()\ndef second()\n\treturn wrap([true])\ndef later()\n\treturn missing\ndef seed() -> i64\n\treturn len(wrap(1))\n"
 	let batch_parsed = Semantic.prepare_constants(Parser.parse(batch_source), Dict[string, i64]())
-	let batch = Semantic.prepare_declarations(batch_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let batch = Semantic.prepare_declarations(batch_parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let batch_resolver = Semantic.register_results(Semantic.empty_resolver(), "Batch", batch_parsed, batch.declarations, 80)
 	let seeded = Semantic.check_resolving(batch_parsed, batch.table, batch.declarations, 4, [], batch_resolver, 80)
 	if seeded.checked.error != "" or len(seeded.resolver.results) != 1 or seeded.resolver.generic_count != 1
@@ -157,17 +158,17 @@ def main() -> i64
 	let failed_batch = Semantic.check_resolving(batch_parsed, seeded.checked.type_table, batch.declarations, -1, [], seeded.resolver, 80)
 	if not failed_batch.checked.error.starts_with("Batch.later:8: unknown name: missing") or failed_batch.checked.line != 7 or len(failed_batch.resolver.results) != 1 or failed_batch.resolver.generic_count != 1 or len(failed_batch.checked.type_table.entries) != len(seeded.checked.type_table.entries)
 		return 29
-	if (failed_batch.resolver.results.get(Semantic.specialization_key(80, [IR.TYPE_I64])) or IR.NO_TYPE) != (seeded.resolver.results.get(Semantic.specialization_key(80, [IR.TYPE_I64])) or IR.NO_TYPE) or len(seeded.resolver.results) != 1
+	if (failed_batch.resolver.results.get(Semantic.specialization_key(80, [Types.TYPE_I64])) or Types.NO_TYPE) != (seeded.resolver.results.get(Semantic.specialization_key(80, [Types.TYPE_I64])) or Types.NO_TYPE) or len(seeded.resolver.results) != 1
 		return 30
 	let good_source = "def wrap(value)\n\treturn [value]\ndef first()\n\treturn second()\ndef second()\n\treturn wrap([true])\ndef third()\n\treturn first()\n"
 	let good_parsed = Semantic.prepare_constants(Parser.parse(good_source), Dict[string, i64]())
-	let good = Semantic.prepare_declarations(good_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let good = Semantic.prepare_declarations(good_parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let good_resolver = Semantic.register_results(Semantic.empty_resolver(), "Good", good_parsed, good.declarations, 90)
 	let good_batch = Semantic.check_resolving(good_parsed, good.table, good.declarations, -1, [], good_resolver, 90)
 	if good_batch.checked.error != "" or len(good_batch.resolver.results) != 4 or good_batch.resolver.generic_count != 1 or len(good_resolver.results) != 0
 		return 31
 	let nested = good_batch.checked.signatures[!1].result
-	if IR.array_element(good_batch.checked.type_table, IR.array_element(good_batch.checked.type_table, nested)) != IR.TYPE_BOOL or good_batch.checked.signatures[!2].result != nested or good_batch.checked.signatures[!3].result != nested
+	if Types.array_element(good_batch.checked.type_table, Types.array_element(good_batch.checked.type_table, nested)) != Types.TYPE_BOOL or good_batch.checked.signatures[!2].result != nested or good_batch.checked.signatures[!3].result != nested
 		return 32
 	let repeat_batch = Semantic.check_resolving(good_parsed, good_batch.checked.type_table, good.declarations, -1, [], good_batch.resolver, 90)
 	if repeat_batch.checked.error != "" or len(repeat_batch.resolver.results) != 4 or repeat_batch.resolver.generic_count != 1 or len(repeat_batch.checked.type_table.entries) != len(good_batch.checked.type_table.entries)
@@ -177,7 +178,7 @@ def main() -> i64
 	# back, including interned types and earlier successful children.
 	let retry_source = "def wrap(value)\n\treturn [value]\ndef bad(value)\n\treturn missing\ndef broken(value)\n\tlet xs = wrap(value)\n\tlet ys = wrap(xs)\n\treturn bad(ys)\ndef entry() -> i64\n\treturn broken(true)\ndef valid() -> i64\n\treturn len(wrap(true))\n"
 	let retry_parsed = Semantic.prepare_constants(Parser.parse(retry_source), Dict[string, i64]())
-	let retry = Semantic.prepare_declarations(retry_parsed, IR.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
+	let retry = Semantic.prepare_declarations(retry_parsed, Types.runtime_types(), [], Dict[string, i64](), Dict[string, Semantic.Constructor](), Dict[string, i64](), false)
 	let retry_resolver = Semantic.register_results(Semantic.empty_resolver(), "Retry", retry_parsed, retry.declarations, 100)
 	let retry_bad = Semantic.check_resolving(retry_parsed, retry.table, retry.declarations, 3, [], retry_resolver, 100)
 	if not retry_bad.checked.error.starts_with("Retry.broken:8: Retry.bad:4: unknown name: missing") or len(retry_bad.resolver.results) != 0 or retry_bad.resolver.generic_count != 0 or len(retry_bad.checked.type_table.entries) != len(retry.table.entries) or len(retry_bad.checked.requests) != 0

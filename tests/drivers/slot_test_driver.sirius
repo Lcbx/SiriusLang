@@ -1,42 +1,44 @@
 import ir alias IR
+import mir_layout alias Layout
+import types alias Types
 import emit_c alias Emit
 
 # Deliberately sparse logical IDs, including holes across bitset word boundaries.
 # Each physical storage class has a known count independent of source lowering.
 def main() -> i64
-	let base = IR.runtime_types()
-	let first_dict = IR.intern_dict(base, IR.TYPE_I64, IR.TYPE_STRING)
-	let second_dict = IR.intern_dict(first_dict.table, IR.TYPE_STRING, IR.TYPE_I64)
-	let first_record = IR.intern_record(second_dict.table, [IR.RecordField("text", IR.TYPE_STRING)])
-	let second_record = IR.intern_record(first_record.table, [IR.RecordField("n", IR.TYPE_I64)])
-	let records = IR.intern_array(second_record.table, first_record.id)
-	let union = IR.intern_union(records.table, [IR.RecordField("A", first_record.id), IR.RecordField("B", second_record.id)])
-	let optional = IR.intern_optional(union.table, IR.TYPE_STRING)
-	let enumeration = IR.intern_enum(optional.table, ["One", "Two"])
+	let base = Types.runtime_types()
+	let first_dict = Types.intern_dict(base, Types.TYPE_I64, Types.TYPE_STRING)
+	let second_dict = Types.intern_dict(first_dict.table, Types.TYPE_STRING, Types.TYPE_I64)
+	let first_record = Types.intern_record(second_dict.table, [Types.RecordField("text", Types.TYPE_STRING)])
+	let second_record = Types.intern_record(first_record.table, [Types.RecordField("n", Types.TYPE_I64)])
+	let records = Types.intern_array(second_record.table, first_record.id)
+	let union = Types.intern_union(records.table, [Types.RecordField("A", first_record.id), Types.RecordField("B", second_record.id)])
+	let optional = Types.intern_optional(union.table, Types.TYPE_STRING)
+	let enumeration = Types.intern_enum(optional.table, ["One", "Two"])
 	let table = enumeration.table
 	var types = Array[i64]()
 	for i in 0..128
-		types = types.append(IR.NO_TYPE)
-	types[!3] = IR.TYPE_I64
-	types[!8] = IR.TYPE_BOOL
+		types = types.append(Types.NO_TYPE)
+	types[!3] = Types.TYPE_I64
+	types[!8] = Types.TYPE_BOOL
 	types[!15] = enumeration.id
-	types[!21] = IR.TYPE_STRING
-	types[!24] = IR.TYPE_STRING
-	types[!37] = IR.find_array(table, IR.TYPE_I64)
-	types[!42] = IR.find_array(table, IR.TYPE_STRING)
+	types[!21] = Types.TYPE_STRING
+	types[!24] = Types.TYPE_STRING
+	types[!37] = Types.find_array(table, Types.TYPE_I64)
+	types[!42] = Types.find_array(table, Types.TYPE_STRING)
 	types[!49] = records.id
 	types[!56] = first_dict.id
 	types[!59] = second_dict.id
 	types[!65] = first_record.id
 	types[!67] = second_record.id
 	types[!71] = union.id
-	types[!83] = IR.find_optional(table, IR.TYPE_I64)
+	types[!83] = Types.find_optional(table, Types.TYPE_I64)
 	types[!89] = optional.id
-	types[!99] = IR.TYPE_STRING
-	let parameters = [IR.TYPE_STRING, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING]
-	let choose = IR.owned_function("choose", IR.plain_program([IR.Branch(2, 2), IR.Return(0), IR.Return(3)], 4, "", 0), parameters, IR.TYPE_STRING, parameters)
+	types[!99] = Types.TYPE_STRING
+	let parameters = [Types.TYPE_STRING, Types.TYPE_I64, Types.TYPE_BOOL, Types.TYPE_STRING]
+	let choose = IR.owned_function("choose", IR.plain_program([IR.Branch(2, 2), IR.Return(0), IR.Return(3)], 4, "", 0), parameters, Types.TYPE_STRING, parameters)
 	let body = IR.plain_program([IR.Constant(3, 0), IR.Constant(8, 1), IR.EnumConstant(15, 1), IR.StringConstant(21, "old"), IR.StringCopy(24, 21), IR.StringConstant(21, "new"), IR.MakeArray(37, [3], IR.NoTransfer()), IR.MakeArray(42, [24], IR.NoTransfer()), IR.MakeRecord(65, first_record.id, [24], IR.NoTransfer()), IR.MakeArray(49, [65], IR.NoTransfer()), IR.MakeDict(56), IR.MakeDict(59), IR.MakeRecord(67, second_record.id, [3], IR.NoTransfer()), IR.MakeUnion(71, 65, 0, false), IR.MakeOptional(83, 3, false), IR.MakeOptional(89, 24, false), IR.OptionalUnwrap(99, 89, false), IR.Output(99, IR.Text(), false), IR.Output(21, IR.Text(), false), IR.Output(8, IR.Boolean(), false), IR.Call(99, 0, [21, 3, 8, 24], IR.NoTransfer()), IR.Output(99, IR.Text(), false), IR.Return(3)], len(types), "", 0)
-	let entry = IR.owned_function("main", body, [], IR.TYPE_I64, types)
+	let entry = IR.owned_function("main", body, [], Types.TYPE_I64, types)
 	let module = IR.plain_module([choose, entry], 1, table, "", 0)
 	let emitted = Emit.emit(module)
 	if emitted.error != ""
@@ -55,7 +57,7 @@ def main() -> i64
 	var unused = module
 	var cleared = Array[IR.Instruction]()
 	for slot in 110..126
-		unused.functions[!1].types[!slot] = IR.TYPE_STRING
+		unused.functions[!1].types[!slot] = Types.TYPE_STRING
 		cleared = cleared.append(IR.Clear(slot))
 	let unused_reused = Emit.emit_reuse(unused)
 	if unused_reused.error != "" or unused_reused.code != reused.code
@@ -73,14 +75,14 @@ def main() -> i64
 		return 6
 	# Emission may reclaim its private prepared rows, never the caller's MIR.
 	# Re-emitting a live snapshot after other policies must produce the same C.
-	if IR.verify_module(module) != "" or Emit.emit(module).code != emitted.code or Emit.emit_reuse(module).code != reused.code
+	if Layout.verify_module(module) != "" or Emit.emit(module).code != emitted.code or Emit.emit_reuse(module).code != reused.code
 		return 7
 	# A malformed later body must still be rejected before any rows are cleared.
 	var invalid = module
 	invalid.functions[!1].body.instructions[!0] = IR.Jump(-1)
-	let invalid_error = IR.verify_module(invalid)
+	let invalid_error = Layout.verify_module(invalid)
 	let rejected = Emit.emit(invalid)
-	if invalid_error == "" or rejected.error != invalid_error or rejected.code != "" or IR.verify_module(invalid) != invalid_error
+	if invalid_error == "" or rejected.error != invalid_error or rejected.code != "" or Layout.verify_module(invalid) != invalid_error
 		return 8
 	if Emit.emit(module).code != emitted.code
 		return 9

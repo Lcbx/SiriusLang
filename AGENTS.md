@@ -71,6 +71,12 @@ MIR interpretation is a longer-term design target, not a rewrite prerequisite.
 - Be concise. Verify source, design and tests before acting; identify a concrete
   problem or benefit. Keep changes focused. Respect open decisions rather than
   resolving them accidentally. Report divergences from the design explicitly.
+- Preserve evolutionary exhaustiveness in compiler matches: enumerate cases
+  explicitly, or group explicitly selected alternatives into named subsets. Do
+  not use `Parent - Handled` (including named aliases of such complements) as
+  a catch-all: a newly added constructor must require a deliberate decision.
+  Use complements only for intentional type-set algorithms, such as generic
+  narrowing, where handling every remaining alternative is the contract.
 - Maintain self-hosting: implement compiler logic in Sirius, Python only for
   tooling. Keep `bootstrap/compiler.c` independently reproducible. Regenerate
   it with `python tools/generate_bootstrap.py` when compiler sources change.

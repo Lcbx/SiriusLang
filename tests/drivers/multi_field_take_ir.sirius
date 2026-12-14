@@ -1,12 +1,15 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_pipeline alias Pipeline
+import types alias Types
 import emit_c alias Emit
 
 # Direct MIR also exercises ordinary records, not just SoA source lowering.
-def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
-	let f = IR.owned_function("project", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types)
-	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], table: Types.TypeTable, wanted: i64) -> bool
+	let f = IR.owned_function("project", IR.plain_program(code, len(types), "", 0), parameters, Types.TYPE_I64, types)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let raw = IR.plain_module([f, entry], 1, table, "", 0)
-	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	let prepared = Pipeline.prepare_emission_with_kernels(raw, false, false, false, true)
 	if prepared.layout.error != ""
 		print(prepared.layout.error)
 		return false
@@ -14,23 +17,23 @@ def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Arra
 
 # Use explicit loans to ensure the optimization relies on verified stability,
 # not on the absence of a loan anywhere in a function's slot map.
-def loan_group(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: IR.TypeTable, wanted: i64) -> bool
-	let f = IR.Function("project", IR.plain_program(code, len(types), "", 0), parameters, IR.TYPE_I64, types, borrows)
-	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+def loan_group(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: Types.TypeTable, wanted: i64) -> bool
+	let f = IR.Function("project", IR.plain_program(code, len(types), "", 0), parameters, Types.TYPE_I64, types, borrows)
+	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let raw = IR.plain_module([f, entry], 1, table, "", 0)
-	let prepared = IR.prepare_emission_with_kernels(raw, false, false, false, true)
+	let prepared = Pipeline.prepare_emission_with_kernels(raw, false, false, false, true)
 	if wanted < 0
-		return IR.verify_module(raw) != "" and prepared.layout.error != ""
+		return Layout.verify_module(raw) != "" and prepared.layout.error != ""
 	if prepared.layout.error != ""
 		print(prepared.layout.error)
 		return false
 	return len(prepared.layout.bounds[!0].field_takes) == wanted
 
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let b = IR.TYPE_BOOL
-	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", t), IR.RecordField("b", t), IR.RecordField("c", t)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let b = Types.TYPE_BOOL
+	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("a", t), Types.RecordField("b", t), Types.RecordField("c", t)])
 	let r = record.id
 	let types = [r, b, t, t, i]
 	let parameters = [r, b]

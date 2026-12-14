@@ -1,0 +1,1104 @@
+import ir alias IR
+import mir_cfg alias CFG
+import mir_flow alias Effects
+import mir_kernel alias Kernel
+import mir_ownership_analysis alias Loans
+import mir_rewrite alias Rewrite
+import mir_verify alias Verify
+import types alias Types
+
+# Expand typed copies and borrowed update receivers before native emission. Input must have
+# passed verify_module; the result is verified again before emission. Old
+# targets name the first instruction of each expansion, never the Take alone.
+def elaborate_function(function: IR.Function, table: Types.TypeTable) -> IR.Function
+	let body = function.body
+	var starts = Array[i64]()
+	var position = 0
+	var types = function.types
+	var ranges = body.lexical.ranges
+	var points = Array[i64]()
+	for pc in 0..len(body.instructions)
+		let instruction = body.instructions[!pc]
+		let begin = position
+		starts .= append(position)
+		position += 1
+		match instruction
+			(IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy | IR.Dup | IR.Move)(dst, input)
+				if dst != input
+					position += 1
+			IR.ArrayAppend(dst, input, item)
+				types .= append(types[!input])
+				position += 1
+			IR.DictInsert(dst, input, key, value)
+				types .= append(types[!input])
+				position += 1
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArraySet | IR.MakeRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.Return | IR.ReturnTake | IR.StringConstant | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalUnwrap | IR.Branch | IR.Jump | IR.ShortCircuit | IR.OptionalDefault | IR.OptionalDefaultTake | IR.FunctionRef | IR.Invoke
+				position += 0
+		if len(body.lexical.points) != 0
+			let point = body.lexical.points[!pc]
+			for j in begin..position
+				points .= append(point)
+			# The update receiver temporary exists only during this expansion.
+			if len(ranges) < len(types)
+				ranges .= append(IR.Lifetime(point, point + 1))
+	let cleanup = IR.ownership_slots(table, types, [])
+	var temporary = len(function.types)
+	var instructions = Array[IR.Instruction]()
+	for instruction in body.instructions
+		match instruction
+			(IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy | IR.Dup)(dst, input)
+				if dst == input
+					# Keep the verified read, but self-copy has no ownership effect.
+					instructions .= append(IR.Move(dst, input))
+				else
+					instructions .= append(IR.Clear(dst))
+					instructions .= append(IR.DupInit(dst, input))
+			IR.Move(dst, input)
+				if dst == input
+					instructions .= append(instruction)
+				else
+					instructions .= append(IR.Clear(dst))
+					instructions .= append(IR.MoveInit(dst, input))
+			IR.ArrayAppend(dst, input, item)
+				instructions .= append(IR.DupInit(temporary, input))
+				instructions .= append(IR.ArrayAppendTake(dst, temporary, item, false))
+				temporary += 1
+			IR.DictInsert(dst, input, key, value)
+				instructions .= append(IR.DupInit(temporary, input))
+				instructions .= append(IR.DictInsertTake(dst, temporary, key, value, IR.NoTransfer()))
+				temporary += 1
+			IR.Return(input)
+				# Every available managed slot owns its value, including owned
+				# parameters. Return ends this path; move that credit to the caller
+				# before cleaning the other slots (which may own independent aliases).
+				instructions .= append(IR.ReturnTake(input, cleanup))
+			IR.ReturnTake(input, old_cleanup)
+				# Raw IR was verified; new temporary slots extend the frame.
+				instructions .= append(IR.ReturnTake(input, cleanup))
+			IR.Branch(input, target)
+				instructions .= append(IR.Branch(input, starts[!target]))
+			IR.Jump(target)
+				instructions .= append(IR.Jump(starts[!target]))
+			IR.ShortCircuit(dst, input, target, when_true)
+				instructions .= append(IR.ShortCircuit(dst, input, starts[!target], when_true))
+			IR.OptionalDefault(dst, input, target)
+				instructions .= append(IR.OptionalDefault(dst, input, starts[!target]))
+			IR.OptionalDefaultTake(dst, input, target)
+				instructions .= append(IR.OptionalDefaultTake(dst, input, starts[!target]))
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeOptional | IR.MakeDict | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.DictLength | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArraySet | IR.MakeRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Call | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.StringConstant | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalUnwrap | IR.FunctionRef | IR.Invoke
+				instructions .= append(instruction)
+	return IR.owned_function(function.name, IR.Program(instructions, len(types), body.error, body.line, IR.Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types)
+
+export def elaborate_ownership(module: IR.Module) -> IR.Module
+	var result = module
+	for id in 0..len(result.functions)
+		let function = result.functions[!id]
+		if len(function.borrows) == 0
+			result.functions[!id] = elaborate_function(function, result.type_table)
+	return result
+
+# Demand propagates from mutation, owned results and consuming callees
+# through copies. Recursive call groups begin borrowed and converge.
+def ownership_demand(function: IR.Function, flows: Array[Effects.Flow], conventions: Array[Array[bool]]) -> Array[bool]
+	var demand = Array[bool]()
+	for slot in 0..function.body.slots
+		demand .= append(false)
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst >= 0 and flow.dst < len(function.parameters)
+			demand[!flow.dst] = true
+		let instruction = function.body.instructions[!pc]
+		for flow_operand in 0..Effects.slot_count(flow.consumed)
+			let slot = Effects.slot_at(flow.consumed, flow_operand)
+			if slot < len(function.parameters) or IR.Instruction.index(instruction) != IR.Instruction.index(IR.Clear)
+				demand[!slot] = true
+		let mutated = Effects.mutation_slot(instruction)
+		if mutated >= 0
+			demand[!mutated] = true
+		match instruction
+			IR.Call(dst, target, arguments, takes)
+				for arg in 0..len(arguments)
+					if conventions[!target][!arg]
+						demand[!arguments[!arg]] = true
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef | IR.Invoke
+				let unused = 0
+	var changed = true
+	while changed
+		changed = false
+		for offset in 0..len(flows)
+			let pc = len(flows) - 1 - offset
+			match function.body.instructions[!pc]
+				IR.DupInit(dst, input)
+					if demand[!dst] and not demand[!input]
+						demand[!input] = true
+						changed = true
+				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef | IR.Invoke
+					let unused = 0
+	return demand
+
+# Select candidates using direct reads first, then validate transitive reads.
+# Removing a rejected loan only reduces the remaining owner dependencies.
+def borrow_function(function: IR.Function, flows: Array[Effects.Flow], demand: Array[bool], table: Types.TypeTable) -> IR.Function
+	let body = function.body
+	var borrows = Array[i64]()
+	var candidates = Array[i64]()
+	for slot in 0..body.slots
+		var owner = -1
+		if slot < len(function.parameters) and not demand[!slot] and Types.has_managed_children(table, function.types[!slot])
+			owner = slot
+		borrows .= append(owner)
+		candidates .= append(-1)
+	var any_candidate = false
+	for offset in 0..len(flows)
+		let pc = len(flows) - 1 - offset
+		let flow = flows[!pc]
+		let tag = IR.Instruction.index(body.instructions[!pc])
+		if tag != IR.Instruction.index(IR.DupInit) and tag != IR.Instruction.index(IR.ReadField)
+			continue
+		if Effects.slot_count(flow.consumed) != 0
+			continue
+		let dst = flow.dst
+		let owner = Effects.slot_at(flow.inputs, 0)
+		if dst < len(function.parameters) or demand[!dst] or not Types.has_managed_children(table, function.types[!dst])
+			continue
+		candidates[!dst] = owner
+		any_candidate = true
+	if any_candidate
+		let facts = Loans.borrow_facts(body, flows, candidates, len(function.parameters), [])
+		for pc in 0..len(flows)
+			let dst = flows[!pc].dst
+			if dst < len(function.parameters) or candidates[!dst] < 0
+				continue
+			if Loans.stable_loan(body, flows, facts, dst, candidates[!dst], pc)
+				borrows[!dst] = candidates[!dst]
+		let expanded = Loans.expand_borrow_reads(facts, borrows, len(function.parameters))
+		for pc in 0..len(flows)
+			let dst = flows[!pc].dst
+			if dst < len(function.parameters) or borrows[!dst] < 0
+				continue
+			if not Loans.stable_loan(body, flows, expanded, dst, borrows[!dst], pc)
+				borrows[!dst] = -1
+	var any = false
+	for owner in borrows
+		if owner >= 0
+			any = true
+	if not any
+		return function
+	let cleanup = IR.ownership_slots(table, function.types, borrows)
+	var code = Array[IR.Instruction]()
+	for instruction in body.instructions
+		match instruction
+			IR.DupInit(dst, input)
+				if borrows[!dst] >= 0
+					code .= append(IR.BorrowCopy(dst, input))
+				else
+					code .= append(instruction)
+			IR.ReadField(dst, input, field, take_input)
+				if not take_input and borrows[!dst] >= 0
+					code .= append(IR.BorrowField(dst, input, field))
+				else
+					code .= append(instruction)
+			IR.Clear(input)
+				if borrows[!input] >= 0
+					code .= append(IR.Nop())
+				else
+					code .= append(instruction)
+			IR.ReturnTake(input, slots)
+				code .= append(IR.ReturnTake(input, cleanup))
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.FunctionRef | IR.Invoke
+				code .= append(instruction)
+	return IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, function.types, borrows)
+
+export def infer_borrows(module: IR.Module) -> IR.Module
+	return infer_borrows_checked(module, true, false)
+
+export def infer_borrows_checked(module: IR.Module, check_types: bool, kernel_ownership: bool) -> IR.Module
+	let error = Verify.verify_module_signatures(module, check_types)
+	if error != ""
+		return IR.plain_module([], -1, module.type_table, error, module.line)
+	let signatures = IR.call_signatures(module.functions)
+	var flows = Array[Array[Effects.Flow]]()
+	var conventions = Array[Array[bool]]()
+	var demands = Array[Array[bool]]()
+	# A caller supplying a verified explicit convention has already chosen
+	# its ABI. Do not silently reinterpret its remaining owned parameters.
+	for function in module.functions
+		if len(function.borrows) != 0
+			return module
+	for function in module.functions
+		let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, module.type_table, [])
+		let body_error = Verify.verify_decoded_body(function.body, function.parameters, module.type_table, decoded)
+		if body_error != ""
+			return IR.plain_module([], -1, module.type_table, function.name + ": " + body_error, module.line)
+		flows .= append(decoded.flows)
+		var consumed = Array[bool]()
+		for parameter in function.parameters
+			consumed .= append(false)
+		if kernel_ownership
+			let preferred = Kernel.preferred_kernel_input(function, module.type_table)
+			if preferred >= 0
+				consumed[!preferred] = true
+		conventions .= append(consumed)
+		demands .= append([])
+	# An explicit transfer in hand-written MIR is an existing ABI constraint.
+	for function in module.functions
+		for instruction in function.body.instructions
+			match instruction
+				IR.Call(dst, target, arguments, takes)
+					if IR.has_transfers(takes)
+						# All occurrences of a transferred slot must be owned arguments.
+						for arg in IR.taken_positions(takes)
+							let slot = arguments[!arg]
+							for other in 0..len(arguments)
+								if arguments[!other] == slot
+									conventions[!target][!other] = true
+				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef | IR.Invoke
+					let unused = 0
+	var changed = true
+	while changed
+		changed = false
+		for id in 0..len(module.functions)
+			let function = module.functions[!id]
+			var demand = ownership_demand(function, flows[!id], conventions)
+			for arg in 0..len(function.parameters)
+				if conventions[!id][!arg]
+					demand[!arg] = true
+			demands[!id] = demand
+			for arg in 0..len(function.parameters)
+				if demand[!arg] and not conventions[!id][!arg]
+					conventions[!id][!arg] = true
+					changed = true
+	var result = module
+	let empty_flow = Array[Effects.Flow]()
+	for id in 0..len(result.functions)
+		result.functions[!id] = borrow_function(result.functions[!id], flows[!id], demands[!id], result.type_table)
+		# Conventions have converged; later functions never read this body or flow row.
+		flows[!id] = empty_flow
+	return result
+
+# Only drop a slot just read or defined on an ordinary fallthrough. The
+# verifier proves these inputs available; the instruction creates its result.
+# Consumed inputs already lost their credit. Deduplicate repeated operands.
+# Edge-specific deaths are handled separately at branching terminals.
+def last_use_drops(flow: Effects.Flow, live: Array[i64], managed: Array[i64]) -> Array[i64]
+	var result = Array[i64]()
+	# Reuse the owned-slot mask also used by edge_drops. Visit the original
+	# inputs without materializing or copying a combined operand vector.
+	for flow_operand in 0..Effects.slot_count(flow.inputs)
+		let slot = Effects.slot_at(flow.inputs, flow_operand)
+		if slot != flow.dst and Effects.contains_flow_slot(flow.consumed, slot)
+			continue
+		if CFG.initialized(managed, slot) and not CFG.initialized(live, slot) and not IR.contains_slot(result, slot)
+			result .= append(slot)
+	let dst = flow.dst
+	if dst >= 0 and CFG.initialized(managed, dst) and not CFG.initialized(live, dst) and not IR.contains_slot(result, dst)
+		result .= append(dst)
+	return result
+
+# Any live-out value has a path to a read without an intervening definition
+# or consume. The original definite-initialization verifier therefore proves
+# its availability at the branch, even on an edge where it is no longer live.
+# Include the terminal's own operands/result (OptionalDefault reads and writes
+# on both edges). Mask out scalar slots and already-consumed inputs.
+def edge_drops(flow: Effects.Flow, after: Array[i64], successor: Array[i64], managed: Array[i64]) -> Array[i64]
+	var candidates = after
+	for flow_operand in 0..Effects.slot_count(flow.inputs)
+		let slot = Effects.slot_at(flow.inputs, flow_operand)
+		candidates = CFG.live_set(candidates, slot)
+	for flow_operand in 0..Effects.slot_count(flow.consumed)
+		let consumed_slot = Effects.slot_at(flow.consumed, flow_operand)
+		candidates = CFG.live_remove(candidates, consumed_slot)
+	if flow.dst >= 0
+		candidates = CFG.live_set(candidates, flow.dst)
+	var result = Array[i64]()
+	for word in 0..len(managed)
+		let possible = candidates[!word] & managed[!word]
+		let dead = possible - (possible & successor[!word])
+		if dead != 0
+			for bit in 0..Types.INTEGER_BITS
+				if (dead & (1 << bit)) != 0
+					result .= append(word * Types.INTEGER_BITS + bit)
+	return result
+
+# The candidate must contribute an independent credit to this instruction.
+# Deadness is established separately (last-use drop or absorbed strict drop).
+# Keep mutation receivers, pre-existing consumed inputs, and result cells out
+# of the new transfer list. Inline trivial ownership does not save ARC traffic.
+def transferable_operand(flow: Effects.Flow, operand: i64, receiver: i64, types: Array[i64], table: Types.TypeTable, repeated: bool) -> bool
+	let slot = Effects.slot_at(flow.inputs, operand)
+	return slot != flow.dst and slot != receiver and not Effects.contains_flow_slot(flow.consumed, slot) and Types.has_managed_children(table, types[!slot]) and Effects.transfer_operand(flow.inputs, flow.direct_inputs, slot, repeated) == operand
+
+# Edge cleanup still uses slots; only instruction metadata uses positions.
+def transfer_positions(inputs: Effects.FlowSlots, moved: Array[i64]) -> Array[i64]
+	var result = Array[i64]()
+	for slot in moved
+		result .= append(Effects.transfer_operand(inputs, Effects.slot_count(inputs), slot, true))
+	return result
+
+def drop_dead_function(function: IR.Function, flows: Array[Effects.Flow], table: Types.TypeTable, functions: Array[IR.CallSignature], boundaries: CFG.BlockBoundaries) -> IR.Function
+	let body = function.body
+	let facts = CFG.block_liveness(flows, body.slots, boundaries)
+	var managed = CFG.zero_words(body.slots)
+	for slot in IR.ownership_slots(table, function.types, function.borrows)
+		managed = CFG.live_set(managed, slot)
+	# Entry-only prologue; backedges to original instruction zero skip it.
+	var entry = Array[i64]()
+	for slot in 0..len(function.parameters)
+		if CFG.initialized(managed, slot) and not CFG.initialized(facts.incoming[!0], slot)
+			entry .= append(slot)
+	var taken_drops = Array[Array[i64]]()
+	var drops = Array[Array[i64]]()
+	var transfers = Array[Array[i64]]()
+	var absorbed = Array[bool]()
+	let no_transfer = Array[i64]()
+	for flow in flows
+		drops .= append([])
+		taken_drops .= append([])
+		transfers .= append(no_transfer)
+		absorbed .= append(false)
+	for b in 0..len(facts.blocks)
+		let block = facts.blocks[!b]
+		var live = facts.outgoing[!b]
+		for offset in 0..block.end - block.start
+			let i = block.end - 1 - offset
+			let flow = flows[!i]
+			if flow.next == i + 1 and flow.other < 0 and IR.Instruction.index(body.instructions[!i]) != IR.Instruction.index(IR.Jump)
+				let candidates = last_use_drops(flow, live, managed)
+				# Only DupInit has an empty destination and no consumed input.
+				if flow.requires_empty and Effects.slot_count(flow.consumed) == 0 and flow.dst != Effects.slot_at(flow.inputs, 0)
+					let input = Effects.slot_at(flow.inputs, 0)
+					for slot in candidates
+						if slot == input
+							transfers[!i] = [input]
+				# Transfer one credit per eligible dead slot; position metadata can
+				# distinguish repeated direct reads from consumption.
+				match body.instructions[!i]
+					IR.Call(dst, target, arguments, takes)
+						if not IR.has_transfers(takes)
+							for arg in 0..len(arguments)
+								let slot = arguments[!arg]
+								if IR.contains_slot(candidates, slot) and transferable_operand(flow, arg, -1, function.types, table, true) and Effects.call_transfer_safe(Effects.array_slots(arguments), functions[!target].borrows, slot)
+									transfers[!i] = transfers[!i].append(slot)
+					IR.Invoke(dst, inputs, takes)
+						if not IR.has_transfers(takes)
+							for arg in 1..len(inputs)
+								let slot = inputs[!arg]
+								if IR.contains_slot(candidates, slot) and transferable_operand(flow, arg, -1, function.types, table, false)
+									transfers[!i] = transfers[!i].append(slot)
+					IR.MakeRecord | IR.MakeArray
+						if Effects.slot_count(flow.consumed) == 0 and Types.has_managed_children(table, function.types[!flow.dst])
+							for operand in 0..flow.direct_inputs
+								let slot = Effects.slot_at(flow.inputs, operand)
+								if IR.contains_slot(candidates, slot) and transferable_operand(flow, operand, -1, function.types, table, true)
+									transfers[!i] = transfers[!i].append(slot)
+							# Only consecutive strict drops in the same basic block can fold.
+							if IR.Instruction.index(body.instructions[!i]) == IR.Instruction.index(IR.MakeRecord)
+								var following = i + 1
+								while following < block.end and IR.Instruction.index(body.instructions[!following]) == IR.Instruction.index(IR.Drop)
+									let slot = Effects.slot_at(flows[!following].consumed, 0)
+									let operand = Effects.transfer_operand(flow.inputs, flow.direct_inputs, slot, true)
+									if operand >= 0 and IR.borrow_owner(function.borrows, slot) < 0 and transferable_operand(flow, operand, -1, function.types, table, true)
+										if not IR.contains_slot(transfers[!i], slot)
+											transfers[!i] = transfers[!i].append(slot)
+										absorbed[!following] = true
+									following += 1
+					IR.ArrayRead | IR.ArrayGet | IR.DictRead | IR.DictGet
+						# Only the receiver can move. A managed lookup key remains borrowed.
+						let input = Effects.slot_at(flow.inputs, 0)
+						if Effects.slot_count(flow.consumed) == 0 and Types.has_managed_children(table, function.types[!flow.dst]) and IR.contains_slot(candidates, input) and transferable_operand(flow, 0, -1, function.types, table, false)
+							transfers[!i] = [input]
+					IR.DictInsertTake | IR.FieldUpdate
+						let receiver = Effects.mutation_slot(body.instructions[!i])
+						# Direct position zero is the receiver, not an entry operand.
+						var expected = 0
+						if receiver < 0
+							expected = 1
+						if Effects.slot_count(flow.consumed) == expected
+							for operand in 1..flow.direct_inputs
+								let slot = Effects.slot_at(flow.inputs, operand)
+								if IR.contains_slot(candidates, slot) and transferable_operand(flow, operand, receiver, function.types, table, true)
+									transfers[!i] = transfers[!i].append(slot)
+					IR.MakeOptional | IR.MakeUnion | IR.ReadField | IR.OptionalUnwrap | IR.UnionField | IR.UnionFields | IR.ArrayAppendTake | IR.ArraySet | IR.SetField | IR.RewrapValue
+						let receiver = Effects.mutation_slot(body.instructions[!i])
+						if receiver >= 0 or Types.has_managed_children(table, function.types[!flow.dst])
+							for operand in 0..flow.direct_inputs
+								let slot = Effects.slot_at(flow.inputs, operand)
+								if IR.contains_slot(candidates, slot) and transferable_operand(flow, operand, receiver, function.types, table, false)
+									transfers[!i] = transfers[!i].append(slot)
+
+					IR.MakeArrayCapacity | IR.ForeignCall | IR.EnumConstant | IR.FieldArrayRead | IR.EnumIndex | IR.CopyUnion | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayAppend | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ReturnTake | IR.FunctionRef
+						let unused = 0
+
+				drops[!i] = candidates
+			elif flow.other >= 0
+				drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.next]], managed)
+				taken_drops[!i] = edge_drops(flow, live, facts.incoming[!facts.block_ids[!flow.other]], managed)
+				if IR.Instruction.index(body.instructions[!i]) == IR.Instruction.index(IR.OptionalDefault)
+					let input = Effects.slot_at(flow.inputs, 0)
+					if IR.contains_slot(taken_drops[!i], input) and Types.has_managed_children(table, function.types[!flow.dst])
+						var safe = true
+						if not IR.contains_slot(drops[!i], input)
+							# A live absent optional can be recreated, but changing
+							# its owner cell must not invalidate an existing loan.
+							for owner in function.borrows
+								if owner == input
+									safe = false
+									break
+						if safe
+							transfers[!i] = [input]
+							var remaining = Array[i64]()
+							for slot in taken_drops[!i]
+								if slot != input
+									remaining .= append(slot)
+							taken_drops[!i] = remaining
+			live = CFG.live_before(flow, live)
+	return rewrite_drop_edges(function, flows, entry, drops, taken_drops, transfers, absorbed, false)
+
+# Rebuild with edge-specific cleanup. A Jump has no fallthrough: its cleanup
+# must precede the jump. Conditional taken edges use private trampolines.
+# Conditional Clear is available for future lexical exits with maybe-owned slots.
+def cleanup_instruction(slot: i64, conditional: bool) -> IR.Instruction
+	if conditional
+		return IR.Clear(slot)
+	return IR.Drop(slot)
+
+def rewrite_drop_edges(function: IR.Function, flows: Array[Effects.Flow], entry: Array[i64], drops: Array[Array[i64]], taken_drops: Array[Array[i64]], transfers: Array[Array[i64]], absorbed: Array[bool], conditional: bool) -> IR.Function
+	let body = function.body
+	var starts = Array[i64]()
+	var size = len(entry)
+	for i in 0..len(drops)
+		starts .= append(size)
+		if len(absorbed) != 0 and absorbed[!i]
+			continue
+		size += 1
+		for slot in drops[!i]
+			if not IR.contains_slot(transfers[!i], slot)
+				size += 1
+		if len(transfers[!i]) != 0 and flows[!i].other >= 0 and IR.Instruction.index(body.instructions[!i]) == IR.Instruction.index(IR.OptionalDefault) and not IR.contains_slot(drops[!i], transfers[!i][!0])
+			size += 1
+	# A taken edge with cleanup targets a private appended trampoline;
+	# the fallthrough cleanup stays inline. Other predecessors still target
+	# the original successor, skipping the edge-specific drops.
+	var taken = Array[i64]()
+	for i in 0..len(flows)
+		if len(taken_drops[!i]) != 0
+			taken .= append(size)
+			size += len(taken_drops[!i]) + 1
+		elif flows[!i].other >= 0
+			taken .= append(starts[!flows[!i].other])
+		else
+			taken .= append(-1)
+	var code = Array[IR.Instruction]()
+	var points = Array[i64]()
+	for slot in entry
+		code .= append(cleanup_instruction(slot, conditional))
+		if len(body.lexical.points) != 0
+			points .= append(body.lexical.points[!0])
+	for i in 0..len(flows)
+		if len(absorbed) != 0 and absorbed[!i]
+			continue
+		let begin = len(code)
+		let instruction = body.instructions[!i]
+		let moved = transfers[!i]
+		# Ordinary unchanged instructions need no opcode dispatch. Branches
+		# still need target relocation, even when no credit moves.
+		if len(moved) == 0 and flows[!i].other < 0 and IR.Instruction.index(instruction) != IR.Instruction.index(IR.Jump)
+			code .= append(instruction)
+		else
+			match instruction
+				IR.DupInit(dst, input)
+					# Replace the duplicate and its last-use drop by one transfer.
+					code .= append(IR.MoveInit(dst, input))
+				IR.Call(dst, target, arguments, takes)
+					code .= append(IR.Call(dst, target, arguments, IR.TransferPositions(transfer_positions(Effects.array_slots(arguments), moved))))
+				IR.Invoke(dst, inputs, takes)
+					code .= append(IR.Invoke(dst, inputs, IR.TransferPositions(transfer_positions(Effects.array_slots(inputs), moved))))
+				IR.ArrayAppendTake(dst, input, item, take_item)
+					code .= append(IR.ArrayAppendTake(dst, input, item, true))
+				IR.DictInsertTake(dst, input, key, value, takes)
+					code .= append(IR.DictInsertTake(dst, input, key, value, IR.TransferPositions(transfer_positions(Effects.inline_slots(3, input, key, value), moved))))
+				IR.ArrayRead(dst, input, arg, take_input)
+					code .= append(IR.ArrayRead(dst, input, arg, true))
+				IR.ArrayGet(dst, input, arg, take_input)
+					code .= append(IR.ArrayGet(dst, input, arg, true))
+				IR.DictRead(dst, input, arg, take_input)
+					code .= append(IR.DictRead(dst, input, arg, true))
+				IR.DictGet(dst, input, arg, take_input)
+					code .= append(IR.DictGet(dst, input, arg, true))
+				IR.MakeArray(dst, inputs, takes)
+					code .= append(IR.MakeArray(dst, inputs, IR.TransferPositions(transfer_positions(Effects.array_slots(inputs), moved))))
+				IR.ArraySet(input, index, item, take_item)
+					code .= append(IR.ArraySet(input, index, item, true))
+				IR.SetField(record, index, input, take_input)
+					code .= append(IR.SetField(record, index, input, true))
+				IR.FieldUpdate(record, path, kind, key, value, takes)
+					code .= append(IR.FieldUpdate(record, path, kind, key, value, IR.TransferPositions(transfer_positions(flows[!i].inputs, moved))))
+				IR.MakeRecord(dst, type, inputs, takes)
+					code .= append(IR.MakeRecord(dst, type, inputs, IR.TransferPositions(transfer_positions(Effects.array_slots(inputs), moved))))
+				IR.MakeOptional(dst, input, take_input)
+					code .= append(IR.MakeOptional(dst, input, true))
+				IR.MakeUnion(dst, input, tag, take_input)
+					code .= append(IR.MakeUnion(dst, input, tag, true))
+				IR.ReadField(dst, input, field, take_input)
+					code .= append(IR.ReadField(dst, input, field, true))
+				IR.OptionalUnwrap(dst, input, take_input)
+					code .= append(IR.OptionalUnwrap(dst, input, true))
+				IR.UnionField(dst, input, tag, field, take_input)
+					code .= append(IR.UnionField(dst, input, tag, field, true))
+				IR.UnionFields(dst, input, tags, fields, take_input)
+					code .= append(IR.UnionFields(dst, input, tags, fields, true))
+				IR.Branch(input, target)
+					code .= append(IR.Branch(input, taken[!i]))
+				IR.Jump(target)
+					for slot in drops[!i]
+						code .= append(cleanup_instruction(slot, conditional))
+					code .= append(IR.Jump(starts[!target]))
+				IR.ShortCircuit(dst, input, target, when_true)
+					code .= append(IR.ShortCircuit(dst, input, taken[!i], when_true))
+				IR.OptionalDefault(dst, input, target)
+					if len(moved) != 0
+						code .= append(IR.OptionalDefaultTake(dst, input, taken[!i]))
+						# The absent edge may still need the original optional. Its
+						# value is known empty, so reinitialize without a retain.
+						if not IR.contains_slot(drops[!i], input)
+							code .= append(IR.MakeOptional(input, -1, false))
+					else
+						code .= append(IR.OptionalDefault(dst, input, taken[!i]))
+				IR.OptionalDefaultTake(dst, input, target)
+					code .= append(IR.OptionalDefaultTake(dst, input, taken[!i]))
+				IR.RewrapValue(dst, input, take_input)
+					code .= append(IR.RewrapValue(dst, input, true))
+				IR.MakeArrayCapacity | IR.ForeignCall | IR.EnumConstant | IR.FieldArrayRead | IR.EnumIndex | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.Trap | IR.MakeDict | IR.Drop | IR.Clear | IR.MoveInit | IR.DictLength | IR.DictNext | IR.DictKey | IR.ArrayLength | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Compare | IR.ValueCompare | IR.Nop | IR.StringConstant | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.CopyUnion | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.OptionalCopy | IR.StringCopy | IR.Dup | IR.Move | IR.ArrayAppend | IR.DictInsert | IR.Return | IR.ReturnTake | IR.FunctionRef
+					code .= append(instruction)
+		if IR.Instruction.index(instruction) != IR.Instruction.index(IR.Jump)
+			for slot in drops[!i]
+				if not IR.contains_slot(moved, slot)
+					code .= append(cleanup_instruction(slot, conditional))
+		if len(body.lexical.points) != 0
+			for j in begin..len(code)
+				points .= append(body.lexical.points[!i])
+	for i in 0..len(flows)
+		if len(taken_drops[!i]) != 0
+			for slot in taken_drops[!i]
+				code .= append(cleanup_instruction(slot, conditional))
+			code .= append(IR.Jump(starts[!flows[!i].other]))
+			if len(body.lexical.points) != 0
+				for j in 0..len(taken_drops[!i]) + 1
+					points .= append(body.lexical.points[!i])
+	return IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, IR.Lexical(body.lexical.ranges, points, body.lexical.end)), function.parameters, function.result, function.types, function.borrows)
+
+# Conditional Clear is necessary: a lexically active slot may have been
+# moved, or its declaration may have been skipped by an expression branch.
+# ReturnTake already transfers the result and conditionally clears the frame.
+# The pass is intentionally separate from last-use drops for measurement.
+def drop_scope_function(function: IR.Function, flows: Array[Effects.Flow], table: Types.TypeTable) -> IR.Function
+	let lexical = function.body.lexical
+	if len(lexical.points) == 0
+		return function
+	let boundaries = Loans.lexical_boundaries(function, table)
+	var drops = Array[Array[i64]]()
+	var taken = Array[Array[i64]]()
+	var transfers = Array[Array[i64]]()
+	let no_transfer = Array[i64]()
+	for i in 0..len(flows)
+		let flow = flows[!i]
+		let source = lexical.points[!i]
+		var next_drops = Array[i64]()
+		var other_drops = Array[i64]()
+		if flow.next >= 0
+			next_drops = Loans.scope_edge_slots(lexical, boundaries, source, lexical.points[!flow.next])
+		if flow.other >= 0
+			other_drops = Loans.scope_edge_slots(lexical, boundaries, source, lexical.points[!flow.other])
+		drops .= append(next_drops)
+		taken .= append(other_drops)
+		transfers .= append(no_transfer)
+	return rewrite_drop_edges(function, flows, [], drops, taken, transfers, [], true)
+
+# Input must be ownership-elaborated; output still requires verification.
+export def drop_lexical_values(module: IR.Module) -> IR.Module
+	return drop_lexical_values_checked(module, true)
+
+export def drop_lexical_values_checked(module: IR.Module, check_types: bool) -> IR.Module
+	let signature_error = Verify.verify_module_signatures(module, check_types)
+	if signature_error != ""
+		return IR.plain_module([], -1, module.type_table, signature_error, module.line)
+	let signatures = IR.call_signatures(module.functions)
+	var result = module
+	for id in 0..len(result.functions)
+		let function = result.functions[!id]
+		let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, result.type_table, function.borrows)
+		let error = Verify.verify_decoded_body(function.body, function.parameters, result.type_table, decoded)
+		if error != ""
+			return IR.plain_module([], -1, result.type_table, function.name + ": " + error, result.line)
+		if len(function.borrows) != 0
+			return IR.plain_module([], -1, result.type_table, "scope drops require owned MIR", result.line)
+		result.functions[!id] = drop_scope_function(function, decoded.flows, result.type_table)
+	return result
+
+# Rewrite reads only. Verified borrowed slots cannot be destinations of
+# ordinary writes, mutation receivers, consumed operands or cleanup entries.
+# Call argument multiplicity and all non-slot operands are preserved.
+def propagate_borrow_reads(instruction: IR.Instruction, aliases: Array[i64]) -> IR.Instruction
+	match instruction
+		IR.EnumIndex(dst, input)
+			return IR.EnumIndex(dst, aliases[!input])
+		IR.MakeUnion(dst, input, tag, take_input)
+			if take_input
+				return instruction
+			return IR.MakeUnion(dst, aliases[!input], tag, false)
+		IR.CopyUnion(dst, input)
+			return IR.CopyUnion(dst, aliases[!input])
+		IR.RewrapValue(dst, input, take_input)
+			if take_input
+				return instruction
+			return IR.RewrapValue(dst, aliases[!input], false)
+		IR.UnionIndex(dst, input)
+			return IR.UnionIndex(dst, aliases[!input])
+		IR.TagTest(dst, input, tag)
+			return IR.TagTest(dst, aliases[!input], tag)
+		IR.TagAny(dst, input, tags)
+			return IR.TagAny(dst, aliases[!input], tags)
+		IR.UnionField(dst, input, tag, field, take_input)
+			if take_input
+				return instruction
+			return IR.UnionField(dst, aliases[!input], tag, field, false)
+		IR.UnionFields(dst, input, tags, fields, take_input)
+			if take_input
+				return instruction
+			return IR.UnionFields(dst, aliases[!input], tags, fields, false)
+		IR.MakeOptional(dst, input, take_input)
+			if take_input
+				return instruction
+			var source = -1
+			if input >= 0
+				source = aliases[!input]
+			return IR.MakeOptional(dst, source, false)
+		IR.Dup(dst, input)
+			return IR.Dup(dst, aliases[!input])
+		IR.DupInit(dst, input)
+			return IR.DupInit(dst, aliases[!input])
+		IR.ArrayAppendTake(dst, input, item, take_item)
+			return IR.ArrayAppendTake(dst, input, aliases[!item], take_item)
+		IR.DictInsertTake(dst, input, key, value, takes)
+			return IR.DictInsertTake(dst, input, aliases[!key], aliases[!value], takes)
+		IR.CopyDict(dst, input)
+			return IR.CopyDict(dst, aliases[!input])
+		IR.DictLength(dst, input)
+			return IR.DictLength(dst, aliases[!input])
+		IR.DictInsert(dst, input, key, value)
+			return IR.DictInsert(dst, aliases[!input], aliases[!key], aliases[!value])
+		IR.DictRead(dst, input, key, take_input)
+			var receiver = input
+			if not take_input
+				receiver = aliases[!input]
+			return IR.DictRead(dst, receiver, aliases[!key], take_input)
+		IR.DictGet(dst, input, key, take_input)
+			var receiver = input
+			if not take_input
+				receiver = aliases[!input]
+			return IR.DictGet(dst, receiver, aliases[!key], take_input)
+		IR.DictNext(dst, input, cursor)
+			return IR.DictNext(dst, aliases[!input], cursor)
+		IR.DictKey(dst, input, cursor)
+			return IR.DictKey(dst, aliases[!input], aliases[!cursor])
+		IR.MakeArrayCapacity(dst, capacity)
+			return IR.MakeArrayCapacity(dst, aliases[!capacity])
+		IR.MakeArray(dst, inputs, takes)
+			let fields = Rewrite.remap_slots(inputs, aliases, 0)
+			return IR.MakeArray(dst, fields, takes)
+		IR.CopyArray(dst, input)
+			return IR.CopyArray(dst, aliases[!input])
+		IR.ArrayLength(dst, input, path)
+			return IR.ArrayLength(dst, aliases[!input], path)
+		IR.FieldArrayRead(dst, input, index, path)
+			return IR.FieldArrayRead(dst, aliases[!input], aliases[!index], path)
+		IR.ArrayRead(dst, input, index, take_input)
+			var receiver = input
+			if not take_input
+				receiver = aliases[!input]
+			return IR.ArrayRead(dst, receiver, aliases[!index], take_input)
+		IR.ArrayGet(dst, input, index, take_input)
+			var receiver = input
+			if not take_input
+				receiver = aliases[!input]
+			return IR.ArrayGet(dst, receiver, aliases[!index], take_input)
+		IR.ArrayAppend(dst, input, item)
+			return IR.ArrayAppend(dst, aliases[!input], aliases[!item])
+		IR.ArraySet(input, index, item, take_item)
+			if take_item
+				return IR.ArraySet(input, aliases[!index], item, true)
+			return IR.ArraySet(input, aliases[!index], aliases[!item], false)
+		IR.MakeRecord(dst, type, inputs, takes)
+			let fields = Rewrite.remap_slots(inputs, aliases, 0)
+			return IR.MakeRecord(dst, type, fields, takes)
+		IR.CopyRecord(dst, input)
+			return IR.CopyRecord(dst, aliases[!input])
+		IR.ReadField(dst, input, index, take_input)
+			if take_input
+				return instruction
+			return IR.ReadField(dst, aliases[!input], index, false)
+		IR.BorrowField(dst, input, index)
+			return IR.BorrowField(dst, aliases[!input], index)
+		IR.BorrowPath(dst, input, path)
+			return IR.BorrowPath(dst, aliases[!input], path)
+		IR.FieldUpdate(record, path, kind, key, value, takes)
+			var local_key = -1
+			if IR.FieldUpdateKind.index(kind) != IR.FieldUpdateKind.index(IR.FieldAppend)
+				local_key = aliases[!key]
+			return IR.FieldUpdate(record, path, kind, local_key, aliases[!value], takes)
+		IR.SetField(record, index, input, take_input)
+			if take_input
+				return instruction
+			return IR.SetField(record, index, aliases[!input], false)
+		IR.Call(dst, function, arguments, takes)
+			let inputs = Rewrite.remap_slots(arguments, aliases, 0)
+			return IR.Call(dst, function, inputs, takes)
+		IR.Invoke(dst, inputs, takes)
+			return IR.Invoke(dst, Rewrite.remap_slots(inputs, aliases, 0), takes)
+		IR.ForeignCall(dst, symbol, arguments)
+			return IR.ForeignCall(dst, symbol, Rewrite.remap_slots(arguments, aliases, 0))
+		IR.ElementwiseIntrinsic(dst, kind, arguments)
+			return IR.ElementwiseIntrinsic(dst, kind, Rewrite.remap_slots(arguments, aliases, 0))
+		IR.ElementwiseCall(dst, function, arguments)
+			return IR.ElementwiseCall(dst, function, Rewrite.remap_slots(arguments, aliases, 0))
+		IR.NumericConvert(dst, input)
+			return IR.NumericConvert(dst, aliases[!input])
+		IR.Negate(dst, input)
+			return IR.Negate(dst, aliases[!input])
+		IR.Not(dst, input)
+			return IR.Not(dst, aliases[!input])
+		IR.Copy(dst, input)
+			return IR.Copy(dst, aliases[!input])
+		IR.StringCopy(dst, input)
+			return IR.StringCopy(dst, aliases[!input])
+		IR.OptionalCopy(dst, input)
+			return IR.OptionalCopy(dst, aliases[!input])
+		IR.OptionalUnwrap(dst, input, take_input)
+			if take_input
+				return instruction
+			return IR.OptionalUnwrap(dst, aliases[!input], false)
+		IR.StringLength(dst, input)
+			return IR.StringLength(dst, aliases[!input])
+		IR.Add(dst, left, right)
+			return IR.Add(dst, aliases[!left], aliases[!right])
+		IR.Subtract(dst, left, right)
+			return IR.Subtract(dst, aliases[!left], aliases[!right])
+		IR.Multiply(dst, left, right)
+			return IR.Multiply(dst, aliases[!left], aliases[!right])
+		IR.Divide(dst, left, right)
+			return IR.Divide(dst, aliases[!left], aliases[!right])
+		IR.Remainder(dst, left, right)
+			return IR.Remainder(dst, aliases[!left], aliases[!right])
+		IR.BitAnd(dst, left, right)
+			return IR.BitAnd(dst, aliases[!left], aliases[!right])
+		IR.BitOr(dst, left, right)
+			return IR.BitOr(dst, aliases[!left], aliases[!right])
+		IR.ShiftLeft(dst, left, right)
+			return IR.ShiftLeft(dst, aliases[!left], aliases[!right])
+		IR.ShiftRight(dst, left, right)
+			return IR.ShiftRight(dst, aliases[!left], aliases[!right])
+		IR.StringConcat(dst, left, right)
+			return IR.StringConcat(dst, aliases[!left], aliases[!right])
+		IR.StringConcatMany(dst, parts)
+			return IR.StringConcatMany(dst, Rewrite.remap_slots(parts, aliases, 0))
+		IR.StringStarts(dst, left, right)
+			return IR.StringStarts(dst, aliases[!left], aliases[!right])
+		IR.StringEnds(dst, left, right)
+			return IR.StringEnds(dst, aliases[!left], aliases[!right])
+		IR.StringByteAt(dst, left, right)
+			return IR.StringByteAt(dst, aliases[!left], aliases[!right])
+		IR.StringFind(dst, left, right)
+			return IR.StringFind(dst, aliases[!left], aliases[!right])
+		IR.ReadText(dst, path)
+			return IR.ReadText(dst, aliases[!path])
+		IR.WriteText(dst, path, value)
+			return IR.WriteText(dst, aliases[!path], aliases[!value])
+		IR.StringJoin(dst, separator, parts)
+			return IR.StringJoin(dst, aliases[!separator], aliases[!parts])
+		IR.Compare(dst, left, right, op)
+			return IR.Compare(dst, aliases[!left], aliases[!right], op)
+		IR.ValueCompare(dst, left, right, op)
+			return IR.ValueCompare(dst, aliases[!left], aliases[!right], op)
+		IR.StringCompare(dst, left, right, op)
+			return IR.StringCompare(dst, aliases[!left], aliases[!right], op)
+		IR.StringSlice(dst, input, start, end)
+			return IR.StringSlice(dst, aliases[!input], aliases[!start], aliases[!end])
+		IR.StringFormat(dst, input, type)
+			return IR.StringFormat(dst, aliases[!input], type)
+		IR.Output(input, type, stderr)
+			return IR.Output(aliases[!input], type, stderr)
+		IR.Return(input)
+			return IR.Return(aliases[!input])
+		IR.Branch(input, target)
+			return IR.Branch(aliases[!input], target)
+		IR.ShortCircuit(dst, input, target, when_true)
+			return IR.ShortCircuit(dst, aliases[!input], target, when_true)
+		IR.OptionalDefault(dst, input, target)
+			return IR.OptionalDefault(dst, aliases[!input], target)
+		IR.EnumConstant | IR.Trap | IR.MakeDict | IR.Move | IR.Drop | IR.Clear | IR.MoveInit | IR.Constant | IR.StringConstant | IR.Arguments | IR.ReturnTake | IR.Jump | IR.Nop | IR.BorrowCopy | IR.OptionalDefaultTake | IR.FunctionRef
+			return instruction
+
+# Input has passed body and loan verification. Alias chains are acyclic,
+# and each local loan has exactly one static definition. Stop at field
+# projections, owned snapshots and caller-owned parameters. The original
+# loan proof includes descendant reads, so replacing an identity loan by
+# its source cannot extend that source's required stable region.
+rec CanonicalBorrows(function: IR.Function, flows: Array[Effects.Flow])
+
+# A decoded flow stores explicit operand occurrences before the implicit
+# owner reads. Rebuild that suffix from canonical owners; merely mapping
+# every old input would double-count roots and inhibit call transfers.
+def canonical_borrow_flow(flow: Effects.Flow, aliases: Array[i64], borrows: Array[i64]) -> Effects.Flow
+	var inputs: Effects.FlowSlots = Effects.inline_slots(0, -1, -1, -1)
+	for operand in 0..flow.direct_inputs
+		inputs = Effects.append_slot(inputs, aliases[!Effects.slot_at(flow.inputs, operand)])
+	return rebuild_borrow_flow(flow, inputs, borrows)
+
+def rebuild_borrow_flow(flow: Effects.Flow, direct: Effects.FlowSlots, borrows: Array[i64]) -> Effects.Flow
+	var inputs = direct
+	for flow_operand in 0..Effects.slot_count(direct)
+		let input = Effects.slot_at(direct, flow_operand)
+		var child = input
+		var owner = borrows[!child]
+		while owner >= 0 and owner != child
+			inputs = Effects.append_slot(inputs, owner)
+			child = owner
+			owner = borrows[!child]
+	return Effects.Flow(flow.dst, inputs, flow.next, flow.other, flow.consumed, flow.requires_empty, flow.direct_inputs)
+
+def canonicalize_borrow_function(function: IR.Function, flows: Array[Effects.Flow]) -> CanonicalBorrows
+	if len(function.borrows) == 0
+		return CanonicalBorrows(function, flows)
+	var aliases = Array[i64]()
+	for pc in 0..len(flows)
+		let dst = flows[!pc].dst
+		if dst < 0 or function.borrows[!dst] < 0 or IR.Instruction.index(function.body.instructions[!pc]) != IR.Instruction.index(IR.BorrowCopy)
+			continue
+		if len(aliases) == 0
+			for slot in 0..function.body.slots
+				aliases .= append(slot)
+		aliases[!dst] = function.borrows[!dst]
+	if len(aliases) == 0
+		return CanonicalBorrows(function, flows)
+	var types = function.types
+	var borrows = function.borrows
+	# Resolve independently of textual/dominance order. Compress paths as
+	# they are visited; representative slots map to themselves.
+	for slot in 0..len(aliases)
+		var root = aliases[!slot]
+		while aliases[!root] != root
+			root = aliases[!root]
+		if root != slot
+			aliases[!slot] = root
+			types[!slot] = Types.NO_TYPE
+			borrows[!slot] = -1
+	for slot in 0..len(borrows)
+		if borrows[!slot] >= 0
+			borrows[!slot] = aliases[!borrows[!slot]]
+	let body = function.body
+	var code = body.instructions
+	var updated = flows
+	# Keep instruction coordinates, CFG edges and lexical ranges intact.
+	# Reuse verified flow facts for unaffected instructions. The final MIR
+	# verifier independently decodes the rewritten instructions after drops.
+	for pc in 0..len(updated)
+		let flow = updated[!pc]
+		if flow.dst >= 0 and aliases[!flow.dst] != flow.dst
+			let nop: IR.Instruction = IR.Nop()
+			code[!pc] = nop
+			updated[!pc] = Effects.Flow(-1, Effects.inline_slots(0, -1, -1, -1), flow.next, -1, Effects.inline_slots(0, -1, -1, -1), false, 0)
+			continue
+		var rewrite = false
+		for flow_operand in 0..Effects.slot_count(flow.inputs)
+			let input = Effects.slot_at(flow.inputs, flow_operand)
+			if aliases[!input] != input
+				rewrite = true
+				break
+		if rewrite
+			# A changed implicit owner does not require reconstructing the instruction.
+			for operand in 0..flow.direct_inputs
+				let input = Effects.slot_at(flow.inputs, operand)
+				if aliases[!input] != input
+					code[!pc] = propagate_borrow_reads(code[!pc], aliases)
+					break
+			updated[!pc] = canonical_borrow_flow(flow, aliases, borrows)
+	return CanonicalBorrows(IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, types, borrows), updated)
+
+# Input has passed loan verification and identity propagation. Its original
+# stability proof includes all descendant reads. Flattening a path can only
+# shorten the required stable region of the root. Keep independent reads of
+# intermediate values, but erase projection-only intermediates.
+def canonicalize_field_function(function: IR.Function, flows: Array[Effects.Flow]) -> CanonicalBorrows
+	let original = function.borrows
+	var nested = false
+	for owner in original
+		if owner >= len(function.parameters) and original[!owner] >= 0
+			nested = true
+			break
+	if not nested
+		return CanonicalBorrows(function, flows)
+	let body = function.body
+	var positions = Array[i64]()
+	var independent = Array[bool]()
+	var parent = Array[bool]()
+	for slot in 0..body.slots
+		positions .= append(-1)
+		independent .= append(false)
+		parent .= append(false)
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if Loans.field_loan(body.instructions[!pc])
+			positions[!flow.dst] = pc
+			parent[!Effects.slot_at(flow.inputs, 0)] = true
+		else
+			for operand in 0..flow.direct_inputs
+				independent[!Effects.slot_at(flow.inputs, operand)] = true
+	var types = function.types
+	var borrows = original
+	for slot in len(function.parameters)..body.slots
+		if positions[!slot] >= 0 and parent[!slot] and not independent[!slot]
+			types[!slot] = Types.NO_TYPE
+			borrows[!slot] = -1
+	var code = body.instructions
+	var updated = flows
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst < 0 or positions[!flow.dst] != pc
+			continue
+		let dst = flow.dst
+		if types[!dst] == Types.NO_TYPE
+			let nop: IR.Instruction = IR.Nop()
+			code[!pc] = nop
+			updated[!pc] = Effects.Flow(-1, Effects.inline_slots(0, -1, -1, -1), flow.next, -1, Effects.inline_slots(0, -1, -1, -1), false, 0)
+			continue
+		var root = original[!dst]
+		if positions[!root] < 0
+			continue
+		# Accumulate in reverse so a nested path is traversed once.
+		var reversed = Array[i64]()
+		var child = dst
+		while positions[!child] >= 0
+			let path = Loans.projection_path(body.instructions[!positions[!child]])
+			for offset in 0..len(path)
+				reversed .= append(path[!len(path) - 1 - offset])
+			child = original[!child]
+		root = child
+		var path = Array[i64]()
+		for offset in 0..len(reversed)
+			path .= append(reversed[!len(reversed) - 1 - offset])
+		borrows[!dst] = root
+		let projection: IR.Instruction = IR.BorrowPath(dst, root, path)
+		code[!pc] = projection
+		updated[!pc] = Effects.Flow(dst, Effects.inline_slots(1, root, -1, -1), flow.next, flow.other, flow.consumed, flow.requires_empty, 1)
+	# Rebuild implicit owner dependencies of surviving uses, including those
+	# whose direct operands did not change. Use the original flows to detect
+	# a changed owner, not the partially rebuilt dependency lists.
+	for pc in 0..len(flows)
+		let flow = flows[!pc]
+		if flow.dst >= 0 and types[!flow.dst] == Types.NO_TYPE
+			continue
+		var changed = false
+		for flow_operand in 0..Effects.slot_count(flow.inputs)
+			let input = Effects.slot_at(flow.inputs, flow_operand)
+			if original[!input] != borrows[!input]
+				changed = true
+				break
+		if changed
+			let current = updated[!pc]
+			var direct: Effects.FlowSlots = Effects.inline_slots(0, -1, -1, -1)
+			for operand in 0..current.direct_inputs
+				direct = Effects.append_slot(direct, Effects.slot_at(current.inputs, operand))
+			updated[!pc] = rebuild_borrow_flow(current, direct, borrows)
+	return CanonicalBorrows(IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, types, borrows), updated)
+
+# Move pure scalar projections before a preceding owned managed projection
+# of the same stable record. This exposes the latter as a last use without
+# moving calls, changing the CFG, or borrowing the extracted managed value.
+# Limit the scan to a short block-local window; it is not a general scheduler.
+def schedule_scalar_fields(pair: CanonicalBorrows, table: Types.TypeTable, ids: Array[i64]) -> CanonicalBorrows
+	var result = pair
+	for pc in 0..len(result.flows)
+		let read = result.flows[!pc]
+		if read.dst < 0 or read.direct_inputs != 1 or Effects.slot_count(read.consumed) != 0
+			continue
+		if IR.Instruction.index(result.function.body.instructions[!pc]) != IR.Instruction.index(IR.ReadField)
+			continue
+		let dst = read.dst
+		let input = Effects.slot_at(read.inputs, 0)
+		if Types.ownership_type(table, result.function.types[!dst]) or not Types.has_managed_children(table, result.function.types[!input])
+			continue
+		if IR.borrow_owner(result.function.borrows, input) >= 0
+			continue
+		var anchor = -1
+		var previous = pc
+		while previous > 0 and pc - previous < 64
+			previous -= 1
+			if ids[!previous] != ids[!pc]
+				break
+			let candidate = result.flows[!previous]
+			let instruction = result.function.body.instructions[!previous]
+			let tag = IR.Instruction.index(instruction)
+			if candidate.next != previous + 1 or candidate.other >= 0 or tag == IR.Instruction.index(IR.Jump)
+				break
+			let mutated = Effects.mutation_slot(instruction)
+			if candidate.dst == dst or candidate.dst == input or mutated == dst or mutated == input or Effects.contains_flow_slot(candidate.consumed, input) or Effects.contains_flow_slot(candidate.consumed, dst) or Effects.contains_flow_slot(candidate.inputs, dst)
+				break
+			if tag == IR.Instruction.index(IR.ReadField) and Effects.slot_at(candidate.inputs, 0) == input and IR.borrow_owner(result.function.borrows, candidate.dst) < 0 and Types.has_managed_children(table, result.function.types[!candidate.dst])
+				if len(result.function.body.lexical.points) == 0 or (IR.lexical_active(result.function.body.lexical.ranges[!input], result.function.body.lexical.points[!previous]) and result.function.body.lexical.points[!previous] < result.function.body.lexical.ranges[!dst].end)
+					anchor = previous
+				break
+		if anchor < 0
+			continue
+		let instruction = result.function.body.instructions[!pc]
+		var at = pc
+		var point = 0
+		if len(result.function.body.lexical.points) != 0
+			point = result.function.body.lexical.points[!anchor]
+			if point < result.function.body.lexical.ranges[!dst].start
+				result.function.body.lexical.ranges[!dst] = IR.Lifetime(point, result.function.body.lexical.ranges[!dst].end)
+		while at > anchor
+			result.function.body.instructions[!at] = result.function.body.instructions[!at - 1]
+			var moved = result.flows[!at - 1]
+			moved.next = at + 1
+			result.flows[!at] = moved
+			if len(result.function.body.lexical.points) != 0
+				result.function.body.lexical.points[!at] = result.function.body.lexical.points[!at - 1]
+			at -= 1
+		result.function.body.instructions[!anchor] = instruction
+		var moved = read
+		moved.next = anchor + 1
+		result.flows[!anchor] = moved
+		if len(result.function.body.lexical.points) != 0
+			result.function.body.lexical.points[!anchor] = point
+	return result
+
+# Experimental entry point for ownership-elaborated modules. Verify each
+# function using its decoded flow, then reuse it for liveness. The emitter
+# verifies the transformed module before generating C.
+export def drop_dead_values(module: IR.Module) -> IR.Module
+	return drop_dead_values_checked(module, true)
+
+export def drop_dead_values_checked(module: IR.Module, check_types: bool) -> IR.Module
+	let signature_error = Verify.verify_module_signatures(module, check_types)
+	if signature_error != ""
+		return IR.plain_module([], -1, module.type_table, signature_error, module.line)
+	let signatures = IR.call_signatures(module.functions)
+	var result = module
+	for id in 0..len(result.functions)
+		let function = result.functions[!id]
+		let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, result.type_table, function.borrows)
+		let boundaries = CFG.verification_boundaries(decoded, true)
+		let error = Verify.verify_decoded_plan(function.body, function.parameters, result.type_table, decoded, [], false, false, boundaries).error
+		if error != ""
+			return IR.plain_module([], -1, result.type_table, function.name + ": " + error, result.line)
+		# Borrow canonicalization changes only operands and straight-line
+		# definitions, not PCs or edges. Reuse this partition for scheduling
+		# and last-use liveness, after independently verifying all loans.
+		let loan_error = Loans.verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
+		if loan_error != ""
+			return IR.plain_module([], -1, result.type_table, function.name + ": " + loan_error, result.line)
+		let canonical = canonicalize_borrow_function(function, decoded.flows)
+		let fields = canonicalize_field_function(canonical.function, canonical.flows)
+		let scheduled = schedule_scalar_fields(fields, result.type_table, boundaries.ids)
+		result.functions[!id] = drop_dead_function(scheduled.function, scheduled.flows, result.type_table, signatures, boundaries)
+	return result

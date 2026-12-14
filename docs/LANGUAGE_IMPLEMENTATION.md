@@ -4,7 +4,27 @@ The active compiler is self-hosted in Sirius and emits C11. Source and tests est
 
 ## Architecture and status
 
-`lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler.
+`lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` → `mir_pipeline.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler.
+
+The MIR implementation uses acyclic, explicit module imports. `types.sirius`
+contains canonical types, interning and type validation; `ir.sirius` contains
+logical instructions, function/module records and shared instruction helpers.
+The remaining modules separate the following responsibilities:
+
+| Modules (`src/`) | Responsibility |
+| --- | --- |
+| `mir_flow`, `mir_cfg` | Packed instruction effects, control-flow boundaries and liveness |
+| `mir_ownership_analysis`, `mir_ownership` | Shared loan/lifetime proofs; ownership demand, ARC elaboration, borrowing, transfers and drops |
+| `mir_verify`, `mir_layout` | Mandatory verification, verified cleanup and physical slot intervals; share one decoded body and CFG partition |
+| `mir_rewrite` | Instruction/slot/target remapping and unreachable-code pruning |
+| `mir_kernel`, `mir_regions`, `mir_callbacks` | Numerical DAG planning, outlining and callback specialization |
+| `mir_columns`, `mir_ranges` | Mandatory aggregate extent checks; sparse range/storage proofs for emission |
+| `mir_audit` | Independent logical loan and slot audit plans |
+| `mir_pipeline` | Ordered orchestration of the existing verification and transformation passes |
+
+Ownership proof helpers do not depend on the transformations. Backend-facing
+proofs do not depend on C emission. Exported helpers used across these modules
+are compiler-internal interfaces, not source-language APIs.
 
 Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Ordinary arrays use specialized i64 or generic AoS storage. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general cross-block fusion and interpretation are targets. Straight-line homogeneous integer and strict floating-array expressions have bounded DAG fusion, including verified single-block regions outlined into ordinary MIR helpers. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
 
@@ -20,7 +40,7 @@ The detailed sections below document the current mechanisms and their limits; th
 ## Native logical loan auditing (experimental)
 
 `--loan-audit` requests a `LoanAuditPlan` from final verified MIR before native
-emission. `ir.sirius` records direct borrowed reads, logical writes/consumes,
+emission. `mir_audit.sirius` records direct borrowed reads, logical writes/consumes,
 projection origins, borrowed call positions, successors and lexical edge
 exits; `emit_c.sirius` maps physical cell generations independently of the
 logical loan and scope IDs. The audit checks expected source projections and
@@ -142,7 +162,7 @@ long-lived token text cache or change to runtime string ownership.
 The parser represents explicit named fields using the ordinary reversed argument
 chain, with each argument carrying its field-name token. Semantic checking
 infers field types, propagates known record contexts and interns the schema
-through `IR.intern_record`. The existing constructor metadata preserves source
+through `Types.intern_record`. The existing constructor metadata preserves source
 field order; lowering maps those arguments into canonical lexicographic order
 and emits `MakeRecord`. Literals use the same fresh-container transfers,
 verification and typed ownership helpers as named constructors. They do not
@@ -397,7 +417,7 @@ multiple returns, joins, backedges, conditional clears and borrow dependencies,
 including sequential/overlapping borrowed projections and mixed C types.
 The emitter verifies slot bounds, jump targets, initialization on every
 incoming path and return placement before execution or emission.
-`IR.prepare_emission` validates the canonical type table at the raw MIR
+`Pipeline.prepare_emission` validates the canonical type table at the raw MIR
 boundary, then reuses that unchanged table throughout ownership elaboration,
 borrow inference, last-use or lexical drops and final emission verification.
 Function signatures, bodies and borrow maps are still checked at their
@@ -493,10 +513,13 @@ append has no key operand (`key = -1` is the canonical unused field).
 Append and insert consume and restore the child buffer in one instruction.
 For nested self-growth such as `state.groups[!i].values = state.groups[!i].values.append(x)`,
 lowering may also reuse the target's checked indexed parent extraction.
-Both independently parsed paths must refer to the same binding, record fields
-and ordinary array indices (identical integer literal spellings or the same
-unconverted scalar binding). This omits the duplicate RHS path reads, not
-argument evaluation or the original target checks and reverse writebacks.
+Both paths must refer to the same binding, record fields and ordinary array
+indices. Compound dot-call assignments share the evaluated target nodes;
+independently parsed paths require identical integer literal spellings or the
+same unconverted scalar binding for each index. A common path matcher reports
+success separately from the list of removable RHS snapshots, which is empty
+for a shared path. This omits only redundant path reads, not argument
+evaluation or the original target checks and reverse writebacks.
 Direct indexed self-growth (`arrays[!i] = arrays[!i].append(x)` or
 `mappings[!i] = mappings[!i].insert(k, v)`) also reuses matching stable
 parent paths and the target index, retaining the final checked RHS read
@@ -506,8 +529,10 @@ The direct form also accepts a final inline field path when the ordinary
 direct field-replacement matcher verifies its exact reverse writeback. It
 keeps that target projection for the checked RHS read; borrow inference
 can canonicalize it into a loan, and the final consuming field store
-restores the same path. Calls or different index expressions retain
-independent reads or the ordinary retained extraction fallback.
+restores the same path. Independently parsed calls or different index
+expressions retain independent reads or the ordinary retained extraction
+fallback; compound assignments may reuse an effectful index because its
+expression was already evaluated once.
 Replacement uses an i64 index and passes the field cell directly to the
 same checked runtime set helpers as `ArraySet`. Lowering recognizes the
 reverse record writebacks of `state.child.items[!i] = value` and outer
@@ -658,7 +683,7 @@ Use `--bindings 1000` to exercise many distinct local names. The benchmark inclu
 
 ## Scalar binary64 implementation
 
-`IR.TYPE_F64` is a canonical unmanaged primitive. Its descriptor is appended
+`Types.TYPE_F64` is a canonical unmanaged primitive. Its descriptor is appended
 alongside the previous three primitives; nonprimitive numeric IDs shift and
 are not portable identities. Typed `Constant` carries a binary64 bit pattern,
 and `NumericConvert` verifies scalar integer/float source and destination.
@@ -674,7 +699,7 @@ code checks binary64 evaluation and requests no contraction; pass
 `-ffp-contract=off` to both compilation units, since explicit unsafe flags
 can override the pragma. The typed `ElementwiseIntrinsic` instruction with `Fma` metadata
 lowers to C11 `fma` with the same strict flags; ordinary multiply/add is
-never rewritten to FMA. `IR.floating_types` computes a forward
+never rewritten to FMA. `Types.floating_types` computes a forward
 fact over the verified acyclic descriptor table: a value containing a float
 may be non-reflexive. Array/dictionary content equality must not short-circuit
 on shared backing identity for those types. ARC classification is unchanged
@@ -699,7 +724,7 @@ These notes were moved from the design document. Decision IDs refer to [the open
 
 ### 6.8 Type descriptors (compiler-internal)
 
-The active compiler interns logical descriptors in `IR.TypeTable`: kind, canonical record fields or ordered union/enum labels, payload and dictionary-key type IDs, and a verified managed-child fact. IDs are local to the table; they are not portable identities. `IR.structural_comparison_type` identifies the types accepted by direct structural comparison, independently of storage and ownership. Direct `Dict` comparison uses the same content helper already used for nested dictionaries. The C backend classifies physical representation through `c_storage`: word, boolean, double, string pointer, specialized i64 array pointer, generic array pointer, dictionary pointer, and three inline aggregate families. Value type spelling, retain/release and replacement helpers, and physical slot grouping use that single policy. Boolean values use `bool` in aggregates and parameters but share word-sized slots with integer/tag scalars. `f64` has its own non-owning `double` physical slot class. Inline aggregate slots retain their exact logical type ID; pointer storage families can share slots across types. Array representation selection is shared by `array_storage` and the value-storage classifier. The private `CArrayLayout` plan carries the logical element ID, the selected C storage family and the verified managed-element fact. It is computed on demand for verified array types, not stored in logical descriptors. Construction, generic cell helper generation, optional/checked reads, length, nonconsuming-item append/set, fused field updates, nested equality and rewrap emission consult the plan; generic construction and rewraps share `array_item_abi` for the cell size and callbacks.
+The active compiler interns logical descriptors in `Types.TypeTable`: kind, canonical record fields or ordered union/enum labels, payload and dictionary-key type IDs, and a verified managed-child fact. IDs are local to the table; they are not portable identities. `Types.structural_comparison_type` identifies the types accepted by direct structural comparison, independently of storage and ownership. Direct `Dict` comparison uses the same content helper already used for nested dictionaries. The C backend classifies physical representation through `c_storage`: word, boolean, double, string pointer, specialized i64 array pointer, generic array pointer, dictionary pointer, and three inline aggregate families. Value type spelling, retain/release and replacement helpers, and physical slot grouping use that single policy. Boolean values use `bool` in aggregates and parameters but share word-sized slots with integer/tag scalars. `f64` has its own non-owning `double` physical slot class. Inline aggregate slots retain their exact logical type ID; pointer storage families can share slots across types. Array representation selection is shared by `array_storage` and the value-storage classifier. The private `CArrayLayout` plan carries the logical element ID, the selected C storage family and the verified managed-element fact. It is computed on demand for verified array types, not stored in logical descriptors. Construction, generic cell helper generation, optional/checked reads, length, nonconsuming-item append/set, fused field updates, nested equality and rewrap emission consult the plan; generic construction and rewraps share `array_item_abi` for the cell size and callbacks.
 
 | Current array ABI | Cell representation | Copy/drop and auditing |
 |---|---|---|
@@ -723,11 +748,11 @@ The target separates these logical descriptors and operation capabilities from b
 
 ### 7.2 SoA representation
 
-**Current implementation:** explicit `SoA[T]` accepts nonempty records of supported acyclic runtime field types; ordinary `Array[T]` stays AoS. Each explicit SoA C value is an inline struct containing one ordinary array pointer per canonical field, using `S_Array_i64 *` for i64 and `S_Array *` for all other fields. Managed columns use ordinary type-specific copy/drop callbacks and child scanners. Record-valued columns use ordinary AoS cells; nested SoA fields use ordinary arrays of inline SoA values. The canonical `ColumnArray` descriptor stores its physical fields directly as ordinary array type IDs, in canonical row-field order, with the logical row type in its payload. The verifier checks the field count, names, earlier array IDs and matching cell types. `IR.storage_fields`, `storage_field_type` and `storage_field_index` share physical field lookup with ordinary records; no column descriptor reconstruction or array-type search is needed. `IR.is_array` and `array_element` classify only ordinary arrays, while source-level row operations use `is_row_collection` and `row_collection_element`. `IR.is_record_storage` classifies ordinary records and SoA as inline record storage, excluding optionals, unions and arrays; logical `is_record` remains distinct. Physical field lookup, storage paths, aggregate verification, copy lowering and C struct, retain/release/store, equality and ARC scanner emitters use the shared classification. SoA managed-child facts are verified from its physical fields, just as for records. The logical descriptor remains distinct and does not permit implicit conversion to or from a structurally identical ordinary record. Construction and whole-column replacement check equal lengths; `len(soa)` lowers to `ArrayLength` on the first physical column, including through inline record paths. The struct has no allocation or reference count of its own. Copying an owned value retains each column; moving or borrowing it does not. Ordinary array operations implement append, checked/optional row extraction, row replacement and direct column stores. All columns have equal length by construction and checked replacement; row operations use the first column as their common extent. No borrowed row address is provided. Gathers produce owned row or cell values, retaining managed children. Source-level scatter stages row fields and transfers fresh managed cells into ordinary column replacements. Nested equality compares column contents directly without owning temporary gathered rows. Empty explicit collections create ordinary empty array headers; payload allocation follows ordinary array policies. ARC scans physical column edges in inline slots and in nested aggregate cells. Explicit SoA requires no special native runtime flag, but remains an experimental language feature. The former automatic layout policy has been removed; only explicit source-level SoA selects column storage. First-class projection is exposed as an owned ordinary array; whole-column replacement checks equal lengths and retains or transfers the incoming column.
+**Current implementation:** explicit `SoA[T]` accepts nonempty records of supported acyclic runtime field types; ordinary `Array[T]` stays AoS. Each explicit SoA C value is an inline struct containing one ordinary array pointer per canonical field, using `S_Array_i64 *` for i64 and `S_Array *` for all other fields. Managed columns use ordinary type-specific copy/drop callbacks and child scanners. Record-valued columns use ordinary AoS cells; nested SoA fields use ordinary arrays of inline SoA values. The canonical `ColumnArray` descriptor stores its physical fields directly as ordinary array type IDs, in canonical row-field order, with the logical row type in its payload. The verifier checks the field count, names, earlier array IDs and matching cell types. `Types.storage_fields`, `storage_field_type` and `storage_field_index` share physical field lookup with ordinary records; no column descriptor reconstruction or array-type search is needed. `Types.is_array` and `array_element` classify only ordinary arrays, while source-level row operations use `is_row_collection` and `row_collection_element`. `Types.is_record_storage` classifies ordinary records and SoA as inline record storage, excluding optionals, unions and arrays; logical `is_record` remains distinct. Physical field lookup, storage paths, aggregate verification, copy lowering and C struct, retain/release/store, equality and ARC scanner emitters use the shared classification. SoA managed-child facts are verified from its physical fields, just as for records. The logical descriptor remains distinct and does not permit implicit conversion to or from a structurally identical ordinary record. Construction and whole-column replacement check equal lengths; `len(soa)` lowers to `ArrayLength` on the first physical column, including through inline record paths. The struct has no allocation or reference count of its own. Copying an owned value retains each column; moving or borrowing it does not. Ordinary array operations implement append, checked/optional row extraction, row replacement and direct column stores. All columns have equal length by construction and checked replacement; row operations use the first column as their common extent. No borrowed row address is provided. Gathers produce owned row or cell values, retaining managed children. Source-level scatter stages row fields and transfers fresh managed cells into ordinary column replacements. Nested equality compares column contents directly without owning temporary gathered rows. Empty explicit collections create ordinary empty array headers; payload allocation follows ordinary array policies. ARC scans physical column edges in inline slots and in nested aggregate cells. Explicit SoA requires no special native runtime flag, but remains an experimental language feature. The former automatic layout policy has been removed; only explicit source-level SoA selects column storage. First-class projection is exposed as an owned ordinary array; whole-column replacement checks equal lengths and retains or transfers the incoming column.
 
 Checked indexed reads from explicit columns lower to `IR.FieldArrayRead(dst, owner, index, path)`. The path is nonempty and may traverse inline records to an ordinary array or select a terminal SoA column. `field_path_type` resolves the endpoint; the verifier checks the index, destination cell type and owner lifetime. Binding-rooted ordinary record-array reads and nested column reads can lower to the same instruction when skipped projections have one syntactic use, share the expression scope and have no conversion. Index expressions cannot reassign the root binding. Complex receivers, mutable writeback paths and ordinary optional cell reads may retain the existing projection/array operations. Optional whole-row reads can use the same binding-rooted storage paths as checked gathers. `FieldArrayRead` borrows the aggregate and returns an owned cell; it does not consume an entire path. Column stores use the ordinary `IR.FieldUpdate(record, path, FieldReplace(), index, item, takes)` instruction, with a terminal column selector in the path. `field_update_type` resolves that selector to its canonical ordinary array type. The path may pass through ordinary inline records, but independent column append/insert and nonterminal column traversal are rejected. The existing field-update verifier, last-use transfer, mutation/loan analysis and ordinary array write emitter apply directly. An independent owned managed RHS can transfer its credit; other values are borrowed. Writes check the selected column's length before CoW and change only that column. The parser’s synthetic reverse column writeback lowers to a Nop (no column value exists); real nested record/array writebacks remain.
 
-Field-array reads and direct length reads emit ordinary array operations on the selected field path. There is no separate column getter. Range/guard facts use `IR.indexed_storage_type` and `IR.indexed_cell_type` to resolve the root-relative path; an empty path selects the root. Both ordinary record-array paths and explicit SoA columns participate in the same numeric proofs and guards, with distinct uniqueness per physical array. Direct single-use binding-rooted length reads do not create or retain a projected array. Consuming managed writes, noncanonical loops, and accesses through unresolved or indexed-parent projections retain the checked fallback. No writable span escapes. Nested path snapshots can cause additional copies. Append and row replacement scatter fields; no implicit layout conversion is supported.
+Field-array reads and direct length reads emit ordinary array operations on the selected field path. There is no separate column getter. Range/guard facts use `Types.indexed_storage_type` and `Types.indexed_cell_type` to resolve the root-relative path; an empty path selects the root. Both ordinary record-array paths and explicit SoA columns participate in the same numeric proofs and guards, with distinct uniqueness per physical array. Direct single-use binding-rooted length reads do not create or retain a projected array. Consuming managed writes, noncanonical loops, and accesses through unresolved or indexed-parent projections retain the checked fallback. No writable span escapes. Nested path snapshots can cause additional copies. Append and row replacement scatter fields; no implicit layout conversion is supported.
 
 Checked row reads and iteration over `SoA[T]` lower to ordinary `FieldArrayRead` operations (one per canonical column) followed by `MakeRecord`. Fresh cell slots have expression-local lifetimes. Managed cells transfer directly into the record using operand-position ownership metadata, including in conservative policies. Nested binding-rooted SoA reads use the same storage paths as direct column reads. Optional row reads test `-length <= index < length` using the first physical column length, branch to the same checked gather and construct `Some` only on success, or construct `None` without reading a cell. The fresh managed row transfers directly into the optional. Synthetic branch targets share the existing source-target remapper without changing source lifetime coordinates. Successful reads retain ordinary checked MIR semantics. The shared conditional-read proof can omit redundant successful-path validation for a single column while keeping negative-index normalization; multi-column groups retain the measured single-check path. Uncertain paths keep their checks. Verified MIR must express whole-row reads using ordinary column operations; `ArrayRead`, `ArrayGet` and `FieldArrayRead` reject a logical SoA as the indexed storage.
 
@@ -737,9 +762,9 @@ Empty source construction creates ordinary empty arrays and assembles them using
 
 Verified consecutive field-array reads of the same extent in a basic block can share one normalized index. The final decoded flow must keep the receiver and index unchanged; intervening instructions and alternate entry edges prevent grouping. Extents are identical for the same ordinary array path or different columns of one logical SoA, not arbitrary sibling arrays. Emission checks once (or reuses the first read’s existing loop proof), then uses the ordinary proven cell ABI, retaining managed cells immediately. `SIRIUS_ARRAY_RANGE_CHECKED` and `SIRIUS_ARRAY_CELL_SLOW` retain the checked cell fallback. No unchecked MIR instruction, exposed pointer or additional ownership convention is introduced.
 
-First-class column values lower to ordinary `IR.ReadField(dst, input, field, take_input)`. `IR.storage_field_type` resolves the physical field type for records and SoA (the canonical `Array[FieldType]`, not the logical row field). Canonical column array descriptors are interned before the SoA descriptor, including for inferred results. A live, escaping projection retains the existing array; stable read-only projections can use `BorrowField`/`BorrowPath`, and last-use owned extraction transfers the column and releases its siblings. The same verifier, loan canonicalization and last-use transfer rules apply as for record fields. Optional indexing uses ordinary `ArrayGet` on the projection. Private same-column numerical transformations can use the consuming region described below.
+First-class column values lower to ordinary `IR.ReadField(dst, input, field, take_input)`. `Types.storage_field_type` resolves the physical field type for records and SoA (the canonical `Array[FieldType]`, not the logical row field). Canonical column array descriptors are interned before the SoA descriptor, including for inferred results. A live, escaping projection retains the existing array; stable read-only projections can use `BorrowField`/`BorrowPath`, and last-use owned extraction transfers the column and releases its siblings. The same verifier, loan canonicalization and last-use transfer rules apply as for record fields. Optional indexing uses ordinary `ArrayGet` on the projection. Private same-column numerical transformations can use the consuming region described below.
 
-Whole-column assignment reuses `IR.SetField(record, index, input, take_input)` with `IR.storage_field_type` resolving the required ordinary array descriptor for SoA receivers. Its existing mutation and transfer checks apply; mandatory MIR elaboration compares the incoming length with the original receiver length before storing, including when replacing the first column. Both constructors and replacements omit comparisons only when the block-local symbolic extent proof establishes equality; unknown and unequal extents retain the original checked behavior. Both array ABIs use the normal field store helpers, with a retained RHS or a transferred owned credit. No payload copy is required. Read-only `field_path_type` can select a terminal column; mutation uses `field_update_type`, which permits that selection only for length-preserving cell replacement. Append/insert paths cannot select a column, so path fusion cannot bypass the length invariant. Nested writeback retains the existing value semantics.
+Whole-column assignment reuses `IR.SetField(record, index, input, take_input)` with `Types.storage_field_type` resolving the required ordinary array descriptor for SoA receivers. Its existing mutation and transfer checks apply; mandatory MIR elaboration compares the incoming length with the original receiver length before storing, including when replacing the first column. Both constructors and replacements omit comparisons only when the block-local symbolic extent proof establishes equality; unknown and unequal extents retain the original checked behavior. Both array ABIs use the normal field store helpers, with a retained RHS or a transferred owned credit. No payload copy is required. Read-only `field_path_type` can select a terminal column; mutation uses `field_update_type`, which permits that selection only for length-preserving cell replacement. Append/insert paths cannot select a column, so path fusion cannot bypass the length invariant. Nested writeback retains the existing value semantics.
 
 **Representation contracts and further targets:**
 
@@ -772,7 +797,7 @@ The isolated numerical benchmark compares scalar and auto-vectorized AoS/SoA ker
 **Rank-one numerical arithmetic kernels:** typed MIR reuses `Add`, `Subtract`,
 `Multiply`, `Divide`, `Remainder` and `Negate` for scalar and `Array[i64]`
 results, and uses the same operations except `Remainder` for scalar and array
-`f64`. `IR.numeric_arithmetic_type` is shared by semantic checking and
+`f64`. `Types.numeric_arithmetic_type` is shared by semantic checking and
 MIR verification. For array results the emitter calls the appropriate
 `s_array_i64_*` kernel and stores its owned return through ordinary ARC-aware
 storage. The runtime validates shape first, selects one of three loops
@@ -791,7 +816,7 @@ kernels. They use the existing generic trivial-cell `S_Array` ABI and
 exact-length storage allocator with `sizeof(double)`. Direct unary negation
 is not subtraction from zero; preserving negative zero matters. Float kernels
 perform each original operation separately without implicit contraction or reassociation.
-`IR.intrinsic_type` shares the homogeneous type/broadcast rule between
+`Types.intrinsic_type` shares the homogeneous type/broadcast rule between
 semantic checking and MIR verification. Generated intrinsic array helpers take
 array-or-scalar pairs, fold the same binary shape rule over all array
 lengths before allocating, and call the scalar operation per cell. All inputs are
@@ -800,7 +825,7 @@ float array, not an alias of its inputs.
 
 Intrinsic calls use ordinary parser argument nodes and are classified during
 semantic checking. The MIR stores an intrinsic kind and an ordered slot list;
-arity and homogeneous cell type come from `IR.intrinsic_spec`. Verification
+arity and homogeneous cell type come from `Types.intrinsic_spec`. Verification
 checks all operands and result type before normal liveness/ownership analysis.
 The DAG stores ordered value-version lists for all operations; the shape fold
 walks distinct array operands, ignoring scalar operands. Scalar C calls and
@@ -819,7 +844,7 @@ fusion boundaries because they may trap or diverge.
 The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
 can reuse a uniquely owned generic buffer under the same guards as integer kernels.
 
-**Numerical expression-DAG fusion:** `IR.plan_array_fusion` maps
+**Numerical expression-DAG fusion:** `Kernel.plan_array_fusion` maps
 verified logical slots to successive value versions and represents integer wrapping
 or strict binary64 arithmetic as DAG nodes. The homogeneous scalar type is derived
 from the ordinary array result descriptor (`Array[i64]` or `Array[f64]`); parameters

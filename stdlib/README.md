@@ -22,6 +22,13 @@ The native-tested [`Std.Functional`](Std/Functional.sirius) module provides ordi
 
 Named type patterns relate the input, accumulator, context and result types; callbacks may take and return managed values. Empty inputs do not invoke callbacks. Exact-size results reserve their capacity; filtering grows only for accepted elements. All returned values preserve ordinary CoW semantics, including saved scan states. No broadcasting or fusion is implied by these sequential helpers.
 
+[`Std.Types`](Std/Types.sirius) provides `narrow[S, T](value: S) -> Optional[T]`.
+It accepts a parent-sharing nonempty proper subset `T` of `S`, preserving the
+selected payload and remapping tags. It is implemented using generic match
+patterns and compile-time set subtraction, not a built-in cast. Include the
+module in the source root and use `import Std.Types alias N` followed by
+`N.narrow[Source, Subset](value)`.
+
 The two historical modules below remain porting references, not supported modules. They are not automatically imported, built or tested by the active compiler.
 
 | Module | Original role | Main porting dependencies |

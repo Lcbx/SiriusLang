@@ -1,41 +1,44 @@
 import ir alias IR
+import mir_callbacks alias Callbacks
+import mir_layout alias Layout
+import types alias Types
 import emit_c alias Emit
 
-def module(code: Array[IR.Instruction], types: Array[i64], callee: IR.Function, table: IR.TypeTable) -> IR.Module
-	let entry = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
+def module(code: Array[IR.Instruction], types: Array[i64], callee: IR.Function, table: Types.TypeTable) -> IR.Module
+	let entry = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([entry, callee], 0, table, "", 0)
 
 def main() -> i64
-	let i = IR.TYPE_I64
-	let b = IR.TYPE_BOOL
-	let signature = IR.intern_function(IR.runtime_types(), [i], i)
+	let i = Types.TYPE_I64
+	let b = Types.TYPE_BOOL
+	let signature = Types.intern_function(Types.runtime_types(), [i], i)
 	let f = signature.id
 	let table = signature.table
-	if IR.intern_function(table, [i], i).id != f or len(IR.intern_function(table, [i], i).table.entries) != len(table.entries)
+	if Types.intern_function(table, [i], i).id != f or len(Types.intern_function(table, [i], i).table.entries) != len(table.entries)
 		return 1
-	let wrong = IR.intern_function(table, [b], i)
-	if wrong.id == f or IR.intern_function(table, [IR.NO_TYPE], i).id != IR.NO_TYPE
+	let wrong = Types.intern_function(table, [b], i)
+	if wrong.id == f or Types.intern_function(table, [Types.NO_TYPE], i).id != Types.NO_TYPE
 		return 2
 	let good = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [i], i, [i])
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1)]
 	let code = prefix.append(IR.Invoke(2, [1, 0], IR.NoTransfer())).append(IR.Return(2))
 	let valid = module(code, [i, f, i], good, table)
-	if IR.verify_module(valid) != "" or Emit.emit(valid).error != ""
+	if Layout.verify_module(valid) != "" or Emit.emit(valid).error != ""
 		return 3
-	if IR.verify_module(module([IR.FunctionRef(0, 9), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
+	if Layout.verify_module(module([IR.FunctionRef(0, 9), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
 		return 4
-	if IR.verify_module(module(code, [i, wrong.id, i], good, wrong.table)) == ""
+	if Layout.verify_module(module(code, [i, wrong.id, i], good, wrong.table)) == ""
 		return 5
-	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1], IR.NoTransfer())).append(IR.Return(2)), [i, f, i], good, table)) == ""
+	if Layout.verify_module(module(prefix.append(IR.Invoke(2, [1], IR.NoTransfer())).append(IR.Return(2)), [i, f, i], good, table)) == ""
 		return 6
-	if IR.verify_module(module(prefix.append(IR.Invoke(2, [1, 1], IR.NoTransfer())).append(IR.Return(2)), [i, f, i], good, table)) == ""
+	if Layout.verify_module(module(prefix.append(IR.Invoke(2, [1, 1], IR.NoTransfer())).append(IR.Return(2)), [i, f, i], good, table)) == ""
 		return 7
-	if IR.verify_module(module(prefix.append(IR.Invoke(2, [3, 0], IR.NoTransfer())).append(IR.Return(2)), [i, f, i, f], good, table)) == ""
+	if Layout.verify_module(module(prefix.append(IR.Invoke(2, [3, 0], IR.NoTransfer())).append(IR.Return(2)), [i, f, i, f], good, table)) == ""
 		return 8
-	if IR.verify_module(module([IR.Constant(0, 1), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
+	if Layout.verify_module(module([IR.Constant(0, 1), IR.Constant(1, 0), IR.Return(1)], [f, i], good, table)) == ""
 		return 9
 	let effect = IR.owned_function("effect", IR.plain_program([IR.Output(0, IR.Integer(), false), IR.Return(0)], 1, "", 0), [i], i, [i])
-	if IR.verify_module(module(code, [i, f, i], effect, table)) == ""
+	if Layout.verify_module(module(code, [i, f, i], effect, table)) == ""
 		return 10
 	# The same callback specialization is reused, and the original dynamic
 	# function remains available to callers with unknown function identities.
@@ -43,10 +46,10 @@ def main() -> i64
 	let calls = prefix.append(IR.Call(2, 2, [1, 0], IR.NoTransfer())).append(IR.Call(3, 2, [1, 2], IR.NoTransfer())).append(IR.Return(3))
 	var input = module(calls, [i, f, i, i], good, table)
 	input.functions = input.functions.append(apply)
-	if IR.verify_module(input) != ""
+	if Layout.verify_module(input) != ""
 		return 11
-	let optimized = IR.specialize_callbacks(input)
-	if IR.verify_module(optimized) != "" or len(optimized.functions) != 4
+	let optimized = Callbacks.specialize_callbacks(input)
+	if Layout.verify_module(optimized) != "" or len(optimized.functions) != 4
 		return 12
 	let first: IR.Instruction = IR.Call(2, 3, [1, 0], IR.NoTransfer())
 	let second: IR.Instruction = IR.Call(3, 3, [1, 2], IR.NoTransfer())
@@ -58,31 +61,31 @@ def main() -> i64
 		return 14
 	# A managed signature still denotes a non-owning handle. The descriptor
 	# must refer only to earlier canonical type IDs, even when nested.
-	let text = IR.TYPE_STRING
-	let managed = IR.intern_function(table, [text], text)
+	let text = Types.TYPE_STRING
+	let managed = Types.intern_function(table, [text], text)
 	let mf = managed.id
-	if mf < 0 or IR.ownership_type(managed.table, mf) or IR.has_managed_children(managed.table, mf)
+	if mf < 0 or Types.ownership_type(managed.table, mf) or Types.has_managed_children(managed.table, mf)
 		return 15
-	if IR.intern_function(managed.table, [text], text).id != mf or IR.verify_types(managed.table) != ""
+	if Types.intern_function(managed.table, [text], text).id != mf or Types.verify_types(managed.table) != ""
 		return 16
 	var malformed = managed.table
 	malformed.entries[!mf].payload = mf
-	if IR.verify_types(malformed) == ""
+	if Types.verify_types(malformed) == ""
 		return 17
 	malformed = managed.table
 	malformed.entries[!mf].fields[!0].type = mf + 1
-	if IR.verify_types(malformed) == ""
+	if Types.verify_types(malformed) == ""
 		return 18
 	malformed = managed.table
 	malformed.entries[!mf].managed = true
-	if IR.verify_types(malformed) == ""
+	if Types.verify_types(malformed) == ""
 		return 19
 	let identity = IR.owned_function("text_identity", IR.plain_program([IR.Return(0)], 1, "", 0), [text], text, [text])
 	let invalid: Array[IR.Instruction] = [IR.StringConstant(0, "kept"), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0], IR.NoTransfer()), IR.Return(2)]
-	if IR.verify_module(module(invalid, [text, mf, i], identity, managed.table)) == ""
+	if Layout.verify_module(module(invalid, [text, mf, i], identity, managed.table)) == ""
 		return 20
 	let mismatch: Array[IR.Instruction] = [IR.Constant(0, 7), IR.FunctionRef(1, 1), IR.Invoke(2, [1, 0], IR.NoTransfer()), IR.Constant(3, 0), IR.Return(3)]
-	if IR.verify_module(module(mismatch, [i, mf, text, i], identity, managed.table)) == ""
+	if Layout.verify_module(module(mismatch, [i, mf, text, i], identity, managed.table)) == ""
 		return 21
 	# Dynamic Invoke may overwrite an owned operand. A result store must
 	# happen only after the argument has been used and the loan audit ends.
@@ -92,7 +95,7 @@ def main() -> i64
 	let entry: Array[IR.Instruction] = [IR.StringConstant(0, "changed"), IR.FunctionRef(1, 1), IR.FunctionRef(1, 1), IR.Call(2, 2, [1, 0], IR.NoTransfer()), IR.Output(2, IR.Text(), false), IR.Constant(3, 0), IR.Return(3)]
 	var dynamic_module = module(entry, [text, mf, text, i], callee, managed.table)
 	dynamic_module.functions = dynamic_module.functions.append(replace)
-	if IR.verify_module(dynamic_module) != ""
+	if Layout.verify_module(dynamic_module) != ""
 		return 22
 	let generated = Emit.emit_mode(dynamic_module, true, false, false, true, false)
 	if generated.error != ""

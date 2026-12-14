@@ -1,0 +1,158 @@
+import ir alias IR
+import mir_cfg alias CFG
+import mir_flow alias Effects
+import mir_ownership_analysis alias Loans
+import mir_ranges alias Ranges
+import types alias Types
+
+# Audit-only facts decoded from the final verified logical body, not from
+# emitted C. They remain independent of physical slot assignment.
+export rec LoanArgument(position: i64, slot: i64)
+
+export rec LoanSite(dst: i64, source: i64, path: Array[i64], target: i64, arguments: Array[LoanArgument])
+
+export rec LoanExit(source: i64, slot: i64)
+
+export rec LoanStep(reads: Array[i64], writes: Array[i64], exits: Array[LoanExit], site: LoanSite, next: i64, other: i64)
+
+export rec LoanAuditPlan(tracked: Array[bool], steps: Array[LoanStep], error: string)
+
+def loan_site(instruction: IR.Instruction, functions: Array[IR.CallSignature], types: Array[i64], table: Types.TypeTable) -> LoanSite
+	match instruction
+		IR.BorrowCopy(dst, source)
+			return LoanSite(dst, source, [], -1, [])
+		IR.BorrowField(dst, source, field)
+			return LoanSite(dst, source, [field], -1, [])
+		IR.BorrowPath(dst, source, path)
+			return LoanSite(dst, source, path, -1, [])
+		IR.Call(dst, target, arguments, takes)
+			var inputs = Array[LoanArgument]()
+			for position in 0..len(arguments)
+				if IR.borrow_owner(functions[!target].borrows, position) >= 0
+					inputs .= append(LoanArgument(position, arguments[!position]))
+			return LoanSite(-1, -1, [], target, inputs)
+		IR.Invoke(dst, arguments, takes)
+			# Dynamic dispatch selects the borrowed subset at runtime. Capture
+			# every nontransferred ownership-bearing operand at the caller, independently of C.
+			var inputs = Array[LoanArgument]()
+			for position in 1..len(arguments)
+				let slot = arguments[!position]
+				if Types.ownership_type(table, types[!slot]) and not IR.contains_slot(IR.taken_positions(takes), position)
+					inputs .= append(LoanArgument(position - 1, slot))
+			return LoanSite(-1, -1, [], -1, inputs)
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef
+			return LoanSite(-1, -1, [], -1, [])
+
+# Only used by explicit loan-audit emission. Do not retain or redecode full
+# flows in the ordinary compiler pipeline. Writes include untracked slots:
+# a different logical occupant may overwrite a tracked physical cell.
+export def loan_audit_plan(function: IR.Function, functions: Array[IR.CallSignature], table: Types.TypeTable) -> LoanAuditPlan
+	let body = function.body
+	var tracked = Array[bool]()
+	for slot in 0..body.slots
+		tracked .= append(false)
+	var any = false
+	for slot in 0..body.slots
+		let owner = IR.borrow_owner(function.borrows, slot)
+		if owner >= 0
+			tracked[!slot] = true
+			tracked[!owner] = true
+			any = true
+	var sites = Array[LoanSite]()
+	for instruction in body.instructions
+		let site = loan_site(instruction, functions, function.types, table)
+		for argument in site.arguments
+			tracked[!argument.slot] = true
+			any = true
+		sites .= append(site)
+	if not any
+		return LoanAuditPlan([], [], "")
+	let decoded = Effects.decode_body(body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return LoanAuditPlan([], [], decoded.error)
+	var exits = Array[Array[LoanExit]]()
+	for instruction in body.instructions
+		exits .= append([])
+	let lexical = body.lexical
+	if len(lexical.points) != 0
+		var starts = Array[Array[i64]]()
+		var ends = Array[Array[i64]]()
+		for point in 0..lexical.end + 1
+			starts .= append([])
+			ends .= append([])
+		for slot in 0..body.slots
+			if tracked[!slot]
+				let range = lexical.ranges[!slot]
+				starts[!range.start] = starts[!range.start].append(slot)
+				ends[!range.end] = ends[!range.end].append(slot)
+		let boundaries = Loans.LexicalBoundaries(starts, ends)
+		for pc in 0..len(decoded.flows)
+			let flow = decoded.flows[!pc]
+			for target in [flow.next, flow.other]
+				if target < 0 or target >= len(decoded.flows)
+					continue
+				for slot in Loans.scope_edge_slots(lexical, boundaries, lexical.points[!pc], lexical.points[!target])
+					exits[!target] = exits[!target].append(LoanExit(pc, slot))
+	# A consuming projection group can clear an early managed field before
+	# the final logical consume. Re-derive that proof from MIR/CFG, never
+	# from C. A reused physical cell may carry another slot's epoch, even
+	# though the group root itself has no loans. Invalidate conservatively
+	# in both the optimized and retain-reference paths.
+	let blocks = CFG.verification_boundaries(decoded, false)
+	let field_takes = Ranges.field_take_groups(function, decoded.flows, blocks, table)
+	let restores = Ranges.cell_restore_groups(function, decoded.flows, blocks, table)
+	var restore = 0
+	var group = 0
+	var steps = Array[LoanStep]()
+	for pc in 0..len(decoded.flows)
+		let flow = decoded.flows[!pc]
+		var reads = Array[i64]()
+		for operand in 0..flow.direct_inputs
+			let slot = Effects.slot_at(flow.inputs, operand)
+			if IR.borrow_owner(function.borrows, slot) >= 0 and not IR.contains_slot(reads, slot)
+				reads .= append(slot)
+		var writes = Array[i64]()
+		if flow.dst >= 0
+			writes .= append(flow.dst)
+		let mutated = Effects.mutation_slot(body.instructions[!pc])
+		if mutated >= 0 and not IR.contains_slot(writes, mutated)
+			writes .= append(mutated)
+		for operand in 0..Effects.slot_count(flow.consumed)
+			let slot = Effects.slot_at(flow.consumed, operand)
+			if not IR.contains_slot(writes, slot)
+				writes .= append(slot)
+		if group < len(field_takes) and pc >= field_takes[!group].end
+			group += 1
+		if group < len(field_takes) and pc >= field_takes[!group].first and pc + 1 < field_takes[!group].end
+			let projection = Ranges.range_op(body.instructions[!pc])
+			if IR.contains_slot(field_takes[!group].moved, projection.c) and not IR.contains_slot(writes, projection.a)
+				writes .= append(projection.a)
+		if restore < len(restores) and restores[!restore].first == pc
+			let root = restores[!restore].root
+			if not IR.contains_slot(writes, root)
+				writes .= append(root)
+			restore += 1
+		steps .= append(LoanStep(reads, writes, exits[!pc], sites[!pc], flow.next, flow.other))
+	return LoanAuditPlan(tracked, steps, "")
+
+# Audit-only logical effects. Deliberately do not consult liveness,
+# ownership intervals, or the physical allocator. A dense C reference
+# carries these facts for an independent native-storage occupancy check.
+export rec SlotAuditStep(dst: i64, reads: Array[i64], consumes: Array[i64], next: i64, other: i64, requires_empty: bool)
+
+export rec SlotAuditPlan(steps: Array[SlotAuditStep], error: string)
+
+export def slot_audit_plan(function: IR.Function, functions: Array[IR.CallSignature], table: Types.TypeTable) -> SlotAuditPlan
+	let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return SlotAuditPlan([], decoded.error)
+	var steps = Array[SlotAuditStep]()
+	for flow in decoded.flows
+		var reads = Array[i64]()
+		for i in 0..Effects.slot_count(flow.inputs)
+			reads .= append(Effects.slot_at(flow.inputs, i))
+		var consumes = Array[i64]()
+		for i in 0..Effects.slot_count(flow.consumed)
+			consumes .= append(Effects.slot_at(flow.consumed, i))
+		steps .= append(SlotAuditStep(flow.dst, reads, consumes, flow.next, flow.other, flow.requires_empty))
+	return SlotAuditPlan(steps, "")

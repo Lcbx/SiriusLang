@@ -1,44 +1,47 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 
 # A typed MIR fixture independently checks convention and projection inference.
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("text", t)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("text", t)])
 	let r = record.id
 	let types = [r, t, i]
 	let reader = IR.owned_function("reader", IR.plain_program([IR.ReadField(1, 0, 0, false), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0), [r], i, types)
 	let entry = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "value"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Call(2, 1, [1], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [], i, [t, r, i])
 	let raw = IR.plain_module([entry, reader], 0, record.table, "", 0)
-	let elaborated = IR.elaborate_ownership(raw)
-	let inferred = IR.infer_borrows(elaborated)
-	if IR.verify_module(inferred) != ""
+	let elaborated = Ownership.elaborate_ownership(raw)
+	let inferred = Ownership.infer_borrows(elaborated)
+	if Layout.verify_module(inferred) != ""
 		return 1
 	let borrowed = inferred.functions[!1]
 	if len(borrowed.borrows) != 3 or borrowed.borrows[!0] != 0 or borrowed.borrows[!1] != 0 or borrowed.borrows[!2] != -1
 		return 2
 	if IR.Instruction.index(borrowed.body.instructions[!0]) != IR.Instruction.index(IR.BorrowField)
 		return 3
-	let dropped = IR.drop_dead_values(inferred)
-	if IR.verify_module(dropped) != ""
+	let dropped = Ownership.drop_dead_values(inferred)
+	if Layout.verify_module(dropped) != ""
 		return 4
 	# Borrowed parameters must never be dropped or overwritten.
 	var bad = inferred
 	let drop_code: Array[IR.Instruction] = [IR.Drop(0), IR.Constant(2, 0), IR.ReturnTake(2, [])]
 	bad.functions[!1].body.instructions = drop_code
-	if IR.verify_module(bad) == ""
+	if Layout.verify_module(bad) == ""
 		return 5
 	# Owned root cannot be overwritten before its projection is read.
 	let bad_types = [t, r, t, i]
 	let bad_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.SetField(1, 0, 0, false), IR.StringLength(3, 2), IR.ReturnTake(3, [0, 1])]
 	let invalid = IR.Function("main", IR.plain_program(bad_code, 4, "", 0), [], i, bad_types, [-1, -1, 1, -1])
-	if IR.verify_module(IR.plain_module([invalid], 0, record.table, "", 0)) == ""
+	if Layout.verify_module(IR.plain_module([invalid], 0, record.table, "", 0)) == ""
 		return 6
 	# The owner must remain available, including after last-use rewriting.
 	var bad_life = invalid
 	let drop_owner: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Drop(1), IR.StringLength(3, 2), IR.ReturnTake(3, [0, 1])]
 	bad_life.body.instructions = drop_owner
-	if IR.verify_module(IR.plain_module([bad_life], 0, record.table, "", 0)) == ""
+	if Layout.verify_module(IR.plain_module([bad_life], 0, record.table, "", 0)) == ""
 		return 7
 	# Explicit owned-return transfer of a loan is invalid.
 	var bad_return = borrowed
@@ -46,11 +49,11 @@ def main() -> i64
 	let return_code: Array[IR.Instruction] = [IR.BorrowField(1, 0, 0), IR.ReturnTake(1, [])]
 	bad_return.body.instructions = return_code
 	let independent = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
-	if IR.verify_module(IR.plain_module([independent, bad_return], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
+	if Layout.verify_module(IR.plain_module([independent, bad_return], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
 		return 8
 	# The progressive rewrites must leave any caller-retained snapshots intact.
 	# Check both raw and elaborated bodies after borrow inference and last-use drops.
-	if IR.verify_module(raw) != "" or IR.verify_module(elaborated) != ""
+	if Layout.verify_module(raw) != "" or Layout.verify_module(elaborated) != ""
 		return 9
 	if len(raw.functions[!1].borrows) != 0 or len(elaborated.functions[!1].borrows) != 0
 		return 10
@@ -62,8 +65,8 @@ def main() -> i64
 	# later function even after successfully rewriting the first function.
 	var invalid_later = inferred
 	invalid_later.functions[!1].body.instructions = drop_code
-	if IR.drop_dead_values(invalid_later).error != "reader: consume of borrowed slot"
+	if Ownership.drop_dead_values(invalid_later).error != "reader: consume of borrowed slot"
 		return 13
-	if IR.verify_module(inferred) != ""
+	if Layout.verify_module(inferred) != ""
 		return 14
 	return 0

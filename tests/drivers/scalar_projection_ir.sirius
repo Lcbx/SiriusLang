@@ -1,4 +1,7 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
 
 # Find a projection without depending on the inserted drop/cleanup PCs.
 def position(f: IR.Function, dst: i64, input: i64, field: i64, take: bool) -> i64
@@ -8,18 +11,18 @@ def position(f: IR.Function, dst: i64, input: i64, field: i64, take: bool) -> i6
 			return pc
 	return -1
 
-def optimized(body: IR.Program, types: Array[i64], table: IR.TypeTable) -> IR.Module
-	let raw = IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, table, "", 0)
-	return IR.drop_dead_values(IR.elaborate_ownership(raw))
+def optimized(body: IR.Program, types: Array[i64], table: Types.TypeTable) -> IR.Module
+	let raw = IR.plain_module([IR.owned_function("main", body, [], Types.TYPE_I64, types)], 0, table, "", 0)
+	return Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
 
 def valid(module: IR.Module) -> bool
-	let error = IR.verify_module(module)
+	let error = Layout.verify_module(module)
 	if error != ""
 		print(error)
 		return false
 	return true
 
-def blocked(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable) -> bool
+def blocked(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable) -> bool
 	let result = optimized(IR.plain_program(code, len(types), "", 0), types, table)
 	if not valid(result)
 		return false
@@ -32,11 +35,11 @@ def blocked(code: Array[IR.Instruction], types: Array[i64], table: IR.TypeTable)
 	return managed >= 0 and scalar > managed
 
 def main() -> i64
-	let t = IR.TYPE_STRING
-	let i = IR.TYPE_I64
-	let record = IR.intern_record(IR.runtime_types(), [IR.RecordField("a", t), IR.RecordField("b", i)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("a", t), Types.RecordField("b", i)])
 	let r = record.id
-	let types = [t, i, r, t, i, i, IR.TYPE_BOOL, t]
+	let types = [t, i, r, t, i, i, Types.TYPE_BOOL, t]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.Constant(1, 11), IR.MakeRecord(2, r, [0, 1], IR.NoTransfer())]
 	let read: IR.Instruction = IR.ReadField(3, 2, 0, false)
 	let scalar: IR.Instruction = IR.ReadField(4, 2, 1, false)
@@ -57,8 +60,8 @@ def main() -> i64
 	for pc in 0..end
 		points = points.append(pc)
 	let raw = IR.plain_module([IR.owned_function("main", IR.Program(code, len(types), "", 0, IR.Lexical(ranges, points, end)), [], i, types)], 0, record.table, "", 0)
-	let elaborated = IR.elaborate_ownership(raw)
-	let positive = IR.drop_dead_values(elaborated)
+	let elaborated = Ownership.elaborate_ownership(raw)
+	let positive = Ownership.drop_dead_values(elaborated)
 	# The scheduling pass may consume its local pair, but not a retained
 	# elaborated input's original instructions or lexical coordinates.
 	let saved = elaborated.functions[!0]
@@ -95,7 +98,7 @@ def main() -> i64
 	# even when the scalar read moves. No consuming extraction is permitted.
 	let loan_code = prefix.append(IR.BorrowField(7, 2, 0)).append(read).append(scalar).append(IR.Output(7, IR.Text(), false)).append(IR.ReturnTake(4, [0, 2, 3]))
 	let loan_f = IR.Function("main", IR.plain_program(loan_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, -1, 2])
-	let loan = IR.drop_dead_values(IR.plain_module([loan_f], 0, record.table, "", 0))
+	let loan = Ownership.drop_dead_values(IR.plain_module([loan_f], 0, record.table, "", 0))
 	if not valid(loan) or position(loan.functions[!0], 3, 2, 0, false) < 0 or position(loan.functions[!0], 3, 2, 0, true) >= 0
 		return 9
 	return 0

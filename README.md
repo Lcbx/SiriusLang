@@ -76,7 +76,7 @@ Important gaps include MIR interpretation, multidimensional arrays, unconstraine
 | [`stdlib/`](stdlib/) | `Std.Functional` and historical modules awaiting porting |
 | [`docs/`](docs/) | Current implementation and tooling references |
 
-Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` / `ir.sirius` → `emit_c.sirius` → C11. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.
+Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` → `mir_pipeline.sirius` → `emit_c.sirius` → C11. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.
 
 ## Development and verification
 

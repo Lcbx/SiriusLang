@@ -1,4 +1,8 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import mir_pipeline alias Pipeline
+import types alias Types
 import lower alias Lower
 import parser alias Parser
 import semantic alias Semantic
@@ -23,18 +27,18 @@ def same_points(a: Array[i64], b: Array[i64]) -> bool
 # Empty clears at entry and branch targets may disappear, but an owning
 # predecessor at a join (including a loop backedge) must retain its clear.
 def compact_test() -> i64
-	let types = [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_I64]
+	let types = [Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_STRING, Types.TYPE_I64]
 	let code: Array[IR.Instruction] = [IR.Clear(2), IR.Constant(0, 0), IR.Branch(0, 5), IR.StringConstant(1, "live"), IR.Jump(5), IR.Clear(2), IR.Clear(2), IR.Clear(1), IR.Clear(1), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
 	let ranges = [IR.Lifetime(0, 11), IR.Lifetime(0, 11), IR.Lifetime(0, 11), IR.Lifetime(0, 11)]
 	let body = IR.Program(code, len(types), "", 42, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 11))
-	let module = IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
-	let old = IR.verify_emission_layout(module, true, true)
+	let module = IR.plain_module([IR.owned_function("main", body, [], Types.TYPE_I64, types)], 0, Types.runtime_types(), "", 0)
+	let old = Layout.verify_emission_layout(module, true, true)
 	if old.error != "" or not same_points(old.cleanups[!0].empty_clears, [0, 5, 6, 8])
 		print(old.error)
 		return 18
 	let expected: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Branch(0, 4), IR.StringConstant(1, "live"), IR.Jump(4), IR.Clear(1), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
 	for mode in 0..2
-		let result = IR.compact_emission_layout(module, mode == 1)
+		let result = Layout.compact_emission_layout(module, mode == 1)
 		if result.layout.error != ""
 			print(result.layout.error)
 			return 19
@@ -46,12 +50,12 @@ def compact_test() -> i64
 				return 21
 		if len(result.layout.cleanups[!0].empty_clears) != 0 or not same_points(result.layout.cleanups[!0].entry_zeros, [1])
 			return 22
-		if mode == 1 and (old.intervals[!0][!2].last <= 0 or result.layout.intervals[!0][!2] != IR.SlotInterval(0, 0))
+		if mode == 1 and (old.intervals[!0][!2].last <= 0 or result.layout.intervals[!0][!2] != Layout.SlotInterval(0, 0))
 			return 23
 	let loop: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Clear(1), IR.Clear(1), IR.Branch(0, 6), IR.StringConstant(1, "loop"), IR.Jump(1), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
 	let loop_body = IR.plain_program(loop, 3, "", 0)
-	let loop_module = IR.plain_module([IR.owned_function("main", loop_body, [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
-	let result = IR.compact_emission_layout(loop_module, true)
+	let loop_module = IR.plain_module([IR.owned_function("main", loop_body, [], Types.TYPE_I64, [Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_I64])], 0, Types.runtime_types(), "", 0)
+	let result = Layout.compact_emission_layout(loop_module, true)
 	if result.layout.error != ""
 		print(result.layout.error)
 		return 24
@@ -64,21 +68,21 @@ def compact_test() -> i64
 			return 25
 	var invalid = module
 	invalid.functions[!0].body.instructions[!0] = IR.Clear(0)
-	if IR.compact_emission_layout(invalid, true).layout.error == ""
+	if Layout.compact_emission_layout(invalid, true).layout.error == ""
 		return 26
 	return 0
 
 # Empty taken-edge trampolines can bypass their jump, while an inline
 # cleanup with a fallthrough predecessor still needs its control transfer.
 def compact_edges_test() -> i64
-	let types = [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_STRING, IR.TYPE_I64]
+	let types = [Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_STRING, Types.TYPE_I64]
 	let code: Array[IR.Instruction] = [IR.Clear(2), IR.Nop(), IR.Constant(0, 0), IR.Branch(0, 10), IR.StringConstant(1, "live"), IR.Clear(1), IR.Nop(), IR.Jump(8), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2]), IR.Nop(), IR.Clear(2), IR.Jump(8)]
 	let ranges = [IR.Lifetime(0, 13), IR.Lifetime(0, 13), IR.Lifetime(0, 13), IR.Lifetime(0, 13)]
 	let body = IR.Program(code, len(types), "", 42, IR.Lexical(ranges, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 13))
-	let module = IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, types)], 0, IR.runtime_types(), "", 0)
+	let module = IR.plain_module([IR.owned_function("main", body, [], Types.TYPE_I64, types)], 0, Types.runtime_types(), "", 0)
 	let expected: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Branch(0, 5), IR.StringConstant(1, "live"), IR.Clear(1), IR.Jump(5), IR.Constant(3, 0), IR.ReturnTake(3, [1, 2])]
 	for mode in 0..2
-		let result = IR.compact_emission_layout(module, mode == 1)
+		let result = Layout.compact_emission_layout(module, mode == 1)
 		if result.layout.error != ""
 			print(result.layout.error)
 			return 28
@@ -90,8 +94,8 @@ def compact_edges_test() -> i64
 				return 30
 	# A cycle containing only inert instructions must remain a cycle.
 	let cycle: Array[IR.Instruction] = [IR.Clear(1), IR.Constant(0, 0), IR.Branch(0, 5), IR.Nop(), IR.Jump(3), IR.Constant(2, 0), IR.ReturnTake(2, [1])]
-	let cycle_module = IR.plain_module([IR.owned_function("main", IR.plain_program(cycle, 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, IR.runtime_types(), "", 0)
-	let result = IR.compact_emission_layout(cycle_module, true)
+	let cycle_module = IR.plain_module([IR.owned_function("main", IR.plain_program(cycle, 3, "", 0), [], Types.TYPE_I64, [Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_I64])], 0, Types.runtime_types(), "", 0)
+	let result = Layout.compact_emission_layout(cycle_module, true)
 	if result.layout.error != ""
 		print(result.layout.error)
 		return 31
@@ -113,17 +117,17 @@ def main() -> i64
 	let edge_error = compact_edges_test()
 	if edge_error != 0
 		return edge_error
-	let i = IR.TYPE_I64
-	let t = IR.TYPE_STRING
-	let b = IR.TYPE_BOOL
+	let i = Types.TYPE_I64
+	let t = Types.TYPE_STRING
+	let b = Types.TYPE_BOOL
 	let types = [b, t, t, i]
 	let code: Array[IR.Instruction] = [IR.Constant(0, 0), IR.StringConstant(1, "first"), IR.Branch(0, 5), IR.Output(1, IR.Text(), false), IR.Jump(6), IR.StringConstant(2, "second"), IR.Constant(3, 0), IR.Return(3)]
 	let ranges = [IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(5, 6), IR.Lifetime(6, 8)]
 	let points = [0, 1, 2, 3, 4, 5, 6, 7]
 	let body = IR.Program(code, len(types), "", 17, IR.Lexical(ranges, points, 8))
-	let raw = IR.plain_module([IR.owned_function("main", body, [], i, types)], 0, IR.runtime_types(), "", 0)
-	let scoped = IR.drop_lexical_values(IR.elaborate_ownership(raw))
-	let error = IR.verify_module(scoped)
+	let raw = IR.plain_module([IR.owned_function("main", body, [], i, types)], 0, Types.runtime_types(), "", 0)
+	let scoped = Ownership.drop_lexical_values(Ownership.elaborate_ownership(raw))
+	let error = Layout.verify_module(scoped)
 	if error != ""
 		print(error)
 		return 1
@@ -137,19 +141,19 @@ def main() -> i64
 			return 2
 	var invalid = raw
 	invalid.functions[!0].body.lexical.ranges[!1] = IR.Lifetime(1, 3)
-	if IR.verify_module(invalid) != "main: input outside lexical lifetime"
+	if Layout.verify_module(invalid) != "main: input outside lexical lifetime"
 		return 3
 	invalid = raw
 	invalid.functions[!0].body.lexical.points = [0]
-	if IR.verify_module(invalid) != "main: invalid lexical metadata shape"
+	if Layout.verify_module(invalid) != "main: invalid lexical metadata shape"
 		return 4
 	# Inspect source lowering independently of C output. Parameter, nested
 	# shadows, loop header, per-iteration binder and unreachable markers.
 	let source = "def work(p: string) -> i64\n\tlet outer = p\n\tfor item in [p]\n\t\tlet outer = item\n\t\tif true\n\t\t\tlet inner = outer\n\t\t\tcontinue\n\t\tprint(outer)\n\tprint(outer)\n\treturn 0\ndef main() -> i64\n\treturn work(\"hello\")\n"
 	let parsed = Parser.parse(source)
 	let lowered = Lower.lower(source)
-	if IR.verify_module(lowered) != ""
-		print(IR.verify_module(lowered))
+	if Layout.verify_module(lowered) != ""
+		print(Layout.verify_module(lowered))
 		return 5
 	let f = lowered.functions[!0]
 	let syntax = parsed.functions[!0]
@@ -191,7 +195,7 @@ def main() -> i64
 	var expected_types = Array[i64]()
 	for id in syntax.start..syntax.end
 		let type = checked.types[!id]
-		if type == IR.NO_TYPE
+		if type == Types.NO_TYPE
 			source_slots = source_slots.append(-1)
 		else
 			source_slots = source_slots.append(len(expected_types))
@@ -209,23 +213,23 @@ def main() -> i64
 		return 8
 	if not IR.lexical_exit(lexical.ranges[!source_slots[!inner - syntax.start]], next, step) or not IR.lexical_exit(lexical.ranges[!source_slots[!shadow - syntax.start]], next, step) or IR.lexical_exit(lexical.ranges[!source_slots[!outer - syntax.start]], next, step)
 		return 9
-	let owned = IR.elaborate_ownership(lowered)
-	let early = IR.drop_dead_values(owned)
-	if IR.verify_module(early) != "" or not same_ranges(early.functions[!0].body.lexical.ranges, owned.functions[!0].body.lexical.ranges)
+	let owned = Ownership.elaborate_ownership(lowered)
+	let early = Ownership.drop_dead_values(owned)
+	if Layout.verify_module(early) != "" or not same_ranges(early.functions[!0].body.lexical.ranges, owned.functions[!0].body.lexical.ranges)
 		return 10
-	let scoped_source = IR.drop_lexical_values(owned)
-	if IR.verify_module(scoped_source) != ""
-		print(IR.verify_module(scoped_source))
+	let scoped_source = Ownership.drop_lexical_values(owned)
+	if Layout.verify_module(scoped_source) != ""
+		print(Layout.verify_module(scoped_source))
 		return 11
 	# Both passes must run; compare their uncompressed result with the
 	# final prepared body, which removes at least the proven-empty clears.
-	let before = IR.drop_dead_values(IR.infer_borrows(scoped))
-	let before_layout = IR.verify_emission_layout(before, false, true)
+	let before = Ownership.drop_dead_values(Ownership.infer_borrows(scoped))
+	let before_layout = Layout.verify_emission_layout(before, false, true)
 	if before_layout.error != "" or len(before_layout.cleanups[!0].empty_clears) == 0
 		return 27
 	for mode in 0..2
-		let combined = IR.prepare_emission(raw, true, true, mode == 1)
-		if combined.layout.error != "" or IR.verify_module(combined.module) != ""
+		let combined = Pipeline.prepare_emission(raw, true, true, mode == 1)
+		if combined.layout.error != "" or Layout.verify_module(combined.module) != ""
 			print(combined.layout.error)
 			return 14
 		var drops = 0
@@ -234,8 +238,8 @@ def main() -> i64
 				drops += 1
 		if drops == 0 or len(combined.layout.cleanups[!0].empty_clears) != 0 or len(combined.module.functions[!0].body.instructions) > len(before.functions[!0].body.instructions) - len(before_layout.cleanups[!0].empty_clears)
 			return 15
-		let prepared = IR.prepare_emission(lowered, true, true, mode == 1)
-		if prepared.layout.error != "" or IR.verify_module(prepared.module) != ""
+		let prepared = Pipeline.prepare_emission(lowered, true, true, mode == 1)
+		if prepared.layout.error != "" or Layout.verify_module(prepared.module) != ""
 			print(prepared.layout.error)
 			return 16
 		if IR.borrow_owner(prepared.module.functions[!0].borrows, 0) != 0
@@ -243,7 +247,7 @@ def main() -> i64
 		# Compaction changes PCs and edges. Compare the reused partition's
 		# interval envelopes with a fresh layout of the compacted MIR.
 		if mode == 1
-			let fresh = IR.verify_module_layout(prepared.module, true)
+			let fresh = Layout.verify_module_layout(prepared.module, true)
 			if fresh.error != "" or len(fresh.intervals) != len(prepared.layout.intervals)
 				return 34
 			for id in 0..len(fresh.intervals)

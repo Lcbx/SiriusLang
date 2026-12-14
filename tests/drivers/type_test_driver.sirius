@@ -1,21 +1,25 @@
 import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import mir_pipeline alias Pipeline
+import types alias Types
 import emit_c alias Emit
 
-def entry(table: IR.TypeTable) -> IR.Module
+def entry(table: Types.TypeTable) -> IR.Module
 	let body = IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0)
-	return IR.plain_module([IR.owned_function("main", body, [], IR.TYPE_I64, [IR.TYPE_I64])], 0, table, "", 0)
+	return IR.plain_module([IR.owned_function("main", body, [], Types.TYPE_I64, [Types.TYPE_I64])], 0, table, "", 0)
 
-def typed_case(table: IR.TypeTable, code: Array[IR.Instruction], types: Array[i64], expected: string) -> bool
-	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], IR.TYPE_I64, types)
-	return IR.verify_module(IR.plain_module([function], 0, table, "", 0)) == expected
+def typed_case(table: Types.TypeTable, code: Array[IR.Instruction], types: Array[i64], expected: string) -> bool
+	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
+	return Layout.verify_module(IR.plain_module([function], 0, table, "", 0)) == expected
 
 # The decoder checks exact IDs without building a second type array. The
 # static definition check must still reject undefined reads in dead code.
 def decoded_types() -> bool
-	let i = IR.TYPE_I64
-	let b = IR.TYPE_BOOL
-	let t = IR.TYPE_STRING
-	let table = IR.runtime_types()
+	let i = Types.TYPE_I64
+	let b = Types.TYPE_BOOL
+	let t = Types.TYPE_STRING
+	let table = Types.runtime_types()
 	let mismatch = "main: slot type mismatch"
 	let undefined = "main: undefined input slot"
 	let prefix: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Return(0)]
@@ -25,9 +29,9 @@ def decoded_types() -> bool
 		return false
 	if not typed_case(table, prefix.append(IR.Output(0, IR.Boolean(), false)), [i], mismatch)
 		return false
-	if not typed_case(table, prefix, [i, IR.NO_TYPE], "")
+	if not typed_case(table, prefix, [i, Types.NO_TYPE], "")
 		return false
-	if not typed_case(table, prefix.append(IR.Output(1, IR.Integer(), false)), [i, IR.NO_TYPE], mismatch)
+	if not typed_case(table, prefix.append(IR.Output(1, IR.Integer(), false)), [i, Types.NO_TYPE], mismatch)
 		return false
 	var types = Array[i64]()
 	for slot in 0..130
@@ -36,8 +40,8 @@ def decoded_types() -> bool
 		return false
 	if not typed_case(table, [IR.Constant(63, 1), IR.Add(127, 63, 64), IR.Return(127)], types, undefined)
 		return false
-	let array = IR.find_array(table, i)
-	let record = IR.intern_record(table, [IR.RecordField("a", i), IR.RecordField("b", i), IR.RecordField("c", i), IR.RecordField("d", b)])
+	let array = Types.find_array(table, i)
+	let record = Types.intern_record(table, [Types.RecordField("a", i), Types.RecordField("b", i), Types.RecordField("c", i), Types.RecordField("d", b)])
 	let init: Array[IR.Instruction] = [IR.Constant(0, 0), IR.Constant(1, 1)]
 	let array_types = [i, b, array]
 	if not typed_case(record.table, init.append(IR.MakeArray(2, [0, 0, 0, 1], IR.NoTransfer())).append(IR.Return(0)), array_types, mismatch)
@@ -57,134 +61,134 @@ def decoded_types() -> bool
 	let main_types = [i, b]
 	let good_call = IR.owned_function("main", IR.plain_program(init.append(IR.Call(0, 1, [0, 0, 0, 1], IR.NoTransfer())).append(IR.Return(0)), 2, "", 0), [], i, main_types)
 	let bad_call = IR.owned_function("main", IR.plain_program(init.append(IR.Call(0, 1, [0, 0, 0, 0], IR.NoTransfer())).append(IR.Return(0)), 2, "", 0), [], i, main_types)
-	if IR.verify_module(IR.plain_module([good_call, helper], 0, table, "", 0)) != "" or IR.verify_module(IR.plain_module([bad_call, helper], 0, table, "", 0)) != mismatch
+	if Layout.verify_module(IR.plain_module([good_call, helper], 0, table, "", 0)) != "" or Layout.verify_module(IR.plain_module([bad_call, helper], 0, table, "", 0)) != mismatch
 		return false
 	# The admissibility proof comes from verify_types, not from slot uses.
 	var corrupt = record.table
 	corrupt.entries[!array].payload = record.id
-	if IR.verify_module(entry(corrupt)) != "invalid array element type"
+	if Layout.verify_module(entry(corrupt)) != "invalid array element type"
 		return false
 	corrupt = record.table
 	corrupt.entries[!record.id].fields[!0].type = record.id
-	if IR.verify_module(entry(corrupt)) != "noncanonical record fields"
+	if Layout.verify_module(entry(corrupt)) != "noncanonical record fields"
 		return false
 	# A missing result descriptor is not a valid use of a NO_TYPE hole.
 	let missing: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Return(1)]
-	return typed_case(IR.initial_types(), missing, [t, i, IR.NO_TYPE], "main: invalid instruction type")
+	return typed_case(Types.initial_types(), missing, [t, i, Types.NO_TYPE], "main: invalid instruction type")
 
 # Managed-child facts are derived from canonical earlier descriptors, not
 # from the outer aggregate kind. Ownership tracking is a separate property.
 def managed_facts() -> bool
-	let base = IR.initial_types()
-	let empty = IR.intern_record(base, [])
-	let scalar = IR.intern_record(empty.table, [IR.RecordField("x", IR.TYPE_I64)])
-	let text = IR.intern_record(scalar.table, [IR.RecordField("text", IR.TYPE_STRING)])
-	let enumeration = IR.intern_enum(text.table, ["A", "B"])
-	let flat = IR.intern_union(enumeration.table, [IR.RecordField("A", empty.id), IR.RecordField("B", scalar.id)])
-	let managed = IR.intern_union(flat.table, [IR.RecordField("A", scalar.id), IR.RecordField("B", text.id)])
-	let none = IR.intern_optional(managed.table, flat.id)
-	let some = IR.intern_optional(none.table, managed.id)
-	let array = IR.intern_array(some.table, IR.TYPE_I64)
-	let dict = IR.intern_dict(array.table, IR.TYPE_I64, scalar.id)
+	let base = Types.initial_types()
+	let empty = Types.intern_record(base, [])
+	let scalar = Types.intern_record(empty.table, [Types.RecordField("x", Types.TYPE_I64)])
+	let text = Types.intern_record(scalar.table, [Types.RecordField("text", Types.TYPE_STRING)])
+	let enumeration = Types.intern_enum(text.table, ["A", "B"])
+	let flat = Types.intern_union(enumeration.table, [Types.RecordField("A", empty.id), Types.RecordField("B", scalar.id)])
+	let managed = Types.intern_union(flat.table, [Types.RecordField("A", scalar.id), Types.RecordField("B", text.id)])
+	let none = Types.intern_optional(managed.table, flat.id)
+	let some = Types.intern_optional(none.table, managed.id)
+	let array = Types.intern_array(some.table, Types.TYPE_I64)
+	let dict = Types.intern_dict(array.table, Types.TYPE_I64, scalar.id)
 	let table = dict.table
-	for type in [IR.TYPE_I64, IR.TYPE_BOOL, empty.id, scalar.id, enumeration.id, flat.id, none.id]
-		if IR.has_managed_children(table, type)
+	for type in [Types.TYPE_I64, Types.TYPE_BOOL, empty.id, scalar.id, enumeration.id, flat.id, none.id]
+		if Types.has_managed_children(table, type)
 			return false
-	for type in [IR.TYPE_STRING, text.id, managed.id, some.id, array.id, dict.id]
-		if not IR.has_managed_children(table, type) or not IR.ownership_type(table, type)
+	for type in [Types.TYPE_STRING, text.id, managed.id, some.id, array.id, dict.id]
+		if not Types.has_managed_children(table, type) or not Types.ownership_type(table, type)
 			return false
 	for type in [empty.id, scalar.id, flat.id, none.id]
-		if not IR.ownership_type(table, type)
+		if not Types.ownership_type(table, type)
 			return false
-	if IR.ownership_type(table, enumeration.id) or IR.has_managed_children(table, IR.NO_TYPE) or IR.has_managed_children(table, len(table.entries))
+	if Types.ownership_type(table, enumeration.id) or Types.has_managed_children(table, Types.NO_TYPE) or Types.has_managed_children(table, len(table.entries))
 		return false
 	# A diamond of trivial aggregates must not require exponential recursion.
 	var deep = scalar.id
 	var nested = table
 	for level in 0..24
-		let record = IR.intern_record(nested, [IR.RecordField("left", deep), IR.RecordField("right", deep)])
+		let record = Types.intern_record(nested, [Types.RecordField("left", deep), Types.RecordField("right", deep)])
 		deep = record.id
 		nested = record.table
-	if IR.has_managed_children(nested, deep) or IR.verify_types(nested) != "" or IR.verify_types(table) != ""
+	if Types.has_managed_children(nested, deep) or Types.verify_types(nested) != "" or Types.verify_types(table) != ""
 		return false
 	# Reject corrupted facts even when no instruction references the type.
 	for type in [empty.id, scalar.id, enumeration.id, flat.id, none.id, text.id, managed.id, some.id, array.id, dict.id]
 		var corrupt = table
 		corrupt.entries[!type].managed = not corrupt.entries[!type].managed
-		if IR.verify_module(entry(corrupt)) != "invalid managed type fact" or Emit.emit(entry(corrupt)).error != "invalid managed type fact"
+		if Layout.verify_module(entry(corrupt)) != "invalid managed type fact" or Emit.emit(entry(corrupt)).error != "invalid managed type fact"
 			return false
 	var corrupt = table
-	corrupt.entries[!IR.TYPE_STRING].managed = false
-	return IR.verify_types(corrupt) == "invalid primitive descriptor" and IR.verify_types(table) == ""
+	corrupt.entries[!Types.TYPE_STRING].managed = false
+	return Types.verify_types(corrupt) == "invalid primitive descriptor" and Types.verify_types(table) == ""
 
 # Preparation validates a type table exactly at the external boundary. A
 # caller may edit its value afterwards; standalone passes must revalidate it.
 def preparation_boundary() -> bool
-	let array = IR.intern_array(IR.initial_types(), IR.TYPE_I64)
+	let array = Types.intern_array(Types.initial_types(), Types.TYPE_I64)
 	let raw = entry(array.table)
 	for mode in 0..6
 		let early = mode == 0 or mode >= 3
 		let scope = mode == 2 or mode >= 4
 		let reuse = mode == 3 or mode == 5
-		let prepared = IR.prepare_emission(raw, early, scope, reuse)
-		if prepared.layout.error != "" or IR.verify_module(prepared.module) != "" or prepared.module.type_table != raw.type_table
+		let prepared = Pipeline.prepare_emission(raw, early, scope, reuse)
+		if prepared.layout.error != "" or Layout.verify_module(prepared.module) != "" or prepared.module.type_table != raw.type_table
 			return false
 		var corrupt = prepared.module
 		corrupt.type_table.entries[!array.id].managed = false
 		let expected = "invalid managed type fact"
-		if IR.verify_emission_layout(corrupt, true, true).error != expected or IR.infer_borrows(corrupt).error != expected or IR.drop_dead_values(corrupt).error != expected or IR.drop_lexical_values(corrupt).error != expected
+		if Layout.verify_emission_layout(corrupt, true, true).error != expected or Ownership.infer_borrows(corrupt).error != expected or Ownership.drop_dead_values(corrupt).error != expected or Ownership.drop_lexical_values(corrupt).error != expected
 			return false
-		if IR.prepare_emission(corrupt, early, scope, reuse).layout.error != expected
+		if Pipeline.prepare_emission(corrupt, early, scope, reuse).layout.error != expected
 			return false
-		if IR.verify_module(prepared.module) != ""
+		if Layout.verify_module(prepared.module) != ""
 			return false
 	# Invalid raw bodies must still be rejected before ownership elaboration.
-	let bad = IR.owned_function("main", IR.plain_program([IR.Return(0)], 1, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64])
+	let bad = IR.owned_function("main", IR.plain_program([IR.Return(0)], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let invalid = IR.plain_module([bad], 0, array.table, "", 7)
-	return IR.prepare_emission(invalid, true, false, false).layout.error == IR.verify_module(invalid) and IR.verify_module(invalid) != ""
+	return Pipeline.prepare_emission(invalid, true, false, false).layout.error == Layout.verify_module(invalid) and Layout.verify_module(invalid) != ""
 
 # Physical columns must be canonical, ordered, earlier ordinary array IDs.
 # Identical physical fields do not make a record interchangeable with SoA.
 def soa_descriptors() -> bool
-	let row = IR.intern_record(IR.initial_types(), [IR.RecordField("text", IR.TYPE_STRING), IR.RecordField("id", IR.TYPE_I64)])
-	let soa = IR.intern_soa(row.table, row.id)
-	let fields = IR.storage_fields(soa.table, soa.id)
-	let record = IR.intern_record(soa.table, fields)
+	let row = Types.intern_record(Types.initial_types(), [Types.RecordField("text", Types.TYPE_STRING), Types.RecordField("id", Types.TYPE_I64)])
+	let soa = Types.intern_soa(row.table, row.id)
+	let fields = Types.storage_fields(soa.table, soa.id)
+	let record = Types.intern_record(soa.table, fields)
 	let table = record.table
-	let record_fields = IR.storage_fields(table, record.id)
-	if IR.verify_types(table) != "" or not IR.runtime_type(table, soa.id)
+	let record_fields = Types.storage_fields(table, record.id)
+	if Types.verify_types(table) != "" or not Types.runtime_type(table, soa.id)
 		return false
-	if IR.is_array(table, soa.id) or IR.array_element(table, soa.id) != IR.NO_TYPE or not IR.is_row_collection(table, soa.id) or IR.soa_row_type(table, soa.id) != row.id or IR.row_collection_element(table, soa.id) != row.id
+	if Types.is_array(table, soa.id) or Types.array_element(table, soa.id) != Types.NO_TYPE or not Types.is_row_collection(table, soa.id) or Types.soa_row_type(table, soa.id) != row.id or Types.row_collection_element(table, soa.id) != row.id
 		return false
-	if IR.is_record(table, soa.id) or IR.compatible(table, soa.id, record.id) or IR.can_rewrap(table, record.id, soa.id)
+	if Types.is_record(table, soa.id) or Types.compatible(table, soa.id, record.id) or Types.can_rewrap(table, record.id, soa.id)
 		return false
-	if IR.intern_soa(table, row.id).id != soa.id
+	if Types.intern_soa(table, row.id).id != soa.id
 		return false
-	if len(fields) != 2 or len(table.entries[!soa.id].fields) != 2 or len(record_fields) != 2 or IR.storage_field_index(table, soa.id, "id") != 0 or IR.storage_field_index(table, soa.id, "missing") != -1 or IR.field_index(table, soa.id, "id") != -1
+	if len(fields) != 2 or len(table.entries[!soa.id].fields) != 2 or len(record_fields) != 2 or Types.storage_field_index(table, soa.id, "id") != 0 or Types.storage_field_index(table, soa.id, "missing") != -1 or Types.field_index(table, soa.id, "id") != -1
 		return false
 	for i in 0..len(fields)
 		if fields[!i] != table.entries[!soa.id].fields[!i] or fields[!i] != record_fields[!i]
 			return false
-		if not IR.is_array(table, fields[!i].type) or IR.array_element(table, fields[!i].type) != IR.soa_field_type(table, soa.id, i)
+		if not Types.is_array(table, fields[!i].type) or Types.array_element(table, fields[!i].type) != Types.soa_field_type(table, soa.id, i)
 			return false
-	let nested = IR.intern_array(table, soa.id)
-	if not IR.is_array(nested.table, nested.id) or IR.array_element(nested.table, nested.id) != soa.id or IR.verify_types(nested.table) != ""
+	let nested = Types.intern_array(table, soa.id)
+	if not Types.is_array(nested.table, nested.id) or Types.array_element(nested.table, nested.id) != soa.id or Types.verify_types(nested.table) != ""
 		return false
 	for mode in 0..6
 		var corrupt = table
 		if mode == 0
-			corrupt.entries[!soa.id].fields = Array[IR.RecordField]()
+			corrupt.entries[!soa.id].fields = Array[Types.RecordField]()
 		elif mode == 1
 			corrupt.entries[!soa.id].fields[!0].name = "wrong"
 		elif mode == 2
 			corrupt.entries[!soa.id].fields[!0].type = fields[!1].type
 		elif mode == 3
-			corrupt.entries[!soa.id].fields[!0].type = IR.TYPE_I64
+			corrupt.entries[!soa.id].fields[!0].type = Types.TYPE_I64
 		elif mode == 4
 			corrupt.entries[!soa.id].fields[!0].type = soa.id
 		else
 			corrupt.entries[!soa.id].fields[!0].type = -1
-		if IR.verify_types(corrupt) != "invalid SoA column fields"
+		if Types.verify_types(corrupt) != "invalid SoA column fields"
 			return false
 	return true
 
@@ -197,131 +201,131 @@ def main() -> i64
 		return 39
 	if not decoded_types()
 		return 38
-	let original = IR.initial_types()
-	if IR.verify_types(original) != "" or IR.verify_module(entry(original)) != ""
+	let original = Types.initial_types()
+	if Types.verify_types(original) != "" or Layout.verify_module(entry(original)) != ""
 		return 1
-	let boolean = IR.intern_optional(original, IR.TYPE_BOOL)
-	let integer = IR.intern_optional(boolean.table, IR.TYPE_I64)
-	let text = IR.intern_optional(integer.table, IR.TYPE_STRING)
-	let nested = IR.intern_optional(text.table, integer.id)
-	let repeated = IR.intern_optional(nested.table, IR.TYPE_I64)
+	let boolean = Types.intern_optional(original, Types.TYPE_BOOL)
+	let integer = Types.intern_optional(boolean.table, Types.TYPE_I64)
+	let text = Types.intern_optional(integer.table, Types.TYPE_STRING)
+	let nested = Types.intern_optional(text.table, integer.id)
+	let repeated = Types.intern_optional(nested.table, Types.TYPE_I64)
 	if repeated.id != integer.id or len(repeated.table.entries) != len(nested.table.entries)
 		return 2
-	if IR.optional_payload(nested.table, nested.id) != integer.id
+	if Types.optional_payload(nested.table, nested.id) != integer.id
 		return 3
-	if IR.optional_payload(nested.table, integer.id) != IR.TYPE_I64
+	if Types.optional_payload(nested.table, integer.id) != Types.TYPE_I64
 		return 4
-	if IR.optional_payload(nested.table, text.id) != IR.TYPE_STRING or IR.optional_payload(nested.table, boolean.id) != IR.TYPE_BOOL
+	if Types.optional_payload(nested.table, text.id) != Types.TYPE_STRING or Types.optional_payload(nested.table, boolean.id) != Types.TYPE_BOOL
 		return 5
-	if IR.optional_payload(nested.table, IR.TYPE_I64) != IR.NO_TYPE or IR.is_optional(nested.table, IR.NO_TYPE)
+	if Types.optional_payload(nested.table, Types.TYPE_I64) != Types.NO_TYPE or Types.is_optional(nested.table, Types.NO_TYPE)
 		return 6
-	if IR.verify_types(nested.table) != "" or IR.verify_module(entry(nested.table)) != ""
+	if Types.verify_types(nested.table) != "" or Layout.verify_module(entry(nested.table)) != ""
 		return 7
 	# Interning and later cache updates must preserve earlier table snapshots.
-	if len(original.entries) != len(IR.initial_types().entries) or len(original.optionals) != 0
+	if len(original.entries) != len(Types.initial_types().entries) or len(original.optionals) != 0
 		return 8
-	if IR.find_optional(boolean.table, IR.TYPE_I64) != IR.NO_TYPE
+	if Types.find_optional(boolean.table, Types.TYPE_I64) != Types.NO_TYPE
 		return 9
-	if IR.intern_optional(original, IR.NO_TYPE).id != IR.NO_TYPE or IR.intern_optional(original, len(original.entries)).id != IR.NO_TYPE
+	if Types.intern_optional(original, Types.NO_TYPE).id != Types.NO_TYPE or Types.intern_optional(original, len(original.entries)).id != Types.NO_TYPE
 		return 10
-	let again = IR.intern_optional(nested.table, integer.id)
+	let again = Types.intern_optional(nested.table, integer.id)
 	if again.id != nested.id or len(again.table.entries) != len(nested.table.entries)
 		return 11
 	var corrupt = integer.table
 	corrupt.entries[!integer.id].payload = integer.id
-	if IR.verify_module(entry(corrupt)) != "invalid optional payload type"
+	if Layout.verify_module(entry(corrupt)) != "invalid optional payload type"
 		return 12
 	corrupt = integer.table
 	corrupt.entries[!integer.id].payload = len(corrupt.entries)
-	if IR.verify_module(entry(corrupt)) != "invalid optional payload type"
+	if Layout.verify_module(entry(corrupt)) != "invalid optional payload type"
 		return 13
 	corrupt = integer.table
-	corrupt.entries[!integer.id].payload = IR.NO_TYPE
-	if IR.verify_module(entry(corrupt)) != "invalid optional payload type"
+	corrupt.entries[!integer.id].payload = Types.NO_TYPE
+	if Layout.verify_module(entry(corrupt)) != "invalid optional payload type"
 		return 14
 	corrupt = integer.table
-	corrupt.optionals = corrupt.optionals.insert(IR.TYPE_I64, boolean.id)
-	if IR.verify_module(entry(corrupt)) != "noncanonical optional type"
+	corrupt.optionals = corrupt.optionals.insert(Types.TYPE_I64, boolean.id)
+	if Layout.verify_module(entry(corrupt)) != "noncanonical optional type"
 		return 15
 	corrupt = integer.table
 	corrupt.entries = corrupt.entries.append(corrupt.entries[!integer.id])
-	corrupt.optionals = corrupt.optionals.insert(IR.TYPE_STRING, len(corrupt.entries) - 1)
-	if IR.verify_module(entry(corrupt)) != "noncanonical optional type"
+	corrupt.optionals = corrupt.optionals.insert(Types.TYPE_STRING, len(corrupt.entries) - 1)
+	if Layout.verify_module(entry(corrupt)) != "noncanonical optional type"
 		return 16
 	corrupt = integer.table
-	corrupt.entries[!IR.TYPE_I64].payload = IR.TYPE_I64
-	if IR.verify_module(entry(corrupt)) != "invalid primitive descriptor"
+	corrupt.entries[!Types.TYPE_I64].payload = Types.TYPE_I64
+	if Layout.verify_module(entry(corrupt)) != "invalid primitive descriptor"
 		return 17
 	corrupt = integer.table
-	corrupt.optionals = corrupt.optionals.insert(IR.TYPE_STRING, integer.id)
-	if IR.verify_module(entry(corrupt)) != "invalid optional type cache"
+	corrupt.optionals = corrupt.optionals.insert(Types.TYPE_STRING, integer.id)
+	if Layout.verify_module(entry(corrupt)) != "invalid optional type cache"
 		return 18
 	# Executable optionals now include scalar, managed and nested payload types.
 	var unsupported = entry(nested.table)
 	unsupported.functions = unsupported.functions.append(IR.owned_function("unused", IR.plain_program([IR.Return(0)], 1, "", 0), [boolean.id], boolean.id, [boolean.id]))
-	if IR.verify_module(unsupported) != ""
+	if Layout.verify_module(unsupported) != ""
 		return 19
 	unsupported.functions[!1].parameters = [nested.id]
 	unsupported.functions[!1].result = nested.id
 	unsupported.functions[!1].types = [nested.id]
-	if IR.verify_module(unsupported) != ""
+	if Layout.verify_module(unsupported) != ""
 		return 20
-	if IR.verify_module(entry(IR.TypeTable([], Dict[i64, i64](), Dict[string, i64]()))) != "missing primitive types"
+	if Layout.verify_module(entry(Types.TypeTable([], Dict[i64, i64](), Dict[string, i64](), Dict[i64, i64]()))) != "missing primitive types"
 		return 24
 	# Explicit construction is type-checked at the IR boundary too.
-	let made = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, 0, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_I64, integer.id, IR.TYPE_I64])
-	if IR.verify_module(IR.plain_module([made], 0, integer.table, "", 0)) != ""
+	let made = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, 0, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64, integer.id, Types.TYPE_I64])
+	if Layout.verify_module(IR.plain_module([made], 0, integer.table, "", 0)) != ""
 		return 25
-	let bad_dest = IR.owned_function("main", made.body, [], IR.TYPE_I64, [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_I64])
-	if IR.verify_module(IR.plain_module([bad_dest], 0, integer.table, "", 0)) != "main: optional constructor requires optional destination"
+	let bad_dest = IR.owned_function("main", made.body, [], Types.TYPE_I64, [Types.TYPE_I64, Types.TYPE_I64, Types.TYPE_I64])
+	if Layout.verify_module(IR.plain_module([bad_dest], 0, integer.table, "", 0)) != "main: optional constructor requires optional destination"
 		return 26
-	let bad_slot = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, -2, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, made.types)
-	if IR.verify_module(IR.plain_module([bad_slot], 0, integer.table, "", 0)) != "main: invalid optional payload slot"
+	let bad_slot = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, -2, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], Types.TYPE_I64, made.types)
+	if Layout.verify_module(IR.plain_module([bad_slot], 0, integer.table, "", 0)) != "main: invalid optional payload slot"
 		return 27
-	let uninitialized = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, 2, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, made.types)
-	if IR.verify_module(IR.plain_module([uninitialized], 0, integer.table, "", 0)) != "main: undefined input slot"
+	let uninitialized = IR.owned_function("main", IR.plain_program([IR.Constant(0, 7), IR.MakeOptional(1, 2, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], Types.TYPE_I64, made.types)
+	if Layout.verify_module(IR.plain_module([uninitialized], 0, integer.table, "", 0)) != "main: undefined input slot"
 		return 28
-	let bad_type = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "x"), IR.MakeOptional(1, 0, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], IR.TYPE_I64, [IR.TYPE_STRING, integer.id, IR.TYPE_I64])
-	if IR.verify_module(IR.plain_module([bad_type], 0, integer.table, "", 0)) != "main: slot type mismatch"
+	let bad_type = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "x"), IR.MakeOptional(1, 0, false), IR.OptionalUnwrap(2, 1, false), IR.Return(2)], 3, "", 0), [], Types.TYPE_I64, [Types.TYPE_STRING, integer.id, Types.TYPE_I64])
+	if Layout.verify_module(IR.plain_module([bad_type], 0, integer.table, "", 0)) != "main: slot type mismatch"
 		return 29
-	let absent_constructor = IR.owned_function("main", IR.plain_program([IR.MakeOptional(0, -1, false), IR.OptionalDefault(1, 0, 3), IR.Constant(1, 9), IR.Return(1)], 2, "", 0), [], IR.TYPE_I64, [integer.id, IR.TYPE_I64])
-	if IR.verify_module(IR.plain_module([absent_constructor], 0, integer.table, "", 0)) != ""
+	let absent_constructor = IR.owned_function("main", IR.plain_program([IR.MakeOptional(0, -1, false), IR.OptionalDefault(1, 0, 3), IR.Constant(1, 9), IR.Return(1)], 2, "", 0), [], Types.TYPE_I64, [integer.id, Types.TYPE_I64])
+	if Layout.verify_module(IR.plain_module([absent_constructor], 0, integer.table, "", 0)) != ""
 		return 30
 	# Typed join and dictionary cursor instructions reject incorrect layouts.
-	let strings = IR.intern_array(nested.table, IR.TYPE_STRING)
+	let strings = Types.intern_array(nested.table, Types.TYPE_STRING)
 	let join_code = IR.plain_program([IR.StringConstant(0, ","), IR.StringConstant(1, "a"), IR.MakeArray(2, [1], IR.NoTransfer()), IR.StringJoin(3, 0, 2), IR.StringLength(4, 3), IR.Return(4)], 5, "", 0)
-	let joining = IR.plain_module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, strings.table, "", 0)
-	if IR.verify_module(joining) != "" or Emit.emit(joining).error != ""
+	let joining = IR.plain_module([IR.owned_function("main", join_code, [], Types.TYPE_I64, [Types.TYPE_STRING, Types.TYPE_STRING, strings.id, Types.TYPE_STRING, Types.TYPE_I64])], 0, strings.table, "", 0)
+	if Layout.verify_module(joining) != "" or Emit.emit(joining).error != ""
 		return 31
-	let not_strings = IR.intern_array(strings.table, IR.TYPE_I64)
-	var join_bad = IR.plain_module([IR.owned_function("main", join_code, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_STRING, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
-	if IR.verify_module(join_bad) != "main: slot type mismatch"
+	let not_strings = Types.intern_array(strings.table, Types.TYPE_I64)
+	var join_bad = IR.plain_module([IR.owned_function("main", join_code, [], Types.TYPE_I64, [Types.TYPE_STRING, Types.TYPE_STRING, not_strings.id, Types.TYPE_STRING, Types.TYPE_I64])], 0, not_strings.table, "", 0)
+	if Layout.verify_module(join_bad) != "main: slot type mismatch"
 		return 32
 	let empty_bad = IR.plain_program([IR.StringConstant(0, ","), IR.MakeArray(2, [], IR.NoTransfer()), IR.StringJoin(3, 0, 2), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
-	join_bad = IR.plain_module([IR.owned_function("main", empty_bad, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, not_strings.id, IR.TYPE_STRING, IR.TYPE_I64])], 0, not_strings.table, "", 0)
-	if IR.verify_module(join_bad) != "main: join requires Array[string]"
+	join_bad = IR.plain_module([IR.owned_function("main", empty_bad, [], Types.TYPE_I64, [Types.TYPE_STRING, Types.TYPE_I64, not_strings.id, Types.TYPE_STRING, Types.TYPE_I64])], 0, not_strings.table, "", 0)
+	if Layout.verify_module(join_bad) != "main: join requires Array[string]"
 		return 33
-	let dict = IR.intern_dict(strings.table, IR.TYPE_STRING, IR.TYPE_I64)
+	let dict = Types.intern_dict(strings.table, Types.TYPE_STRING, Types.TYPE_I64)
 	let iter_code = IR.plain_program([IR.MakeDict(0), IR.Constant(1, -1), IR.DictNext(2, 0, 1), IR.DictKey(3, 0, 1), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
-	let iterating = IR.plain_module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
-	if IR.verify_module(iterating) != "" or Emit.emit(iterating).error != ""
+	let iterating = IR.plain_module([IR.owned_function("main", iter_code, [], Types.TYPE_I64, [dict.id, Types.TYPE_I64, Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_I64])], 0, dict.table, "", 0)
+	if Layout.verify_module(iterating) != "" or Emit.emit(iterating).error != ""
 		return 34
-	let wrong_cursor = IR.plain_module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_STRING, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
-	if IR.verify_module(wrong_cursor) != "main: slot type mismatch"
+	let wrong_cursor = IR.plain_module([IR.owned_function("main", iter_code, [], Types.TYPE_I64, [dict.id, Types.TYPE_STRING, Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_I64])], 0, dict.table, "", 0)
+	if Layout.verify_module(wrong_cursor) != "main: slot type mismatch"
 		return 35
-	let wrong_key = IR.plain_module([IR.owned_function("main", iter_code, [], IR.TYPE_I64, [dict.id, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_I64, IR.TYPE_I64])], 0, dict.table, "", 0)
-	if IR.verify_module(wrong_key) != "main: slot type mismatch"
+	let wrong_key = IR.plain_module([IR.owned_function("main", iter_code, [], Types.TYPE_I64, [dict.id, Types.TYPE_I64, Types.TYPE_BOOL, Types.TYPE_I64, Types.TYPE_I64])], 0, dict.table, "", 0)
+	if Layout.verify_module(wrong_key) != "main: slot type mismatch"
 		return 36
 	let bad_iter_code = IR.plain_program([IR.Constant(0, 0), IR.Constant(1, -1), IR.DictNext(2, 0, 1), IR.DictKey(3, 0, 1), IR.Constant(4, 0), IR.Return(4)], 5, "", 0)
-	let bad_iter_source = IR.plain_module([IR.owned_function("main", bad_iter_code, [], IR.TYPE_I64, [IR.TYPE_I64, IR.TYPE_I64, IR.TYPE_BOOL, IR.TYPE_STRING, IR.TYPE_I64])], 0, dict.table, "", 0)
-	if IR.verify_module(bad_iter_source) != "main: invalid dictionary iteration"
+	let bad_iter_source = IR.plain_module([IR.owned_function("main", bad_iter_code, [], Types.TYPE_I64, [Types.TYPE_I64, Types.TYPE_I64, Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_I64])], 0, dict.table, "", 0)
+	if Layout.verify_module(bad_iter_source) != "main: invalid dictionary iteration"
 		return 37
 	# Optional[bool] was interned first: Optional[i64]'s ID differs from the
 	# default table. Both backends must use descriptors for slots and calls.
-	if integer.id == IR.find_optional(IR.runtime_types(), IR.TYPE_I64)
+	if integer.id == Types.find_optional(Types.runtime_types(), Types.TYPE_I64)
 		return 21
 	let main_body = IR.plain_program([IR.StringConstant(0, "a"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 1), IR.Call(3, 1, [2], IR.NoTransfer()), IR.OptionalDefault(4, 3, 6), IR.Constant(4, 9), IR.Output(4, IR.Integer(), false), IR.Constant(5, 0), IR.Return(5)], 6, "", 0)
-	let main_function = IR.owned_function("main", main_body, [], IR.TYPE_I64, [IR.TYPE_STRING, IR.TYPE_I64, integer.id, integer.id, IR.TYPE_I64, IR.TYPE_I64])
+	let main_function = IR.owned_function("main", main_body, [], Types.TYPE_I64, [Types.TYPE_STRING, Types.TYPE_I64, integer.id, integer.id, Types.TYPE_I64, Types.TYPE_I64])
 	let identity = IR.owned_function("identity", IR.plain_program([IR.Return(0)], 1, "", 0), [integer.id], integer.id, [integer.id])
 	let module = IR.plain_module([main_function, identity], 0, nested.table, "", 0)
 	let args = arguments()

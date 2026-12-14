@@ -12,7 +12,12 @@ BENCHMARKS = REWRITE / 'benchmarks'
 ENTRY = SOURCE / 'main.sirius'
 MODULES = tuple(SOURCE / name for name in (
     'lexer.sirius', 'parser.sirius', 'semantic.sirius', 'ir.sirius',
-    'lower.sirius', 'emit_c.sirius', 'modules.sirius', 'escape.sirius'))
+    'lower.sirius', 'emit_c.sirius', 'modules.sirius', 'escape.sirius',
+    'types.sirius', 'mir_flow.sirius', 'mir_cfg.sirius',
+    'mir_ownership_analysis.sirius', 'mir_verify.sirius', 'mir_rewrite.sirius',
+    'mir_kernel.sirius', 'mir_ownership.sirius', 'mir_regions.sirius',
+    'mir_callbacks.sirius', 'mir_columns.sirius', 'mir_ranges.sirius',
+    'mir_layout.sirius', 'mir_audit.sirius', 'mir_pipeline.sirius'))
 
 # The independent seed and all rewrite-built drivers use this runtime.
 BOOTSTRAP = REWRITE / 'bootstrap' / 'compiler.c'

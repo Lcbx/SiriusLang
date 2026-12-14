@@ -28,7 +28,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='rewrite-semantic-arena-') as td:
         root = Path(td)
         for path in MODULES:
-            if path.stem in ('lexer', 'parser', 'semantic', 'ir'):
+            if path.stem in ('lexer', 'parser', 'semantic', 'ir', 'types'):
                 shutil.copyfile(path, root / path.name)
         shutil.copyfile(DRIVERS / 'semantic_arena_snapshot.sirius', root / 'Main.sirius')
         c, runtime, source = (root / n for n in ('driver.c', 'runtime.o', 'input.sirius'))
