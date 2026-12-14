@@ -515,14 +515,14 @@ static void s_mem_report(void) {
     }
 }
 #define MEM_ALLOC(kind, n) s_mem_alloc(MEM_##kind, (n))
-#define MEM_FREE(kind, n) s_mem_free(MEM_##kind, (n))
-#define MEM_FREE_IF(kind, ptr, n) do { if (ptr) MEM_FREE(kind, n); } while (0)
+#define S_MEM_FREE(kind, n) s_mem_free(MEM_##kind, (n))
+#define S_MEM_FREE_IF(kind, ptr, n) do { if (ptr) S_MEM_FREE(kind, n); } while (0)
 #define MEM_RESIZE(kind, old, n) s_mem_resize(MEM_##kind, (old), (n))
 #define MEM_CAP(kind, old_cap, old_used, cap, used) s_mem_capacity(MEM_##kind, (old_cap), (old_used), (cap), (used))
 #else
 #define MEM_ALLOC(kind, n) ((void)0)
-#define MEM_FREE(kind, n) ((void)0)
-#define MEM_FREE_IF(kind, ptr, n) ((void)0)
+#define S_MEM_FREE(kind, n) ((void)0)
+#define S_MEM_FREE_IF(kind, ptr, n) ((void)0)
 #define MEM_RESIZE(kind, old, n) ((void)0)
 #define MEM_CAP(kind, old_cap, old_used, cap, used) ((void)0)
 #endif
@@ -674,7 +674,7 @@ void s_array_i64_release(S_Array_i64 *a) {
         if (ARC_RELEASE_LAST(a)) {
             OWN(s_ownership.i64_free++);
             MEM_CAP(i64_array, a->capacity * sizeof(int64_t), a->length * sizeof(int64_t), 0, 0);
-            MEM_FREE(i64_array, sizeof(*a) + a->capacity * sizeof(int64_t));
+            S_MEM_FREE(i64_array, sizeof(*a) + a->capacity * sizeof(int64_t));
             free(a);
         }
     }
@@ -795,7 +795,7 @@ void s_string_release(S_String *s) {
         OWN(s_ownership.string_release++);
         if (ARC_RELEASE_LAST(s)) {
             OWN(s_ownership.string_free++);
-            MEM_FREE(string, sizeof(*s) + s->length + 1);
+            S_MEM_FREE(string, sizeof(*s) + s->length + 1);
             free(s);
         }
     }
@@ -937,8 +937,8 @@ S_Dict_i64_i64 *s_dict_i64_i64_retain(S_Dict_i64_i64 *m) { if (m) { ARC_RETAIN(m
 void s_dict_i64_i64_release(S_Dict_i64_i64 *m) {
     if (m && ARC_RELEASE_LAST(m)) {
         MEM_CAP(map_table, m->capacity * sizeof(*m->entries), m->count * sizeof(*m->entries), 0, 0);
-        MEM_FREE(map_table, m->capacity * sizeof(*m->entries));
-        MEM_FREE(map_header, sizeof(*m));
+        S_MEM_FREE(map_table, m->capacity * sizeof(*m->entries));
+        S_MEM_FREE(map_header, sizeof(*m));
         free(m->entries); free(m);
     }
 }
@@ -971,7 +971,7 @@ static void s_map_grow(S_Dict_i64_i64 *m) {
         S_DictEntry e = old_entries[i];
         if (e.used) s_map_put_raw(m, e.key, e.value);
     }
-    MEM_FREE(map_table, old_capacity * sizeof(*m->entries));
+    S_MEM_FREE(map_table, old_capacity * sizeof(*m->entries));
     MEM_CAP(map_table, old_capacity * sizeof(*m->entries), old_count * sizeof(*m->entries), m->capacity * sizeof(*m->entries), m->count * sizeof(*m->entries));
     free(old_entries);
 }
@@ -1273,7 +1273,7 @@ static void s_elem_temp_free(S_ElementTemp *temp, void *ptr) {
     if (ptr != temp->bytes) free(ptr);
 }
 #define ELEM_TEMP_FREE(temp, ptr, size) do { \
-    MEM_FREE_IF(element_temp, (ptr) != (temp)->bytes, (size)); \
+    S_MEM_FREE_IF(element_temp, (ptr) != (temp)->bytes, (size)); \
     s_elem_temp_free((temp), (ptr)); \
 } while (0)
 S_Array *s_array_new(size_t size, S_CopyElem copy, S_DropElem drop) {
@@ -1390,8 +1390,8 @@ static void s_array_destroy(S_Array *a, const void *moved) {
         if (item != moved) a->drop(item);
     }
     MEM_CAP(array_data, a->capacity * a->size, a->length * a->size, 0, 0);
-    MEM_FREE_IF(array_data, a->data, (a->capacity ? a->capacity : 1) * a->size);
-    MEM_FREE(array_header, sizeof(*a));
+    S_MEM_FREE_IF(array_data, a->data, (a->capacity ? a->capacity : 1) * a->size);
+    S_MEM_FREE(array_header, sizeof(*a));
     ARRAY_SITE(s_array_site_destroy(a));
     free(a->data); free(a);
 }
@@ -1619,7 +1619,7 @@ static void s_dict_rehash(S_Dict *d, size_t cap) {
         while (d->entries[slot].used) slot = (slot+1)&(cap-1);
         d->entries[slot] = old[i];
     }
-    MEM_FREE_IF(dict_table, old, previous * sizeof(S_GEntry));
+    S_MEM_FREE_IF(dict_table, old, previous * sizeof(S_GEntry));
     MEM_CAP(dict_table, previous * sizeof(S_GEntry), d->length * sizeof(S_GEntry), cap * sizeof(S_GEntry), d->length * sizeof(S_GEntry));
     free(old);
 }
@@ -1657,12 +1657,12 @@ static void s_dict_destroy(S_Dict *d, const void *moved) {
     for (size_t i=0; i<d->capacity; i++) if (d->entries[i].used) {
         if (d->kdrop) d->kdrop(d->entries[i].key);
         if (d->vdrop && d->entries[i].value != moved) d->vdrop(d->entries[i].value);
-        MEM_FREE(dict_entry, d->value_offset + d->vsize);
+        S_MEM_FREE(dict_entry, d->value_offset + d->vsize);
         free(d->entries[i].key);
     }
     MEM_CAP(dict_table, d->capacity * sizeof(S_GEntry), d->length * sizeof(S_GEntry), 0, 0);
-    MEM_FREE(dict_table, d->capacity * sizeof(S_GEntry));
-    MEM_FREE(dict_header, sizeof(*d));
+    S_MEM_FREE(dict_table, d->capacity * sizeof(S_GEntry));
+    S_MEM_FREE(dict_header, sizeof(*d));
     free(d->entries); free(d);
 }
 /* moved is NULL for a normal release, or the address of the one value
@@ -1758,7 +1758,7 @@ S_Dict *s_dict_insert_entries_take(S_Dict *owned, const void *key, const void *v
     if (slot->used) {
         if (owned->kdrop) owned->kdrop(slot->key);
         if (owned->vdrop) owned->vdrop(slot->value);
-        MEM_FREE(dict_entry, owned->value_offset + owned->vsize);
+        S_MEM_FREE(dict_entry, owned->value_offset + owned->vsize);
         free(slot->key);
     } else {
         MEM_CAP(dict_table, owned->capacity * sizeof(S_GEntry), owned->length * sizeof(S_GEntry), owned->capacity * sizeof(S_GEntry), (owned->length + 1) * sizeof(S_GEntry));

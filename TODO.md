@@ -1,6 +1,6 @@
 # Development priorities
 
-The compiler is independently self-hosted on Linux. See [design](LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBSET.md) and [implementation](docs/LANGUAGE_IMPLEMENTATION.md) for semantics and current capabilities. This backlog lists remaining work, not completed milestones.
+The compiler is independently self-hosted on Linux and Windows with MinGW GCC. See [design](LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBSET.md) and [implementation](docs/LANGUAGE_IMPLEMENTATION.md) for semantics and current capabilities. This backlog lists remaining work, not completed milestones.
 
 ## Current priorities
 
@@ -14,7 +14,8 @@ The compiler is independently self-hosted on Linux. See [design](LANGUAGE_DESIGN
 
 ## Correctness and promotion gates
 
-- [ ] Complete native Windows fixed-point and ownership tests; run the [slot promotion benchmark](benchmarks/frames/README.md#slot-reuse-promotion-assessment) with verified PE stack reservations. Dense remains default until the Windows gate is met; combined lifetime cleanup is independent.
+- [ ] Complete native Windows ownership tests and run the [slot promotion benchmark](benchmarks/frames/README.md#slot-reuse-promotion-assessment) with verified PE stack reservations. Dense remains default until the Windows gate is met; combined lifetime cleanup is independent.
+- [ ] Convert Windows command-line arguments to UTF-8 so non-ASCII source, module-root and output paths work independently of the system code page. Preserve argument boundaries and the runtime's existing argument ownership contract.
 - [ ] Extend lexical lifetime/last-use/borrow verification for demonstrated remaining cases: multiple-definition loans, path-sensitive mutation, overwrites, consumes, loop/branch joins, early exits and transitive owners. Preserve sparse initialization and independent ARC, loan, occupancy and ordinary MemorySanitizer checks.
 - [ ] Keep combined scope/last-use cleanup experimental pending independent correctness and performance evidence. Check scope-edge resets before considering scratch regions.
 - [ ] Assess static literal pooling separately: descriptor ABI cost, portability, ARC/loan correctness, timing and RSS. Ordinary heap strings remain default.
