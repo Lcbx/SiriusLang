@@ -1,0 +1,88 @@
+import ir alias IR
+import mir_flow alias Effects
+import mir_ownership_analysis alias Loans
+
+# Independent instruction-level reference: use actual reverse edges, without
+# block summaries, ordered histories, or the production proof's visited map.
+def reference(program: IR.Program, flows: Array[Effects.Flow], reads: Array[i64], definition: i64) -> bool
+	var visited = Array[bool]()
+	for pc in 0..len(flows)
+		visited .= append(false)
+	var pending = reads.append(definition)
+	var cursor = 0
+	while cursor < len(pending)
+		let point = pending[!cursor]
+		cursor += 1
+		if visited[!point]
+			continue
+		visited[!point] = true
+		if len(program.lexical.points) != 0
+			let lexical = program.lexical.points[!point]
+			if not IR.lexical_active(program.lexical.ranges[!0], lexical) or not IR.lexical_active(program.lexical.ranges[!1], lexical)
+				return false
+		if Effects.storage_changed(program.instructions[!point], flows[!point], 0)
+			return false
+		if point == definition
+			continue
+		if point == 0
+			return false
+		for previous in 0..len(flows)
+			if flows[!previous].next == point or flows[!previous].other == point
+				pending .= append(previous)
+	return true
+
+# Exercise the proof in isolation on synthetic decoded graphs, including
+# paths that a separate definite-initialization check would reject. The
+# concrete typed-MIR tests also cover inference and mandatory verification.
+def check_graph(nexts: Array[i64], others: Array[i64]) -> bool
+	let empty = Effects.array_slots([])
+	let read = Effects.array_slots([1])
+	let consume = Effects.array_slots([0])
+	let count = len(nexts)
+	for definition in [1, 3, 5]
+		for reads in [[2], [4, 6], [1, 5, 7], [2, 3, 4, 5, 6, 7], Array[i64]()]
+			for mutation in 0..count + 1
+				for kind in 0..3
+					var code = Array[IR.Instruction]()
+					var flows = Array[Effects.Flow]()
+					for pc in 0..count
+						var instruction: IR.Instruction = IR.Nop()
+						var dst = -1
+						if pc == definition
+							dst = 1
+						var inputs = empty
+						for use in reads
+							if use == pc
+								inputs = read
+						var consumed = empty
+						if pc == mutation
+							if kind == 0 and pc != definition
+								dst = 0
+							elif kind == 1
+								consumed = consume
+							elif kind == 2
+								instruction = IR.SetField(0, 0, 0, false)
+						code .= append(instruction)
+						flows .= append(Effects.Flow(dst, inputs, nexts[!pc], others[!pc], consumed, false, Effects.slot_count(inputs)))
+					for points in [Array[i64](), [0, 1, 2, 3, 4, 5, 6, 7], [0, 3, 1, 2, 7, 4, 5, 6], [7, 5, 4, 3, 2, 1, 0, 6]]
+						var lexical = IR.Lexical([], [], 0)
+						if len(points) != 0
+							lexical = IR.Lexical([IR.Lifetime(1, 7), IR.Lifetime(2, 8)], points, 8)
+						let program = IR.Program(code, 2, "", 0, lexical)
+						let facts = Loans.borrow_facts(program, flows, [-1, 0], 0, [])
+						if Loans.stable_loan(program, facts, 1, 0, definition) != reference(program, flows, reads, definition)
+							return false
+	return true
+
+def main() -> i64
+	let none = [-1, -1, -1, -1, -1, -1, -1, -1]
+	if not check_graph([1, 2, 3, 4, 5, 6, 7, -1], none)
+		return 1
+	# Split/join, a loop with refresh, and physically reordered execution.
+	if not check_graph([1, 2, 3, 6, 5, 6, 7, -1], [-1, 4, -1, -1, -1, -1, -1, -1])
+		return 2
+	if not check_graph([1, 2, 3, 4, 5, 6, 7, -1], [-1, -1, -1, 1, -1, -1, 3, -1])
+		return 3
+	if not check_graph([5, 2, 3, 4, 7, 6, 1, -1], none)
+		return 4
+	return 0

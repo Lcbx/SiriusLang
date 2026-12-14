@@ -1,0 +1,50 @@
+import ir alias IR
+import mir_layout alias Layout
+import mir_ownership alias Ownership
+import types alias Types
+
+# Caller-before-callee order deliberately delays discovery of a consuming
+# convention. Each forwarding copy must become owned, including a copy in
+# main (which has no parameter convention of its own to change).
+def main() -> i64
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "value"), IR.StringCopy(1, 0), IR.Call(2, 1, [1], IR.NoTransfer()), IR.StringLength(3, 2), IR.Return(3)]
+	let entry = IR.owned_function("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, t, t, i])
+	var functions = [entry]
+	let last = 64
+	for id in 1..last
+		let code: Array[IR.Instruction] = [IR.StringCopy(1, 0), IR.Call(2, id + 1, [1], IR.NoTransfer()), IR.Return(2)]
+		functions .= append(IR.owned_function("forward" + str(id), IR.plain_program(code, 3, "", 0), [t], t, [t, t, t]))
+	functions .= append(IR.owned_function("consume", IR.plain_program([IR.Return(0)], 1, "", 0), [t], t, [t]))
+	# A recursive pair whose second member returns its input, forcing both
+	# conventions to grow. The first member calls the second twice.
+	let a = len(functions)
+	let acode: Array[IR.Instruction] = [IR.Call(1, a + 1, [0], IR.NoTransfer()), IR.Call(2, a + 1, [0], IR.NoTransfer()), IR.Return(2)]
+	let bcode: Array[IR.Instruction] = [IR.Call(1, a, [0], IR.NoTransfer()), IR.Return(0)]
+	functions .= append(IR.owned_function("cycle_a", IR.plain_program(acode, 3, "", 0), [t], t, [t, t, t]))
+	functions .= append(IR.owned_function("cycle_b", IR.plain_program(bcode, 2, "", 0), [t], t, [t, t]))
+	# An independent recursive pair without any consuming seed stays borrowed.
+	let r = len(functions)
+	for id in r..r + 2
+		let code: Array[IR.Instruction] = [IR.Call(1, r + 1 - (id - r), [0], IR.NoTransfer()), IR.Return(1)]
+		functions .= append(IR.owned_function("read" + str(id), IR.plain_program(code, 2, "", 0), [t], i, [t, i]))
+	let raw = IR.plain_module(functions, 0, Types.runtime_types(), "", 0)
+	let result = Ownership.infer_borrows(Ownership.elaborate_ownership(raw))
+	if Layout.verify_module(result) != ""
+		return 1
+	if IR.borrow_owner(result.functions[!0].borrows, 1) != -1
+		return 2
+	for id in 1..last
+		let f = result.functions[!id]
+		if IR.borrow_owner(f.borrows, 0) != -1 or IR.borrow_owner(f.borrows, 1) != -1
+			return 3
+	for id in last..r
+		if IR.borrow_owner(result.functions[!id].borrows, 0) != -1
+			return 4
+	for id in r..len(functions)
+		if IR.borrow_owner(result.functions[!id].borrows, 0) != 0
+			return 5
+	if Layout.verify_module(Ownership.drop_dead_values(result)) != ""
+		return 6
+	return 0

@@ -272,7 +272,13 @@ then the destination without copying their operand array. Slot-list remapping,
 construction values and dictionary insertion emission also share helpers.
 The remaining explicit `Take` variants distinguish consuming receivers or branch-sensitive operations; per-operand transfer metadata is shared where applicable.
 Managed parameter conventions are inferred across the linked call graph, starting
-recursive groups borrowed and propagating ownership demand to a fixed point.
+recursive groups borrowed (except explicit-transfer and kernel ownership seeds)
+and propagating ownership demand to a fixed point. A dependency-driven worklist
+initially visits every function; growing a callee convention schedules its direct
+callers, including recursive self-edges. Pending visits are deduplicated. Local
+demand is recomputed even when the caller ABI does not change. This preserves
+the previous monotone demand rules and independent verification without
+retaining additional decoded body generations.
 Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
 non-owning slots with owner dependencies; nested uses keep transitive owners live.
 Local loans require a single static definition and a stable owner throughout
@@ -284,6 +290,16 @@ verifier checks the loan region and rejects consumption,
 mutation and cleanup of borrowed cells. C emission uses separate non-owning
 cells, without entry zeroing or exit cleanup. No runtime record reference
 count or borrow flag is introduced. Explicit MIR conventions are preserved.
+Stability checks use physical-PC intervals within basic blocks. Exact block
+lexical extrema prove containment of any subinterval; monotone blocks can
+also use endpoints. Other partial intervals scan the actual source points,
+because transformations can reorder them. Sorted owner-change histories
+include definitions, consumes and in-place writes; a lower-bound search
+checks each closed PC interval. A backwards walk checks each block prefix
+incrementally and expands its incoming edges once. The defining block's
+prefix and suffix are separate: encountering the definition stops that path,
+even on a loop backedge. Independent final verification and native audits
+remain required.
 Before last-use analysis, verified `BorrowCopy` chains are propagated to their
 nearest surviving same-value representative (owned slot, borrowed parameter or
 field projection). Eliminated slots become `NO_TYPE` and their definitions
@@ -319,6 +335,12 @@ committed calls report their specific syntax error instead of retrying an
 unsupported postfix method. Local-expression (256 blocks) and imported-member
 (128 blocks) parser regressions check that these paths avoid CoW copies.
 
+The decoder establishes operands, successors, ownership effects and exact type
+expectations in one exhaustive instruction dispatch, using packed slot lists
+for fixed operands. A shared validation tail checks bounds/type compatibility,
+lexical activity, transfer metadata and implicit owner reads. The legacy
+storage-inferred Program API still records operand type expectations, whereas
+typed MIR validates exact canonical IDs without materializing those lists.
 The verification of elaborated MIR shares decoded flow facts with liveness.
 Loan verification and last-use analysis use the same basic-block partition:
 borrow canonicalization preserves instruction positions and CFG edges. Final

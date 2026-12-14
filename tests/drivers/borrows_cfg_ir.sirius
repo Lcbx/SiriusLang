@@ -113,6 +113,30 @@ def main() -> i64
 	let scoped_bad = IR.Function("main", IR.Program(lexical_code, len(types), "", 0, lexical), [], i, types, [-1, -1, 1, -1, -1])
 	if Layout.verify_module(IR.plain_module([scoped_bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 		return 8
+	# A block's extrema may include points outside the checked subinterval.
+	# An interior point outside either lifetime must still reject a loan,
+	# even when both endpoints are active and the source order is nonmonotone.
+	let local_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
+	let local_ranges = [IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(2, 5), IR.Lifetime(0, 8), IR.Lifetime(0, 8)]
+	for points in [[0, 1, 2, 3, 4, 7], [0, 1, 4, 2, 3, 7]]
+		let good = IR.Function("main", IR.Program(local_code, len(types), "", 0, IR.Lexical(local_ranges, points, 8)), [], i, types, [-1, -1, 1, -1, -1])
+		if Layout.verify_module(IR.plain_module([good], 0, record.table, "", 0)) != ""
+			return 20
+	for points in [[0, 1, 2, 6, 4, 7], [0, 1, 4, 1, 3, 7]]
+		let bad = IR.Function("main", IR.Program(local_code, len(types), "", 0, IR.Lexical(local_ranges, points, 8)), [], i, types, [-1, -1, 1, -1, -1])
+		if Layout.verify_module(IR.plain_module([bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+			return 21
+	# The prefix of a block checked for an earlier read does not prove that
+	# later reads in the same block are stable. A mutation between them fails.
+	let late_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Jump(4), IR.StringLength(4, 2), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
+	let late = IR.Function("main", IR.plain_program(late_code, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+	if Layout.verify_module(IR.plain_module([late], 0, record.table, "", 0)) != ""
+		return 22
+	var changed_late = late
+	changed_late.body.instructions[!5] = IR.SetField(1, 0, 0, false)
+	if Layout.verify_module(IR.plain_module([changed_late], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+		return 23
+
 	# A destination with multiple definitions and different candidate owners
 	# cannot become a single-definition loan, even with filtered histories.
 	let multiple: Array[IR.Instruction] = [IR.StringConstant(0, "first"), IR.StringConstant(1, "second"), IR.StringCopy(2, 0), IR.StringCopy(2, 1), IR.StringLength(3, 2), IR.Return(3)]

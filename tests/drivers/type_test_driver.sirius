@@ -33,6 +33,24 @@ def decoded_types() -> bool
 		return false
 	if not typed_case(table, prefix.append(IR.Output(1, IR.Integer(), false)), [i, Types.NO_TYPE], mismatch)
 		return false
+	# Single-dispatch decoding must preserve bounds-error precedence before
+	# inspecting type-specific operands or indexing the destination table.
+	if not typed_case(table, [IR.Constant(0, 0), IR.Copy(2, 0), IR.Return(0)], [i], "main: invalid destination slot")
+		return false
+	if not typed_case(table, [IR.Constant(0, 0), IR.Add(-1, 0, 2), IR.Return(0)], [i], undefined)
+		return false
+	if not typed_case(table, [IR.Constant(0, 0), IR.OptionalDefault(-1, 0, 99), IR.Return(0)], [i], "main: invalid jump target")
+		return false
+	if not typed_case(table, [IR.Constant(0, 0), IR.OptionalDefault(-1, 0, 2), IR.Return(0)], [i], "main: invalid destination slot")
+		return false
+	if not typed_case(table, [IR.Constant(0, 0), IR.OptionalCopy(1, 0), IR.Return(0)], [i, i], "main: optional copy requires optional")
+		return false
+	if not typed_case(table, [IR.StringConstant(0, "abc"), IR.Constant(1, 0), IR.StringSlice(2, 0, 1, 1), IR.Return(1)], [t, i, t], "")
+		return false
+	# Typed optional decoding does not require the legacy Optional[i64] ID.
+	let text_optional = Types.intern_optional(Types.initial_types(), t)
+	if not typed_case(text_optional.table, [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0, false), IR.OptionalCopy(2, 1), IR.OptionalUnwrap(3, 2, false), IR.Constant(4, 0), IR.Return(4)], [t, text_optional.id, text_optional.id, t, i], "")
+		return false
 	var types = Array[i64]()
 	for slot in 0..130
 		types = types.append(i)

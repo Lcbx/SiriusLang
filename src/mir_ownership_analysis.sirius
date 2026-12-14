@@ -3,9 +3,42 @@ import mir_cfg alias CFG
 import mir_flow alias Effects
 import types alias Types
 
+rec LoanBlock(start: i64, minimum: i64, maximum: i64, monotone: bool)
+
 # Single-definition loans may cross CFG edges. Keep the common block-local
 # proof cheap, and walk predecessors only for cross-block reads.
-rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Effects.FlowSlots])
+rec BorrowFacts(first: Array[i64], last: Array[i64], definitions: Array[i64], changes: Array[Array[i64]], blocks: Array[i64], reads: Array[Array[i64]], predecessors: Array[Effects.FlowSlots], intervals: Array[LoanBlock])
+
+# Summarize exact extrema and monotonicity of source points in each block.
+def loan_blocks(ids: Array[i64], points: Array[i64]) -> Array[LoanBlock]
+	var result = Array[LoanBlock]()
+	var start = 0
+	var minimum = 0
+	var maximum = 0
+	var previous = 0
+	var monotone = true
+	let lexical = len(points) != 0
+	for pc in 0..len(ids)
+		var point = 0
+		if lexical
+			point = points[!pc]
+		if pc == 0 or ids[!pc] != ids[!pc - 1]
+			if pc != 0
+				result .= append(LoanBlock(start, minimum, maximum, monotone))
+			start = pc
+			minimum = point
+			maximum = point
+			monotone = true
+		else
+			if point < minimum
+				minimum = point
+			if point > maximum
+				maximum = point
+			if point < previous
+				monotone = false
+		previous = point
+	result .= append(LoanBlock(start, minimum, maximum, monotone))
+	return result
 
 # Only loan destinations need read/definition histories, and only their
 # immediate owners need change histories. Keep slot-indexed storage so the
@@ -68,7 +101,7 @@ export def borrow_facts(program: IR.Program, flows: Array[Effects.Flow], candida
 			if successor >= 0 and (successor != pc + 1 or ids[!successor] != ids[!pc])
 				let block = ids[!successor]
 				predecessors[!block] = Effects.append_slot(predecessors[!block], pc)
-	return BorrowFacts(first, last, definitions, changes, ids, reads, predecessors)
+	return BorrowFacts(first, last, definitions, changes, ids, reads, predecessors, loan_blocks(ids, program.lexical.points))
 
 # Add effective reads from proposed descendants. Use original direct reads
 # for each chain, so traversal order cannot omit a nested dependency.
@@ -90,37 +123,67 @@ export def expand_borrow_reads(facts: BorrowFacts, borrows: Array[i64], paramete
 			if facts.last[!slot] > last[!owner]
 				last[!owner] = facts.last[!slot]
 			owner = borrows[!owner]
-	return BorrowFacts(first, last, facts.definitions, facts.changes, facts.blocks, reads, facts.predecessors)
+	return BorrowFacts(first, last, facts.definitions, facts.changes, facts.blocks, reads, facts.predecessors, facts.intervals)
 
-def loan_point_active(program: IR.Program, slot: i64, owner: i64, pc: i64) -> bool
-	if len(program.lexical.points) == 0
+# Histories are sorted by physical PC, including possible duplicate entries.
+def unchanged_interval(changes: Array[i64], start: i64, end: i64) -> bool
+	if len(changes) == 0 or changes[!len(changes) - 1] < start or changes[!0] > end
 		return true
-	let point = program.lexical.points[!pc]
-	return IR.lexical_active(program.lexical.ranges[!owner], point) and IR.lexical_active(program.lexical.ranges[!slot], point)
+	var low = 0
+	var high = len(changes)
+	while low < high
+		let middle = low + (high - low) / 2
+		if changes[!middle] < start
+			low = middle + 1
+		else
+			high = middle
+	return low == len(changes) or changes[!low] > end
 
-# Traverse the live region backwards from every effective use. Stop at the
-# defining instruction, including when a loop executes it again. A write,
-# consume or scope exit on ANY path from that definition invalidates the loan.
-# A sibling branch not leading to a use is irrelevant. Definite initialization
-# was already verified on the original owned (or explicit borrowed) MIR.
-export def stable_loan(program: IR.Program, flows: Array[Effects.Flow], facts: BorrowFacts, slot: i64, owner: i64, pc: i64) -> bool
+# Whole-block extrema cover subintervals too. If that proof fails, use
+# monotone endpoints or scan exactly the requested points.
+def active_interval(points: Array[i64], block: LoanBlock, start: i64, end: i64, lifetime: IR.Lifetime) -> bool
+	if len(points) == 0
+		return true
+	if block.minimum >= lifetime.start and block.maximum < lifetime.end
+		return true
+	if block.monotone
+		return points[!start] >= lifetime.start and points[!end] < lifetime.end
+	for pc in start..end + 1
+		if not IR.lexical_active(lifetime, points[!pc])
+			return false
+	return true
+
+# Traverse backwards from every effective use. Within a basic block every
+# predecessor is linear. Check intervals; only the first prefix of a block
+# needs to expand incoming edges. The defining block has independent prefix
+# (before the definition) and suffix (stopped by the definition) regions.
+export def stable_loan(program: IR.Program, facts: BorrowFacts, slot: i64, owner: i64, pc: i64) -> bool
 	if slot == owner or facts.definitions[!slot] != 1
 		return false
+	var lifetime = IR.Lifetime(0, 0)
+	let points = program.lexical.points
+	if len(points) != 0
+		let source = program.lexical.ranges[!owner]
+		let destination = program.lexical.ranges[!slot]
+		var start = source.start
+		var end = source.end
+		if destination.start > start
+			start = destination.start
+		if destination.end < end
+			end = destination.end
+		lifetime = IR.Lifetime(start, end)
+	let changes = facts.changes[!owner]
+	let defining_block = facts.blocks[!pc]
 	var end = facts.last[!slot]
 	if end < pc
 		end = pc
-	if facts.first[!slot] >= pc and facts.blocks[!end] == facts.blocks[!pc]
-		for point in pc..end + 1
-			if not loan_point_active(program, slot, owner, point)
-				return false
-		for change in facts.changes[!owner]
-			if change >= pc and change <= end
-				return false
-		return true
-	var visited = CFG.zero_words(len(flows))
-	# Seed directly from read history, rather than copying it into a queue.
-	# Walk linear predecessors in place; only defer alternatives at joins.
-	# Reuse popped stack cells so capacity tracks pending paths, not visits.
+	if facts.first[!slot] >= pc and facts.blocks[!end] == defining_block
+		return active_interval(points, facts.intervals[!defining_block], pc, end, lifetime) and unchanged_interval(changes, pc, end)
+	# Store largest checked prefix endpoint plus one. Zero is unvisited.
+	var visited = Array[i64]()
+	for block in 0..len(facts.intervals)
+		visited .= append(0)
+	var definition_end = pc
 	let reads = facts.reads[!slot]
 	var pending = Array[i64]()
 	var depth = 0
@@ -132,39 +195,42 @@ export def stable_loan(program: IR.Program, flows: Array[Effects.Flow], facts: B
 			if point < 0
 				depth -= 1
 				point = pending[!depth]
-			if CFG.initialized(visited, point)
+			let block = facts.blocks[!point]
+			let interval = facts.intervals[!block]
+			if block == defining_block and point >= pc
+				if point >= definition_end
+					if not active_interval(points, interval, definition_end, point, lifetime) or not unchanged_interval(changes, definition_end, point)
+						return false
+					definition_end = point + 1
 				point = -1
 				continue
-			visited = CFG.live_set(visited, point)
-			if not loan_point_active(program, slot, owner, point)
-				return false
-			let flow = flows[!point]
-			if Effects.storage_changed(program.instructions[!point], flow, owner)
-				return false
-			if point == pc
+			let previous_end = visited[!block]
+			if point < previous_end
 				point = -1
+				continue
+			var start = interval.start
+			if previous_end != 0
+				start = previous_end
+			if not active_interval(points, interval, start, point, lifetime) or not unchanged_interval(changes, start, point)
+				return false
+			visited[!block] = point + 1
+			point = -1
+			if previous_end != 0
 				continue
 			# Entry is a predecessor even when it also has loop backedges.
-			if point == 0
+			if interval.start == 0
 				return false
-			let block = facts.blocks[!point]
-			if facts.blocks[!point - 1] == block
-				point -= 1
-			else
-				let predecessors = facts.predecessors[!block]
-				point = -1
-				for edge in 0..Effects.slot_count(predecessors)
-					let previous = Effects.slot_at(predecessors, edge)
-					if CFG.initialized(visited, previous)
-						continue
-					if point < 0
-						point = previous
+			let predecessors = facts.predecessors[!block]
+			for edge in 0..Effects.slot_count(predecessors)
+				let previous = Effects.slot_at(predecessors, edge)
+				if point < 0
+					point = previous
+				else
+					if depth == len(pending)
+						pending .= append(previous)
 					else
-						if depth == len(pending)
-							pending .= append(previous)
-						else
-							pending[!depth] = previous
-						depth += 1
+						pending[!depth] = previous
+					depth += 1
 	return true
 
 export def verify_borrows(program: IR.Program, parameters: Array[i64], borrows: Array[i64], flows: Array[Effects.Flow], block_ids: Array[i64]) -> string
@@ -186,7 +252,7 @@ export def verify_borrows(program: IR.Program, parameters: Array[i64], borrows: 
 		let dst = flows[!pc].dst
 		if dst < len(parameters) or IR.borrow_owner(borrows, dst) < 0
 			continue
-		if not stable_loan(program, flows, facts, dst, borrows[!dst], pc)
+		if not stable_loan(program, facts, dst, borrows[!dst], pc)
 			return "borrow outlives stable owner or lexical lifetime"
 	return ""
 

@@ -169,14 +169,14 @@ def borrow_function(function: IR.Function, flows: Array[Effects.Flow], demand: A
 			let dst = flows[!pc].dst
 			if dst < len(function.parameters) or candidates[!dst] < 0
 				continue
-			if Loans.stable_loan(body, flows, facts, dst, candidates[!dst], pc)
+			if Loans.stable_loan(body, facts, dst, candidates[!dst], pc)
 				borrows[!dst] = candidates[!dst]
 		let expanded = Loans.expand_borrow_reads(facts, borrows, len(function.parameters))
 		for pc in 0..len(flows)
 			let dst = flows[!pc].dst
 			if dst < len(function.parameters) or borrows[!dst] < 0
 				continue
-			if not Loans.stable_loan(body, flows, expanded, dst, borrows[!dst], pc)
+			if not Loans.stable_loan(body, expanded, dst, borrows[!dst], pc)
 				borrows[!dst] = -1
 	var any = false
 	for owner in borrows
@@ -220,6 +220,7 @@ export def infer_borrows_checked(module: IR.Module, check_types: bool, kernel_ow
 	var flows = Array[Array[Effects.Flow]]()
 	var conventions = Array[Array[bool]]()
 	var demands = Array[Array[bool]]()
+	var callers = Array[Array[i64]]()
 	# A caller supplying a verified explicit convention has already chosen
 	# its ABI. Do not silently reinterpret its remaining owned parameters.
 	for function in module.functions
@@ -240,11 +241,16 @@ export def infer_borrows_checked(module: IR.Module, check_types: bool, kernel_ow
 				consumed[!preferred] = true
 		conventions .= append(consumed)
 		demands .= append([])
+		callers .= append([])
 	# An explicit transfer in hand-written MIR is an existing ABI constraint.
-	for function in module.functions
-		for instruction in function.body.instructions
+	for id in 0..len(module.functions)
+		for instruction in module.functions[!id].body.instructions
 			match instruction
 				IR.Call(dst, target, arguments, takes)
+					# Callers are visited in order; record each reverse edge once.
+					let count = len(callers[!target])
+					if count == 0 or callers[!target][!count - 1] != id
+						callers[!target] = callers[!target].append(id)
 					if IR.has_transfers(takes)
 						# All occurrences of a transferred slot must be owned arguments.
 						for arg in IR.taken_positions(takes)
@@ -254,20 +260,36 @@ export def infer_borrows_checked(module: IR.Module, check_types: bool, kernel_ow
 									conventions[!target][!other] = true
 				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef | IR.Invoke
 					let unused = 0
-	var changed = true
-	while changed
-		changed = false
-		for id in 0..len(module.functions)
-			let function = module.functions[!id]
-			var demand = ownership_demand(function, flows[!id], conventions)
-			for arg in 0..len(function.parameters)
-				if conventions[!id][!arg]
-					demand[!arg] = true
-			demands[!id] = demand
-			for arg in 0..len(function.parameters)
-				if demand[!arg] and not conventions[!id][!arg]
-					conventions[!id][!arg] = true
-					changed = true
+	# Conventions only grow. Revisit a caller (including a recursive self-call)
+	# when a callee changes, even if the caller's own parameters stay unchanged:
+	# its local demands may still change. All initial ABI constraints are seeded
+	# above, before the first visit.
+	var pending = Array[i64]()
+	var queued = Array[bool]()
+	for id in 0..len(module.functions)
+		pending .= append(id)
+		queued .= append(true)
+	var cursor = 0
+	while cursor < len(pending)
+		let id = pending[!cursor]
+		cursor += 1
+		queued[!id] = false
+		let function = module.functions[!id]
+		var demand = ownership_demand(function, flows[!id], conventions)
+		for arg in 0..len(function.parameters)
+			if conventions[!id][!arg]
+				demand[!arg] = true
+		demands[!id] = demand
+		var changed = false
+		for arg in 0..len(function.parameters)
+			if demand[!arg] and not conventions[!id][!arg]
+				conventions[!id][!arg] = true
+				changed = true
+		if changed
+			for caller in callers[!id]
+				if not queued[!caller]
+					pending .= append(caller)
+					queued[!caller] = true
 	var result = module
 	let empty_flow = Array[Effects.Flow]()
 	for id in 0..len(result.functions)

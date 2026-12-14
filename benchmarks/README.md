@@ -13,3 +13,19 @@ This directory contains workload sources and reproduction instructions, not a da
 | Computed strings and formatting | [computed strings](computed_strings/README.md) |
 
 See [tooling](../docs/TOOLING.md#benchmarks) for common commands. Match compiler flags, runtime, input and host; validate results and generated C where appropriate. Separate instrumented counts from native timings, peak requested heap from RSS, and stack writes from frame sizes. Report sample spread and regressions, not only favorable medians. Preserve raw reports with the specific experiment when needed; do not treat them as current defaults or portable performance guarantees.
+
+## Compiler loan-region scaling
+
+`tools/benchmark_rewrite_compiler.py --loan-regions 160` generates a function
+whose field loans remain live across long branch bodies. This measures
+compiler execution, not execution of emitted C. To compare two already built
+compilers with the same runtime and native optimization flags:
+
+```sh
+python tools/benchmark_rewrite_compiler.py --loan-regions 160 \
+    --reference /path/to/old-compiler --compiler /path/to/new-compiler
+```
+
+Compare generated C as well as timings; the stress fixture is not a general
+application speed estimate. Also compare fixed-input self-compilation using
+an unchanged source graph, and avoid concurrent test runs during timing.
