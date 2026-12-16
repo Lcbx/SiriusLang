@@ -9,7 +9,7 @@ import types alias Types
 # emitted C. They remain independent of physical slot assignment.
 export rec LoanArgument(position: i64, slot: i64)
 
-export rec LoanSite(dst: i64, source: i64, path: Array[i64], target: i64, arguments: Array[LoanArgument])
+export rec LoanSite(dst: i64, source: i64, path: Array[i64], tags: Array[i64], target: i64, arguments: Array[LoanArgument])
 
 export rec LoanExit(source: i64, slot: i64)
 
@@ -20,17 +20,25 @@ export rec LoanAuditPlan(tracked: Array[bool], steps: Array[LoanStep], error: st
 def loan_site(instruction: IR.Instruction, functions: Array[IR.CallSignature], types: Array[i64], table: Types.TypeTable) -> LoanSite
 	match instruction
 		IR.BorrowCopy(dst, source)
-			return LoanSite(dst, source, [], -1, [])
+			return LoanSite(dst, source, [], [], -1, [])
 		IR.BorrowField(dst, source, field)
-			return LoanSite(dst, source, [field], -1, [])
+			return LoanSite(dst, source, [field], [], -1, [])
 		IR.BorrowPath(dst, source, path)
-			return LoanSite(dst, source, path, -1, [])
+			return LoanSite(dst, source, path, [], -1, [])
+		IR.UnionField(dst, source, tag, field, mode)
+			if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionBorrow)
+				return LoanSite(dst, source, [field], [tag], -1, [])
+			return LoanSite(-1, -1, [], [], -1, [])
+		IR.UnionFields(dst, source, tags, fields, mode)
+			if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionBorrow)
+				return LoanSite(dst, source, fields, tags, -1, [])
+			return LoanSite(-1, -1, [], [], -1, [])
 		IR.Call(dst, target, arguments, takes)
 			var inputs = Array[LoanArgument]()
 			for position in 0..len(arguments)
 				if IR.borrow_owner(functions[!target].borrows, position) >= 0
 					inputs .= append(LoanArgument(position, arguments[!position]))
-			return LoanSite(-1, -1, [], target, inputs)
+			return LoanSite(-1, -1, [], [], target, inputs)
 		IR.Invoke(dst, arguments, takes)
 			# Dynamic dispatch selects the borrowed subset at runtime. Capture
 			# every nontransferred ownership-bearing operand at the caller, independently of C.
@@ -39,9 +47,9 @@ def loan_site(instruction: IR.Instruction, functions: Array[IR.CallSignature], t
 				let slot = arguments[!position]
 				if Types.ownership_type(table, types[!slot]) and not IR.contains_slot(IR.taken_positions(takes), position)
 					inputs .= append(LoanArgument(position - 1, slot))
-			return LoanSite(-1, -1, [], -1, inputs)
-		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef
-			return LoanSite(-1, -1, [], -1, [])
+			return LoanSite(-1, -1, [], [], -1, inputs)
+		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.FunctionRef
+			return LoanSite(-1, -1, [], [], -1, [])
 
 # Only used by explicit loan-audit emission. Do not retain or redecode full
 # flows in the ordinary compiler pipeline. Writes include untracked slots:

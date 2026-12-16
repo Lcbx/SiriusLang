@@ -245,7 +245,9 @@ def main():
         run_command([compiler, '--compile-modules', root, 'Main', generated], check=True,
                     capture_output=True, timeout=180)
         compile_c(cc, generated, binary, cache.runtime(ARC_FLAGS), extra_flags=ARC_FLAGS)
-        r = run_command([binary], env=ENV, capture_output=True, timeout=60)
+        # Exhaustive root reconciliation scans the compiler proof driver
+        # at every MIR label; allow for its much larger audit workload.
+        r = run_command([binary], env=ENV, capture_output=True, timeout=300)
         assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (
             0, b'PASS cell restoration MIR proofs\n', b'Sirius ARC audit: clean exit\n'), r
         print('PASS direct MIR: same index/path, control-flow, parent observations, consuming restore and nested arrays', flush=True)

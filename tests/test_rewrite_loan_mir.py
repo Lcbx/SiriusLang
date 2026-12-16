@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """MIR-driven native provenance, lexical edges, and direct-call token audit."""
+import argparse
 import os
 import re
 import subprocess
@@ -19,11 +20,66 @@ MODES = ('', '--conservative-ownership', '--scope-drops', '--reuse-slots',
          '--combined-drops', '--combined-reuse')
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 CLEAN = b'Sirius ARC audit: clean exit\n'
+FULL_MODES = {'default': '--compile-modules', 'combined-reuse': '--compile-modules-combined-reuse'}
+
+
+def audit_self_compilation(compiler, cache, root, mode, timeout):
+    """Check ordinary and instrumented emission of the same compiler graph."""
+    from check_rewrite_loan_operands import check
+
+    ordinary = root / 'ordinary.c'
+    annotated = root / 'annotated.c'
+    rebuilt = root / 'rebuilt.c'
+    binary = executable_path(root / 'loan-compiler')
+    args = [mode, ROOT / 'src', 'main']
+    run_list([compiler, *args, ordinary], check=True, timeout=240)
+    run_list([compiler, '--loan-audit', *args, annotated], check=True, timeout=240)
+    expected = ordinary.read_bytes()
+    if mode == '--compile-modules':
+        assert expected == normalize_newlines((ROOT / 'bootstrap/compiler.c').read_bytes())
+    stats = check(ordinary.read_text(encoding='utf-8'), annotated.read_text(encoding='utf-8'))
+    assert all(stats[key] > 0 for key in ('borrowed_reads', 'union_single_tag_definitions',
+                                        'union_multi_tag_definitions')), stats
+    print(f'PASS full compiler ordinary operands {mode}: {stats}', flush=True)
+
+    compile_c(cache.cc, annotated, binary, cache.runtime(ARC_FLAGS),
+              extra_flags=(*ARC_FLAGS, '-I', str(ROOT / 'tools')))
+    # Loan checks are unsampled; only the expensive whole-heap ARC scans
+    # are sampled. Require evidence that both checkpoint families ran.
+    env = dict(os.environ, SIRIUS_ARC_AUDIT_EDGE_INTERVAL='100000',
+               SIRIUS_ARC_AUDIT_MIR_INTERVAL='2000000', SIRIUS_ARC_AUDIT_ROOT_INTERVAL='0',
+               SIRIUS_ARC_AUDIT_EDGE_REPORT='1', SIRIUS_ARC_AUDIT_MIR_REPORT='1',
+               SIRIUS_ARC_AUDIT_REPORT='1')
+    env.pop('SIRIUS_ARC_AUDIT_ROOT_REPORT', None)
+    rebuilt.unlink(missing_ok=True)
+    result = subprocess.run([binary, *args, rebuilt], capture_output=True, env=env, timeout=timeout)
+    assert result.returncode == 0, result
+    reports = re.fullmatch(rb'Sirius ARC audit: ([0-9]+) edge checkpoints\n'
+                           rb'Sirius ARC audit: ([0-9]+) MIR root checkpoints\n'
+                           + CLEAN, normalize_newlines(result.stderr))
+    assert reports and all(int(value) > 1 for value in reports.groups()), result
+    assert rebuilt.read_bytes() == expected
+    print(f'PASS full compiler ARC/loans {mode}: '
+          f'{int(reports[1])} edge, {int(reports[2])} MIR root checkpoints; identical C', flush=True)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--full-only', choices=(*FULL_MODES, 'all'),
+                        help='run only the specified whole-compiler audit(s), without fixtures')
+    parser.add_argument('--full-timeout', type=int, default=1200, metavar='SECONDS',
+                        help='native execution limit per whole-compiler audit (default: 1200)')
+    args = parser.parse_args()
+    if args.full_timeout <= 0:
+        parser.error('--full-timeout must be positive')
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
+    if args.full_only:
+        modes = FULL_MODES.values() if args.full_only == 'all' else (FULL_MODES[args.full_only],)
+        with tempfile.TemporaryDirectory(prefix='sirius-mir-loan-full-') as td:
+            for mode in modes:
+                audit_self_compilation(compiler, cache, Path(td), mode, args.full_timeout)
+        return
     runtime = cache.runtime(ARC_FLAGS)
     flags = (*ARC_FLAGS, '-I', str(ROOT / 'tools'))
     with tempfile.TemporaryDirectory(prefix='sirius-mir-loan-') as td:
@@ -62,6 +118,19 @@ def main():
                     assert 'loan_capture_logical(' not in code and 'loan_call_begin(' not in code
                 clean(code, expected)
             print(f'PASS MIR loan audit: {fixture.name}, all six ownership modes', flush=True)
+
+        # Both selected fields have the same managed type, so an incorrect
+        # shallow copy can preserve every ownership credit and still be wrong.
+        union_fixture = DRIVERS / 'union_loans.sirius'
+        union_plain = emit(union_fixture, '', False)
+        union_audit = emit(union_fixture)
+        projection = re.search(r'^borrowed\d+ = borrowed\d+\.data\.p0\.f[01];$', union_plain, re.M)
+        assert projection and projection[0] in union_audit
+        correct = projection[0]
+        wrong = correct[:-2] + ('1;' if correct.endswith('0;') else '0;')
+        clean(union_plain.replace(correct, wrong, 1))
+        fails(union_audit.replace(correct, wrong, 1), 'borrowed reference provenance changed')
+        print('PASS wrong union payload projection escapes ARC, fails independent MIR audit')
 
         # All faults below preserve the owned roots. The wrong projection and
         # call argument also evade the old C-derived provenance observer when
@@ -143,6 +212,10 @@ def main():
                   DRIVERS, 'loan_scopes', generated], check=True)
         clean(generated.read_text(encoding='utf-8'), b'7\n99\n9\n')
         print('PASS module CLI with MIR loan audit')
+
+        if os.environ.get('SIRIUS_TEST_LOAN_AUDIT_FULL') == '1':
+            for mode in FULL_MODES.values():
+                audit_self_compilation(compiler, cache, root, mode, args.full_timeout)
 
 
 if __name__ == '__main__':

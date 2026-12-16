@@ -13,6 +13,10 @@
 #include <string.h>
 #if defined(_WIN32)
 #include <windows.h>
+#include <shellapi.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "shell32.lib")
+#endif
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1902,9 +1906,12 @@ S_String *s_string_join(const S_String *sep,const S_Array *parts) {
     }
     data[total]='\0'; return out;
 }
-/* argv remains valid for the lifetime of main; no managed global root. */
+/* POSIX argv remains valid for main's lifetime. Windows' narrow CRT argv
+   depends on the active code page, so arguments() reads the wide command line. */
+#ifndef _WIN32
 static int s_cli_argc;
 static char **s_cli_argv;
+#endif
 static S_Array *s_string_array_new(S_CopyElem copy, S_DropElem drop) {
     S_Array *result = s_array_new(sizeof(S_String *), copy, drop);
     s_array_arc_audit_elements(result, s_arc_audit_string_cell);
@@ -2041,6 +2048,27 @@ S_Array *s_list_dir(const S_String *path) {
 }
 #endif
 
+#ifdef _WIN32
+/* Windows receives UTF-16 command-line arguments. Convert each complete
+   argument, including an empty one, without roundtripping via the CRT code
+   page. WC_ERR_INVALID_CHARS rejects malformed surrogate pairs. */
+static S_String *s_cli_from_wide(const wchar_t *wide) {
+    int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide,
+                                    -1, NULL, 0, NULL, NULL);
+    if (!count) s_panic("invalid Windows command-line UTF-16");
+    char *bytes = malloc((size_t)count);
+    if (!bytes) s_panic("out of memory");
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide,
+                             -1, bytes, count, NULL, NULL)) {
+        free(bytes);
+        s_panic("invalid Windows command-line UTF-16");
+    }
+    S_String *value = s_string_from_bytes(bytes, (size_t)count - 1);
+    free(bytes);
+    return value;
+}
+#endif
+
 void s_rewrite_init(int argc, char **argv) {
     s_arc_audit_begin();
 #ifdef SIRIUS_OWNERSHIP_PROFILE
@@ -2049,16 +2077,35 @@ void s_rewrite_init(int argc, char **argv) {
 #ifdef SIRIUS_MEMORY_PROFILE
     if (atexit(s_mem_report)) s_panic("cannot register memory profile");
 #endif
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+#else
     s_cli_argc = argc;
     s_cli_argv = argv;
+#endif
 }
 S_Array *s_arguments(void) {
     S_Array *args = s_string_array_new(s_copy_arg, s_drop_arg);
+#ifdef _WIN32
+    int count = 0;
+    /* CommandLineToArgvW preserves Windows quoting and argument boundaries;
+       LocalFree must release its vector, not the owned Sirius strings. */
+    LPWSTR *wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!wide) s_panic("cannot read Windows command-line arguments");
+    for (int i = 0; i < count; ++i) {
+        S_String *value = s_cli_from_wide(wide[i]);
+        args = s_array_append(args, &value);
+        s_string_release(value);
+    }
+    LocalFree(wide);
+#else
     for (int i = 0; i < s_cli_argc; ++i) {
         S_String *value = s_string_from_utf8(s_cli_argv[i]);
         args = s_array_append(args, &value);
         s_string_release(value);
     }
+#endif
     return args;
 }
 

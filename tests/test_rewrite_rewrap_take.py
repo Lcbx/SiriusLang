@@ -55,7 +55,9 @@ def main():
         for counts in measurements:
             for kind in ('i64', 'array', 'dict', 'string'):
                 assert counts[kind + '_new'] == counts[kind + '_free'], counts
-        assert (optimized['i64_retain'], optimized['array_retain'], optimized['dict_retain'], optimized['string_retain']) == (20, 4, 1, 21), measurements
+        # Eleven calls to check() borrow both managed union payload fields.
+        # Each avoids one i64-array and one string retain/release pair.
+        assert (optimized['i64_retain'], optimized['array_retain'], optimized['dict_retain'], optimized['string_retain']) == (9, 4, 1, 10), measurements
         assert optimized['alloc_calls'] == 93, measurements
         assert not any(optimized[kind + '_clone'] for kind in ('i64', 'array', 'dict')), measurements
         print('PASS rewrap source: unique/shared containers, managed keys, repeated children, nested optionals, ARC and exact counters', flush=True)

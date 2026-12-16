@@ -153,7 +153,7 @@ def borrow_function(function: IR.Function, flows: Array[Effects.Flow], demand: A
 		let pc = len(flows) - 1 - offset
 		let flow = flows[!pc]
 		let tag = IR.Instruction.index(body.instructions[!pc])
-		if tag != IR.Instruction.index(IR.DupInit) and tag != IR.Instruction.index(IR.ReadField)
+		if tag != IR.Instruction.index(IR.DupInit) and tag != IR.Instruction.index(IR.ReadField) and tag != IR.Instruction.index(IR.UnionField) and tag != IR.Instruction.index(IR.UnionFields)
 			continue
 		if Effects.slot_count(flow.consumed) != 0
 			continue
@@ -198,6 +198,16 @@ def borrow_function(function: IR.Function, flows: Array[Effects.Flow], demand: A
 					code .= append(IR.BorrowField(dst, input, field))
 				else
 					code .= append(instruction)
+			IR.UnionField(dst, input, tag, field, mode)
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionCopy) and borrows[!dst] >= 0
+					code .= append(IR.UnionField(dst, input, tag, field, IR.ProjectionBorrow()))
+				else
+					code .= append(instruction)
+			IR.UnionFields(dst, input, tags, fields, mode)
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionCopy) and borrows[!dst] >= 0
+					code .= append(IR.UnionFields(dst, input, tags, fields, IR.ProjectionBorrow()))
+				else
+					code .= append(instruction)
 			IR.Clear(input)
 				if borrows[!input] >= 0
 					code .= append(IR.Nop())
@@ -205,7 +215,7 @@ def borrow_function(function: IR.Function, flows: Array[Effects.Flow], demand: A
 					code .= append(instruction)
 			IR.ReturnTake(input, slots)
 				code .= append(IR.ReturnTake(input, cleanup))
-			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.FunctionRef | IR.Invoke
+			IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.FunctionRef | IR.Invoke
 				code .= append(instruction)
 	return IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, body.lexical), function.parameters, function.result, function.types, borrows)
 
@@ -442,7 +452,7 @@ def drop_dead_function(function: IR.Function, flows: Array[Effects.Flow], table:
 									transfers[!i] = transfers[!i].append(slot)
 					IR.MakeOptional | IR.MakeUnion | IR.ReadField | IR.OptionalUnwrap | IR.UnionField | IR.UnionFields | IR.ArrayAppendTake | IR.ArraySet | IR.SetField | IR.RewrapValue
 						let receiver = Effects.mutation_slot(body.instructions[!i])
-						if receiver >= 0 or Types.has_managed_children(table, function.types[!flow.dst])
+						if receiver >= 0 or (IR.borrow_owner(function.borrows, flow.dst) < 0 and Types.has_managed_children(table, function.types[!flow.dst]))
 							for operand in 0..flow.direct_inputs
 								let slot = Effects.slot_at(flow.inputs, operand)
 								if IR.contains_slot(candidates, slot) and transferable_operand(flow, operand, receiver, function.types, table, false)
@@ -565,10 +575,10 @@ def rewrite_drop_edges(function: IR.Function, flows: Array[Effects.Flow], entry:
 					code .= append(IR.ReadField(dst, input, field, true))
 				IR.OptionalUnwrap(dst, input, take_input)
 					code .= append(IR.OptionalUnwrap(dst, input, true))
-				IR.UnionField(dst, input, tag, field, take_input)
-					code .= append(IR.UnionField(dst, input, tag, field, true))
-				IR.UnionFields(dst, input, tags, fields, take_input)
-					code .= append(IR.UnionFields(dst, input, tags, fields, true))
+				IR.UnionField(dst, input, tag, field, mode)
+					code .= append(IR.UnionField(dst, input, tag, field, IR.ProjectionTake()))
+				IR.UnionFields(dst, input, tags, fields, mode)
+					code .= append(IR.UnionFields(dst, input, tags, fields, IR.ProjectionTake()))
 				IR.Branch(input, target)
 					code .= append(IR.Branch(input, taken[!i]))
 				IR.Jump(target)
@@ -680,14 +690,14 @@ def propagate_borrow_reads(instruction: IR.Instruction, aliases: Array[i64]) -> 
 			return IR.TagTest(dst, aliases[!input], tag)
 		IR.TagAny(dst, input, tags)
 			return IR.TagAny(dst, aliases[!input], tags)
-		IR.UnionField(dst, input, tag, field, take_input)
-			if take_input
+		IR.UnionField(dst, input, tag, field, mode)
+			if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionTake)
 				return instruction
-			return IR.UnionField(dst, aliases[!input], tag, field, false)
-		IR.UnionFields(dst, input, tags, fields, take_input)
-			if take_input
+			return IR.UnionField(dst, aliases[!input], tag, field, mode)
+		IR.UnionFields(dst, input, tags, fields, mode)
+			if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionTake)
 				return instruction
-			return IR.UnionFields(dst, aliases[!input], tags, fields, false)
+			return IR.UnionFields(dst, aliases[!input], tags, fields, mode)
 		IR.MakeOptional(dst, input, take_input)
 			if take_input
 				return instruction

@@ -23,6 +23,32 @@ persistent cache. The clean-tree bootstrap test intentionally ignores the
 Sirius override so it still verifies the committed seed independently.
 The build and seed-regeneration commands always use the committed seed.
 
+For an opt-in optimized native compiler, use `python tools/build_compiler.py --optimize`.
+The seed, current compiler and their runtime use `-O2`; ordinary test drivers
+and generated test programs retain their diagnostic defaults. The build cache
+separates these variants. Use `python tools/generate_bootstrap.py --optimize --check`
+to verify optimized generations, or combine either command with `--audit-compiler`.
+
+To check the optimized compiler with ARC instrumentation, rather than only
+building it, run the following opt-in sequence on a host that can complete
+the full-compiler checkpoints:
+
+```sh
+python tools/generate_bootstrap.py --optimize --audit-compiler --check
+python tools/build_compiler.py --optimize --audit-compiler --output .build/sirius-o2-audit
+SIRIUS_COMPILER=.build/sirius-o2-audit SIRIUS_COMPILER_AUDIT=1 python tests/test_rewrite_compiler_audit.py
+SIRIUS_COMPILER=.build/sirius-o2-audit SIRIUS_COMPILER_AUDIT=1 python tests/test_rewrite_arc_mir.py
+SIRIUS_COMPILER=.build/sirius-o2-audit SIRIUS_COMPILER_AUDIT=1 python tests/test_rewrite_loan_mir.py
+```
+
+The compiler-process test honors explicitly audited overrides, verifies
+full-source C equality and sampled exact ARC checkpoints, and rejects
+missing clean-exit markers. The fixture tests retain exhaustive native
+checks; their generated program builds still use their own diagnostic C
+flags, independently of the compiler executable's optimization level.
+This validates correctness, not a speed advantage over `-O1`; `-O2`
+remains opt-in because it also increases native compiler build cost.
+
 For **compiler-process ARC auditing** (as distinct from auditing generated
 programs), use:
 
@@ -131,6 +157,32 @@ cmp .build/expected.c .build/rebuilt.c
 python tests/test_rewrite_loan_mir.py
 ```
 
+For repeatable full-compiler validation of both default and combined-reuse
+policies, including the independent ordinary-C operand comparison, use:
+
+```sh
+SIRIUS_TEST_LOAN_AUDIT_FULL=1 python tools/test_all.py --match test_rewrite_loan_mir --timeout 0
+```
+
+This opt-in suite requires a clean ARC/loan exit, multiple sampled ARC edge
+and MIR-root checkpoints, nonzero single-tag and multi-tag union projection
+coverage, and byte-identical ordinary C after self-compilation for each policy.
+Default emission must also match the committed bootstrap.
+The ordinary fixture suite does not incur this full-compiler cost. To repeat
+just one compiler policy without rerunning the fixtures, use:
+
+```sh
+python tests/test_rewrite_loan_mir.py --full-only default
+python tests/test_rewrite_loan_mir.py --full-only combined-reuse
+```
+
+`--full-only all` runs both. These invocations use the same assertions and
+sampling intervals as the opt-in suite; the separate function-boundary root
+sampling interval is disabled explicitly, so an inherited setting cannot
+change the full-compiler audit workload. Native self-compilation has a
+1200-second limit per policy; on slower hosts, set `--full-timeout SECONDS`
+with `--full-only` to allow a longer run without changing checkpoint sampling.
+
 Use interval 1 for small audited programs; loan checks themselves are not
 sampled. Do not use instrumented binaries for stack or performance benchmarks.
 The external C-derived observer remains separately available. See the
@@ -151,7 +203,10 @@ python tests/test_rewrite_loan_operands.py
 ```
 
 This checks borrowed operand sets, definitions, parameters and recognized
-owner writes at instruction labels, not general C semantics or operand order.
+owner writes at instruction labels. For borrowed union payloads, the MIR
+capture addresses also determine the required single-tag guard or grouped
+switch selector, exact tag-to-field assignments and mismatch trap. This is
+not a general C parser or a proof of operand order or arbitrary side effects.
 
 For physical slot reuse, compare a separately annotated **dense** reference
 with ordinary reused C of the same prepared logical graph. The reference
@@ -309,6 +364,16 @@ Both must accept the same source graph; every policy's output hash must agree.
 The runner alternates host/policy order, supports selecting modes/repetitions,
 and optionally records process peak RSS with `--gnu-time /usr/bin/time`.
 See [slot analysis cost](../benchmarks/frames/README.md#slot-analysis-cost).
+
+For optimizations affecting generated host code (such as borrowed union
+projections), distinguish emitter cost from the performance of the resulting
+compiler. Use two emitters differing only in the optimization, generate the
+same unchanged compiler source with each, and build the two generated hosts
+with the same runtime and native flags. Run the above matched-graph benchmark
+with `--mode default` on those hosts after warm-up; require identical workload
+C and keep instrumented ownership counters separate from timing. An emitter
+with an optimization disabled may intentionally generate different C, so
+comparing those emitters directly is not the same experiment.
 
 The lexer and small compiler workload are not full self-compilation benchmarks. Ownership and frame measurement protocols are maintained in [ownership](../benchmarks/ownership/README.md) and [frames](../benchmarks/frames/README.md). Measure like-for-like workloads before attributing changes to an optimization.
 

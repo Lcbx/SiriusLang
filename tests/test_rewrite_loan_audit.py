@@ -76,6 +76,7 @@ def loan_fixtures(root):
             (DRIVERS / 'borrowed_slots.sirius', b'24\n72\n126\n23\n'),
             (combined, b'1\n2\n2\n3\n1\n3\n3\n4\n4\n5\n5\n3\n3\n6\n'),
             (mixed, b'old\n1\n1\n1\nold\nold\n9\nnew\n2\n2\n2\n'),
+            (DRIVERS / 'union_loans.sirius', b'512\n4\nfirst\n9\n3\n'),
             (DRIVERS / 'call_take.sirius', b'129\n129\n130\n260\n134\n'))
 
 

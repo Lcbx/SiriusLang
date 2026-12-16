@@ -94,7 +94,47 @@ def main() -> i64
         compile_rewrite_c(cache.cc, generated, binary, audited)
         result = run([str(binary)])
         assert (result.returncode, result.stdout, result.stderr) == (0, b'', b''), result
-    print('PASS rewrite I/O: argv snapshots, binary text and empty files, failures, early exit, 8 invalid calls, ABI isolation, native lexer and typed IR drivers; ARC audited', flush=True)
+        # A Windows CRT narrow argv is code-page-dependent. The runtime must
+        # instead preserve UTF-8 argument bytes, including spaces, quotes,
+        # trailing backslashes, empty arguments and non-BMP characters. The
+        # compiler itself must accept UTF-8 source roots and output paths.
+        unicode_root = root / 'é_日本_🦊 sources'
+        unicode_root.mkdir()
+        unicode_source = unicode_root / 'Main.sirius'
+        unicode_c = unicode_root / 'generated-é.c'
+        unicode_source.write_text('''def main() -> i64
+	let a = arguments()
+	print(len(a))
+	print(a[!1])
+	print(a[!2])
+	print(a[!3])
+	print(a[!4])
+	let data = read_text(a[!5]) else return 7
+	print(data)
+	print(write_text(a[!6], data))
+	return 0
+''', encoding='utf-8')
+        compiled = run([str(compiler), '--compile-modules', str(unicode_root), 'Main', str(unicode_c)])
+        assert compiled.returncode == 0 and unicode_c.is_file(), compiled
+        # Keep the host C toolchain's own command-line Unicode support out of
+        # scope: only the Sirius compiler receives the non-ASCII C path.
+        ascii_c = root / 'unicode-generated.c'
+        copyfile(unicode_c, ascii_c)
+        compile_rewrite_c(cache.cc, ascii_c, binary, audited)
+        special = 'é 🌍  quoted "text"'
+        quoted = 'path\\with "quotes" and spaces'
+        trailing = 'trailing\\'
+        input_path = unicode_root / 'entrée-🐈.txt'
+        output_path = unicode_root / 'sortie-🐈.txt'
+        input_path.write_bytes(b'UTF-8 argv test')
+        args = ['', special, quoted, trailing, str(input_path), str(output_path)]
+        result = run([str(binary), *args])
+        expected = ('7\n\n' + special + '\n' + quoted + '\n' + trailing +
+                    '\nUTF-8 argv test\ntrue\n').encode('utf-8')
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+            0, expected, b''), result
+        assert output_path.read_bytes() == input_path.read_bytes()
+    print('PASS rewrite I/O: argv snapshots, Unicode Windows arguments/paths, binary text and empty files, failures, early exit, 8 invalid calls, ABI isolation, native lexer and typed IR drivers; ARC audited', flush=True)
 
 
 if __name__ == '__main__':

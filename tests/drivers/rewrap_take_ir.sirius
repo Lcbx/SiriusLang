@@ -28,7 +28,7 @@ def main() -> i64
 	let h = Types.intern_record(u.table, [Types.RecordField("child", textual.id)])
 	let types = [s, textual.id, u.id, i, s, u.id, textual.id, h.id]
 	let prefix: Array[IR.Instruction] = [IR.StringConstant(0, "text"), IR.MakeRecord(1, textual.id, [0], IR.NoTransfer()), IR.Constant(3, 0)]
-	let raw = module(prefix.append(IR.RewrapValue(2, 1, false)).append(IR.UnionField(4, 2, 1, 0, false)).append(IR.Output(4, IR.Text(), false)).append(IR.RewrapValue(5, 1, false)).append(IR.UnionField(4, 5, 1, 0, false)).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3)), types, h.table)
+	let raw = module(prefix.append(IR.RewrapValue(2, 1, false)).append(IR.UnionField(4, 2, 1, 0, IR.ProjectionCopy())).append(IR.Output(4, IR.Text(), false)).append(IR.RewrapValue(5, 1, false)).append(IR.UnionField(4, 5, 1, 0, IR.ProjectionCopy())).append(IR.Output(4, IR.Text(), false)).append(IR.Return(3)), types, h.table)
 	let optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
 	if Layout.verify_module(optimized) != "" or count(optimized, false) != 1 or count(optimized, true) != 1
 		print(Layout.verify_module(optimized))

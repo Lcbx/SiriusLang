@@ -45,7 +45,8 @@ projection origins, borrowed call positions, successors and lexical edge
 exits; `emit_c.sirius` maps physical cell generations independently of the
 logical loan and scope IDs. The audit checks expected source projections and
 caller-origin snapshots against actual copied references, with no added
-ownership credits. Ordinary emission does not construct the plan or emit
+ownership credits. Union projection origins record the tag-to-field mapping;
+audit emission independently selects the active payload before scanning it. Ordinary emission does not construct the plan or emit
 these checks. See [runtime contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
 for dynamic checks, fault coverage and the remaining independence gaps.
 
@@ -279,8 +280,13 @@ callers, including recursive self-edges. Pending visits are deduplicated. Local
 demand is recomputed even when the caller ABI does not change. This preserves
 the previous monotone demand rules and independent verification without
 retaining additional decoded body generations.
-Results remain owned. `BorrowCopy`, `BorrowField` and `BorrowPath` create explicit
+Results remain owned. `BorrowCopy`, `BorrowField`, `BorrowPath` and the
+`ProjectionBorrow` mode of `UnionField` / `UnionFields` create explicit
 non-owning slots with owner dependencies; nested uses keep transitive owners live.
+Union loans preserve the checked tag and each alternative’s physical field
+index. They copy the inline representation without retaining its managed
+children. Copy and Take remain available for owned snapshots and consuming
+projections; a loan cannot be converted into a consuming projection.
 Local loans require a single static definition and a stable owner throughout
 the CFG region connecting that definition to all uses, including transitive
 uses. Both slots must remain within their lexical lifetimes. Branches without
@@ -307,8 +313,19 @@ become `Nop`; lexical coordinates and CFG edges remain unchanged. The pass
 rebuilds affected decoded inputs and transitive owner dependencies, preserving
 explicit operand multiplicity for transfers. A second pass flattens nested
 record projections into `BorrowPath(dst, root, path)`, discarding intermediate
-loans only if they have no independent reads. The root is an owned slot or
-a borrowed parameter, and paths contain canonical record field indices.
+loans only if they have no independent reads. The root is an owned slot,
+a borrowed parameter or a union payload loan; paths contain only canonical
+record field indices and never cross a union tag selection.
+Single-tag `UnionField` and grouped `UnionFields` can also infer non-owning
+payload projections when the stable owner and lifetime proof succeeds. Their
+ordinary C emission retains the tag guard or grouped selector and mismatch
+trap; consuming projections remain transfers rather than loans. Independent
+MIR-driven native provenance and ordinary-C operand/selector checks cover both
+forms. Whole-compiler ARC/loan self-compilation was validated under default
+and combined-reuse emission with nonzero coverage of each form, clean audits
+and byte-identical ordinary C. The `tests/test_rewrite_loan_mir.py`
+`--full-only default` and `--full-only combined-reuse` invocations repeat
+these checks without changing the audit sampling intervals.
 Owned snapshots remain boundaries; root mutations conservatively invalidate
 all paths. Final MIR verification independently validates the field types,
 ownership and lifetimes.
@@ -334,6 +351,18 @@ fallback behavior, including successful imported-member precedence. Malformed
 committed calls report their specific syntax error instead of retrying an
 unsupported postfix method. Local-expression (256 blocks) and imported-member
 (128 blocks) parser regressions check that these paths avoid CoW copies.
+To resolve ambiguous qualified names, parser state maintains an index of
+receiver-binding node IDs in active lexical scopes (parameters, ordinary
+bindings, loop and match binders). New bindings append, leaving a scope
+truncates the active prefix, and the scratch index is cleared before a parsed
+module is returned. Receiver lookup compares token spans through the index
+instead of searching the full node arena; the parsed AST and public scope
+representation are unchanged. Matched optimized self-compilation against a
+scope-aware unindexed reference emitted identical C and showed a lower median
+execution time, at the cost of modestly higher peak RSS on the measured host.
+The parser-state regression exercises nested scope exits, imported aliases,
+ambiguous methods and error paths; this internal index does not change name
+resolution or emitted code.
 
 The decoder establishes operands, successors, ownership effects and exact type
 expectations in one exhaustive instruction dispatch, using packed slot lists

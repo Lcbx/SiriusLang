@@ -1,0 +1,35 @@
+rec Inner(text: string, values: Array[i64])
+rec A(payload: Inner, other: Inner)
+rec B(other: Inner, payload: Inner)
+rec C(text: string)
+let U = A | B | C
+
+def inspect(value: U) -> i64
+	match value
+		(A | B)(left, right)
+			return len(left.text) + len(right.values)
+		C(text)
+			return len(text)
+
+def snapshot(value: U) -> Inner
+	match value
+		(A | B)(left, right)
+			return left
+		C(text)
+			return Inner(text, [])
+
+def main() -> i64
+	var first: U = A(Inner("first", [1]), Inner("other", [2, 3]))
+	let second: U = B(Inner("second", [4]), Inner("payload", [5, 6, 7]))
+	var sum = 0
+	for i in 0..32
+		sum += inspect(first) + inspect(second)
+	print(sum)
+	print(inspect(C("last")))
+	var saved = snapshot(first)
+	first = C("new")
+	saved.values[!0] = 9
+	print(saved.text)
+	print(saved.values[!0])
+	print(inspect(first))
+	return 0

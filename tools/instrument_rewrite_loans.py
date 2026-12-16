@@ -27,7 +27,7 @@ LABEL = re.compile(r'^S_MIR_LABEL\((\d+)\);$')
 def owner_name(root):
     return 'epoch_' + root.replace('[', '_').replace(']', '')
 
-DEFINE = re.compile(r'^(borrowed\d+) = ((?:p\d+|borrowed\d+|[dsabrou]\d*\[\d+\])(?:\.f\d+)*);$')
+DEFINE = re.compile(r'^(borrowed\d+) = ((?:p\d+|borrowed\d+|[dsabrou]\d*\[\d+\])(?:\.f\d+|\.data\.p\d+)*);$')
 SCANNER = re.compile(r'^static inline void (scan_item_\d+)\(const void \*cell, S_ArcAuditVisit visit, void \*context\) \{\n([^\n]+)', re.M)
 
 

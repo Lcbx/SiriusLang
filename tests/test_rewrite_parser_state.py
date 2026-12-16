@@ -76,6 +76,37 @@ def main():
             # preceding parser allocated 707,709 strings at n=256, versus
             # 530,549 after comparing spans directly (heap literal ABI).
             assert counts['string_new'] <= 2100 * n + 700, counts
+        # Receiver visibility across function, nested, loop and match scopes.
+        source.write_text(
+            'import M alias M\n'
+            'def first(M: i64) -> i64\n'
+            '\tlet a = M.Type.index(1)\n'
+            '\tif true\n'
+            '\t\tlet M = 2\n'
+            '\t\tlet b = M.Type.index(1)\n'
+            '\tlet c = M.Type.index(1)\n'
+            '\treturn 0\n'
+            'def second() -> i64\n'
+            '\tlet a = M.Type.index(1)\n'
+            '\tif true\n'
+            '\t\tvar M = 2\n'
+            '\t\tlet b = M.Type.index(1)\n'
+            '\tlet c = M.Type.index(1)\n'
+            '\tfor M in 0..3\n'
+            '\t\tlet d = M.Type.index(1)\n'
+            '\tlet e = M.Type.index(1)\n'
+            '\tfor M in [1, 2]\n'
+            '\t\tlet f = M.Type.index(1)\n'
+            '\tlet g = M.Type.index(1)\n'
+            '\tmatch 1\n'
+            '\t\tLeft(M)\n'
+            '\t\t\tlet h = M.Type.index(1)\n'
+            '\tlet i = M.Type.index(1)\n'
+            '\treturn 0\n', encoding="utf-8", newline="\n")
+        result = run([binary, source])
+        assert normalize_newlines(result.stdout) == b"110\n12\n-574405965483801602\n", result
+        counts = parse_profile(result.stderr)
+        assert counts["array_clone"] == counts["array_copied"] == 0, counts
         # Keyword prefixes and equal-length mismatches are ordinary names;
         # interpolation tokens still refer to original source byte offsets.
         source.write_text('def main() -> i64\n\tlet ifx = 1\n\tlet tru = true\n'

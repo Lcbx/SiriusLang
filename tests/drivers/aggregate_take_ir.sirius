@@ -24,8 +24,8 @@ def main() -> i64
 	let types = [t, t, t, r, t, i, u, o, u]
 	var code: Array[IR.Instruction] = [IR.StringConstant(0, "live"), IR.StringConstant(1, "moved"), IR.StringConstant(2, "sibling"), IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer()), IR.Output(0, IR.Text(), false), IR.ReadField(4, 3, 1, false), IR.Output(4, IR.Text(), false)]
 	code = code.append(IR.StringConstant(0, "repeat")).append(IR.StringConstant(1, "other")).append(IR.MakeRecord(3, r, [0, 0, 1], IR.NoTransfer())).append(IR.ReadField(4, 3, 0, false)).append(IR.Output(4, IR.Text(), false)).append(IR.ReadField(4, 3, 2, false)).append(IR.Output(4, IR.Text(), false))
-	code = code.append(IR.StringConstant(0, "a")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "union")).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 1, false)).append(IR.MakeOptional(7, 6, false)).append(IR.OptionalUnwrap(8, 7, false)).append(IR.UnionField(4, 8, 1, 2, false)).append(IR.Output(4, IR.Text(), false))
-	code = code.append(IR.StringConstant(0, "group")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "c")).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 0, false)).append(IR.UnionFields(4, 6, [0, 1], [0, 2], false)).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(5, 0)).append(IR.Return(5))
+	code = code.append(IR.StringConstant(0, "a")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "union")).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 1, false)).append(IR.MakeOptional(7, 6, false)).append(IR.OptionalUnwrap(8, 7, false)).append(IR.UnionField(4, 8, 1, 2, IR.ProjectionCopy())).append(IR.Output(4, IR.Text(), false))
+	code = code.append(IR.StringConstant(0, "group")).append(IR.StringConstant(1, "b")).append(IR.StringConstant(2, "c")).append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 0, false)).append(IR.UnionFields(4, 6, [0, 1], [0, 2], IR.ProjectionCopy())).append(IR.Output(4, IR.Text(), false)).append(IR.Constant(5, 0)).append(IR.Return(5))
 	let raw = make_module(code, types, table)
 	let optimized = Ownership.drop_dead_values(Ownership.elaborate_ownership(raw))
 	if Layout.verify_module(optimized) != ""
@@ -59,11 +59,11 @@ def main() -> i64
 			IR.OptionalUnwrap(dst, input, take_input)
 				if take_input
 					moves += 1
-			IR.UnionField(dst, input, tag, field, take_input)
-				if take_input
+			IR.UnionField(dst, input, tag, field, mode)
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionTake)
 					moves += 1
-			IR.UnionFields(dst, input, tags, fields, take_input)
-				if take_input
+			IR.UnionFields(dst, input, tags, fields, mode)
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionTake)
 					moves += 1
 			IR.ForeignCall | IR.ElementwiseCall | IR.EnumConstant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.EnumIndex | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.OptionalCopy | IR.OptionalDefault | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.FunctionRef | IR.Invoke
 				let unused = 0
@@ -140,11 +140,11 @@ def main() -> i64
 	# The unified flag must survive relocation and preserve receiver liveness
 	# for all four instruction families, not just ordinary field reads.
 	let extraction_prefix = prefix.append(IR.MakeRecord(3, r, [0, 1, 2], IR.NoTransfer())).append(IR.MakeUnion(6, 3, 0, false)).append(IR.MakeOptional(7, 6, false))
-	let takes: Array[IR.Instruction] = [IR.ReadField(4, 3, 1, true), IR.OptionalUnwrap(8, 7, true), IR.UnionField(4, 6, 0, 2, true), IR.UnionFields(4, 6, [0, 1], [0, 2], true)]
-	let copies: Array[IR.Instruction] = [IR.ReadField(4, 3, 1, false), IR.OptionalUnwrap(8, 7, false), IR.UnionField(4, 6, 0, 2, false), IR.UnionFields(4, 6, [0, 1], [0, 2], false)]
+	let takes: Array[IR.Instruction] = [IR.ReadField(4, 3, 1, true), IR.OptionalUnwrap(8, 7, true), IR.UnionField(4, 6, 0, 2, IR.ProjectionTake()), IR.UnionFields(4, 6, [0, 1], [0, 2], IR.ProjectionTake())]
+	let copies: Array[IR.Instruction] = [IR.ReadField(4, 3, 1, false), IR.OptionalUnwrap(8, 7, false), IR.UnionField(4, 6, 0, 2, IR.ProjectionCopy()), IR.UnionFields(4, 6, [0, 1], [0, 2], IR.ProjectionCopy())]
 	let slots = [8, 7, 6, 5, 4, 3, 2, 1, 0]
-	let relocated_takes: Array[IR.Instruction] = [IR.ReadField(4, 5, 1, true), IR.OptionalUnwrap(0, 1, true), IR.UnionField(4, 2, 0, 2, true), IR.UnionFields(4, 2, [0, 1], [0, 2], true)]
-	let relocated_copies: Array[IR.Instruction] = [IR.ReadField(4, 5, 1, false), IR.OptionalUnwrap(0, 1, false), IR.UnionField(4, 2, 0, 2, false), IR.UnionFields(4, 2, [0, 1], [0, 2], false)]
+	let relocated_takes: Array[IR.Instruction] = [IR.ReadField(4, 5, 1, true), IR.OptionalUnwrap(0, 1, true), IR.UnionField(4, 2, 0, 2, IR.ProjectionTake()), IR.UnionFields(4, 2, [0, 1], [0, 2], IR.ProjectionTake())]
+	let relocated_copies: Array[IR.Instruction] = [IR.ReadField(4, 5, 1, false), IR.OptionalUnwrap(0, 1, false), IR.UnionField(4, 2, 0, 2, IR.ProjectionCopy()), IR.UnionFields(4, 2, [0, 1], [0, 2], IR.ProjectionCopy())]
 	let sources = [3, 7, 6, 6]
 	for n in 0..len(takes)
 		if Rewrite.remap_instruction(takes[!n], slots, [], 0) != relocated_takes[!n] or Rewrite.remap_instruction(copies[!n], slots, [], 0) != relocated_copies[!n]

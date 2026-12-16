@@ -168,8 +168,8 @@ def test_windows_stack_probe(root):
     with patch('build_support.sys.platform', 'win32'):
         for target, expected in (
                 ('x86_64-pc-windows-msvc', ('-Xlinker', '/STACK:524288')),
-                ('x86_64-w64-mingw32', ('-Wl,--stack,524288', '-lm')),
-                ('x86_64-w64-windows-gnu', ('-Wl,--stack,524288', '-lm'))):
+                ('x86_64-w64-mingw32', ('-Wl,--stack,524288', '-lm', '-lshell32')),
+                ('x86_64-w64-windows-gnu', ('-Wl,--stack,524288', '-lm', '-lshell32'))):
             with patch('build_support.execute', return_value=subprocess.CompletedProcess([], 0, target, '')):
                 assert link_flags('cc', stack_reserve_bytes=524288) == expected
                 assert any('16777216' in flag for flag in link_flags('cc'))
@@ -287,10 +287,16 @@ def main():
         test_goldens(root)
         test_selection(root, cc)
         cache = BuildCache(cc)
+        optimized = BuildCache(cc, optimize=True)
+        optimized_audit = BuildCache(cc, optimize=True, audit_compiler=True)
+        assert optimized.compiler_flags == ('-O2',) and not optimized.audit_compiler
+        assert optimized_audit.compiler_flags == ('-O2', '-DSIRIUS_ARC_AUDIT') and optimized_audit.audit_compiler
         plain = cache.runtime()
         audited = cache.runtime(('-DSIRIUS_ARC_AUDIT',))
         profiled = cache.runtime(('-DSIRIUS_OWNERSHIP_PROFILE',))
-        assert len({plain, audited, profiled}) == 3
+        assert len({plain, audited, profiled, optimized.runtime(optimized.compiler_flags),
+                    optimized_audit.runtime(optimized_audit.compiler_flags)}) == 5
+        assert optimized.runtime() == plain
         assert audited == cache.runtime(('-DSIRIUS_ARC_AUDIT',))
         local = build_runtime(cc, root / 'audited.o', '-DSIRIUS_ARC_AUDIT')
         assert local.read_bytes() == audited.read_bytes()

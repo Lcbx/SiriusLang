@@ -178,10 +178,14 @@ any reduction in copied elements. Both flags compose with either string ABI.
 
 ## Compiler I/O
 
-- `s_rewrite_init(argc, argv)` borrows the host argument vector for the lifetime
-  of native `main`. `s_arguments()` constructs a fresh owned string array,
-  including the executable name and empty arguments; no managed global root is
-  needed. The current platform CRT's narrow `argv` encoding is inherited.
+- On POSIX, `s_rewrite_init(argc, argv)` borrows the host argument vector for
+  the lifetime of native `main`. On Windows, `s_arguments()` obtains the
+  UTF-16 command line with `GetCommandLineW`/`CommandLineToArgvW` and strictly
+  converts each argument to UTF-8 instead of inheriting the CRT code page.
+  Every call constructs a fresh owned string array, including the executable
+  name and empty arguments, and releases the temporary Windows argv vector.
+  No managed global root is needed. Windows native links require `shell32`
+  (`-lshell32` for MinGW, `shell32.lib` auto-linked for MSVC).
 - `s_read_text` borrows a path and returns an owned `S_Optional_string` (absent
   on I/O failure, present even for an empty file). `s_write_text` borrows both
   inputs and returns a boolean success flag. These operate on bytes, including

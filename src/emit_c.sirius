@@ -1034,16 +1034,32 @@ def loan_location(id: i64, point: string) -> string
 	return f"loan_at(\"f${id} ${point}\");\n"
 
 # Capture from the MIR projection, never from the emitted assignment text.
-def loan_definition(function: IR.Function, table: Types.TypeTable, names: Array[string], layout: LoanLayout, site: Audit.LoanSite) -> string
+def loan_capture_definition(function: IR.Function, table: Types.TypeTable, names: Array[string], layout: LoanLayout, site: Audit.LoanSite, projection: string) -> string
 	let dst = site.dst
 	let source = site.source
-	var projection = names[!source]
-	for field in site.path
-		projection += ".f" + str(field)
 	var owner = "NULL"
 	if IR.borrow_owner(function.borrows, source) < 0
 		owner = loan_cell(layout, source)
 	return "loan_capture_logical(" + loan_probe(function, dst) + ", &" + names[!dst] + ", &" + projection + ", " + audit_scanner(table, function.types[!dst]) + ", " + loan_probe(function, source) + ", " + owner + ", " + loan_cell(layout, dst) + ", " + loan_scope(dst) + ", " + loan_scope(source) + ");\n"
+
+def loan_definition(function: IR.Function, table: Types.TypeTable, names: Array[string], layout: LoanLayout, site: Audit.LoanSite) -> string
+	let source = names[!site.source]
+	if len(site.tags) == 0
+		var projection = source
+		for field in site.path
+			projection += ".f" + str(field)
+		return loan_capture_definition(function, table, names, layout, site, projection)
+	# The audited address is selected from the MIR's own tag/field mapping.
+	# Recheck the tag before touching an inactive C union member.
+	var lines = [f"switch (${source}.tag) {\n"]
+	for j in 0..len(site.tags)
+		let tag = site.tags[!j]
+		let projection = source + ".data.p" + str(tag) + ".f" + str(site.path[!j])
+		lines .= append(f"case ${tag}:\n")
+		lines .= append(loan_capture_definition(function, table, names, layout, site, projection))
+		lines .= append("break;\n")
+	lines .= append("default: s_panic(\"union match tag mismatch\"); }\n")
+	return "".join(lines)
 
 def loan_parameters(function: IR.Function, id: i64, table: Types.TypeTable, names: Array[string], layout: LoanLayout) -> string
 	var slots = Array[i64]()
@@ -2188,31 +2204,37 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				if Types.is_union(table, function.types[!input])
 					value = names[!input] + ".tag"
 				lines .= append(names[!dst] + " = " + tag_membership(value, tags) + ";\n")
-			IR.UnionField(dst, input, tag, field, take_input)
+			IR.UnionField(dst, input, tag, field, mode)
 				let type = function.types[!input]
 				let payload = Types.union_payload(table, type, tag)
 				let source = names[!input]
 				lines .= append(f"if (${source}.tag != UINT64_C(${tag})) s_panic(\"union match tag mismatch\");\n")
-				if take_input
-					lines .= append(extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), field, names[!dst], initialize, []))
-				else
-					let field_type = table.entries[!payload].fields[!field].type
-					lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
-			IR.UnionFields(dst, input, tags, fields, take_input)
+				match mode
+					IR.ProjectionTake
+						lines .= append(extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), field, names[!dst], initialize, []))
+					IR.ProjectionBorrow
+						lines .= append(f"${names[!dst]} = ${source}.data.p${tag}.f${field};\n")
+					IR.ProjectionCopy
+						let field_type = table.entries[!payload].fields[!field].type
+						lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
+			IR.UnionFields(dst, input, tags, fields, mode)
 				let type = function.types[!input]
 				let source = names[!input]
 				lines .= append(f"switch (${source}.tag) {\n")
 				for j in 0..len(tags)
 					let tag = tags[!j]
 					let payload = Types.union_payload(table, type, tag)
-					if take_input
-						lines .= append("case " + str(tag) + ":\n" + extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), fields[!j], names[!dst], initialize, []) + "break;\n")
-					else
-						let field = fields[!j]
-						let field_type = table.entries[!payload].fields[!field].type
-						lines .= append(f"case ${tag}:\n")
-						lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
-						lines .= append("break;\n")
+					match mode
+						IR.ProjectionTake
+							lines .= append("case " + str(tag) + ":\n" + extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), fields[!j], names[!dst], initialize, []) + "break;\n")
+						IR.ProjectionBorrow
+							lines .= append(f"case ${tag}:\n${names[!dst]} = ${source}.data.p${tag}.f${fields[!j]};\nbreak;\n")
+						IR.ProjectionCopy
+							let field = fields[!j]
+							let field_type = table.entries[!payload].fields[!field].type
+							lines .= append(f"case ${tag}:\n")
+							lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
+							lines .= append("break;\n")
 				lines .= append("default: s_panic(\"union match tag mismatch\"); }\n")
 			IR.Trap(message)
 				lines .= append("s_panic(" + c_bytes(message, escapes) + ");\n")

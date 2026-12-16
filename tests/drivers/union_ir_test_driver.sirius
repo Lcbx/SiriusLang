@@ -1,5 +1,6 @@
 import ir alias IR
 import mir_layout alias Layout
+import mir_ownership alias Ownership
 import types alias Types
 import emit_c alias Emit
 
@@ -48,22 +49,22 @@ def main() -> i64
 	bad_label.entries[!union.id].fields[!1].name = "Meters"
 	if Types.verify_types(bad_label) != "duplicate union label"
 		return 12
-	let matched = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagTest(3, 2, 0), IR.Branch(3, 7), IR.UnionField(4, 2, 0, 0, false), IR.Return(4), IR.Trap("invalid match tag")], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL, Types.TYPE_I64])
+	let matched = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagTest(3, 2, 0), IR.Branch(3, 7), IR.UnionField(4, 2, 0, 0, IR.ProjectionCopy()), IR.Return(4), IR.Trap("invalid match tag")], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL, Types.TYPE_I64])
 	if Layout.verify_module(matched) != "" or Emit.emit(matched).error != ""
 		return 13
 	let wrong_match_tag = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagTest(3, 2, 3), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL])
 	if Layout.verify_module(wrong_match_tag) != "main: invalid match tag test"
 		return 14
-	let wrong_field = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 0, 1, false), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
+	let wrong_field = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 0, 1, IR.ProjectionCopy()), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
 	if Layout.verify_module(wrong_field) != "main: invalid union payload field"
 		return 15
-	let wrong_field_type = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 1, 0, false), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
+	let wrong_field_type = entry(union.table, [IR.Constant(0, 1), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 1, 0, IR.ProjectionCopy()), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
 	if Layout.verify_module(wrong_field_type) != "main: slot type mismatch"
 		return 16
 	let bad_source = entry(union.table, [IR.Constant(0, 1), IR.TagTest(1, 0, 0), IR.Return(0)], [Types.TYPE_I64, Types.TYPE_BOOL])
 	if Layout.verify_module(bad_source) != "main: invalid match tag test"
 		return 17
-	let grouped = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], false), IR.Return(0), IR.Trap("invalid match tag")], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL, Types.TYPE_I64])
+	let grouped = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], IR.ProjectionCopy()), IR.Return(0), IR.Trap("invalid match tag")], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL, Types.TYPE_I64])
 	if Layout.verify_module(grouped) != "main: grouped match payload type mismatch"
 		return 18
 	let grouped_tag = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 1]), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL])
@@ -75,14 +76,62 @@ def main() -> i64
 	let bad_group_tag = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.TagAny(3, 2, [0, 2]), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_BOOL])
 	if Layout.verify_module(bad_group_tag) != "main: invalid grouped match tag"
 		return 21
-	let bad_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0, 1], false), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
+	let bad_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0, 1], IR.ProjectionCopy()), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
 	if Layout.verify_module(bad_group_field) != "main: invalid grouped match payload field"
 		return 22
-	let missing_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0], false), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
+	let missing_group_field = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0], IR.ProjectionCopy()), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
 	if Layout.verify_module(missing_group_field) != "main: invalid grouped match payload read"
 		return 23
 	let both_integer = Types.intern_union(union.table, [Types.RecordField("First", integer.id), Types.RecordField("Second", integer.id)])
-	let good_group = entry(both_integer.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], false), IR.Return(4), IR.Trap("invalid match tag")], [Types.TYPE_I64, integer.id, both_integer.id, Types.TYPE_BOOL, Types.TYPE_I64])
+	let good_group = entry(both_integer.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.TagAny(3, 2, [0, 1]), IR.Branch(3, 7), IR.UnionFields(4, 2, [0, 1], [0, 0], IR.ProjectionCopy()), IR.Return(4), IR.Trap("invalid match tag")], [Types.TYPE_I64, integer.id, both_integer.id, Types.TYPE_BOOL, Types.TYPE_I64])
 	if Layout.verify_module(good_group) != "" or Emit.emit(good_group).error != ""
 		return 24
+	let rejected_borrow = entry(union.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionField(3, 2, 0, 0, IR.ProjectionBorrow()), IR.Return(0)], [Types.TYPE_I64, integer.id, union.id, Types.TYPE_I64])
+	if Layout.verify_module(rejected_borrow) != "main: invalid borrowed union owner"
+		return 25
+	let rejected_group = entry(both_integer.table, [IR.Constant(0, 7), IR.MakeRecord(1, integer.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 0, false), IR.UnionFields(3, 2, [0, 1], [0, 0], IR.ProjectionBorrow()), IR.Return(0)], [Types.TYPE_I64, integer.id, both_integer.id, Types.TYPE_I64])
+	if Layout.verify_module(rejected_group) != "main: invalid borrowed union owner"
+		return 26
+	# Verify inferred and explicit grouped loans independently of lowering.
+	let pair = Types.intern_record(text.table, [Types.RecordField("first", Types.TYPE_STRING), Types.RecordField("second", Types.TYPE_STRING)])
+	let managed = Types.intern_union(pair.table, [Types.RecordField("First", pair.id), Types.RecordField("Second", text.id)])
+	let t = Types.TYPE_STRING
+	let i = Types.TYPE_I64
+	let u = managed.id
+	let main_function = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
+	let read_code: Array[IR.Instruction] = [IR.UnionFields(1, 0, [0, 1], [1, 0], IR.ProjectionCopy()), IR.StringLength(2, 1), IR.Return(2)]
+	let reader = IR.owned_function("reader", IR.plain_program(read_code, 3, "", 0), [u], i, [u, t, i])
+	let raw = IR.plain_module([main_function, reader], 0, managed.table, "", 0)
+	let inferred = Ownership.infer_borrows(Ownership.elaborate_ownership(raw))
+	let loans = inferred.functions[!1].borrows
+	if Layout.verify_module(inferred) != "" or len(loans) != 3 or loans[!0] != 0 or loans[!1] != 0 or loans[!2] != -1
+		return 27
+	if inferred.functions[!1].body.instructions[!0] != IR.Instruction.UnionFields(IR.UnionFields(1, 0, [0, 1], [1, 0], IR.ProjectionBorrow()))
+		return 28
+	if Layout.verify_module(Ownership.drop_dead_values(inferred)) != ""
+		return 29
+	var bad = inferred
+	bad.functions[!1].borrows = [0, -1, -1]
+	if Layout.verify_module(bad) != "reader: invalid borrowed union owner"
+		return 30
+	bad = inferred
+	bad.functions[!1].body.instructions[!0] = IR.UnionFields(1, 0, [0, 1], [1, 0], IR.ProjectionCopy())
+	if Layout.verify_module(bad) != "reader: write to borrowed slot"
+		return 31
+	bad = inferred
+	bad.functions[!1].body.instructions[!0] = IR.UnionFields(1, 0, [0, 1], [1, 1], IR.ProjectionBorrow())
+	if Layout.verify_module(bad) != "reader: invalid grouped match payload field"
+		return 32
+	# An owned source may be replaced after copying a field, but not while
+	# a live loan depends on its original tag/payload.
+	let local_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, text.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.UnionField(3, 2, 1, 0, IR.ProjectionCopy()), IR.MakeUnion(2, 1, 1, false), IR.StringLength(4, 3), IR.Return(4)]
+	let local = IR.owned_function("main", IR.plain_program(local_code, 5, "", 0), [], i, [t, text.id, u, t, i])
+	let local_raw = IR.plain_module([local], 0, managed.table, "", 0)
+	let local_inferred = Ownership.infer_borrows(Ownership.elaborate_ownership(local_raw))
+	if Layout.verify_module(local_inferred) != "" or IR.borrow_owner(local_inferred.functions[!0].borrows, 3) >= 0
+		return 33
+	let forced_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, text.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.UnionField(3, 2, 1, 0, IR.ProjectionBorrow()), IR.MakeUnion(2, 1, 1, false), IR.StringLength(4, 3), IR.ReturnTake(4, [0, 1, 2])]
+	let forced = IR.Function("main", IR.plain_program(forced_code, 5, "", 0), [], i, [t, text.id, u, t, i], [-1, -1, -1, 2, -1])
+	if Layout.verify_module(IR.plain_module([forced], 0, managed.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
+		return 34
 	return 0

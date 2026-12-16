@@ -852,7 +852,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 							for field in 0..len(checked.type_table.entries[!payload].fields)
 								let cell = cells[!cursor]
 								cursor += 1
-								instructions .= append(IR.UnionField(cell, first.left, tag, field, false))
+								instructions .= append(IR.UnionField(cell, first.left, tag, field, IR.ProjectionCopy()))
 								fields .= append(cell)
 							let row = cells[!cursor]
 							cursor += 1
@@ -869,12 +869,12 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				else
 					let fields = checked.match_details.get(i) or Array[i64]()
 					if group.left == group.right
-						instructions .= append(IR.UnionField(i, first.left, checked.references[!group.left - node_base], fields[!0], false))
+						instructions .= append(IR.UnionField(i, first.left, checked.references[!group.left - node_base], fields[!0], IR.ProjectionCopy()))
 					else
 						var tags = Array[i64]()
 						for case_id in group.left..group.right + 1
 							tags .= append(checked.references[!case_id - node_base])
-						instructions .= append(IR.UnionFields(i, first.left, tags, fields, false))
+						instructions .= append(IR.UnionFields(i, first.left, tags, fields, IR.ProjectionCopy()))
 			Parser.MatchFail
 				instructions .= append(IR.Trap("invalid match tag"))
 			Parser.MatchEnd

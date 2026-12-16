@@ -24,6 +24,7 @@ EPOCH_WRITE = re.compile(r'^loan_write\(&loan_cell_(\d+)\);$', re.M)
 EPOCH = re.compile(r'&loan_cell_(\d+)')
 READ = re.compile(r'^loan_check\(&loan_(\d+)\);$', re.M)
 ASSIGN = re.compile(r'\b(' + CELL + r')(?:\.\w+)*\s*=(?!=)')
+UNION_SOURCE = re.compile(r'(.+)\.data\.p(\d+)\.f\d+')
 LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/|//[^\n]*', re.S)
 
 
@@ -54,7 +55,9 @@ def check(plain, audited):
     normal, reference = functions(plain), functions(audited)
     if len(normal) != len(reference):
         raise ValueError('function count differs')
-    stats = {'functions': len(normal), 'instructions': 0, 'borrowed_reads': 0, 'definitions': 0, 'tracked_owner_writes': 0, **exclusions}
+    stats = {'functions': len(normal), 'instructions': 0, 'borrowed_reads': 0, 'definitions': 0,
+             'union_single_tag_definitions': 0, 'union_multi_tag_definitions': 0,
+             'tracked_owner_writes': 0, **exclusions}
     for i, ((sig, body), (ref_sig, ref)) in enumerate(zip(normal, reference)):
         def fail(where, message):
             raise ValueError(f'f{i} {where}: {message}')
@@ -102,18 +105,45 @@ def check(plain, audited):
                 fail(where, 'unknown expected loan')
             wanted = {mapping[logical] for logical in reads}
             definitions = list(CAPTURE.finditer(expected))
-            if len(definitions) > 1:
-                fail(where, 'multiple loan definitions')
+            if len({(m[1], m[2]) for m in definitions}) > 1:
+                fail(where, 'multiple logical loan definitions')
             # The only legal writes to borrowed storage are MIR borrow
             # definitions. Check exact projection and separate its LHS from
             # actual uses, even if a physical name is also an input.
             actual = LITERAL.sub(' ', step)
-            if definitions:
-                _, dst, src = definitions[0].groups()
+            # Recover the tag selector and alternatives from the independent
+            # MIR capture addresses. Checking only the individual assignments
+            # misses a removed single-tag guard, wrong switch selector or
+            # missing default trap. Literals/comments have already been masked.
+            union_sources = [UNION_SOURCE.fullmatch(m[3]) for m in definitions]
+            if any(union_sources):
+                if not all(union_sources) or len({m[1] for m in union_sources}) != 1:
+                    fail(where, 'inconsistent MIR union projection sources')
+                source = union_sources[0][1]
+                tags = [m[2] for m in union_sources]
+                if len(set(tags)) != len(tags):
+                    fail(where, 'duplicate MIR union projection tag')
+                assignments = [f'{m[2]} = {m[3]};' for m in definitions]
+                trap = 's_panic( );'
+                switch = f'switch ({source}.tag) {{\n' + ''.join(
+                    f'case {tag}:\n{assignment}\nbreak;\n'
+                    for tag, assignment in zip(tags, assignments)) + f'default: {trap} }}'
+                alternatives = [switch]
+                if len(tags) == 1:
+                    alternatives.append(f'if ({source}.tag != UINT64_C({tags[0]})) {trap}\n{assignments[0]}')
+                if not any(actual.startswith(fragment + '\n') for fragment in alternatives):
+                    fail(where, 'borrowed definition differs from MIR projection tag or guard')
+                key = 'union_single_tag_definitions' if len(tags) == 1 else 'union_multi_tag_definitions'
+                stats[key] += 1
+            elif len(definitions) > 1:
+                fail(where, 'multiple non-union borrowed projections')
+            for definition in definitions:
+                _, dst, src = definition.groups()
                 assignment = f'{dst} = {src};'
                 if actual.splitlines().count(assignment) != 1:
                     fail(where, 'borrowed definition differs from MIR projection')
                 actual = actual.replace(assignment, src, 1)
+            if definitions:
                 stats['definitions'] += 1
             if ASSIGN.search(actual):
                 fail(where, 'unexpected borrowed-cell write')

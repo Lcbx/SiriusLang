@@ -29,7 +29,7 @@ def link_flags(cc: str, *, stack_reserve_bytes: int = 16 * 1024 * 1024) -> tuple
 	if 'msvc' in target:
 		return ('-Xlinker', f'/STACK:{stack_reserve_bytes}')
 	if 'mingw' in target or 'windows-gnu' in target:
-		return (f'-Wl,--stack,{stack_reserve_bytes}', '-lm')
+		return (f'-Wl,--stack,{stack_reserve_bytes}', '-lm', '-lshell32')
 	raise RuntimeError(f'Unsupported Windows C compiler target: {target!r}')
 
 
@@ -174,10 +174,11 @@ def override_cache_dir() -> Path:
 
 
 class BuildCache:
-	def __init__(self, cc: str, rebuild: bool = False, *, audit_compiler: bool = False):
+	def __init__(self, cc: str, rebuild: bool = False, *, audit_compiler: bool = False, optimize: bool = False):
 		self.cc = cc = require_cc(cc)
 		self.rebuild = rebuild
-		self.compiler_flags = ARC_FLAGS if audit_compiler else ()
+		self.audit_compiler = audit_compiler
+		self.compiler_flags = (('-O2',) if optimize else ()) + (ARC_FLAGS if audit_compiler else ())
 		if rebuild:
 			shutil.rmtree(BUILD, ignore_errors=True)
 		identity = execute([cc, '--version']).stdout.splitlines()[0]
@@ -230,7 +231,7 @@ class BuildCache:
 		def build(output: Path, _: Path) -> None:
 			compile_c(self.cc, source, output, runtime, runtime_dir=directory, extra_flags=self.compiler_flags)
 		return register_compiler(self._artifact('rewrite-seed', (source.read_bytes(), runtime.parent.name.encode()),
-			executable_path(Path('program')).name, build), audited=bool(self.compiler_flags))
+			executable_path(Path('program')).name, build), audited=self.audit_compiler)
 
 	def rewrite_compiler(self) -> Path:
 		"""Compile the current rewrite source graph with its own committed seed."""
@@ -244,7 +245,7 @@ class BuildCache:
 			generated = folder / 'generated.c'
 			execute([str(seed), '--compile-modules', str(root), 'main', str(generated)])
 			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime', extra_flags=self.compiler_flags)
-		return register_compiler(self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build), audited=bool(self.compiler_flags))
+		return register_compiler(self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build), audited=self.audit_compiler)
 
 	def rewrite_driver(self, category: str, source: Path, *, extra_modules: tuple[Path, ...] = ()) -> Path:
 		"""Build a rewrite test entry using current rewrite code and runtime only."""

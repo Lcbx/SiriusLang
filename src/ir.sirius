@@ -18,11 +18,16 @@ export rec TagTest(dst: i64, input: i64, tag: i64)
 # A group tests tags together; its subject is evaluated only once.
 export rec TagAny(dst: i64, input: i64, tags: Array[i64])
 
+export enum ProjectionMode
+	ProjectionCopy
+	ProjectionBorrow
+	ProjectionTake
+
 # Extract a canonical record field from the active union payload.
-export rec UnionField(dst: i64, input: i64, tag: i64, field: i64, take_input: bool)
+export rec UnionField(dst: i64, input: i64, tag: i64, field: i64, mode: ProjectionMode)
 
 # Each alternative selects its own canonical payload field; types must agree.
-export rec UnionFields(dst: i64, input: i64, tags: Array[i64], fields: Array[i64], take_input: bool)
+export rec UnionFields(dst: i64, input: i64, tags: Array[i64], fields: Array[i64], mode: ProjectionMode)
 
 export rec Trap(message: string)
 

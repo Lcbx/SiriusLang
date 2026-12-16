@@ -246,6 +246,7 @@ export def decode_body(program: IR.Program, types: Array[i64], parameters: Array
 		var position_start = 0
 		var call_target = -1
 		var invoke_type = Types.NO_TYPE
+		var union_borrow = false
 		var aggregate_take = false
 		var aggregate_start = 0
 		var aggregate_receiver = -1
@@ -809,8 +810,12 @@ export def decode_body(program: IR.Program, types: Array[i64], parameters: Array
 				output_type = Types.TYPE_BOOL
 				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
-			IR.UnionField(target, input, tag, field, take_input)
-				if take_input
+			IR.UnionField(target, input, tag, field, mode)
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionBorrow)
+					if not Types.in_bounds(target, program.slots) or IR.borrow_owner(borrows, target) != input
+						return invalid_flow("invalid borrowed union owner")
+					union_borrow = true
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionTake)
 					aggregate_take = true
 					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!input]) or Types.union_payload(table, types[!input], tag) == Types.NO_TYPE
@@ -838,8 +843,12 @@ export def decode_body(program: IR.Program, types: Array[i64], parameters: Array
 				output_type = Types.TYPE_BOOL
 				inputs = inline_slots(1, input, -1, -1)
 				expected_first = types[!input]
-			IR.UnionFields(target, input, tags, fields, take_input)
-				if take_input
+			IR.UnionFields(target, input, tags, fields, mode)
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionBorrow)
+					if not Types.in_bounds(target, program.slots) or IR.borrow_owner(borrows, target) != input
+						return invalid_flow("invalid borrowed union owner")
+					union_borrow = true
+				if IR.ProjectionMode.index(mode) == IR.ProjectionMode.index(IR.ProjectionTake)
 					aggregate_take = true
 					consumed = inline_slots(1, input, -1, -1)
 				if not typed or not Types.in_bounds(input, program.slots) or not Types.is_union(table, types[!input]) or len(tags) == 0 or len(tags) != len(fields)
@@ -1212,7 +1221,7 @@ export def decode_body(program: IR.Program, types: Array[i64], parameters: Array
 		let direct_inputs = slot_count(inputs)
 		if len(borrows) != 0
 			let tag = IR.Instruction.index(instruction)
-			if dst >= 0 and IR.borrow_owner(borrows, dst) >= 0 and (dst < len(parameters) or (tag != IR.Instruction.index(IR.BorrowCopy) and tag != IR.Instruction.index(IR.BorrowField) and tag != IR.Instruction.index(IR.BorrowPath)))
+			if dst >= 0 and IR.borrow_owner(borrows, dst) >= 0 and (dst < len(parameters) or (not union_borrow and tag != IR.Instruction.index(IR.BorrowCopy) and tag != IR.Instruction.index(IR.BorrowField) and tag != IR.Instruction.index(IR.BorrowPath)))
 				return invalid_flow("write to borrowed slot")
 			for flow_operand in 0..slot_count(consumed)
 				let slot = slot_at(consumed, flow_operand)

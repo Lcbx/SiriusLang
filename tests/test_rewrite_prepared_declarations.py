@@ -32,9 +32,13 @@ def main(drivers=(('prepared_declarations', b'prepared declarations preserved\n'
             if os.environ.get('SIRIUS_TEST_SANITIZERS'):
                 flags += ('-fsanitize=address,undefined', '-fno-omit-frame-pointer')
             compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
+            # Exact reconciliation scans every live heap edge and active root
+            # at each function boundary and MIR label; do not sample these proofs.
+            print(f'Running exhaustive ARC: {driver}', flush=True)
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
-                result = run_command([binary], capture_output=True, timeout=120)
+                result = run_command([binary], capture_output=True, timeout=300)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
+            print(f'PASS exhaustive ARC: {driver}', flush=True)
     print('PASS prepared declaration reuse: type-table extension, private names, distinct instances, failed check, typed requests, result cache rollback, environment retirement, ARC')
 
 

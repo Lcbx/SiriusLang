@@ -38,7 +38,34 @@ def main():
             for mode in MODES:
                 stats = check(emit(fixture, mode), emit(fixture, mode, True))
                 assert stats['instructions'] > 0
+                if fixture.name == 'union_loans.sirius':
+                    borrowing = mode not in ('--conservative-ownership', '--scope-drops')
+                    for key in ('union_single_tag_definitions', 'union_multi_tag_definitions'):
+                        assert (stats[key] > 0) == borrowing, stats
             print(f'PASS actual borrowed operands: {fixture.name}, all six modes', flush=True)
+
+        # Grouped union fields have different physical indices per tag.
+        fixture = DRIVERS / 'union_loans.sirius'
+        plain = emit(fixture, '')
+        audited = emit(fixture, '', True)
+        grouped = re.search(r'^case (\d+):\n(borrowed\d+ = borrowed\d+\.data\.p\d+\.f[01];)\nbreak;$', plain, re.M)
+        assert grouped
+        wrong = grouped[2][:-2] + ('1;' if grouped[2].endswith('0;') else '0;')
+        rejects(plain.replace(grouped[2], wrong, 1), audited, 'borrowed definition differs')
+        rejects(plain.replace(grouped[0], grouped[0].replace('case ' + grouped[1], 'case 99'), 1),
+                audited, 'borrowed definition differs from MIR projection tag')
+        guard = re.search(r'^if \(borrowed\d+\.tag != UINT64_C\(\d+\)\) s_panic\("union match tag mismatch"\);$', plain, re.M)
+        selector = re.search(r'^switch \(borrowed\d+\.tag\) \{$', plain, re.M)
+        default = 'default: s_panic("union match tag mismatch"); }'
+        assert guard and selector and default in plain
+        for original, wrong in (
+                (guard[0] + '\n', ''),
+                (guard[0], guard[0].replace('!=', '==')),
+                (selector[0], selector[0].replace('.tag)', '.tag + 1)')),
+                (default, 'default: break; }'),
+                (default, 'case 99: break;\n' + default)):
+            rejects(plain.replace(original, wrong, 1), audited, 'borrowed definition differs from MIR projection tag or guard')
+        print('PASS wrong union field, tag, selector, single guard and default trap rejected')
 
         fixture = DRIVERS / 'borrowed_slots.sirius'
         plain = emit(fixture, '--combined-reuse')

@@ -87,7 +87,9 @@ def audit_rejects(command, expected):
 
 def main():
     cache = BuildCache(require_cc(), audit_compiler=True)
-    compiler = cache.rewrite_compiler()
+    # The explicitly audited compiler override can have alternate native flags.
+    # Keep the no-override fault-injection check independently seeded.
+    compiler = (compiler_override() if os.environ.get('SIRIUS_COMPILER_AUDIT') == '1' else None) or cache.rewrite_compiler()
     with tempfile.TemporaryDirectory(prefix='sirius-compiler-audit-') as td:
         root = Path(td)
         source = root / 'source.sirius'
