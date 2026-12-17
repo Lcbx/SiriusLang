@@ -11,14 +11,17 @@ python tests/test_rewrite_mir_interpreter.py
 ```
 
 This mode verifies and interprets a **single-file** program's unoptimized typed
-MIR, without generating C or running ownership optimization. It currently
-supports only `i64`, `bool`, and `f64` slots, basic scalar operations, control
-flow, direct/recursive calls, and scalar output. All other types, native C
-blocks, FFI and unsupported MIR instructions are rejected before execution.
+MIR, without generating C or running ownership optimization. It supports scalars,
+strings and a subset of recursively nested aggregates and collections; native C
+blocks, FFI, function values and unsupported MIR instructions are rejected.
 The interpreter's call/step limits are safety guards, not language limits.
-See [the supported subset](LANGUAGE_SUBSET.md#scalar-mir-interpretation).
+See [the supported subset](LANGUAGE_SUBSET.md#reference-mir-interpretation)
+for operations and restrictions.
 
 ## Test configuration
+
+For suite selection by affected functionality and required final checks, see
+the [testing guide](TESTING.md).
 
 The regression runner and individual suites require Python assertions (`-O` and
 `PYTHONOPTIMIZE` are rejected). Select an executable C compiler with `--cc` or

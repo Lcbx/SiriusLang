@@ -5,7 +5,7 @@ This C11 runtime is the sole runtime of the current compiler. It retains the rew
 From the repository root:
 
 ```sh
-cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
+cc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 ```
 
 The committed C seed and compiler/IR drivers link this same runtime.

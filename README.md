@@ -29,7 +29,7 @@ From the repository root, on a POSIX shell:
 ```sh
 python tools/build_compiler.py
 ./sirius examples/fibonacci.sirius output.c
-cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
+cc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 ./program
 ```
 
@@ -38,7 +38,7 @@ On Windows with MinGW GCC in `PATH`, the equivalent PowerShell commands are:
 ```powershell
 python tools/build_compiler.py --cc gcc
 .\sirius.exe examples/fibonacci.sirius output.c
-gcc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -lshell32 -o program.exe
+gcc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -lshell32 -o program.exe
 .\program.exe
 ```
 
@@ -59,7 +59,7 @@ For supported single-file programs, the reference MIR interpreter can execute ve
 ./sirius --interpret examples/fibonacci.sirius
 ```
 
-This path supports `i64`, `bool`, `f64`, strings, enums, optionals, tagged unions, and recursively nested ordinary arrays, records and dictionaries. It handles checked and optional indexing, collection updates, dictionary iteration, field-path updates, tagged matching and payload extraction, scalar optional formatting, structural equality, copying and snapshots alongside control flow and calls. Function values, FFI and native blocks remain unsupported. It is a partial correctness oracle, **not** yet compile-time evaluation, a general interpreter, or a replacement for the native backend. See [the implementation details](docs/LANGUAGE_IMPLEMENTATION.md#partial-reference-mir-interpreter).
+This partial correctness oracle supports scalars and a subset of nested aggregates and collections. See [the supported subset](docs/LANGUAGE_SUBSET.md#reference-mir-interpretation) for operations and restrictions.
 
 ## Current language support
 
@@ -104,14 +104,7 @@ python tools/generate_bootstrap.py --check      # Independent fixed point
 python tools/generate_bootstrap.py              # Regenerate after source changes
 ```
 
-For compiler-process ARC auditing:
-
-```sh
-python tools/test_all.py --audit-compiler
-python tools/generate_bootstrap.py --audit-compiler --check
-```
-
-Auditing checks reference credits and leaks on normal process exit. Optional sampled ownership-graph scans reconcile ARC credits with actual heap edges and owning physical frame roots at function or prepared MIR instruction boundaries. An opt-in `--loan-audit` emission mode additionally checks logical borrowed-reference provenance, physical slot generations, lexical exits and direct-call origin tokens. A separate `--slot-audit` dense reference and static checker verify logical occupancy and ordered operands in ordinary reused C without using the allocator’s intervals. `--escape-report` adds reporting-only backing-allocation exposure and cycle metadata for [escape benchmark protocol](benchmarks/escape/README.md). The experimental `--static-literals` emission mode pools immutable literal strings using a separate opt-in ABI; see [static literals benchmark protocol](benchmarks/static_literals/README.md). For compiler overrides, audit intervals, alternate ownership modes and benchmarks, see [build, test and audit tooling](docs/TOOLING.md) and [runtime contracts](runtime/README.md).
+Use the [testing guide](docs/TESTING.md) to select focused suites and additional ownership, bootstrap or performance checks. For compiler overrides, auditing and profiling, see [build, test and audit tooling](docs/TOOLING.md).
 
 ## Documentation
 
@@ -121,6 +114,7 @@ Auditing checks reference credits and leaks on normal process exit. Optional sam
 | [Implemented language subset](docs/LANGUAGE_SUBSET.md) | Current behavior, examples and implementation limits |
 | [Language implementation](docs/LANGUAGE_IMPLEMENTATION.md) | Typed IR, ownership passes, borrowing, verification, physical layouts and implementation proposals |
 | [Build, test and audit tooling](docs/TOOLING.md) | CLI, compiler selection, bootstrap, auditing and profiling |
+| [Testing guide](docs/TESTING.md) | Tests to run for each affected area |
 | [Runtime contracts](runtime/README.md) | C ABI, ownership transfers and audit instrumentation |
 | [TODO.md](TODO.md) | Active development priorities |
 | [AGENTS.md](AGENTS.md) | Contributor and implementation directives |

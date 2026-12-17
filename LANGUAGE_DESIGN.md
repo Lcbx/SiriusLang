@@ -328,6 +328,7 @@ Pattern rules:
 - `|` shares one body across alternatives, even with different payload shapes (`Error1 | Error2`). A parenthesized group applies one shared binding list, as in `(Error1 | Error2)(msg)`: its bindings must satisfy each constructor's arity and have identical static types, and each alternative extracts its fields before entering the shared body.
 - Duplicates and exhaustiveness are checked across all tags in all branches; a missing case is a compile-time error.
 - An `else` arm (proposed, D14) covers every alternative not listed, so it needs no new token. It weakens exhaustiveness checking for future alternatives, so an optional lint can require explicit arms for enums.
+- A warning for an `else` arm after all alternatives are already covered is proposed.
 - `match` also accepts `Optional[T]` with the built-in labels `Some(value)` and `None` (proposed, D14). `Optional` stays a distinct type; it is not unified with user unions.
 
 **Labeled alternatives.** In a union, the *name of an alternative* is kept alongside its structural payload type. `Meters(value: f64)` and `Feet(value: f64)` are the same record type outside a union, but `Meters | Feet` has two distinct alternatives. A union's identity is the **ordered sequence** of `(label, payload shape)` pairs: duplicate labels are invalid, and reordering defines a different union and renumbers its tags.
@@ -719,6 +720,8 @@ let literal = f"Braces: {x}; marker: \${name}"
 ```
 
 `str()` is defined for every type, including scalars, records, arrays, dictionaries, optionals, and tagged unions. Composite values format recursively, with embedded strings quoted and escaped, whereas `str(string)` returns the string unchanged. Custom representations use ordinary functions returning strings, not inline format specifiers. Only `${` begins an interpolation; other braces and dollar signs are literal, and `\${` produces a literal `${` in both ordinary and interpolated strings. An unescaped `${` in an ordinary string is still literal, but warns by default; strict warning mode promotes it to a compilation error.
+
+**Further proposals and open details.** Lower interpolation as one n-ary concatenation of the evaluated parts, avoiding quadratic intermediate allocations from chained concatenation. The lexical treatment of nested quotes, braces inside interpolation expressions, and newlines inside `${...}` needs specification. Whether function values are an exception to the general `str()` rule is open; one proposal is to reject their interpolation with a diagnostic at the interpolation site.
 
 ## 10. Standard Library
 

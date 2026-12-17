@@ -824,29 +824,9 @@ An unconstrained empty literal `[]` is rejected; use `Array[T]()` or
 a supported expected-type context described above. Array-valued fields in records can be constructed, read,
 replaced and recursively updated, including paths such as
 `state.nodes[!i].right = target` and `forest.trees[!i][!j].text = value`.
-Generated C reuses generic array copy/drop callbacks. Direct array formatting and general
-array methods remain unsupported. Run `python tests/test_rewrite_nested_text_arrays.py` for two-level managed string array ARC and CoW coverage. Run `python tests/test_rewrite_arrays.py` for integer-array regressions
-and direct array IR verification, and `python tests/test_rewrite_managed_arrays.py`
-for string-element native execution, ARC auditing, invalid program
-rejection and bounds traps. `python tests/test_rewrite_record_arrays.py`
-exercises record elements, including managed fields, CoW, invalid operands,
-function calls, loops and bounds traps.
-`python tests/test_rewrite_nested_updates.py` covers indexed record-field
-updates, compound operators, snapshots, invalid targets, and bounds traps.
-`python tests/test_rewrite_recursive_updates.py` covers arbitrary paths through
-supported record and array fields, including ARC, invalid types and bounds.
-`python tests/test_rewrite_nested_arrays.py` covers two-level integer arrays, nested CoW updates, record fields, functions, invalid programs, bounds and ARC.
-`python tests/test_rewrite_arbitrary_nesting.py` covers deeper arrays,
-boolean elements, arrays of records, recursive assignment, invalid types,
-checked bounds and audited native ownership.
-`python tests/test_rewrite_record_array_fields.py` covers array-of-record
-fields in nested records and arrays, CoW updates, invalid programs, and ARC.
-`python tests/test_rewrite_composed_records.py` covers array-valued record
-fields, records in arrays, calls, aliases, CoW, ARC, invalid types, and bounds traps.
-`python tests/test_rewrite_nested_records.py` checks nested record construction,
-field reads/replacement, copied snapshots, function frames and bounds traps.
-The `tests/test_rewrite_arrays.py` suite preserves integer-array regressions, while
-`tests/drivers/array_ir_test_driver.sirius` verifies integer, string, nested integer and record-array IR.
+Generated C reuses generic array copy/drop callbacks. Direct array formatting and
+general array methods remain unsupported. For array, nested-update and ownership
+regressions, see the [testing guide](TESTING.md#focused-suites-by-affected-area).
 
 ## Control flow, strings and arithmetic
 

@@ -16,7 +16,7 @@ From the repository root:
 ```sh
 python tools/build_compiler.py
 ./sirius examples/fibonacci.sirius output.c
-cc -std=c11 -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
+cc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
 ./program
 ```
 
