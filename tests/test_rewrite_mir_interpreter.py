@@ -582,6 +582,64 @@ def main() -> i64
 	return 0
 '''
 
+CASES['string_search_and_join'] = '''def main() -> i64
+	let text = "café café"
+	print(text.byte_at(3) or -1)
+	print(text.byte_at(-1) or -1)
+	print(text.byte_at(99) or -1)
+	print(text.find("café") or -1)
+	print(text.find("fé") or -1)
+	print(text.find("") or -1)
+	print(text.find("missing") or -1)
+	let empty = Array[string]()
+	print("|".join(empty))
+	var parts = ["a", "", "café"]
+	let snapshot = parts
+	parts[!0] = "changed"
+	print("|".join(snapshot))
+	print("".join(parts))
+	return 0
+'''
+
+CASES['function_values'] = '''rec Box(callback: Fn[string, string])
+def decorate(x: string) -> string
+	return "[" + x + "]"
+def identity(x: string) -> string
+	return x
+def apply(f: Fn[string, string], x: string) -> string
+	return f(x)
+def choose(flag: bool) -> Fn[string, string]
+	if flag
+		return decorate
+	return identity
+def recurse(f: Fn[string, string], n: i64) -> string
+	if n == 0
+		return f("end")
+	return recurse(f, n - 1)
+def zero() -> i64
+	return 42
+def main() -> i64
+	let f = choose(true)
+	print(apply(f, "value"))
+	print(recurse(f, 3))
+	var box = Box(f)
+	let saved = box
+	box.callback = identity
+	let old = saved.callback
+	let current = box.callback
+	print(old("old"))
+	print(current("new"))
+	let callbacks = [f, identity]
+	let lookup = Dict[string, Fn[string, string]]().insert("first", callbacks[!0])
+	let found = lookup[!"first"]
+	print(found("dict"))
+	let fallback = callbacks[?1] or f
+	print(fallback("optional"))
+	let z: Fn[i64] = zero
+	print(z())
+	return 0
+'''
+
 # Numeric literals are already rounded during lowering. Check that the MIR
 # evaluator reconstructs the same binary64 values as the C backend at exponent
 # boundaries and halfway-rounding cases (printing exposes the final value).
@@ -600,8 +658,93 @@ CASES['float_boundaries'] = ('def main() -> i64\n'
                              + ''.join('\tprint(' + literal + ')\n' for literal in FLOAT_LITERALS)
                              + '\treturn 0\n')
 
+CASES['array_arithmetic_broadcasts'] = '''def main() -> i64
+	let a = [1, -2, 3]
+	let original = a
+	let b = -((a + [4]) * 2 - 3)
+	print(b[!0])
+	print(b[!1])
+	print(b[!2])
+	print((10 / a)[!1])
+	print((10 % a)[!2])
+	print(([-9223372036854775807 - 1] - 1)[!0])
+	print(len(Array[i64]() / 0))
+	print(len([1] + Array[i64]()))
+	let floats = ([1.5, -2.0] + [0.5]) / 2.0
+	print(floats[!0])
+	print((-floats)[!1])
+	print(original[!1])
+	return 0
+'''
+CASES['array_map_broadcasts'] = '''def choose(flag: bool, a: i64, b: i64) -> i64
+	if flag
+		return a
+	return b
+def divide(a: i64, b: i64) -> i64
+	return a / b
+def nested(x: i64) -> i64
+	return map_intrinsic(divide, [x + 1], 2)[!0]
+def main() -> i64
+	let original = [2, 4, 6]
+	let mapped = map_intrinsic(choose, [true, false, true], original, [9])
+	print(mapped[!0])
+	print(mapped[!1])
+	print(mapped[!2])
+	print(map_intrinsic(nested, original)[!2])
+	print(len(map_intrinsic(divide, Array[i64](), 0)))
+	print(original[!1])
+	return 0
+'''
+CASES['fused_multiply_add'] = '''def main() -> i64
+	print(fma(1.7976931348623157e308, 2.0, -1.7976931348623157e308))
+	print(fma(-0.0, 2.0, -0.0))
+	let values = fma([1.5, 2.0, -3.0], [2.0], 1.0)
+	print(values[!0])
+	print(values[!1])
+	print(values[!2])
+	print(len(fma(Array[f64](), [1.0], 3.0)))
+	return 0
+'''
+CASES['column_aggregate_snapshots'] = '''rec Row(count: i64, name: string, values: Array[i64])
+rec Box(rows: SoA[Row])
+def main() -> i64
+	var rows = SoA[Row]().append(Row(1, "one", [10])).append(Row(2, "two", [20]))
+	let saved = rows
+	let column = rows.name
+	var edited_column = column
+	edited_column[!0] = "edited"
+	edited_column .= append("extra")
+	print(column[!0])
+	print(edited_column[!0])
+	print(edited_column[!2])
+	let first = rows[!0]
+	rows[!0] = Row(3, "three", [30, 31])
+	rows.count = [7, 8]
+	print(saved[!0].name)
+	print(first.values[!0])
+	print(column[!0])
+	print(rows[!0].name)
+	print(rows.count[!1])
+	print((rows[?9] or first).name)
+	print(Box(rows) == Box(rows))
+	print(Box(rows) == Box(saved))
+	var box = Box(rows)
+	let old = box
+	box.rows.name = ["new", "names"]
+	print(box.rows[!1].name)
+	print(old.rows[!1].name)
+	return 0
+'''
+
 # Diagnostics intentionally differ (native panics vs interpreter errors).
 TRAPS = {
+	'array_shape': ('def main() -> i64\n\tlet x = [1, 2] + [1, 2, 3]\n\treturn len(x)\n', 'array shape mismatch'),
+	'array_divide_zero': ('def main() -> i64\n\tlet x = [4, 5] / [2, 0]\n\treturn len(x)\n', 'division by zero'),
+	'array_divide_overflow': ('def main() -> i64\n\tlet x = [-9223372036854775807 - 1] / -1\n\treturn len(x)\n', 'integer overflow'),
+	'map_shape': ('def f(a: i64, b: i64) -> i64\n\treturn a / b\ndef main() -> i64\n\tlet x = map_intrinsic(f, [1, 2], [0, 0, 0])\n\treturn len(x)\n', 'array shape mismatch'),
+	'map_trap': ('def f(a: i64) -> i64\n\treturn 1 / a\ndef main() -> i64\n\tlet x = map_intrinsic(f, [1, 0])\n\treturn len(x)\n', 'division by zero'),
+	'fma_shape': ('def main() -> i64\n\tlet x = fma([1.0, 2.0], [1.0, 2.0, 3.0], 1.0)\n\treturn len(x)\n', 'array shape mismatch'),
+	'column_mismatch': ('rec Row(x: i64, y: string)\ndef main() -> i64\n\tvar rows = SoA[Row]().append(Row(1, "a"))\n\tprint(rows.x[!0])\n\trows.y = ["a", "b"]\n\tprint(99)\n\treturn 0\n', 'SoA column length mismatch'),
     'dictionary_missing': ('def main() -> i64\n\treturn Dict[string, i64]()[!"missing"]\n', 'missing dictionary key'),
     'division_zero': ('def main() -> i64\n\treturn 1 / 0\n', 'division by zero'),
     'int_overflow': ('def main() -> i64\n\treturn (-9223372036854775807 - 1) / -1\n', 'integer overflow'),
@@ -620,7 +763,6 @@ TRAPS = {
 }
 
 UNSUPPORTED = {
-    'function_handle': ('def id(x: i64) -> i64\n\treturn x\ndef main() -> i64\n\tlet f = id\n\treturn f(1)\n', 'slot type is not interpreted'),
     'native_block': ('''inline C """
 int native_value(void) { return 7; }
 """
@@ -628,6 +770,38 @@ extern C def native_value() -> i64
 def main() -> i64
 \treturn native_value()
 ''', 'native C blocks'),
+}
+
+MODULE_CASES = {
+    'linked_values_and_generics': {
+        'Lib': '''export rec Box(items: Array[string])
+export def wrap(x)
+\treturn [x]
+export def decorate(x: string) -> string
+\treturn "<" + x + ">"
+export def make() -> Box
+\treturn Box(["one"])
+''',
+        'Middle': '''import Lib alias L
+export def callback() -> Fn[string, string]
+\treturn L.decorate
+export def forward(x: string) -> string
+\treturn L.wrap(x)[!0]
+''',
+        'Main': '''import Lib alias L
+import Middle alias M
+def main() -> i64
+\tlet original = L.make()
+\tvar changed = original.items
+\tchanged .= append("two")
+\tlet f = M.callback()
+\tprint(f(M.forward(original.items[!0])))
+\tprint(len(original.items))
+\tprint(len(changed))
+\tprint(L.wrap(9)[!0])
+\treturn 17
+''',
+    },
 }
 
 
@@ -663,11 +837,52 @@ def main():
             native = run([executable])
             assert native.returncode != 0 and diagnostic.encode() in native.stderr, (name, native)
             assert interpreted.returncode != 0 and diagnostic.encode() in interpreted.stderr, (name, interpreted)
+            assert normalize_newlines(interpreted.stdout) == normalize_newlines(native.stdout), (name, interpreted, native)
         for name, (program, diagnostic) in UNSUPPORTED.items():
             source.write_text(program, encoding='utf-8')
             interpreted = run([compiler, '--interpret', source])
             assert interpreted.returncode == 1 and diagnostic.encode() in interpreted.stderr, (name, interpreted)
             assert not interpreted.stdout, (name, interpreted.stdout)
+        # Program arguments propagate through calls, and I/O results and bytes
+        # agree with native execution, including missing files and empty text.
+        source.write_text('''def execute_io() -> i64
+\tlet args = arguments()
+\tprint(len(args))
+\tprint(args[!3])
+\tprint(args[!4])
+\tlet text = read_text(args[!1]) else return 21
+\tprint(write_text(args[!2], text))
+\tprint(read_text(args[!2]) or "missing")
+\tprint(read_text(args[!5]) or "missing")
+\tprint(write_text(args[!5], text))
+\treturn 0
+def main() -> i64
+\treturn execute_io()
+''', encoding='utf-8')
+        input_path = root / 'input file.txt'
+        output_path = root / 'output file.txt'
+        missing_path = root / 'missing directory' / 'file.txt'
+        compiled = run([compiler, source, c_path])
+        assert compiled.returncode == 0, compiled.stderr
+        compile_rewrite_c(cache.cc, c_path, executable, runtime)
+        for contents in (b'', 'hello \u00e9\n'.encode('utf-8')):
+            input_path.write_bytes(contents)
+            args = [input_path, output_path, '', 'spaces and \u00e9', missing_path]
+            interpreted = run([compiler, '--interpret', source, '--', *args])
+            interpreted_bytes = output_path.read_bytes()
+            output_path.unlink()
+            native = run([executable, *args])
+            assert (interpreted.returncode, interpreted.stdout, interpreted.stderr) == (native.returncode, native.stdout, native.stderr), (interpreted, native)
+            assert interpreted_bytes == output_path.read_bytes() == contents
+        # argv[0] identifies the source or entry, and the separator is optional
+        # when there are no program arguments.
+        source.write_text('def main() -> i64\n\tprint(arguments()[!0])\n\treturn 0\n', encoding='utf-8')
+        for extra in ([], ['--']):
+            result = run([compiler, '--interpret', source, *extra])
+            assert result.returncode == 0 and result.stdout.strip().decode('utf-8') == str(source), result
+        unintended_output = root / 'must-not-be-generated.c'
+        invalid_args = run([compiler, '--interpret', source, unintended_output])
+        assert invalid_args.returncode == 2 and b'usage:' in invalid_args.stderr and not unintended_output.exists(), invalid_args
         # Limits only constrain interpretation; both are explicit diagnostics.
         for name, program, diagnostic in (
             ('recursive_depth', 'def recurse(n: i64) -> i64\n\treturn recurse(n + 1)\ndef main() -> i64\n\treturn recurse(0)\n', 'call depth exceeded'),
@@ -680,8 +895,38 @@ def main():
         source.write_text('def main() -> i64\n\tprint(1)\n\treturn unknown\n', encoding='utf-8')
         invalid = run([compiler, '--interpret', source])
         assert invalid.returncode != 0 and not invalid.stdout and b'ERROR' in invalid.stderr, invalid
+        modules = root / 'modules'
+        modules.mkdir()
+        for name, sources in MODULE_CASES.items():
+            for module, text in sources.items():
+                (modules / (module + '.sirius')).write_text(text, encoding='utf-8')
+            interpreted = run([compiler, '--interpret-modules', modules, 'Main'])
+            compiled = run([compiler, '--compile-modules', modules, 'Main', c_path])
+            assert compiled.returncode == 0, (name, compiled.stderr)
+            compile_rewrite_c(cache.cc, c_path, executable, runtime)
+            native = run([executable])
+            actual = (interpreted.returncode, normalize_newlines(interpreted.stdout), normalize_newlines(interpreted.stderr))
+            expected = (native.returncode, normalize_newlines(native.stdout), normalize_newlines(native.stderr))
+            assert actual == expected, (name, actual, expected)
+        # Loading, semantic checks and unsupported operations must all fail
+        # before the entry point has any observable output.
+        for name, sources, diagnostic in (
+            ('missing', {'Main': 'import Missing alias M\ndef main() -> i64\n\tprint(1)\n\treturn 0\n'}, 'cannot read module'),
+            ('cycle', {'Main': 'import Other alias O\ndef main() -> i64\n\tprint(1)\n\treturn 0\n', 'Other': 'import Main alias M\n'}, 'cyclic source import'),
+            ('invalid', {'Main': 'import Lib alias L\ndef main() -> i64\n\tprint(1)\n\treturn L.missing()\n', 'Lib': 'export def ok() -> i64\n\treturn 0\n'}, 'unknown or ambiguous function'),
+        ):
+            for module, text in sources.items():
+                (modules / (module + '.sirius')).write_text(text, encoding='utf-8')
+            result = run([compiler, '--interpret-modules', modules, 'Main'])
+            assert result.returncode == 1 and diagnostic.encode() in result.stderr and not result.stdout, (name, result)
+        (modules / 'Main.sirius').write_text('def main() -> i64\n\tlet args = arguments()\n\tprint(args[!0])\n\tprint(args[!1])\n\treturn 0\n', encoding='utf-8')
+        result = run([compiler, '--interpret-modules', modules, 'Main', '--', 'module argument'])
+        assert result.returncode == 0 and normalize_newlines(result.stdout) == b'Main\nmodule argument\n', result
+        (modules / 'Main.sirius').write_text('def main() -> i64\n\tprint("${marker}")\n\treturn 0\n', encoding='utf-8')
+        warning = run([compiler, '--warnings-as-errors', '--interpret-modules', modules, 'Main'])
+        assert warning.returncode == 1 and b'unescaped interpolation marker' in warning.stderr and not warning.stdout, warning
     print(f'PASS MIR interpreter: {len(CASES)} native differentials, '
-          f'{len(TRAPS)} checked traps, {len(UNSUPPORTED)} capability rejections, invalid source')
+          f'{len(TRAPS)} checked traps, {len(UNSUPPORTED)} capability rejections, invalid source, linked modules')
 
 
 if __name__ == '__main__':

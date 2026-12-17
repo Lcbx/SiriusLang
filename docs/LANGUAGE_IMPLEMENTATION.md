@@ -4,7 +4,7 @@ The active compiler is self-hosted in Sirius and emits C11. Source and tests est
 
 ## Architecture and status
 
-`lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` → `mir_pipeline.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler. A partial MIR interpreter for scalar, string, enum, optional, union and recursively nested record/array/dictionary values lives in `mir_interpret.sirius`.
+`lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` → `mir_pipeline.sirius` → `emit_c.sirius`. `modules.sirius` links acyclic source graphs; `escape.sirius` supplies optional backing-allocation reports. All are in `src/`. The compiler verifies typed per-function MIR and produces native C. The independent C seed is in `bootstrap/compiler.c`. The removed compiler's interpreter and portable artifacts are not supported by this compiler. A partial MIR interpreter for scalar, string, named function, enum, optional, union and recursively nested record/array/dictionary values lives in `mir_interpret.sirius`.
 
 The MIR implementation uses acyclic, explicit module imports. `types.sirius`
 contains canonical types, interning and type validation; `ir.sirius` contains
@@ -21,7 +21,7 @@ The remaining modules separate the following responsibilities:
 | `mir_columns`, `mir_ranges` | Mandatory aggregate extent checks; sparse range/storage proofs for emission |
 | `mir_audit` | Independent logical loan and slot audit plans |
 | `mir_pipeline` | Ordered orchestration of the existing verification and transformation passes |
-| `mir_interpret` | Verified unoptimized scalar/string/enum/optional/union/record/array/dictionary MIR execution, independent of C emission and ownership optimization |
+| `mir_interpret` | Execution of prepared scalar/string/function/enum/optional/union/record/array/dictionary MIR, without C emission |
 
 Ownership proof helpers do not depend on the transformations. Backend-facing
 proofs do not depend on C emission. Exported helpers used across these modules
@@ -1207,7 +1207,7 @@ The array optimization target fuses expressions such as `a * b + c` into a singl
 
 A candidate library dictionary uses a key column, value column and `u32` index table. `Dict` requires structural key equivalence and order-independent content equality, not any physical iteration order; dense entry storage may preserve insertion order internally without promising it. A separate deferred `OrderedDict` must preserve insertion order independently of its hash index. Neither collection commits the language to a specific representation. A private unique array can implement a string builder.
 
-The proposed D31 interface hash includes exported signatures, canonical descriptors, parameter conventions, layouts and compile-time results; a separate implementation hash covers private details. Portable source-free HIR packages (historically `.smirg`), generic MIR, and native registration hooks require a separate artifact and ABI design. Do not treat the removed compiler's package format as supported or required for compatibility.
+The proposed D31 interface hash includes exported signatures, canonical descriptors, parameter conventions, layouts and compile-time results; a separate implementation hash covers private details. Compiled libraries are deferred; the intended design carries packed AST bundles for exported generics, including the context needed for downstream specialization, and provides hooks registering compiled contents. The bundle format, registration mechanism and ABI require further design. Do not treat the removed compiler's package format as supported or required for compatibility.
 
 Longer-term implementation possibilities include more precise FBIP and ARC optimization, advanced fusion and SIMD, code deduplication, and alternate native backends or JIT only with supporting measurements. These are not scheduling priorities; see [TODO.md](../TODO.md).
 
@@ -1225,25 +1225,30 @@ Longer-term implementation possibilities include more precise FBIP and ARC optim
 
 The middle IR is the key structural decision. Parsing is a small fraction of the work, and the hard parts all run on the IR.
 
-#### 13.2 Reference interpreter (oracle)
+#### 13.2 MIR interpreter
 
-##### Partial reference MIR interpreter
+##### Partial MIR interpreter
 
-`src/mir_interpret.sirius` now interprets **unoptimized typed MIR**, independent of
-`mir_pipeline` ownership optimization, C emission, and the historical interpreter.
-`./sirius --interpret path/to/file.sirius` runs the single-file lowering path,
-validates the resulting module using `mir_layout.verify_module`, then rejects
+`src/mir_interpret.sirius` executes typed MIR prepared by the same default
+`mir_pipeline` used for native C emission. It does not emit C.
+`./sirius --interpret path/to/file.sirius` runs the single-file lowering path;
+`./sirius --interpret-modules source-root Entry` uses the ordinary source graph
+loader and linked specialization path. Both prepare and verify the resulting module,
+then reject
 unsupported instructions/types before producing output. The verifier remains
-shared with the native backend. Module imports and compiled artifacts are not
-supported in this mode.
+shared with the native backend. Compiled artifacts are not supported in this mode.
 
 The execution domain includes `i64`, `bool`, `f64`, strings, enums, optionals,
 tagged unions, dictionaries, recursively nested inline records and ordinary rank-one arrays
 nested through array elements or record fields. Values use preorder scalar/aggregate
 nodes with subtree sizes, array lengths and active optional/union tags. This representation contains **runtime data only**: canonical
 `Types.TypeTable` descriptors define field order and element types, and the
-shared typed MIR verifier remains responsible for instruction legality. It
-does not model C layout, native buffers or ARC counters. Record construction,
+shared typed MIR verifier remains responsible for instruction legality. The
+interpreter represents projected subtrees as shared views, so projecting a column does not
+copy its elements; a view may retain the enclosing node buffer until dropped.
+Elementwise operations traverse operands sequentially and build a single result
+buffer. Updates preserve snapshots by constructing or copying the affected value.
+The representation does not model C layout, native buffers or ARC counters. Record construction,
 copies, field reads/updates and calls use Sirius value semantics, preserving snapshots
 when another record copy changes. String literals, concatenation, formatting of
 scalars and optional integers, length, comparison, slicing, prefix/suffix tests and text
@@ -1279,36 +1284,53 @@ and replacement, checked and optional lookup, length, iteration, field updates,
 recursive conversion and order-independent content equality are supported for
 both `i64` and string keys. Iteration order is unspecified and may differ from
 native C; tests compare order-independent results.
+Named noncapturing function values store verified module-local function IDs;
+indirect calls use the same value argument and execution path as direct calls.
+They may be stored in supported aggregates and retain snapshot semantics.
+Explicit SoA values use the same record-of-columns storage and ordinary MIR
+operations as native compilation; the shared preparation inserts any required
+column-length checks before execution.
+String byte lookup and substring search return interpreted optionals, and join
+reads ordinary string arrays, including snapshots and empty arrays. These
+operations use the same byte-oriented string semantics as native execution.
+Arguments are supplied by the interpreter driver, with the source path or module
+entry as `argv[0]`; text file operations use the compiler's ordinary runtime.
+Rank-one integer and floating arithmetic, `fma` and named scalar maps validate the
+full broadcast shape before evaluating any cells. Singleton operands broadcast
+to zero-length arrays; checked integer arithmetic and callback traps propagate
+from the first evaluated cell. `fma` uses the same single-rounding operation as
+native code for both scalar and array results.
 
-A preflight pass rejects native blocks, foreign calls, function values,
-remaining unimplemented string/collection operations, and
-unsupported MIR instructions *before* any program
-output occurs. This applies to the entire module, including unused functions.
+A preflight pass rejects `inline C` blocks and `extern C def` declarations
+before any program code runs. Each external declaration lowers to a wrapper
+containing `IR.ForeignCall`, which is not executed by the interpreter; ordinary
+Sirius calls and built-in I/O have separate supported MIR instructions. The
+preflight also rejects unsupported slot types or instructions and checks the
+entire prepared module, including unused functions.
 String values (including in records) rely on the compiler's ordinary immutable
-string implementation; the interpreter does not run MIR ownership rewrites or
-model native ARC. The evaluator preserves array CoW value results independently
-of ARC, but does not model native buffer uniqueness, capacity, ARC/drop or
-ownership optimizations. More collection shapes and their lifetime audits remain
+string implementation; the interpreter executes ownership-rewritten MIR with
+value semantics and does not model native ARC. The evaluator preserves array CoW
+results, but does not model native buffer uniqueness, capacity or ARC/drop.
+More collection shapes and their lifetime audits remain
 future work. The runner has explicit safety limits of 128 nested calls and 1,000,000 instructions per call, reporting a capability error
 rather than changing language semantics. All limits and unsupported cases are
 interpreter limitations, not restrictions on native programs.
 
 `tests/test_rewrite_mir_interpreter.py` compares source programs executed by
-`--interpret` against independent native C11 emission, and tests traps,
-unsupported operations and invalid sources. This remains a partial reference
-executor; function handles, linked modules, a REPL, compile-time
-staging, artifact formats and
-native/interpreter FFI remain open.
+`--interpret` against native C11 emission, and tests traps,
+unsupported operations and invalid sources. This remains a partial executor;
+a REPL, compile-time staging, artifact formats and mixed native/interpreted
+execution remain future work. C interop remains native-only under D33.
 
-- The oracle is the simplest possible executor of the language. Value semantics makes the spec trivial: copy everything.
-- Every optimization (in-place mutation, fusion, SoA) is differential-tested against it.
-- The **eventual general** MIR interpreter running unoptimized MIR fills this role; a separate tree-walking interpreter is needed only if lowering itself needs independent checking. The current scalar/string/tagged/record/array/dictionary subset is a partial oracle, not yet a REPL.
+The interpreter and native output share MIR transformations, so their comparison
+checks execution and C emission but cannot independently validate those shared
+transformations. The interpreter is not yet a REPL.
 
 #### 13.3 MIR execution modes (design target)
 
-Typed MIR shares Sirius value semantics across native C11 output, unrestricted compile-time interpretation, saved-MIR runtime interpretation, and eventual mixed native and interpreted calls. Compile-time evaluation is pure by default; effects (I/O where the host supports it) require an explicit opt-in (proposed, D28), because effectful compile-time code can make builds non-deterministic and its results unfingerprintable. Arbitrary native C is not an interpreter operation. The syntax and staging of explicit compile-time execution are unresolved.
+Typed MIR shares Sirius value semantics across native C11 output, unrestricted compile-time interpretation, saved-MIR runtime interpretation, and eventual mixed native and interpreted calls. Compile-time evaluation is pure by default; effects (I/O where the host supports it) require an explicit per-package opt-in (accepted, D28), because effectful compile-time code can make builds non-deterministic and its results unfingerprintable. Arbitrary native C is not an interpreter operation. The syntax and staging of explicit compile-time execution are unresolved.
 
-Portable library metadata must expose exported type and signature identities and generic MIR for downstream specialization; compiled specializations may be registered through a native hook. Sirius native/interpreter ABI compatibility does **not** imply C FFI layout compatibility. Artifact formats, call adapters, host/target distinctions and staging remain design work (D28–D33).
+Portable library metadata must expose exported type and signature identities and packed AST bundles for downstream specialization of generics. Compiled libraries are intended to register their contents for both compilation and interpretation; calls from the interpreter require adapters to the compiled Sirius ABI. Sirius native/interpreter ABI compatibility does **not** imply C FFI layout compatibility. Artifact formats, registration, call adapters, host/target distinctions and staging remain design work (D28–D33).
 
 The scalar native FFI boundary is implemented in the source frontend and typed
 MIR. The parser retains only raw token spans and a scalar presence flag;

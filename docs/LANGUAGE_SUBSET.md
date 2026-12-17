@@ -6,7 +6,7 @@ This reference describes the active native compiler, not the full [language desi
 
 | Area | Current compiler | Design target |
 | --- | --- | --- |
-| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11; verified unoptimized scalar/string/record/array/dictionary/enum/optional/union MIR interpreter (`--interpret`) | General typed MIR interpretation and compile-time execution (§13) |
+| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11; verified scalar/string/record/array/dictionary/enum/optional/union MIR interpreter (`--interpret`) | General typed MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; strict floating-point operations (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64/f64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
@@ -25,25 +25,37 @@ language extension must be restored. Proposed features and open decisions in
 
 ## Reference MIR interpretation
 
-`./sirius --interpret file.sirius` accepts one source file and executes verified,
-unoptimized typed MIR through an independent value executor. It supports
-`i64`, `bool`, `f64`, strings, inline records, enums, optionals and tagged unions,
-recursively nested in ordinary rank-one arrays, dictionaries or record fields. Supported
+`./sirius --interpret file.sirius [-- args...]` accepts one source file;
+`./sirius --interpret-modules source-root Entry [-- args...]` loads and lowers an acyclic
+source graph with the same specialization as native compilation. Both execute
+the verified MIR prepared by the default native compiler pipeline. It supports
+`i64`, `bool`, `f64`, strings, noncapturing named function values, inline records, enums, optionals and tagged unions,
+recursively nested in ordinary rank-one arrays, dictionaries or record fields, including
+explicit SoA values as records of ordinary columns. Supported
 operations include array construction, length, signed checked and optional reads,
-append, replacement, copying, snapshot preservation, dictionary lookup, insertion,
+append, replacement, copying, snapshot preservation, rank-one numeric arithmetic
+and `fma` and named Sirius scalar maps with scalar/singleton broadcasting, dictionary lookup, insertion,
 iteration and record field operations,
 structural equality, optional construction/default/unwrap and scalar formatting,
-union construction/index/matching and payload projection, string operations,
-control flow, direct/recursive calls, output and traps. It is not a general-purpose
+union construction/index/matching and payload projection, string operations
+including byte lookup, substring search and joining string arrays,
+control flow, direct/recursive and indirect calls, arguments, text file I/O, output and traps.
+`arguments()[!0]` is the source path for single-file interpretation and the
+entry name for module interpretation; subsequent elements follow `--`.
+It is not a general-purpose
 REPL and does not change ordinary native C compilation.
 
-Unsupported instructions or slot types (including function
-values and native C interop) are rejected before execution, even if they occur in functions not called at
-runtime. A maximum call depth of 128 and 1,000,000 steps per function call are
+Native interop is not interpreted: an `inline C` block or an `extern C def`
+declaration causes rejection before any program code runs, even if it is unused.
+The latter lowers to a foreign-call MIR instruction; ordinary Sirius calls and
+the built-in I/O operations remain supported. Unsupported MIR instructions or
+slot types are also rejected before execution. A maximum call depth of 128 and 1,000,000 steps per function call are
 interpreter guards only; native programs have no such language limits. This
-mode does not support linked modules or compile-time evaluation. See
+mode does not support compile-time evaluation. See
 [`mir_interpret.sirius`](../src/mir_interpret.sirius) and
 [`test_rewrite_mir_interpreter.py`](../tests/test_rewrite_mir_interpreter.py).
+Native differential tests exercise the interpreter and C emitter, but cannot
+independently validate MIR transformations shared by both execution paths.
 
 ## Native C interop
 

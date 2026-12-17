@@ -7,13 +7,17 @@ Run these commands from the repository root. Python 3.10+ and a C11 toolchain (C
 ```sh
 python tools/build_compiler.py
 ./sirius --interpret examples/fibonacci.sirius
+./sirius --interpret-modules source-root Entry
+./sirius --interpret program.sirius -- argument1 argument2
 python tests/test_rewrite_mir_interpreter.py
 ```
 
-This mode verifies and interprets a **single-file** program's unoptimized typed
-MIR, without generating C or running ownership optimization. It supports scalars,
-strings and a subset of recursively nested aggregates and collections; native C
-blocks, FFI, function values and unsupported MIR instructions are rejected.
+These modes prepare and interpret single-file or linked source programs' typed
+MIR through the default native compiler pipeline without generating C. They support
+scalars, strings, named function values and a subset of recursively nested
+aggregates and collections. Programs containing an `inline C` block or an
+`extern C def` declaration are rejected, as are unsupported MIR instructions
+and types. Use `--` to separate program arguments from compiler options.
 The interpreter's call/step limits are safety guards, not language limits.
 See [the supported subset](LANGUAGE_SUBSET.md#reference-mir-interpretation)
 for operations and restrictions.
@@ -86,7 +90,7 @@ generations in this mode. A standalone suite can select an already audited
 binary using `SIRIUS_COMPILER` and `SIRIUS_COMPILER_AUDIT=1`. The harness
 requires a clean audit completion marker on every registered compiler command,
 including expected compile errors (exit 1) and usage/I/O errors (exit 2).
-For `--interpret`, the interpreted program's exit status may be any process
+For `--interpret` and `--interpret-modules`, the interpreted program's exit status may be any process
 status in the range 0–255; the harness still requires a clean ARC marker and
 keeps the existing 0/1/2 status constraint for compilation commands.
 Missing markers, credit errors, leaks, crashes and panics fail the suite rather

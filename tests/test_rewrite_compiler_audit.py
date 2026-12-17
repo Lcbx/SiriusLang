@@ -111,6 +111,15 @@ def main():
         assert result.returncode == 2 and b'usage:' in result.stderr, result
         result = run_list([compiler, '--check-modules', ROOT / 'src', 'main'])
         assert result.returncode == 0 and b'main' in result.stdout, result
+        (root / 'Main.sirius').write_text('def main() -> i64\n\treturn 17\n', encoding='utf-8')
+        for flags in ([], ['--warnings-as-errors']):
+            result = run_list([compiler, *flags, '--interpret-modules', root, 'Main'])
+            assert result.returncode == 17 and not result.stdout and not result.stderr, result
+        if sys.platform == 'win32':
+            (root / 'Main.sirius').write_text('def main() -> i64\n\treturn 256\n', encoding='utf-8')
+            for flags in ([], ['--warnings-as-errors']):
+                result = run_list([compiler, *flags, '--interpret-modules', root, 'Main'])
+                assert result.returncode == 256 and not result.stdout and not result.stderr, result
         # Audit a current-source compiler on the full source graph, not just
         # the seed. Compare to the checked-in fixed point independently.
         with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_EDGE_INTERVAL': '100000',

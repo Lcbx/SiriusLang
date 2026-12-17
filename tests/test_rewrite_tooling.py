@@ -124,6 +124,7 @@ def test_selection(root, cc):
                                  'SIRIUS_REWRITE_COMPILER': 'nonexistent-old-override'}), \
          patch.object(cache, 'rewrite_compiler', side_effect=AssertionError('built default compiler')), \
          patch.object(cache, 'runtime', return_value=dummy_runtime), \
+         patch('build_support.link_flags', return_value=()), \
          patch('build_support.execute', side_effect=translate), \
          patch('build_support.compile_c', side_effect=link):
         chosen = compiler_override()

@@ -413,7 +413,7 @@ def main():
         build_runtime(cache.cc, runtime, '-DSIRIUS_ARC_AUDIT')
         source, generated, binary = (root / name for name in ('source.sirius', 'generated.c', 'program'))
         for name, program, expected in VALID:
-            source.write_text(program.strip().replace('    ', '\t') + '\n')
+            source.write_text(program.strip().replace('    ', '\t') + '\n', encoding='utf-8')
             result = run(compiler, source, generated)
             assert result.returncode == 0, (name, 'compile', result.stderr)
             compile_rewrite_c(cache.cc, generated, binary, runtime)
@@ -421,12 +421,12 @@ def main():
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (name, 'run', result)
         print(f'PASS Optionals: {len(VALID)} ARC-audited native programs', flush=True)
         for program in INVALID:
-            source.write_text(program.replace('    ', '\t'))
+            source.write_text(program.replace('    ', '\t'), encoding='utf-8')
             result = run(compiler, source, generated)
             assert result.returncode == 1 and b'ERROR' in result.stderr, (program, result)
         print(f'PASS Optionals: {len(INVALID)} invalid programs', flush=True)
         for name, program in TRAPS:
-            source.write_text(program.replace('    ', '\t'))
+            source.write_text(program.replace('    ', '\t'), encoding='utf-8')
             result = run(compiler, source, generated)
             assert result.returncode == 0, (name, result)
             compile_rewrite_c(cache.cc, generated, binary, runtime)
