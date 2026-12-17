@@ -2,7 +2,7 @@
 
 Sirius is an experimental, statically typed, functional-first programming language with Python-like syntax, structural types and immutable value semantics. Local mutable bindings and loops express sequential algorithms without mutating other values. The longer-term focus is array-oriented numerical computing with predictable ownership and efficient native code.
 
-The compiler is **self-hosted in Sirius** and emits C11. Module-level `inline C` blocks and typed scalar `extern C def` declarations provide [trusted pure native interop](docs/LANGUAGE_SUBSET.md#native-c-interop). It builds from a committed C seed without the original compiler. The current native subset includes strict scalar `f64` arithmetic and is sufficient to build the compiler itself; the full language design, including numerical transformations and MIR interpretation, is not implemented yet.
+The compiler is **self-hosted in Sirius** and emits C11. Module-level `inline C` blocks and typed scalar `extern C def` declarations provide [trusted pure native interop](docs/LANGUAGE_SUBSET.md#native-c-interop). It builds from a committed C seed without the original compiler. The current native subset includes strict scalar `f64` arithmetic and is sufficient to build the compiler itself; the full language design, including general MIR interpretation and compile-time execution, is not implemented yet. A partial reference MIR interpreter handles scalars, strings, enums, optionals, tagged unions and recursively nested ordinary arrays, records and dictionaries for differential testing.
 
 ## A small example
 
@@ -53,6 +53,14 @@ For source modules, `import Util alias U` resolves `Util.sirius` in the supplied
 
 The second command compiles the compiler's own source graph. The single-file CLI does not resolve imports.
 
+For supported single-file programs, the reference MIR interpreter can execute verified unoptimized MIR directly:
+
+```sh
+./sirius --interpret examples/fibonacci.sirius
+```
+
+This path supports `i64`, `bool`, `f64`, strings, enums, optionals, tagged unions, and recursively nested ordinary arrays, records and dictionaries. It handles checked and optional indexing, collection updates, dictionary iteration, field-path updates, tagged matching and payload extraction, scalar optional formatting, structural equality, copying and snapshots alongside control flow and calls. Function values, FFI and native blocks remain unsupported. It is a partial correctness oracle, **not** yet compile-time evaluation, a general interpreter, or a replacement for the native backend. See [the implementation details](docs/LANGUAGE_IMPLEMENTATION.md#partial-reference-mir-interpreter).
+
 ## Current language support
 
 | Area | Implemented today |
@@ -63,13 +71,13 @@ The second command compiles the compiler's own source graph. The single-file CLI
 | Control flow | Local `let`/`var`, conditionals, loops, guards, exhaustive `match`, grouped patterns |
 | Functions and modules | Direct calls, recursion, acyclic source imports, exports and bounded structural/named generic specialization in linked modules |
 | Memory | Inline aggregates, reference-counted strings and collection buffers, inferred borrowing and consuming parameters, last-use transfers |
-| Execution | Native C11 generation, self-hosting and typed MIR verification |
+| Execution | Native C11 generation, self-hosting, typed MIR verification and a partial reference MIR interpreter |
 
 Rank-one numerical arrays support scalar and singleton broadcasting, bounded expression fusion and guarded buffer reuse. Explicit `SoA[Record]` has independently counted columns and zero-copy projections; ordinary `Array` remains row-oriented. `Dict` is unordered; `OrderedDict` is not implemented.
 
 Linked modules support named generics and blind structural specialization. Contextually specialized noncapturing `Fn` values enable ordinary generic array transformations in [`Std.Functional`](stdlib/Std/Functional.sirius); `map_intrinsic` remains a broadcasting reference. The library uses an explicit source root.
 
-Important gaps include MIR interpretation, multidimensional arrays, unconstrained generic function references, generic records and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
+Important gaps include general MIR interpretation and compile-time execution, multidimensional arrays, unconstrained generic function references, generic records and Unicode semantics. See the [implemented subset](docs/LANGUAGE_SUBSET.md) for syntax and exact limitations.
 
 ## Repository map
 
@@ -85,7 +93,7 @@ Important gaps include MIR interpretation, multidimensional arrays, unconstraine
 | [`stdlib/`](stdlib/) | `Std.Functional` and historical modules awaiting porting |
 | [`docs/`](docs/) | Current implementation and tooling references |
 
-Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` → `mir_pipeline.sirius` → `emit_c.sirius` → C11. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.
+Compiler pipeline: `lexer.sirius` → `parser.sirius` → `semantic.sirius` → `lower.sirius` → `mir_pipeline.sirius` → `emit_c.sirius` → C11. A separate `mir_interpret.sirius` executor uses verified unoptimized MIR. `modules.sirius` loads source graphs; specialization, type checking and ownership analysis occur before emission. See [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for the actual IR and ownership pipeline. Generated programs link the same runtime as the compiler.
 
 ## Development and verification
 

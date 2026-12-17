@@ -1,0 +1,849 @@
+import ir alias IR
+import mir_layout alias Layout
+import types alias Types
+
+# Reference evaluator for verified, unoptimized MIR. It deliberately does not
+# run ownership lowering or C emission. The canonical Types.TypeTable and
+# verified MIR remain the single source of aggregate shape and instruction
+# semantics. Only runtime data is new: a preorder sequence of untyped nodes
+# with subtree sizes (variable-width arrays cannot use fixed scalar leaves).
+# Sirius Array value semantics preserve snapshots, independently of native ARC.
+rec Scalar(integer: i64, floating: f64, text: string)
+
+# size counts preorder nodes, including this node; length is the array count.
+rec Node(scalar: Scalar, size: i64, length: i64)
+rec Value(nodes: Array[Node])
+export rec Result(value: i64, error: string)
+rec ValueResult(value: Value, error: string)
+
+def number(integer: i64, floating: f64) -> Scalar
+	return Scalar(integer, floating, "")
+
+def scalar_value(scalar: Scalar) -> Value
+	return Value([Node(scalar, 1, 0)])
+
+def zero_value() -> Value
+	return scalar_value(number(0, 0.0))
+
+def scalar_type(type: i64) -> bool
+	return type == Types.TYPE_I64 or type == Types.TYPE_BOOL or type == Types.TYPE_F64 or type == Types.TYPE_STRING
+
+# Reuse the canonical type descriptors; interpreted values never own another
+# type schema. The interpreter supports only the represented subset.
+def interpreted_type(table: Types.TypeTable, type: i64) -> bool
+	if scalar_type(type)
+		return true
+	if Types.is_enum(table, type)
+		return true
+	if Types.is_optional(table, type)
+		return interpreted_type(table, Types.optional_payload(table, type))
+	if Types.is_array(table, type)
+		return interpreted_type(table, Types.array_element(table, type))
+	if Types.is_dict(table, type)
+		return interpreted_type(table, Types.dict_key(table, type)) and interpreted_type(table, Types.dict_value(table, type))
+	if Types.is_union(table, type)
+		for alternative in table.entries[!type].fields
+			if not interpreted_type(table, alternative.type)
+				return false
+		return true
+	if Types.is_record(table, type)
+		for field in table.entries[!type].fields
+			if not interpreted_type(table, field.type)
+				return false
+		return true
+	return false
+
+# Slicing and concatenating nodes are intentionally simple, not optimized.
+# A copy of the outer Array[Node] is enough for functional value semantics.
+def segment(value: Value, start: i64) -> Value
+	let size = value.nodes[!start].size
+	var nodes = Array[Node]()
+	for i in start..start + size
+		nodes .= append(value.nodes[!i])
+	return Value(nodes)
+
+def make_record(values: Array[Value]) -> Value
+	var nodes = [Node(number(0, 0.0), 1, 0)]
+	for item in values
+		for cell in item.nodes
+			nodes .= append(cell)
+	nodes[!0] = Node(number(0, 0.0), len(nodes), 0)
+	return Value(nodes)
+
+def empty_array() -> Value
+	return Value([Node(number(0, 0.0), 1, 0)])
+
+# Dictionary headers count entries; each entry is a key subtree followed by
+# its value subtree. Entry order is private and is not a language guarantee.
+def dict_offset(dictionary: Value, index: i64) -> i64
+	var at = 1
+	for i in 0..index
+		at += dictionary.nodes[!at].size
+		at += dictionary.nodes[!at].size
+	return at
+
+def dict_find(table: Types.TypeTable, type: i64, dictionary: Value, key: Value) -> i64
+	var at = 1
+	for i in 0..dictionary.nodes[!0].length
+		if equal_value(table, Types.dict_key(table, type), segment(dictionary, at), key)
+			return at
+		at += dictionary.nodes[!at].size
+		at += dictionary.nodes[!at].size
+	return -1
+
+def dict_insert(table: Types.TypeTable, type: i64, dictionary: Value, key: Value, value: Value) -> Value
+	let at = dict_find(table, type, dictionary, key)
+	var nodes = [Node(number(0, 0.0), 1, 0)]
+	var count = dictionary.nodes[!0].length
+	if at < 0
+		for i in 1..len(dictionary.nodes)
+			nodes .= append(dictionary.nodes[!i])
+		for cell in key.nodes
+			nodes .= append(cell)
+		for cell in value.nodes
+			nodes .= append(cell)
+		count += 1
+	else
+		let start = at + dictionary.nodes[!at].size
+		let end = start + dictionary.nodes[!start].size
+		for i in 1..start
+			nodes .= append(dictionary.nodes[!i])
+		for cell in value.nodes
+			nodes .= append(cell)
+		for i in end..len(dictionary.nodes)
+			nodes .= append(dictionary.nodes[!i])
+	nodes[!0] = Node(number(0, 0.0), len(nodes), count)
+	return Value(nodes)
+
+def dict_read(table: Types.TypeTable, type: i64, dictionary: Value, key: Value) -> ValueResult
+	let at = dict_find(table, type, dictionary, key)
+	if at < 0
+		return ValueResult(zero_value(), "missing dictionary key")
+	return ValueResult(segment(dictionary, at + dictionary.nodes[!at].size), "")
+
+# Sum values use the same preorder subtree layout as records and arrays.
+# Enum labels are scalar tag numbers. Optional headers use 0/1 for absence
+# and presence; union headers use the active canonical alternative index.
+# All payload shapes come from Types.TypeTable, not from interpreter nodes.
+def tagged_value(tag: i64, payload: Value) -> Value
+	var nodes = [Node(number(tag, 0.0), 1 + len(payload.nodes), 0)]
+	for cell in payload.nodes
+		nodes .= append(cell)
+	return Value(nodes)
+
+def missing_optional() -> Value
+	return scalar_value(number(0, 0.0))
+
+def optional_present(value: Value) -> bool
+	return value.nodes[!0].scalar.integer != 0
+
+def tagged_payload(value: Value) -> Value
+	return segment(value, 1)
+
+# Value navigation uses dynamic subtree sizes. The canonical field order is
+# already guaranteed by Types.storage_field_type and MIR verification.
+def field_offset(record: Value, index: i64) -> i64
+	var offset = 1
+	for i in 0..index
+		offset += record.nodes[!offset].size
+	return offset
+
+def select_field(record: Value, index: i64) -> Value
+	return segment(record, field_offset(record, index))
+
+def select_path(record: Value, path: Array[i64]) -> Value
+	var current = record
+	for field in path
+		current = select_field(current, field)
+	return current
+
+def replace_field(record: Value, index: i64, replacement: Value) -> Value
+	let start = field_offset(record, index)
+	let end = start + record.nodes[!start].size
+	var nodes = [Node(number(0, 0.0), 1, 0)]
+	for i in 1..start
+		nodes .= append(record.nodes[!i])
+	for item in replacement.nodes
+		nodes .= append(item)
+	for i in end..len(record.nodes)
+		nodes .= append(record.nodes[!i])
+	nodes[!0] = Node(number(0, 0.0), len(nodes), 0)
+	return Value(nodes)
+
+def replace_path(record: Value, path: Array[i64], replacement: Value) -> Value
+	var ancestors = Array[Value]()
+	var current = record
+	for field in path
+		ancestors .= append(current)
+		current = select_field(current, field)
+	current = replacement
+	for offset in 0..len(path)
+		let index = len(path) - 1 - offset
+		current = replace_field(ancestors[!index], path[!index], current)
+	return current
+
+# MIR verification and canonical descriptors determine every valid rewrap.
+# We need only transform the interpreted data, not reimplement conversion
+# typing, ABI layout or ownership transfer decisions.
+def rewrap_value(table: Types.TypeTable, source: i64, target: i64, value: Value) -> Value
+	if Types.compatible(table, source, target)
+		return value
+	let tag = Types.unique_union_tag(table, source, target)
+	if tag >= 0
+		return tagged_value(tag, value)
+	if Types.is_optional(table, source) and Types.is_optional(table, target)
+		if not optional_present(value)
+			return missing_optional()
+		let converted = rewrap_value(table, Types.optional_payload(table, source), Types.optional_payload(table, target), tagged_payload(value))
+		return tagged_value(1, converted)
+	if Types.is_array(table, source) and Types.is_array(table, target)
+		var result = empty_array()
+		var at = 1
+		for i in 0..value.nodes[!0].length
+			let item = segment(value, at)
+			let converted = rewrap_value(table, Types.array_element(table, source), Types.array_element(table, target), item)
+			result = array_append(result, converted)
+			at += value.nodes[!at].size
+		return result
+	if Types.is_dict(table, source) and Types.is_dict(table, target)
+		var result = empty_array()
+		var at = 1
+		for i in 0..value.nodes[!0].length
+			let key = segment(value, at)
+			at += value.nodes[!at].size
+			let item = segment(value, at)
+			let converted = rewrap_value(table, Types.dict_value(table, source), Types.dict_value(table, target), item)
+			result = dict_insert(table, target, result, key, converted)
+			at += value.nodes[!at].size
+		return result
+	# Any other source/target pair is rejected by shared MIR verification.
+	return value
+
+def equal_value(table: Types.TypeTable, type: i64, left: Value, right: Value) -> bool
+	if type == Types.TYPE_F64
+		return left.nodes[!0].scalar.floating == right.nodes[!0].scalar.floating
+	if type == Types.TYPE_STRING
+		return left.nodes[!0].scalar.text == right.nodes[!0].scalar.text
+	if scalar_type(type) or Types.is_enum(table, type)
+		return left.nodes[!0].scalar.integer == right.nodes[!0].scalar.integer
+	if Types.is_optional(table, type)
+		if optional_present(left) != optional_present(right)
+			return false
+		if not optional_present(left)
+			return true
+		return equal_value(table, Types.optional_payload(table, type), tagged_payload(left), tagged_payload(right))
+	if Types.is_union(table, type)
+		let tag = left.nodes[!0].scalar.integer
+		if tag != right.nodes[!0].scalar.integer
+			return false
+		return equal_value(table, Types.union_payload(table, type, tag), tagged_payload(left), tagged_payload(right))
+	if Types.is_array(table, type)
+		if left.nodes[!0].length != right.nodes[!0].length
+			return false
+		var l = 1
+		var r = 1
+		for i in 0..left.nodes[!0].length
+			if not equal_value(table, Types.array_element(table, type), segment(left, l), segment(right, r))
+				return false
+			l += left.nodes[!l].size
+			r += right.nodes[!r].size
+		return true
+	if Types.is_dict(table, type)
+		if left.nodes[!0].length != right.nodes[!0].length
+			return false
+		var at = 1
+		for i in 0..left.nodes[!0].length
+			let key = segment(left, at)
+			at += left.nodes[!at].size
+			let found = dict_read(table, type, right, key)
+			if found.error != "" or not equal_value(table, Types.dict_value(table, type), segment(left, at), found.value)
+				return false
+			at += left.nodes[!at].size
+		return true
+	for i in 0..len(table.entries[!type].fields)
+		let l = select_field(left, i)
+		let r = select_field(right, i)
+		let field_type = Types.storage_field_type(table, type, i)
+		if not equal_value(table, field_type, l, r)
+			return false
+	return true
+
+# Signed indexing matches native checked indexing without negating INT64_MIN.
+def checked_array_index(length: i64, position: i64) -> i64
+	if position < 0 and position >= -length
+		return position + length
+	return position
+
+def array_read(array: Value, position: i64) -> ValueResult
+	let length = array.nodes[!0].length
+	let index = checked_array_index(length, position)
+	if index < 0 or index >= length
+		return ValueResult(zero_value(), "index out of bounds")
+	var start = 1
+	for i in 0..index
+		start += array.nodes[!start].size
+	return ValueResult(segment(array, start), "")
+
+def array_append(array: Value, item: Value) -> Value
+	var nodes = array.nodes
+	nodes[!0] = Node(number(0, 0.0), len(nodes) + len(item.nodes), array.nodes[!0].length + 1)
+	for cell in item.nodes
+		nodes .= append(cell)
+	return Value(nodes)
+
+def array_replace(array: Value, position: i64, item: Value) -> ValueResult
+	let length = array.nodes[!0].length
+	let index = checked_array_index(length, position)
+	if index < 0 or index >= length
+		return ValueResult(zero_value(), "index out of bounds")
+	var start = 1
+	for i in 0..index
+		start += array.nodes[!start].size
+	let end = start + array.nodes[!start].size
+	var nodes = [Node(number(0, 0.0), 1, length)]
+	for i in 1..start
+		nodes .= append(array.nodes[!i])
+	for cell in item.nodes
+		nodes .= append(cell)
+	for i in end..len(array.nodes)
+		nodes .= append(array.nodes[!i])
+	nodes[!0] = Node(number(0, 0.0), len(nodes), length)
+	return ValueResult(Value(nodes), "")
+
+# Execution limits prevent malformed or nonterminating input from hanging a
+# compiler embedding this evaluator. They are not language-level limits.
+let MAX_CALL_DEPTH = 128
+let MAX_FUNCTION_STEPS = 1000000
+
+# The source language has no bitcast primitive yet. Decode the already-rounded
+# binary64 bits in Sirius, including subnormals, infinities and signed zero.
+# Every operation below scales by an exact power of two.
+def float_constant(bits: i64) -> f64
+	let fraction = bits & 4503599627370495
+	let exponent_bits = (bits >> 52) & 2047
+	if exponent_bits == 2047
+		let zero = 0.0
+		if fraction != 0
+			return zero / zero
+		if bits < 0
+			return -1.0 / zero
+		return 1.0 / zero
+	var value = f64(fraction) / 4503599627370496.0
+	var exponent = -1022
+	if exponent_bits != 0
+		value += 1.0
+		exponent = exponent_bits - 1023
+	if exponent >= 0
+		for i in 0..exponent
+			value *= 2.0
+	else
+		for i in 0..-exponent
+			value /= 2.0
+	if bits < 0
+		value = -value
+	return value
+
+def compare_int(left: i64, right: i64, op: string) -> bool
+	if op == "=="
+		return left == right
+	if op == "!="
+		return left != right
+	if op == "<"
+		return left < right
+	if op == "<="
+		return left <= right
+	if op == ">"
+		return left > right
+	return left >= right
+
+def compare_float(left: f64, right: f64, op: string) -> bool
+	if op == "=="
+		return left == right
+	if op == "!="
+		return left != right
+	if op == "<"
+		return left < right
+	if op == "<="
+		return left <= right
+	if op == ">"
+		return left > right
+	return left >= right
+
+def compare_string(left: string, right: string, op: string) -> bool
+	if op == "=="
+		return left == right
+	if op == "!="
+		return left != right
+	if op == "<"
+		return left < right
+	if op == "<="
+		return left <= right
+	if op == ">"
+		return left > right
+	return left >= right
+
+# Explicitly enumerate the currently interpreted cases. Adding a MIR variant
+# forces a deliberate decision rather than silently accepting it.
+def supported(instruction: IR.Instruction) -> bool
+	match instruction
+		IR.FieldUpdate | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.DictInsertTake | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.FieldArrayRead | IR.ArrayLength | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.ArrayAppendTake | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.Call | IR.Return | IR.ReturnTake | IR.Output | IR.Trap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit
+			return true
+		IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.ForeignCall | IR.Invoke | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText
+			return false
+
+# Preflight the entire module, before any Output side effects. An unsupported
+# operation is an interpreter capability error, not a native compiler error.
+def check_supported(module: IR.Module) -> string
+	if len(module.native_blocks) != 0
+		return "native C blocks cannot be interpreted"
+	for function in module.functions
+		if not interpreted_type(module.type_table, function.result)
+			return function.name + ": result type is not interpreted"
+		for type in function.types
+			if type != Types.NO_TYPE and not interpreted_type(module.type_table, type)
+				return function.name + ": slot type is not interpreted"
+		for instruction in function.body.instructions
+			if not supported(instruction)
+				return function.name + ": MIR instruction is not interpreted: " + str(IR.Instruction.index(instruction))
+	return ""
+
+def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], depth: i64) -> ValueResult
+	if depth >= MAX_CALL_DEPTH
+		return ValueResult(zero_value(), "interpreter call depth exceeded")
+	let function = module.functions[!id]
+	var slots = Array[Value]()
+	for slot in 0..function.body.slots
+		slots .= append(zero_value())
+	for i in 0..len(arguments)
+		slots[!i] = arguments[!i]
+	var pc = 0
+	var steps = 0
+	while pc < len(function.body.instructions)
+		if steps >= MAX_FUNCTION_STEPS
+			return ValueResult(zero_value(), function.name + ": interpreter step limit exceeded")
+		steps += 1
+		let instruction = function.body.instructions[!pc]
+		var dst = -1
+		var value = zero_value()
+		match instruction
+			IR.MakeDict(target)
+				dst = target
+				value = empty_array()
+			IR.CopyDict(target, input)
+				dst = target
+				value = slots[!input]
+			IR.DictLength(target, input)
+				dst = target
+				value = scalar_value(number(slots[!input].nodes[!0].length, 0.0))
+			IR.DictInsert(target, input, key, item)
+				dst = target
+				value = dict_insert(module.type_table, function.types[!input], slots[!input], slots[!key], slots[!item])
+			IR.DictInsertTake(target, input, key, item, takes)
+				dst = target
+				value = dict_insert(module.type_table, function.types[!input], slots[!input], slots[!key], slots[!item])
+			IR.DictRead(target, input, key, take_input)
+				let found = dict_read(module.type_table, function.types[!input], slots[!input], slots[!key])
+				if found.error != ""
+					return found
+				dst = target
+				value = found.value
+			IR.DictGet(target, input, key, take_input)
+				let found = dict_read(module.type_table, function.types[!input], slots[!input], slots[!key])
+				dst = target
+				value = missing_optional()
+				if found.error == ""
+					value = tagged_value(1, found.value)
+			IR.DictNext(target, input, cursor)
+				var next = slots[!cursor].nodes[!0].scalar.integer + 1
+				var present = 1
+				if next >= slots[!input].nodes[!0].length
+					next = -1
+					present = 0
+				slots[!cursor] = scalar_value(number(next, 0.0))
+				dst = target
+				value = scalar_value(number(present, 0.0))
+			IR.DictKey(target, input, cursor)
+				dst = target
+				value = segment(slots[!input], dict_offset(slots[!input], slots[!cursor].nodes[!0].scalar.integer))
+			IR.EnumConstant(target, tag)
+				dst = target
+				value = scalar_value(number(tag, 0.0))
+			IR.EnumIndex(target, input)
+				dst = target
+				value = slots[!input]
+			IR.MakeOptional(target, input, take_input)
+				dst = target
+				value = missing_optional()
+				if input >= 0
+					value = tagged_value(1, slots[!input])
+			IR.OptionalCopy(target, input)
+				dst = target
+				value = slots[!input]
+			IR.OptionalUnwrap(target, input, take_input)
+				if not optional_present(slots[!input])
+					return ValueResult(zero_value(), "missing optional value")
+				dst = target
+				value = tagged_payload(slots[!input])
+			(IR.OptionalDefault | IR.OptionalDefaultTake)(target, input, destination)
+				dst = target
+				if optional_present(slots[!input])
+					value = tagged_payload(slots[!input])
+					pc = destination - 1
+			IR.MakeUnion(target, input, tag, take_input)
+				dst = target
+				value = tagged_value(tag, slots[!input])
+			IR.CopyUnion(target, input)
+				dst = target
+				value = slots[!input]
+			IR.RewrapValue(target, input, take_input)
+				dst = target
+				value = rewrap_value(module.type_table, function.types[!input], function.types[!target], slots[!input])
+			IR.UnionIndex(target, input)
+				dst = target
+				value = scalar_value(number(slots[!input].nodes[!0].scalar.integer, 0.0))
+			IR.TagTest(target, input, tag)
+				dst = target
+				var found = 0
+				if slots[!input].nodes[!0].scalar.integer == tag
+					found = 1
+				value = scalar_value(number(found, 0.0))
+			IR.TagAny(target, input, tags)
+				dst = target
+				var found = 0
+				let current = slots[!input].nodes[!0].scalar.integer
+				for tag in tags
+					if current == tag
+						found = 1
+				value = scalar_value(number(found, 0.0))
+			IR.UnionField(target, input, tag, field, mode)
+				if slots[!input].nodes[!0].scalar.integer != tag
+					return ValueResult(zero_value(), "union match tag mismatch")
+				dst = target
+				value = select_field(tagged_payload(slots[!input]), field)
+			IR.UnionFields(target, input, tags, fields, mode)
+				let current = slots[!input].nodes[!0].scalar.integer
+				var matched = -1
+				for i in 0..len(tags)
+					if tags[!i] == current
+						matched = i
+				if matched < 0
+					return ValueResult(zero_value(), "union match tag mismatch")
+				dst = target
+				value = select_field(tagged_payload(slots[!input]), fields[!matched])
+			IR.MakeArray(target, inputs, takes)
+				dst = target
+				var array = empty_array()
+				for input in inputs
+					array = array_append(array, slots[!input])
+				value = array
+			IR.MakeArrayCapacity(target, capacity)
+				dst = target
+				let requested = slots[!capacity].nodes[!0].scalar.integer
+				if requested < 0
+					return ValueResult(zero_value(), "negative array capacity")
+				# Reject capacities too large even for an i64 cell. The native
+				# backend applies stricter ABI-specific limits for wider cells.
+				if requested > 1152921504606846975
+					return ValueResult(zero_value(), "array too large")
+				# Reserving physical storage is not observable in Sirius.
+				value = empty_array()
+			IR.CopyArray(target, input)
+				dst = target
+				value = slots[!input]
+			IR.ArrayLength(target, input, path)
+				dst = target
+				let selected = select_path(slots[!input], path)
+				value = scalar_value(number(selected.nodes[!0].length, 0.0))
+			IR.ArrayRead(target, input, index, take_input)
+				let selected = array_read(slots[!input], slots[!index].nodes[!0].scalar.integer)
+				if selected.error != ""
+					return selected
+				dst = target
+				value = selected.value
+			IR.ArrayGet(target, input, index, take_input)
+				dst = target
+				let selected = array_read(slots[!input], slots[!index].nodes[!0].scalar.integer)
+				value = missing_optional()
+				if selected.error == ""
+					value = tagged_value(1, selected.value)
+			IR.FieldArrayRead(target, input, subscript, path)
+				let selected = select_path(slots[!input], path)
+				let read = array_read(selected, slots[!subscript].nodes[!0].scalar.integer)
+				if read.error != ""
+					return read
+				dst = target
+				value = read.value
+			IR.ArrayAppend(target, input, item)
+				let updated = array_append(slots[!input], slots[!item])
+				dst = target
+				value = updated
+			IR.ArrayAppendTake(target, input, item, take_item)
+				let updated = array_append(slots[!input], slots[!item])
+				dst = target
+				value = updated
+			IR.ArraySet(input, index, item, take_item)
+				let updated = array_replace(slots[!input], slots[!index].nodes[!0].scalar.integer, slots[!item])
+				if updated.error != ""
+					return updated
+				slots[!input] = updated.value
+			IR.FieldUpdate(record, path, kind, key, input, takes)
+				let selected = select_path(slots[!record], path)
+				var updated = ValueResult(zero_value(), "")
+				match kind
+					IR.FieldAppend
+						updated = ValueResult(array_append(selected, slots[!input]), "")
+					IR.FieldReplace
+						updated = array_replace(selected, slots[!key].nodes[!0].scalar.integer, slots[!input])
+					IR.FieldInsert
+						let type = IR.field_update_type(module.type_table, function.types[!record], path, kind)
+						updated = ValueResult(dict_insert(module.type_table, type, selected, slots[!key], slots[!input]), "")
+				if updated.error != ""
+					return updated
+				slots[!record] = replace_path(slots[!record], path, updated.value)
+			IR.MakeRecord(target, type, inputs, takes)
+				dst = target
+				var values = Array[Value]()
+				for input in inputs
+					values .= append(slots[!input])
+				value = make_record(values)
+			IR.CopyRecord(target, input)
+				dst = target
+				value = slots[!input]
+			IR.ReadField(target, input, index, take_input)
+				dst = target
+				let selected = select_field(slots[!input], index)
+				value = selected
+			IR.BorrowCopy(target, input)
+				dst = target
+				value = slots[!input]
+			IR.BorrowField(target, input, index)
+				dst = target
+				let selected = select_field(slots[!input], index)
+				value = selected
+			IR.BorrowPath(target, input, path)
+				dst = target
+				value = select_path(slots[!input], path)
+			IR.SetField(record, index, input, take_input)
+				slots[!record] = replace_field(slots[!record], index, slots[!input])
+			IR.StringConstant(target, text)
+				dst = target
+				value = scalar_value(Scalar(0, 0.0, text))
+			IR.StringCopy(target, input)
+				dst = target
+				value = scalar_value(slots[!input].nodes[!0].scalar)
+			IR.StringConcat(target, left, right)
+				dst = target
+				value = scalar_value(Scalar(0, 0.0, slots[!left].nodes[!0].scalar.text + slots[!right].nodes[!0].scalar.text))
+			IR.StringConcatMany(target, inputs)
+				dst = target
+				var parts = Array[string]()
+				for input in inputs
+					parts .= append(slots[!input].nodes[!0].scalar.text)
+				value = scalar_value(Scalar(0, 0.0, "".join(parts)))
+			IR.StringLength(target, input)
+				dst = target
+				value = scalar_value(number(len(slots[!input].nodes[!0].scalar.text), 0.0))
+			IR.StringCompare(target, left, right, op)
+				dst = target
+				var result = 0
+				if compare_string(slots[!left].nodes[!0].scalar.text, slots[!right].nodes[!0].scalar.text, op)
+					result = 1
+				value = scalar_value(number(result, 0.0))
+			IR.StringSlice(target, input, start, end)
+				dst = target
+				let from = slots[!start].nodes[!0].scalar.integer
+				let to = slots[!end].nodes[!0].scalar.integer
+				let text = slots[!input].nodes[!0].scalar.text
+				if from < 0 or to < from or to > len(text)
+					return ValueResult(zero_value(), "string slice out of bounds")
+				value = scalar_value(Scalar(0, 0.0, text.slice(from, to)))
+			(IR.StringStarts | IR.StringEnds)(target, left, right)
+				dst = target
+				var same = false
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.StringStarts)
+					same = slots[!left].nodes[!0].scalar.text.starts_with(slots[!right].nodes[!0].scalar.text)
+				else
+					same = slots[!left].nodes[!0].scalar.text.ends_with(slots[!right].nodes[!0].scalar.text)
+				var result = 0
+				if same
+					result = 1
+				value = scalar_value(number(result, 0.0))
+			IR.StringFormat(target, input, format)
+				dst = target
+				var text = ""
+				match format
+					IR.Integer
+						text = str(slots[!input].nodes[!0].scalar.integer)
+					IR.Boolean
+						text = str(slots[!input].nodes[!0].scalar.integer != 0)
+					IR.Floating
+						text = str(slots[!input].nodes[!0].scalar.floating)
+					IR.OptionalInteger
+						let item = slots[!input]
+						if optional_present(item)
+							text = "Some(" + str(tagged_payload(item).nodes[!0].scalar.integer) + ")"
+						else
+							text = "None"
+				value = scalar_value(Scalar(0, 0.0, text))
+			IR.Constant(target, bits)
+				dst = target
+				if function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, float_constant(bits)))
+				else
+					value = scalar_value(number(bits, 0.0))
+			IR.NumericConvert(target, input)
+				dst = target
+				if function.types[!target] == function.types[!input]
+					value = slots[!input]
+				elif function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, f64(slots[!input].nodes[!0].scalar.integer)))
+				else
+					let source = slots[!input].nodes[!0].scalar.floating
+					if not (source >= -9223372036854775808.0 and source < 9223372036854775808.0)
+						return ValueResult(zero_value(), "f64 to i64 out of range")
+					value = scalar_value(number(i64(source), 0.0))
+			IR.Negate(target, input)
+				dst = target
+				if function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, -slots[!input].nodes[!0].scalar.floating))
+				else
+					value = scalar_value(number(-slots[!input].nodes[!0].scalar.integer, 0.0))
+			IR.Not(target, input)
+				dst = target
+				var result = 0
+				if slots[!input].nodes[!0].scalar.integer == 0
+					result = 1
+				value = scalar_value(number(result, 0.0))
+			IR.Add(target, left, right)
+				dst = target
+				if function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, slots[!left].nodes[!0].scalar.floating + slots[!right].nodes[!0].scalar.floating))
+				else
+					value = scalar_value(number(slots[!left].nodes[!0].scalar.integer + slots[!right].nodes[!0].scalar.integer, 0.0))
+			IR.Subtract(target, left, right)
+				dst = target
+				if function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, slots[!left].nodes[!0].scalar.floating - slots[!right].nodes[!0].scalar.floating))
+				else
+					value = scalar_value(number(slots[!left].nodes[!0].scalar.integer - slots[!right].nodes[!0].scalar.integer, 0.0))
+			IR.Multiply(target, left, right)
+				dst = target
+				if function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, slots[!left].nodes[!0].scalar.floating * slots[!right].nodes[!0].scalar.floating))
+				else
+					value = scalar_value(number(slots[!left].nodes[!0].scalar.integer * slots[!right].nodes[!0].scalar.integer, 0.0))
+			(IR.Divide | IR.Remainder)(target, left, right)
+				dst = target
+				if function.types[!target] == Types.TYPE_F64
+					value = scalar_value(number(0, slots[!left].nodes[!0].scalar.floating / slots[!right].nodes[!0].scalar.floating))
+				else
+					let numerator = slots[!left].nodes[!0].scalar.integer
+					let denominator = slots[!right].nodes[!0].scalar.integer
+					if denominator == 0
+						return ValueResult(zero_value(), "division by zero")
+					if numerator == -9223372036854775807 - 1 and denominator == -1
+						return ValueResult(zero_value(), "integer overflow")
+					if IR.Instruction.index(instruction) == IR.Instruction.index(IR.Divide)
+						value = scalar_value(number(numerator / denominator, 0.0))
+					else
+						value = scalar_value(number(numerator % denominator, 0.0))
+			IR.BitAnd(target, left, right)
+				dst = target
+				value = scalar_value(number(slots[!left].nodes[!0].scalar.integer & slots[!right].nodes[!0].scalar.integer, 0.0))
+			IR.BitOr(target, left, right)
+				dst = target
+				value = scalar_value(number(slots[!left].nodes[!0].scalar.integer | slots[!right].nodes[!0].scalar.integer, 0.0))
+			(IR.ShiftLeft | IR.ShiftRight)(target, left, right)
+				dst = target
+				let count = slots[!right].nodes[!0].scalar.integer
+				if count < 0 or count >= Types.INTEGER_BITS
+					return ValueResult(zero_value(), "shift count out of range")
+				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.ShiftLeft)
+					value = scalar_value(number(slots[!left].nodes[!0].scalar.integer << count, 0.0))
+				else
+					value = scalar_value(number(slots[!left].nodes[!0].scalar.integer >> count, 0.0))
+			IR.Copy(target, input)
+				dst = target
+				value = slots[!input]
+			(IR.Compare | IR.ValueCompare)(target, left, right, op)
+				dst = target
+				var same = false
+				if Types.is_record(module.type_table, function.types[!left]) or Types.is_optional(module.type_table, function.types[!left]) or Types.is_union(module.type_table, function.types[!left]) or Types.is_dict(module.type_table, function.types[!left])
+					same = equal_value(module.type_table, function.types[!left], slots[!left], slots[!right])
+					if op == "!="
+						same = not same
+				elif function.types[!left] == Types.TYPE_STRING
+					same = compare_string(slots[!left].nodes[!0].scalar.text, slots[!right].nodes[!0].scalar.text, op)
+				elif function.types[!left] == Types.TYPE_F64
+					same = compare_float(slots[!left].nodes[!0].scalar.floating, slots[!right].nodes[!0].scalar.floating, op)
+				else
+					same = compare_int(slots[!left].nodes[!0].scalar.integer, slots[!right].nodes[!0].scalar.integer, op)
+				var result = 0
+				if same
+					result = 1
+				value = scalar_value(number(result, 0.0))
+			IR.Branch(input, target)
+				if slots[!input].nodes[!0].scalar.integer == 0
+					pc = target - 1
+			IR.ShortCircuit(target, input, destination, when_true)
+				dst = target
+				value = slots[!input]
+				if (slots[!input].nodes[!0].scalar.integer != 0) == when_true
+					pc = destination - 1
+			IR.Jump(target)
+				pc = target - 1
+			IR.Nop
+				dst = -1
+			IR.Call(target, callee, inputs, takes)
+				var args = Array[Value]()
+				for input in inputs
+					args .= append(slots[!input])
+				let result = interpret_function(module, callee, args, depth + 1)
+				if result.error != ""
+					return result
+				dst = target
+				value = result.value
+			IR.Return(input)
+				return ValueResult(slots[!input], "")
+			IR.ReturnTake(input, cleanup)
+				return ValueResult(slots[!input], "")
+			IR.Output(input, mode, stderr)
+				var text = ""
+				match mode
+					IR.Integer
+						text = str(slots[!input].nodes[!0].scalar.integer)
+					IR.Boolean
+						text = str(slots[!input].nodes[!0].scalar.integer != 0)
+					IR.Floating
+						text = str(slots[!input].nodes[!0].scalar.floating)
+					IR.Text
+						text = slots[!input].nodes[!0].scalar.text
+				if stderr
+					eprint(text)
+				else
+					print(text)
+			IR.Trap(message)
+				return ValueResult(zero_value(), message)
+			(IR.Dup | IR.DupInit | IR.Move | IR.MoveInit)(target, input)
+				dst = target
+				value = slots[!input]
+			IR.Drop | IR.Clear
+				dst = -1
+			IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.ForeignCall | IR.Invoke | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText
+				return ValueResult(zero_value(), "unsupported MIR instruction")
+		if dst >= 0
+			slots[!dst] = value
+		pc += 1
+	return ValueResult(zero_value(), function.name + ": missing return")
+
+export def execute(module: IR.Module) -> Result
+	let error = Layout.verify_module(module)
+	if error != ""
+		return Result(0, error)
+	let unsupported = check_supported(module)
+	if unsupported != ""
+		return Result(0, unsupported)
+	let evaluated = interpret_function(module, module.entry, [], 0)
+	if evaluated.error != ""
+		return Result(0, evaluated.error)
+	return Result(evaluated.value.nodes[!0].scalar.integer, "")

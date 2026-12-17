@@ -6,7 +6,7 @@ This reference describes the active native compiler, not the full [language desi
 
 | Area | Current compiler | Design target |
 | --- | --- | --- |
-| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11 | Typed HIR/MIR, explicit `dup`/`drop`, MIR interpretation and compile-time execution (§13) |
+| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11; verified unoptimized scalar/string/record/array/dictionary/enum/optional/union MIR interpreter (`--interpret`) | General typed MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; strict floating-point operations (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64/f64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
@@ -22,6 +22,28 @@ self-compilation. `Any`, runtime reflection, general pointers and GPU execution
 are non-goals. Do not assume that old compiler artifact formats or every old
 language extension must be restored. Proposed features and open decisions in
 §14 are not settled guarantees.
+
+## Reference MIR interpretation
+
+`./sirius --interpret file.sirius` accepts one source file and executes verified,
+unoptimized typed MIR through an independent value executor. It supports
+`i64`, `bool`, `f64`, strings, inline records, enums, optionals and tagged unions,
+recursively nested in ordinary rank-one arrays, dictionaries or record fields. Supported
+operations include array construction, length, signed checked and optional reads,
+append, replacement, copying, snapshot preservation, dictionary lookup, insertion,
+iteration and record field operations,
+structural equality, optional construction/default/unwrap and scalar formatting,
+union construction/index/matching and payload projection, string operations,
+control flow, direct/recursive calls, output and traps. It is not a general-purpose
+REPL and does not change ordinary native C compilation.
+
+Unsupported instructions or slot types (including function
+values and native C interop) are rejected before execution, even if they occur in functions not called at
+runtime. A maximum call depth of 128 and 1,000,000 steps per function call are
+interpreter guards only; native programs have no such language limits. This
+mode does not support linked modules or compile-time evaluation. See
+[`mir_interpret.sirius`](../src/mir_interpret.sirius) and
+[`test_rewrite_mir_interpreter.py`](../tests/test_rewrite_mir_interpreter.py).
 
 ## Native C interop
 
@@ -55,7 +77,7 @@ Every external is assumed pure; no effect annotation is supported. Internal
 scratch state is fine, but observable effects or hidden mutable state violate
 [D33](../LANGUAGE_DESIGN.md#131-c-interop-d33). Sirius checks signatures and
 MIR slots, not the C implementation. No general C strings, aggregate ABI,
-opaque handles, array views, callbacks or interpreter execution are implemented.
+opaque handles, array views, callbacks or foreign-function interpretation are implemented.
 Ordinary direct calls and named scalar `map_intrinsic` work. Existing built-in `fma`
 still supplies the fused array path. See `python tests/test_rewrite_ffi.py`.
 

@@ -2,6 +2,22 @@
 
 Run these commands from the repository root. Python 3.10+ and a C11 toolchain (Clang or GCC) are required; Python is orchestration only. The CLI examples use a POSIX shell; Windows uses `.exe` binaries and its own environment-variable syntax.
 
+## MIR interpreter (experimental)
+
+```sh
+python tools/build_compiler.py
+./sirius --interpret examples/fibonacci.sirius
+python tests/test_rewrite_mir_interpreter.py
+```
+
+This mode verifies and interprets a **single-file** program's unoptimized typed
+MIR, without generating C or running ownership optimization. It currently
+supports only `i64`, `bool`, and `f64` slots, basic scalar operations, control
+flow, direct/recursive calls, and scalar output. All other types, native C
+blocks, FFI and unsupported MIR instructions are rejected before execution.
+The interpreter's call/step limits are safety guards, not language limits.
+See [the supported subset](LANGUAGE_SUBSET.md#scalar-mir-interpretation).
+
 ## Test configuration
 
 The regression runner and individual suites require Python assertions (`-O` and
@@ -67,6 +83,9 @@ generations in this mode. A standalone suite can select an already audited
 binary using `SIRIUS_COMPILER` and `SIRIUS_COMPILER_AUDIT=1`. The harness
 requires a clean audit completion marker on every registered compiler command,
 including expected compile errors (exit 1) and usage/I/O errors (exit 2).
+For `--interpret`, the interpreted program's exit status may be any process
+status in the range 0–255; the harness still requires a clean ARC marker and
+keeps the existing 0/1/2 status constraint for compilation commands.
 Missing markers, credit errors, leaks, crashes and panics fail the suite rather
 than masquerading as expected diagnostics. Ordinary compiler builds and
 fixture runtime choices are unchanged. Override binaries must support the

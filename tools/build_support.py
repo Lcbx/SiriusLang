@@ -141,7 +141,13 @@ def run_command(command, **kwargs):
 		stderr = result.stderr
 		marker = ARC_REPORT if isinstance(stderr, str) else ARC_REPORT.encode()
 		lines = stderr.splitlines(keepends=True)
-		if (result.returncode not in (0, 1, 2) or not lines
+		# Unlike compilation, --interpret returns the interpreted main() value
+		# through the process exit status, including values outside 0/1/2.
+		# Do not relax the status contract for ordinary compiler commands.
+		interpreting = (len(args) >= 3 and args[1] == '--interpret'
+			or len(args) >= 4 and args[1] == '--warnings-as-errors' and args[2] == '--interpret')
+		allowed_exit = result.returncode in (0, 1, 2) or (interpreting and 0 <= result.returncode <= 255)
+		if (not allowed_exit or not lines
 			or lines[-1].rstrip() != marker or any(line.rstrip() == marker for line in lines[:-1])):
 			raise RuntimeError(f'Compiler ARC audit did not complete cleanly (exit {result.returncode}): '
 				f'{" ".join(args)}\n{stderr!r}')

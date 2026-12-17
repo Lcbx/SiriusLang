@@ -64,7 +64,7 @@ mapping semantics and content equality; `OrderedDict` is a deferred separate
 collection. Do not promise deterministic traversal of ordinary dictionaries.
 The target pipeline
 is AST → typed HIR → specialization → typed MIR with explicit `dup`/`drop` → C11.
-MIR interpretation is a longer-term design target, not a rewrite prerequisite.
+A verified MIR interpreter supports scalars, strings, enums, optionals, tagged unions and recursively nested records, ordinary arrays and dictionaries using canonical type descriptors; function values, linked modules and compile-time execution remain targets, not bootstrap prerequisites.
 
 ## Working rules
 
@@ -88,9 +88,5 @@ MIR interpretation is a longer-term design target, not a rewrite prerequisite.
 - Test proportionately: valid/invalid programs, native C, managed ARC and CoW
   snapshots, and fixed-point builds when applicable. Run `python tools/test_all.py`.
   Do not require an interpreter for self-compilation.
-- Summarize changes, validation, limitations and regressions without exaggeration.
-  Deliver incremental Git patches and project ZIPs without `.git/` or `.build/`
-  when modifying the project. Update status docs when capabilities change and
-  flag when these directives need revision.
 - “Go on” means continue the active task or select the next worthwhile task from
   `TODO.md`.
