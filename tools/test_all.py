@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Run current compiler test drivers in deterministic order.
+"""Run current compiler test drivers concurrently.
 
 Use --match/--exclude to select tests. The historical --group rewrite alias is retained.
 Failures are collected unless --fail-fast is requested.
 """
 import argparse
 from fnmatch import fnmatchcase
+import locale
 from pathlib import Path
 import os
 import signal
 import subprocess
 import sys
-from time import perf_counter
+import tempfile
+from time import perf_counter, sleep
 
 from project_paths import ROOT
 from build_support import BuildCache, require_cc, resolve_executable
@@ -29,35 +31,80 @@ def select_scripts(root: Path, include=(), exclude=(), groups=()):
             and (not groups or any(matches(p, GROUP_PATTERNS[g]) for g in groups))]
 
 
-def run_script(path: Path, root: Path, timeout: float | None, *,
-	arguments: tuple[str, ...] = (), env: dict[str, str] | None = None) -> tuple[int | None, bool]:
-	"""Run a test with a bounded lifetime, including its compiler subprocesses."""
-	kwargs = {'cwd': root}
-	if env is not None:
-		kwargs['env'] = env
-	if os.name == 'nt':
-		kwargs['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP
-	else:
-		kwargs['start_new_session'] = True
-	process = subprocess.Popen([sys.executable, str(path), *arguments], **kwargs)
-	try:
-		return process.wait(timeout=timeout), False
-	except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
-		if os.name == 'nt':
-			# Killing only Python can leave its C compiler/linker running.
-			result = subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)],
-				capture_output=True, check=False)
-			if result.returncode and process.poll() is None:
-				process.kill()
-		else:
-			try:
-				os.killpg(process.pid, signal.SIGKILL)
-			except ProcessLookupError:
-				pass
-		process.wait()
-		if isinstance(error, KeyboardInterrupt):
-			raise
-		return None, True
+def stop_process(process):
+    """Stop a test and its compiler descendants."""
+    if os.name == 'nt':
+        result = subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)],
+                                capture_output=True, check=False)
+        if result.returncode and process.poll() is None:
+            process.kill()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
+
+
+def run_scripts(scripts, root, timeout, jobs, *, env=None, fail_fast=False):
+    """Run at most jobs subprocesses, grouping output by completed script."""
+    pending = iter(scripts)
+    running = {}
+    failures = []
+    exhausted = False
+    try:
+        while running or not exhausted:
+            while not exhausted and len(running) < jobs and not (fail_fast and failures):
+                path = next(pending, None)
+                if path is None:
+                    exhausted = True
+                    break
+                output = tempfile.TemporaryFile(mode='w+b')
+                kwargs = {'cwd': root, 'env': env, 'stdout': output, 'stderr': subprocess.STDOUT}
+                if os.name == 'nt':
+                    kwargs['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP
+                else:
+                    kwargs['start_new_session'] = True
+                try:
+                    process = subprocess.Popen([sys.executable, str(path)], **kwargs)
+                except BaseException:
+                    output.close()
+                    raise
+                running[process] = (path, output, perf_counter())
+                print(f'START {path.name}', flush=True)
+            if not running:
+                break
+            finished = []
+            for process, (path, output, start) in running.items():
+                code = process.poll()
+                timed_out = code is None and timeout is not None and perf_counter() - start >= timeout
+                if timed_out:
+                    stop_process(process)
+                if code is None and not timed_out:
+                    continue
+                elapsed = perf_counter() - start
+                status = 'timeout' if timed_out else code
+                output.seek(0)
+                text = output.read().decode(locale.getpreferredencoding(False), errors='replace').replace('\r\n', '\n')
+                output.close()
+                print(f'\n========== {path.name} ==========')
+                if text:
+                    print(text, end='' if text.endswith('\n') else '\n')
+                print(f'{"FAIL" if timed_out or code else "PASS"} {path.name} in {elapsed:.1f}s (status {status})', flush=True)
+                if timed_out or code:
+                    failures.append((path.name, status))
+                finished.append(process)
+            for process in finished:
+                del running[process]
+            if not finished:
+                sleep(0.05)
+    finally:
+        for process, (_, output, _) in running.items():
+            try:
+                stop_process(process)
+            finally:
+                output.close()
+    return failures
 
 
 def main():
@@ -71,10 +118,14 @@ def main():
     parser.add_argument('--match', action='append', default=[])
     parser.add_argument('--exclude', action='append', default=[])
     parser.add_argument('--fail-fast', action='store_true')
+    parser.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
+                        help='maximum concurrent test scripts (default: min(4, CPU count))')
     parser.add_argument('--timeout', type=float, default=600)
     args = parser.parse_args()
     if args.timeout < 0:
         parser.error('--timeout must be >= 0')
+    if args.jobs < 1:
+        parser.error('--jobs must be >= 1')
     scripts = select_scripts(ROOT / 'tests', args.match, args.exclude, args.group)
     if not scripts:
         parser.error('no test scripts match the given filters')
@@ -98,18 +149,8 @@ def main():
     print(f"Compiler ARC audit: {'enabled' if env.get('SIRIUS_COMPILER_AUDIT') == '1' else 'disabled'}", flush=True)
     print(f"C compiler: {env['CC']}", flush=True)
     print(f"Sirius compiler: {env.get('SIRIUS_COMPILER', 'current sources')} (bootstrap suite always independent)", flush=True)
-    failures = []
-    for path in scripts:
-        print(f'\n========== {path.name} ==========', flush=True)
-        start = perf_counter()
-        code, timed_out = run_script(path, ROOT, args.timeout or None, env=env)
-        elapsed = perf_counter() - start
-        status = 'timeout' if timed_out else code
-        print(f'{"FAIL" if timed_out or code else "PASS"} {path.name} in {elapsed:.1f}s (status {status})', flush=True)
-        if timed_out or code:
-            failures.append((path.name, status))
-            if args.fail_fast:
-                break
+    print(f'Concurrent test scripts: {args.jobs}', flush=True)
+    failures = run_scripts(scripts, ROOT, args.timeout or None, args.jobs, env=env, fail_fast=args.fail_fast)
     if failures:
         print('FAILED:', failures)
         raise SystemExit(1)

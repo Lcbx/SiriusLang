@@ -780,7 +780,7 @@ These notes were moved from the design document. Decision IDs refer to [the open
   - The boxed edges are those that close a cycle in a depth-first walk of each SCC in canonical field order (6.2), with the walk **rooted at the SCC's canonically first type**, so layout never depends on which type a program mentions first or on source order. For mutual recursion `A -> B -> A` the same edge is boxed in every program.
   - No override annotation exists in v1; only the diagnostic format remains open.
   - Dropping boxed structures is iterative (a loop for one recursive edge, an explicit worklist otherwise), so long lists and deep trees cannot overflow the stack. Generated copy and drop helpers stop at a box instead of recursing through it.
-- There is no user-facing `ref` or pointer. Sharing and identity use handles (6.7) and `Shared[T]` (8.5).
+- There is no user-facing `ref` or pointer. The design proposes shared immutable values through `Shared[T]` (8.5), and identity through resource and channel handles (6.7, 8.6).
 - Physical layout is separate from logical type identity; `Array[T]` and `SoA[T]` have distinct logical collection identities. The canonical lexicographic field order (6.2) defines type identity and the default layout; `@layout(aos)` fixes a C-compatible physical field order for FFI and I/O, and AoSoA chunks sized to the SIMD width are optional.
 
 ### 6.8 Type descriptors (compiler-internal)
@@ -1048,9 +1048,9 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 **Nested updates (proposed).** An update such as `state.items = state.items.append(x)` can run in place only if the compiler moves the child buffer out of its parent for the duration of the update and puts the result back. MIR therefore needs field-level ownership (take a field, leaving the parent partially empty, then restore it), not only whole-binding moves. Where the compiler cannot do this, the runtime uniqueness check and copy remain correct.
 
-**Thread confinement (proposed, D5).**
+**Thread confinement and implicit parallelism (D5; not implemented).**
 
-- Ordinary buffers are confined to one thread, so their counts stay non-atomic.
+- Ordinary buffers belong to one task at a time and use non-atomic counts. Proposed tasks and channels transfer values by move or freeze; see 8.5 below and [design 8.6](../LANGUAGE_DESIGN.md#86-tasks-scopes-and-channels-proposed-d5-d35).
 - A parallel operation (`map`, `filter`, `generate`, reductions) runs in parallel only when its element, result, and captured-value types are flat, with no managed children: scalars, inline records of scalars, and columns of those. Workers read borrowed input columns and write disjoint parts of freshly allocated outputs, so they never retain or release a shared buffer.
 - Managed temporaries created inside a callback cannot escape it and stay thread-local. MIR verification can enforce the rule by rejecting `dup` and `drop` of any value derived from an input borrow inside a parallel callback.
 - Operations over managed element types run sequentially and report a performance diagnostic, not an error (principle 3).
@@ -1058,11 +1058,10 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 ### 8.2 Ownership of everything else
 
-- Owned values use **scope-based deterministic drop**. There is no tracing GC. Cycles cannot form, because there are no mutable shared objects and no escaping closures.
+- Owned values use **scope-based deterministic drop**. There is no tracing GC. Ordinary immutable values cannot form mutable shared cycles; proposed channel handles require separate lifetime and cycle analysis.
 - Drop timing is not observable (there are no finalizers) but sets peak memory. Scope-exit drops are a prerequisite for scratch regions that reset at block boundaries.
-- **Regions** (proposed) provide bulk lifetimes: bump allocation for the backing buffers of values the compiler proves do not escape a frame, block, or loop iteration. They are a compiler-internal allocation strategy first; no source syntax is committed. **Pools** (`Pool[T]` with `Handle[T]`, 6.7) are a different thing: a library type over arrays with generation counters, with no lifetime problem. The two should not share a name.
-- Region buffers keep ordinary headers, so the runtime must tell them from heap buffers (a flag or sentinel checked on release, or static elision of reference counting for proven nonescaping buffers), and a region buffer cannot grow in place. Proposed (D5, D21): one immortal, non-owned sentinel in the reference-count header serves region buffers, static literals, and frozen `Shared[T]` contents, so a single check on release covers all three. Regions are not exposed in v1; the source syntax and escape rules below stay design notes until measurements justify them.
-- If regions are ever exposed (`with frame_region as r`), escape is a copy, not a type error (proposed): a value that leaves the block is copied into the enclosing allocator. Values have no identity, so this changes cost, not meaning. It is reported as a certain-copy diagnostic (8.4) and can be promoted to an error in strict mode. That rank-2 scoping needs no lifetime syntax is a design goal, not a guarantee, until D21 settles how region-allocated values pass through callees and parameter conventions.
+- **Regions** are a possible compiler-internal allocation strategy: bump allocation for backing buffers proven not to escape a frame, block, or loop iteration. There is no source region or lifetime syntax (D21). **Pools** (`Pool[T]` with `Handle[T]`, 6.7) are a separate proposed library type over arrays with generation counters.
+- Region buffers need to be distinguished from heap buffers, for example by a flag or sentinel, or through static elision of reference counting for proven nonescaping buffers. A region buffer cannot grow in place. The representation and interaction with static literals and frozen buffers require separate evaluation.
 
 ### 8.3 Parameter conventions
 
@@ -1074,10 +1073,9 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 ### 8.5 Shared data
 
-- `Shared[T]` is the single opt-in form of shared ownership. It holds frozen, immutable data (assets, level geometry, lookup tables).
-- It is reference-counted and readable from any thread. Its count is the one atomic count in the language (proposed, 8.1): reading through a `Shared[T]` borrows and touches no count, and only storing or dropping a `Shared[T]` handle does an atomic retain or release.
-- Retaining an ordinary buffer inside frozen contents (for example storing `shared.name` in a local) would mutate a non-atomic count reachable from other threads. Proposed (D5): mark frozen contents immortal with the shared sentinel of 8.2, so retain and release on them are no-ops and cost the one flag check the release path already performs. Copy on extraction remains the fallback if that check proves too costly.
-- It is the only place reference counting is visible in the language. Cycles through it are impossible because the contents are frozen.
+- `Shared[T]` is the proposed explicit shared-ownership type for frozen immutable data. Reading through it borrows; storing or dropping a handle manages shared ownership. It is not implemented.
+- The design also proposes freezing values crossing task boundaries when they cannot be moved uniquely. Reachable buffers are marked shared with atomic counts; later writes follow CoW. Freezing is one-way per buffer, and nested buffers require traversal. Representation, safe transitions from non-atomic counts, and extraction from nested frozen contents need implementation work; do not assume one atomic count or immortal nested buffers.
+- Proposed scopes, tasks and channels are also unimplemented. Scope exit waits for child tasks; channel operations are impure and closing is explicit. Pure scopes have sequential reference semantics; effectful interleavings are unspecified. Scheduling must release the running-task budget while a task waits. See [design 8.6–8.7](../LANGUAGE_DESIGN.md#86-tasks-scopes-and-channels-proposed-d5-d35) for the contract and open decisions.
 
 ### Functional lowering and library representations
 

@@ -19,8 +19,12 @@ suite for existing fixtures and its coverage.
    `--match` and `--exclude` accept shell-style patterns matched against each
    script's name or stem, not fixture names. Repeated matches are alternatives;
    exclusions still apply. Quote patterns so the shell does not expand them.
-   `--list` previews selection; `--fail-fast` stops on the first failure and
-   `--timeout` sets a per-script limit in seconds (0 disables it). Individual
+   `--list` previews selection. The runner executes up to four scripts at once
+   by default (or fewer if the machine has fewer CPUs); set `--jobs 1` for
+   sequential execution or choose another limit with `--jobs`. Output is grouped
+   by script as each finishes. `--fail-fast` stops starting new scripts after a
+   failure, while already running scripts finish. `--timeout` sets a per-script
+   limit in seconds (0 disables it). Individual
    scripts can also be run as `python tests/test_rewrite_lexer.py`.
 2. If compiler sources in `src/` change, regenerate the committed seed and
    verify the fixed point:

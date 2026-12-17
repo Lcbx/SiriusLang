@@ -14,6 +14,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 - **Functional transformations:** pure array operations express independent computations, eligible for fusion, SIMD, and parallelization.
 - **Static duck typing:** structural compatibility through compile-time specialization (monomorphization).
 - **Acyclic memory:** no mutable shared objects or escaping closures; scope-based drop and reference-counted buffers, with no tracing GC.
+- **Message-passing concurrency:** structured scopes, tasks and typed channels, with no shared mutable state and no `async`/`await`. Values cross task boundaries by move or by freezing; pure scopes are deterministic, and scheduling is an implementation policy (8.6, 8.7).
 
 ## 2. Goals and Non-Goals
 
@@ -24,6 +25,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 - Array programming as a core feature: fusion, SIMD, and explicit column-oriented collections.
 - Predictable performance, with tooling that shows where it is lost.
 - Predictable numerics: strict arithmetic by default, explicit contraction and defined transformations. Cross-platform bit-identical floating-point results are not a language guarantee.
+- Concurrency without shared mutable state: tasks and channels with structured lifetimes, deterministic when pure, and with scheduling kept out of program meaning.
 - A compiler small enough to understand and self-host, built on one typed MIR that serves native compilation and interpretation alike.
 
 **Non-goals**
@@ -42,6 +44,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 5. **Make costs visible.** Copies, gathers, and boxing are reported in diagnostics rather than hidden.
 6. **Minimize overlapping constructs.** Functional operations transform collections; imperative control flow handles sequencing and local state. Higher-level utilities (`fold`, `scan`, `each`) are ordinary library code over simpler primitives.
 7. **Keep state changes explicit.** Caller-visible changes are never hidden inside calls, which preserves clear data flow and room for parallel execution.
+8. **Scheduling is policy, not semantics.** Thread counts, queueing and start order are implementation choices that may change between targets and releases. A program written to the rules of 8.6 never depends on how many threads exist or when a task starts.
 
 ## 4. Syntax and Bindings
 
@@ -63,7 +66,7 @@ Edge cases (accepted, D27): blank lines and comment-only lines never affect inde
 | `export` | Expose a module definition |
 | `recur` | Guaranteed tail recursion |
 
-Other keywords used below: `def`, `rec`, `enum`, `match`, `fn`, `import`, `alias`, `inline`, `extern`, `impure`, `if`/`elif`/`else`, `for`/`in`, `while`, `return`, `break`, `continue`, `del`, `and`/`or`/`not`. Provisional additions from Draft 0.1, not yet designed in detail: `with ... as` (regions, 8.2; not exposed in v1) and the annotations `@layout`, `@fast`, and `@inplace`.
+Other keywords used below: `def`, `rec`, `enum`, `match`, `fn`, `import`, `alias`, `inline`, `extern`, `impure`, `if`/`elif`/`else`, `for`/`in`, `while`, `return`, `break`, `continue`, `del`, `and`/`or`/`not`. Provisional additions, not yet designed in detail: the annotations `@layout`, `@fast`, and `@inplace`. `with ... as` is proposed for task scopes (8.6).
 
 ```sirius
 let x = 10
@@ -278,7 +281,7 @@ def main() -> i64
 
 - **Escaping closures** (captures that are stored in a value or returned) are not part of v1. If added, they will be a separate, explicitly costed feature (D2).
 
-**Callback purity.** Callbacks to `map`, `filter`, `generate`, and similar may run in any order: sequentially, vectorized, fused, or in parallel. They must therefore be pure, and **every `Fn` is pure by definition** (accepted): a function is pure when it performs no observable I/O and calls only pure functions. C externals are assumed pure by contract unless declared `impure` (§13.1). Purity of Sirius functions is inferred transitively with no surface annotation; an impure function cannot be converted to `Fn`, and the error names the first impure call in the chain. Sequenced effects are written with loops, not callbacks. Local variables and local mutation are permitted; inputs, explicit context, and captured values are immutable. A parallel operation runs in parallel only when its captured values are flat as well (8.1). Panics are permitted; see 5.6 and 7.6 for how a failing element is reported.
+**Callback purity.** Callbacks to `map`, `filter`, `generate`, and similar may run in any order: sequentially, vectorized, fused, or in parallel. They must therefore be pure, and **every `Fn` is pure by definition** (accepted): a function is pure when it performs no observable I/O and calls only pure functions. C externals are assumed pure by contract unless declared `impure` (§13.1). Purity of Sirius functions is inferred transitively with no surface annotation; an impure function cannot be converted to `Fn`, and the error names the first impure call in the chain. Sequenced effects are written with loops, not callbacks, and concurrent effects with tasks and channels (8.6). Local variables and local mutation are permitted; inputs, explicit context, and captured values are immutable. A parallel operation runs in parallel only when its captured values are flat as well (8.1). Panics are permitted; see 5.6 and 7.6 for how a failing element is reported.
 
 ### 5.6 Errors and fatal failures
 
@@ -286,7 +289,7 @@ def main() -> i64
 - **No propagation operator (accepted, D4).** There is no `?`-style sugar. Absence is handled with `let value = optional else return fallback`; for `Result` unions the form is a refutable binding whose `else` branch must exit and can access the failure payload. Its syntax is open (D14).
 - **`Optional[T]`** remains the form for simple absence. Status values or documented numeric sentinels avoid mandatory wrapping of routine operations.
 - **IEEE-754 results are in-band:** `0.0 / 0.0` and negative `sqrt` give `NaN`; a nonzero finite value divided by zero gives infinity. No runtime error occurs.
-- **Fatal traps** terminate the process instead of returning an error. Integer `//` or `%` by zero, `//` or `%` of the `i64` minimum by `-1`, failed `a[!i]` checks, invalid MIR, out-of-memory, and fatal assertions follow this policy. Process exit may discard live frames, so no cleanup is promised after a trap. Integer `+`, `-`, `*`, and negation wrap instead of trapping (6.1).
+- **Fatal traps** terminate the process instead of returning an error. Integer `//` or `%` by zero, `//` or `%` of the `i64` minimum by `-1`, failed `a[!i]` checks, invalid MIR, out-of-memory, and fatal assertions follow this policy. Process exit may discard live frames, so no cleanup is promised after a trap. A trap in any task ends the whole process (8.6). Integer `+`, `-`, `*`, and negation wrap instead of trapping (6.1).
 
 ## 6. Type System
 
@@ -681,19 +684,19 @@ Functions accept compatible scalars or arrays. Reductions initially operate over
 
 Hardware selection, vector width and instruction selection must respect the defined arithmetic and transformation semantics above; platform-specific floating-point library results may differ. See [CPU targeting](docs/LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
 
-## 8. Memory Model
+## 8. Memory and Concurrency Model
 
 ### 8.1 Ownership and parallelism
 
 Values are independent; sharing and copy-on-write are invisible except through performance and diagnostics. Ordinary backing buffers use reference counting; inline aggregate values are not separately counted. A missed uniqueness proof is not a program error. Nested updates preserve value semantics whether or not a buffer can be reused.
 
-**Thread confinement (accepted for v1, D5):** ordinary buffers are thread-confined. Parallel transformations initially accept only flat element, result and captured-value types with no managed children. Managed callback temporaries remain thread-local and cannot escape. Operations over managed types run sequentially with a performance diagnostic, not an error. Widening these rules is a separate decision. See [implementation strategy](docs/LANGUAGE_IMPLEMENTATION.md#81-strategy-lenient-with-optional-strictness).
+**Thread confinement (accepted for v1, D5):** ordinary buffers are thread-confined: reference counts are non-atomic, and a buffer belongs to one task at a time. Implicit parallel transformations (`map`, `filter`, `generate`) initially accept only flat element, result and captured-value types with no managed children. Managed callback temporaries remain thread-local and cannot escape. Operations over managed types run sequentially with a performance diagnostic, not an error. Widening these rules is a separate decision. Tasks and channels (8.6) cross thread boundaries only by *move* or by *freeze* (8.5). See [implementation strategy](docs/LANGUAGE_IMPLEMENTATION.md#81-strategy-lenient-with-optional-strictness).
 
-### 8.2 Deterministic lifetimes and regions
+### 8.2 Deterministic lifetimes
 
-Owned values use scope-based deterministic drop; there are no finalizers, so exact drop timing is not observable. No tracing GC is needed because values cannot form mutable shared cycles. Regions are compiler-internal allocation strategies, distinct from library pools (`Pool[T]`, §6.7).
+Owned values use scope-based deterministic drop; there are no finalizers, so exact drop timing is not observable. No tracing GC is needed because values cannot form mutable shared cycles. Allocation strategy (stack, arena or heap) is a compiler choice that is never visible in the language, and is distinct from library pools (`Pool[T]`, §6.7). There is no region syntax and no lifetime syntax (D21).
 
-**Accepted (D21):** no exposed regions in v1. If exposed later, escape from a region copies into the enclosing allocator rather than rejecting the program; the certain-copy diagnostic applies (§8.4). Avoiding lifetime syntax is a goal, not a guarantee. Source syntax, escape through callees and parameter conventions remain open. See [region implementation proposals](docs/LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
+Because drop timing is unobservable, no language feature may depend on it. Channel closing (8.6) is therefore explicit. See [ownership implementation proposals](docs/LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
 
 ### 8.3 Parameter conventions
 
@@ -724,6 +727,92 @@ Controls:
 ### 8.5 Shared data
 
 `Shared[T]` is the opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#85-shared-data).
+
+**Freezing (proposed, D5).** A value used by more than one task is *frozen*: its reachable buffers are marked shared and their reference counts become atomic. A write through a frozen buffer follows ordinary CoW: it copies unless the writer holds the only reference. Moves and sends freeze a value when it is not uniquely owned or the sender keeps using it (8.6); `Shared[T]` is the explicit, typed form. Freezing is a one-way mark per buffer, so it is O(1) for flat buffers and proportional to the number of nested buffers otherwise. The copies and freezes it causes are reported by the diagnostics of 8.4 (for example, *this send freezes 4 MB because `a` is used again on line 14*). Freezing never changes what a program means.
+
+### 8.6 Tasks, scopes, and channels (proposed, D5, D35)
+
+Concurrency has three parts: **scopes** bound lifetimes, **tasks** run functions concurrently, and **channels** carry values between tasks. There is no shared mutable state, no lock or atomic in the surface language, no `async`/`await` and no future type. Waiting is an ordinary blocking call, so concurrency adds no function coloring beyond the purity already inferred (5.5). Implicit parallel transformations (5.5, 7.4, 8.1) are unaffected and keep their own rules.
+
+```sirius
+import Std.Concurrency alias C
+
+def load(ctx: {path: string, out: C.Chan[Chunk]}) -> i64
+	var count = 0
+	for chunk in read_chunks(ctx.path)
+		ctx.out.send(chunk) else break
+		count += 1
+	ctx.out.close()
+	return count
+
+def main() -> i64
+	let chunks = C.Chan[Chunk](8)
+	var total = 0
+	with C.scope() as s
+		let loader = s.spawn(load, {path = "level.dat", out = chunks})
+		while true
+			let chunk = chunks.recv() else break
+			total += process(chunk)
+		return total + loader.join()
+```
+
+**Scopes**
+
+- `with C.scope() as s` opens a scope whose lifetime is the block. Leaving the block by any path (normal end, `return`, `break`, `continue`) first waits for every task spawned in it, including tasks never joined; their results are discarded. A task never outlives its scope.
+- `with` accepts only scope values in this proposal. The scope handle `s` cannot be stored, returned, captured by a closure or sent to a task. A task that needs subtasks opens its own scope.
+- Scope exit is a scheduling point (8.7).
+
+**Tasks**
+
+- `s.spawn(f)` starts a zero-parameter function and `s.spawn(f, ctx)` starts a one-parameter function applied to the context `ctx`; both return `Task[R]`, where `R` is the result type. A pure `Fn[R]`, including a scoped closure, is accepted by the first form. This is the one place a scoped closure may be stored, and only for the lifetime of its scope; captures are by-value snapshots, so nothing aliases. An impure function cannot become an `Fn` (5.5), so effectful tasks are named functions passed with a context, possibly an empty record.
+- `spawn` never blocks the caller and does not say when the task starts (8.7).
+- The context and the result cross the task boundary as values. They are moved when uniquely owned and the sender no longer uses them, and frozen otherwise (8.5).
+- `t.join()` waits for the task and returns its result; repeated joins return the same value. `Task[R]` is a typed generational handle in the sense of 6.7, so it can be stored in arrays and records. Using it after its scope has ended is a detected stale-handle condition and traps.
+- There is no forced termination. Cancellation is cooperative, for example by closing a channel.
+- `spawn` and `join` are pure when the spawned function is pure.
+
+**Channels**
+
+- `C.Chan[T](capacity)` creates a bounded FIFO channel; `capacity` is a nonnegative `i64`, and 0 is a rendezvous. `C.Chan[T].unbounded()` is the explicit opt-in for an unbounded queue, because unbounded buffering hides a memory cost (principle 5).
+- `send(v) -> bool` waits while the channel is full and returns `false` without delivering when it is closed. `recv() -> Optional[T]` waits while the channel is empty and open, and returns `None` only when it is closed and drained. `try_send` and `try_recv` never wait. `close()` is idempotent. Sending to a closed channel is an ordinary runtime condition, not a trap.
+- Messages are values. A send moves or freezes (8.5), so the receiver never observes a later change by the sender. Any value type may be sent except scoped closures and scope handles; function references and channel handles may be sent, for example a reply channel inside a request.
+- Order: FIFO per channel, each message goes to exactly one receiver, and messages from one sender arrive in the order sent. Several senders or receivers interleave arbitrarily.
+- **Close is explicit.** It is never inferred from drops or task completion, because drop timing is unobservable (8.2). A channel that nobody closes keeps its receivers waiting.
+- `Chan[T]` is an opaque handle: copies denote the same channel. With external resource handles (6.7), it is the only place identity exists. It has no equality or hashing. All channel operations are impure.
+
+**Effects and determinism**
+
+- A scope is *pure* when every function spawned in it is pure and it uses no channel. Its reference semantics is sequential: each task runs to completion at its `spawn`, in spawn order, and `join` returns the result. Every conforming implementation produces exactly the reference results for any scheduling policy, including a single thread. Pure scopes may appear inside `Fn` bodies, so fork-join code composes with `map` and the other higher-order functions:
+
+```sirius
+def both[A, B](f: Fn[A], g: Fn[B])
+	with C.scope() as s
+		let a = s.spawn(f)
+		let b = s.spawn(g)
+		return {first = a.join(), second = b.join()}
+```
+
+- Effectful scopes have no sequential reference: interleavings are unspecified under every scheduler. An interpreter may use a seeded deterministic scheduler for replay (13).
+
+**Failure**
+
+- Traps are fatal to the whole process (5.6); there is no cross-task unwinding. Recoverable failures travel as `Result` values through `join` results or messages.
+- In a pure scope the reported trap is the one the reference execution hits first, so a trap in a later task is held until every earlier task has completed or trapped (extends D4 and 7.6). In an effectful scope which trap is reported is unspecified.
+- **Deadlock.** When every live task is blocked in `join`, scope exit, `send` or `recv`, and nothing external such as a timer or I/O can wake any of them, the runtime traps with a diagnostic naming the blocked operations. Detection is best effort: a task inside native code (13.1) counts as running.
+
+Open details (D35): `select` over several channels, timeouts, scope-level cancellation, separate sender and receiver types, `for` iteration over a channel (depends on the iteration protocol), tasks that return no value (depends on the unit-type gap), the capacity argument (depends on default arguments), and the closure forms accepted by `spawn`.
+
+### 8.7 Scheduling (proposed, D34)
+
+Scheduling is implementation policy, not language semantics. This section states what a program may rely on. Everything else may differ between targets and releases and may change without notice: how many threads run tasks, which runnable task starts next, queue discipline, stack sizes, and whether a task runs on an OS thread, a pooled thread or a lightweight thread.
+
+- **Thread budget.** The scheduler runs at most as many tasks at once as the target has available hardware parallelism, or a build or run-time setting outside the language (D32). The language exposes neither the budget nor thread identity, so a program cannot observe them and library code must not let results depend on them (7.6).
+- **Start may be delayed.** `spawn` records a runnable task and returns. While all threads are busy the task waits for a free one. Tasks may start in any order and long after being spawned; a program may assume a task will run, never that it has started.
+- **Blocked tasks do not use the budget.** A task waiting at a scheduling point gives up its slot so other tasks, including ones that have not started, can run. Scheduling points are `join`, scope exit, `send` and `recv` when they wait, `try_send` and `try_recv`, `sleep`, and task completion. How a waiting task is held (parked thread, suspended stack or continuation) is policy. Consequently a program that cannot deadlock with unlimited threads cannot deadlock merely because threads are scarce.
+- **Progress, not fairness.** Every runnable task eventually runs, provided running tasks eventually reach a scheduling point or finish. A task that computes without reaching one can hold its slot and starve queued tasks; a budget of one makes this visible. No priorities, affinity or time slicing are promised.
+- **Meaning does not depend on the budget.** Pure scopes give identical results for every budget, including one. Effectful programs have unspecified interleavings under any scheduler, so a program that is correct under all interleavings is correct under all budgets. A single-threaded interpreter or a seeded deterministic scheduler is a conforming policy.
+- **Native calls are opaque.** A task inside an `extern C` call (13.1) counts as running even if the native code blocks, so blocking natives can reduce effective parallelism. Declaring blocking externals is open (D34).
+- **Costs stay visible.** Tools may report tasks that waited long for a thread, and parallel operations that fall back to sequential execution (as 8.1 already does for managed types).
 
 ## 9. Strings
 
@@ -760,7 +849,8 @@ let literal = f"Braces: {x}; marker: \${name}"
 - Collections built on arrays: `Dict`, `Set`, `Deque`, and `Heap`. Rank-1 `Array[T]` plays the role of Python's list. `Dict` preserves insertion order; dictionary key and equality rules are in 6.5.
 - `Std.Functional`: `fold` and friends (`count_if`, `any`, `all`, `find_index`, `partition`, `enumerate`, `map_with_context`), written as ordinary functions over loops.
 - `Std.Numeric` and math: matrices and vectors, quaternions, explicitly seeded deterministic random number generators, FFT, and linear algebra.
-- `Std.Filesystem`, I/O, time, and threading. Filesystem failures are returned as `Result`-style unions.
+- `Std.Filesystem`, I/O, and time. Filesystem failures are returned as `Result`-style unions.
+- `Std.Concurrency`: scopes, tasks and channels (8.6). Fork-join helpers such as `both` are ordinary library code over them.
 - Handles and pools (`Pool[T]`, `Handle[T]`).
 - Optional string-related modules, linked only when used.
 
@@ -799,7 +889,7 @@ What Python users will expect, and what Sirius provides:
 
 ## 13. Execution model
 
-Native compilation and eventual interpretation must share the same typed MIR value semantics. A simple unoptimized interpreter should serve as the reference for differential testing, and support a REPL. Native and interpreted code should eventually interoperate. Compile-time evaluation is pure by default with effectful code behind an explicit per-package opt-in (D28 accepted); syntax and staging remain open.
+Native compilation and eventual interpretation must share the same typed MIR value semantics. A simple unoptimized interpreter should serve as the reference for differential testing, and support a REPL. Native and interpreted code should eventually interoperate. Compile-time evaluation is pure by default with effectful code behind an explicit per-package opt-in (D28 accepted); syntax and staging remain open. Tasks and channels (8.6) are part of the shared MIR semantics; an interpreter may run all tasks on one thread or under a seeded deterministic scheduler (8.7).
 
 The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
@@ -851,7 +941,7 @@ results need not match across C libraries or hardware platforms.
 
 ## 14. Decisions
 
-IDs (D1 to D33) are stable references. **Accepted** entries are settled design, not a statement that they are implemented. **Proposed**, **Open** and **Deferred** entries are not settled.
+IDs (D1 to D35) are stable references. **Accepted** entries are settled design, not a statement that they are implemented. **Proposed**, **Open** and **Deferred** entries are not settled.
 
 **Language semantics**
 
@@ -859,7 +949,7 @@ IDs (D1 to D33) are stable references. **Accepted** entries are settled design, 
 - **D2 Closures.** *Accepted (5.5):* scoped closures capture by value; escape flags are inferred per parameter. Deferred: escaping closures, their cost model, and consumed captures.
 - **D3 Uniqueness polymorphism.** *Accepted (8.3):* inference per specialization, a fixed-point rule for recursion and a borrowed convention for `Fn` values. Open: explicit convention annotations at exported boundaries.
 - **D4 Error propagation.** *Accepted (5.6, 7.6):* no `?` operator; refutable `let ... else` with access to the failure payload; a parallel trap reports the lowest element index. Open: the binding syntax.
-- **D5 Concurrency.** *Accepted for v1 (8.1):* thread-confined counts and flat-only parallel operations. Deferred: threads and tasks, structured concurrency, atomic RC for `Shared[T]`, scheduling, and widening the flat-only rule.
+- **D5 Concurrency.** *Accepted for v1 (8.1):* thread-confined counts and flat-only implicit parallel transformations. *Proposed (8.5, 8.6):* structured scopes, tasks and bounded channels with no shared mutable state; values cross tasks by move or freeze; pure scopes are deterministic and add no function coloring. Deferred: widening the flat-only rule for implicit parallel transformations, and the atomic-RC representation of frozen buffers.
 - **D6 Comprehensions and tuples.** *Accepted (5.2, 12):* neither is included.
 - **D7 Integer division.** *Accepted (6.1):* `//` and `%` floor as in Python; `/` is float-only.
 - **D8 Multiple assignment.** *Accepted (5.2).*
@@ -884,7 +974,7 @@ IDs (D1 to D33) are stable references. **Accepted** entries are settled design, 
 
 - **D19 Copy warnings.** *Accepted (8.4).* Open: the threshold mechanism.
 - **D20 Handles.** *Accepted (6.7).*
-- **D21 Region API.** *Accepted (8.2):* no exposed regions in v1. Deferred: syntax, escape rules and conventions for any later API.
+- **D21 Regions.** *Removed (8.2):* regions are not part of the language. Allocation strategy is compiler-internal and never visible. The `with` keyword is reused for task scopes (8.6).
 
 **Strings and library**
 
@@ -899,6 +989,11 @@ IDs (D1 to D33) are stable references. **Accepted** entries are settled design, 
 - **D27 Tab handling.** *Accepted (4).*
 - **D28 Compile-time execution and overloads.** *Accepted (6.5, 11):* pure by default with a per-package effect opt-in; overloads belong to nominal types. Open: explicit compile-time syntax and staging.
 
+**Concurrency**
+
+- **D34 Scheduling.** *Proposed (8.7):* scheduling is implementation policy. The scheduler bounds running tasks by available threads, may delay starting tasks until a thread is free, and releases the slot of any blocked task, so meaning and deadlock-freedom never depend on the thread count. Open: declaring blocking externals, a user-set thread budget, and start-delay diagnostics.
+- **D35 Task and channel details.** *Open (8.6):* `select`, timeouts, cancellation, separate sender and receiver types, channel iteration, tasks without a result, `spawn` closure forms, and the `with` syntax.
+
 **Implementation and tooling**
 
 - **D29 MIR design.** *Open:* SoA and `dup`/`drop` representation, portable formats and dispatch ABIs.
@@ -911,7 +1006,7 @@ IDs (D1 to D33) are stable references. **Accepted** entries are settled design, 
 
 - Overflow, conversion and bitwise rules for integer widths other than `i64`, and shift behavior.
 - Argument evaluation order, a unit return type, and default arguments.
-- The iteration protocol and stack overflow behavior.
+- The iteration protocol, and stack size and overflow behavior (including per-task stacks).
 - How imported extension methods resolve inside generic code.
 
 ## 15. Future Improvements
@@ -922,7 +1017,7 @@ Long-term possibilities, **not an implementation priority order**. See [implemen
 
 - Parallel transformations (D5); advanced fusion and SIMD lowering are implementation work.
 - More precise purity and effect analysis.
-- Structured concurrency, atomic RC for shared allocations, and an M:N scheduler (D5).
+- Atomic RC and freezing for shared buffers, a scheduler that counts only running tasks, and `select`, timeouts and cancellation (D5, D34, D35).
 - Advanced pattern matching and richer algebraic data types beyond labeled variants.
 
 **Medium priority**
@@ -931,6 +1026,7 @@ Long-term possibilities, **not an implementation priority order**. See [implemen
 - Serialization and metadata built on compiler descriptors (runtime reflection stays a non-goal).
 - Advanced Unicode operations and advanced static bounds analysis.
 - Mutual tail recursion.
+- A lightweight-thread backend for very many blocked tasks, as a scheduling-policy change that needs no language change (D34).
 
 **Low priority / potentially unnecessary**
 
