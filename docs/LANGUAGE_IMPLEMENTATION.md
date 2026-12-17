@@ -116,8 +116,9 @@ strings and collections are unchanged.
 
 `--escape-report` requests a reporting-only analysis from `escape.sirius` on
 final verified logical MIR, using the same decoded logical read facts as the
-slot audit (including transitive loan owners). It does not participate in
-optimization or correctness. Each managed slot is a conservative carrier of
+slot audit (including transitive loan owners), directly from packed MIR flow
+operands rather than re-materializing audit-only read/consume arrays. It does
+not participate in optimization or correctness. Each managed slot is a conservative carrier of
 backing identities, including the children of inline records, optionals and
 unions. Managed input-to-result edges model copies, moves, construction,
 projection, updates and possible call-result aliases. In-place updates also
@@ -125,13 +126,21 @@ flow new children into the receiver. Fresh string results, fresh dictionaries,
 arguments and file reads do not share their input backing; fresh arrays can
 still retain managed elements. Clears and overwrites do not kill edges.
 
-Exposure flags propagate backwards along these edges until stable. The flags
+Exposure flags propagate backwards along these edges until stable. A reverse
+adjacency worklist propagates newly acquired bits to predecessor identities;
+its processing is bounded by the four monotone flag bits, rather than by
+repeated passes over every edge. If no allocation site is reportable, the
+function still passes decoded MIR validation but skips SCC and exposure
+construction and emits only the function header. The flags
 are a bitmask: 1 = possible return, 2 = borrowed call, 4 = owning call,
 8 = receiver update. A call flag is unproven exposure, not a confirmed escape;
 all direct calls are treated conservatively, including recursive calls. A
-separate iterative SCC calculation on the logical CFG marks allocation sites
-that can execute repeatedly within a frame. Backwards cleanup trampolines
-alone do not mark a cycle.
+separate iterative Tarjan SCC calculation on the logical CFG marks allocation
+sites that can execute repeatedly within a frame. It visits both successors
+directly without constructing reversed adjacency arrays, and uses explicit
+DFS/component stacks rather than C recursion. Singleton components count only
+when they have a self-edge; backwards cleanup trampolines alone do not mark a
+cycle.
 
 The comments preceding each generated function are `S_ESCAPE_FUNCTION id name`
 and `S_ESCAPE_SITE id pc kind extent flags cyclic`. Each explicit fresh

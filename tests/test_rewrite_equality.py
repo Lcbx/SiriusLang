@@ -144,6 +144,29 @@ def main() -> i64
 ]
 
 INVALID = [
+    ('function-valued record equality', '''def identity(x: i64) -> i64
+    return x
+rec Callable(callback: Fn[i64, i64])
+def main() -> i64
+    let value = Callable(identity)
+    print(value == value)
+    return 0
+''', b'invalid comparison operands'),
+    ('function nested in array field equality', '''def identity(x: i64) -> i64
+    return x
+rec Callable(callbacks: Array[Fn[i64, i64]])
+def main() -> i64
+    let value = Callable([identity])
+    print(value == value)
+    return 0
+''', b'invalid comparison operands'),
+    ('optional function equality', '''def identity(x: i64) -> i64
+    return x
+def main() -> i64
+    let value = Fn[i64, i64]?(identity)
+    print(value == value)
+    return 0
+''', b'invalid comparison operands'),
     ('record ordered comparison', '''rec R(x: i64)
 def main() -> i64
     print(R(1) < R(2))

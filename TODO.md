@@ -1,38 +1,27 @@
 # Development priorities
 
-The compiler is independently self-hosted on Linux and Windows with MinGW GCC. See [design](LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBSET.md) and [implementation](docs/LANGUAGE_IMPLEMENTATION.md) for semantics and current capabilities. This backlog lists remaining work, not completed milestones.
-
-## Current priorities
-
-- [ ] Revisit cross-boundary MIR fact reuse only with new profile evidence. Instruction effects and exact type expectations now share a single exhaustive decoder dispatch; mandatory verification and per-body verification/layout reuse remain intact. A diagnostic-only static definition scan experiment did not establish a speedup and was reverted. Avoid retaining multiple decoded module generations or reusing facts after their inputs change.
-- [ ] Revisit invariant local ownership-demand seeds and copy edges if profiling the dependency-driven solver still attributes significant cost to repeated local scans. Preserve exact conventions and local demands, explicit-transfer/kernel constraints, recursive groups, diagnostics and independent final verification. Avoid retaining additional full body generations. Self-compilation measured 515 visits for 475 functions, with 113,124 of 415,198 instruction visits on revisits. A temporary per-visit copy-edge array experiment reduced propagation entries but did not improve optimized execution (seven-run medians 676 ms baseline, 757 ms candidate); output was identical. Do not promote without new evidence.
-- [ ] Keep the fixed-input addendum implementation comparison as a secondary attribution task, not a restriction on optimization work. Retain the adopted `.=` and f-string syntax; adoption showed no material regression. A scratch bitset word-initialization loop reduced iterations but did not establish an optimized-build speedup; do not promote it without new evidence.
-- [ ] Revisit ordinary checked-fact reuse only if a reproducible regression is independently attributed to it. An earlier matched comparison did not reproduce a slowdown; avoid changing the shared checker on that evidence alone.
-- [ ] Investigate obsolete declaration-location metadata or remaining template/source-graph retention only with new evidence of a material cost. Processed ordinary units are released during lowering; the loader still parses the complete graph first. Bounded resumption already avoids most repeated prefix checking; do not retain a stack of full body snapshots without a measured need. Avoid a second type checker or compile-time reflection as a workaround. See [specialization](docs/generics.md).
+The compiler is independently self-hosted on Linux and Windows with MinGW GCC. See [design](LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBSET.md) and [implementation](docs/LANGUAGE_IMPLEMENTATION.md) for semantics and current capabilities. This backlog tracks remaining work; the evidence-gated section records paused investigations rather than active tasks.
 
 ## Correctness and promotion gates
 
 - [ ] Complete native Windows ownership tests and run the [slot promotion benchmark](benchmarks/frames/README.md#slot-reuse-promotion-assessment) with verified PE stack reservations. Dense remains default until the Windows gate is met; combined lifetime cleanup is independent.
 - [ ] Complete native Windows validation of UTF-8 command-line arguments. The runtime now obtains UTF-16 arguments from the Windows API and converts them strictly to UTF-8 with fresh owned `arguments()` results; the regression checks Unicode source roots, C output paths, empty/quoted arguments, trailing backslashes and non-BMP characters, and passes on Linux. Run it on Windows/MinGW to verify argument boundaries and compiler paths before closing this gate.
-- [ ] Extend lexical lifetime/last-use/borrow verification for demonstrated remaining cases: multiple-definition loans, path-sensitive mutation, overwrites, consumes, loop/branch joins, early exits and transitive owners. Preserve sparse initialization and independent ARC, loan, occupancy and ordinary MemorySanitizer checks.
+- [ ] Extend independent borrowed-lifetime verification for genuinely untested path-sensitive owner overwrite/consume combinations and transitive owner chains, with concrete counterexample fixtures. The existing loan and occupancy regressions already cover joins, backedges, physical loan-cell reuse, lexical exits, bad projections and ordered-operand faults; do not treat these as missing infrastructure. Preserve sparse initialization and independent ARC, loan, occupancy and ordinary MemorySanitizer checks.
 - [ ] Keep combined scope/last-use cleanup experimental pending independent correctness and performance evidence. Check scope-edge resets before considering scratch regions.
 - [ ] Assess static literal pooling separately: descriptor ABI cost, portability, ARC/loan correctness, timing and RSS. Ordinary heap strings remain default.
 
 ## Language conformance
 
-- [ ] Revisit generic subset provenance if real programs need to distinguish unrelated parents sharing a structural descriptor. Current specialization conservatively rejects conflicts across the linked graph; preserving alias-specific origins would require accounting for them in specialization identity. Compound set-expression bindings and general type expressions remain separate design work.
 - [ ] Extend module-level constant initializers to include type cardinality. Consider checked explicit integer-to-enum conversion separately when there is a concrete use case; consider shared immutable enum value arrays only with evidence.
-
 - [ ] Extend `Dict` to structural hashable keys and eventually safe library buffers. Preserve order-independent mapping equality and snapshot iteration. Defer `OrderedDict` until concrete use cases and equality/API decisions are settled (§6.5).
 - [ ] Enforce valid UTF-8 at construction, slicing and input boundaries; expand `str` to supported types. Keep byte/code-point semantics distinct; D22 remains proposed.
-- [ ] Reject composite equality requiring unsupported equality as new types are introduced. Direct array equality remains open (D15).
-- [ ] Audit tab indentation/continuation, record spreading/deletion, computed fields, destructuring, methods, self-tail recursion, union coercion and binder ordering, re-exports and compile-time constants. Extend member calls to imported extension methods and function-valued fields; retain ambiguity checks. Extend static bounds proofs.
-- [ ] Resolve proposals before implementation: multiple assignment (D8), remaining generic syntax (D26), refutable bindings, nested patterns, optional matching and newtypes (D4/D14). No escaping closures; scoped captures remain a proposal (D2).
+- [ ] Decide and implement direct array equality only after resolving D15. Function-valued composites already reject equality recursively; preserve that check when adding new type categories.
+- [ ] Implement the remaining surface gaps: record spreading/deletion and computed fields, destructuring, self-tail recursion, supported union coercions, and source re-exports. Local first-parameter `this` method calls and compound `.=` are already implemented; extend member calls to imported extension methods and function-valued fields while retaining ambiguity checks. Test tab continuation and binder ordering against concrete failing cases, and extend static bounds proofs. Module constants are tracked separately above.
+- [ ] Resolve proposals before implementation: multiple assignment (D8), general type expressions and compound set-expression bindings outside existing match patterns (D26), refutable bindings, nested patterns, optional matching and newtypes (D4/D14). Explicit generic arguments and generic subset matching/narrowing are already implemented. No escaping closures; scoped captures remain a proposal (D2).
 
 ## Numerics, collections and execution
 
-- [ ] Generalize canonical descriptors and separate logical operations from physical layout. Review enum identity, boxed recursion (D9), layout and per-column reference counts (D12/D13). Preserve explicit AoS/SoA distinction, independent column CoW, visible gather/scatter and equal-length invariant.
-- [ ] Review remaining explicit `SoA[T]` logical type elaboration and constraints. Physical record/array execution is shared (see the implementation guide). Preserve logical type identity and checked whole-column replacement.
+- [ ] Generalize canonical descriptors beyond the implemented explicit `SoA[T]` logical/physical split. Review enum identity, boxed recursion (D9), remaining layout contracts and per-column reference counts (D12/D13). Preserve explicit AoS/SoA distinction, independent column CoW, visible gather/scatter and equal-length invariant.
 - [ ] Assess general array/aggregate optimizations only with measured benefit: cross-block extent facts and call summaries, redundant scatter checks, conditional bounds beyond single-entry true fallthrough chains, richer equivalent-index proofs, and consuming extraction/restoration beyond the current straight-line balanced paths and consecutive leaf updates. Keep the shared inline-field path and writeback helpers aligned with the restoration proof; review remaining paired growth-path matching before adding more isolated patterns.
 - [ ] Add integer widths, `f32`, contextual numeric literals, floating module constants, reduction-order semantics and float-key equivalence/hashing. Preserve wrapping, traps and strict FP flags. D16–D18 remain proposals.
 - [ ] Extend array kernels beyond current rank-one and bounded single-block DAGs. Assess multidimensional shapes separately, floating division fusion and additional safe field-region patterns. Avoid arbitrary loop pattern recognizers.
@@ -41,7 +30,33 @@ The compiler is independently self-hosted on Linux and Windows with MinGW GCC. S
 - [ ] Implement reference MIR interpretation and compile-time execution. Keep typed verification/native semantics aligned; settle staging (D28), portable artifacts, module fingerprints, call adapters and FFI (D29–D33). Legacy artifact compatibility is not required.
 - [ ] Port useful [examples](examples/README.md) and [library modules](stdlib/README.md) against current semantics.
 
-## Evidence-gated allocation and ownership
+## Evidence-gated compiler and allocation investigations
+
+Do not treat the following as active implementation tasks. Reopen them only
+when new profiling or a reproducible correctness failure identifies a target:
+
+- Generic subset provenance: specialization conservatively rejects conflicting
+  parent origins with the same structural descriptor across a linked graph.
+  Revisit alias-specific origins only if a real program requires them; do not
+  confuse this with the separately open type-expression work (D26).
+- Cross-boundary MIR fact reuse: effects and exact type expectations already
+  share an exhaustive decoder dispatch, with per-body verification/layout reuse.
+  A diagnostic-only static definition scan did not establish a speedup and was
+  reverted. Avoid retaining multiple decoded module generations or using stale facts.
+- Ownership-demand solver seed/copy-edge caching: the dependency-driven solver
+  already preserves exact conventions, diagnostics and independent verification.
+  A per-visit copy-edge array experiment reduced propagation entries but slowed
+  optimized execution; only revisit if repeated local scans regain a measured cost.
+- Declaration-location metadata and template/source-graph retention: processed
+  ordinary units are released during lowering, and bounded resumption avoids
+  most repeated prefix checks. The loader still parses the whole source graph;
+  avoid full body snapshot stacks or a second checker without evidence.
+- Ordinary checked-fact reuse: the earlier matched comparison did not reproduce
+  a slowdown; change the shared checker only for a newly reproduced regression.
+- Addendum attribution: `.=` and f-string adoption showed no material regression.
+  A bitset word-initialization experiment did not improve optimized compilation;
+  do not revive it without new evidence. No addendum-specific optimization is
+  currently required.
 
 The earlier compiler-memory campaign addressed major body overlaps and clone lineages. Reopen the following only with new attribution:
 

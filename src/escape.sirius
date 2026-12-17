@@ -2,7 +2,6 @@
 # possible propagation of backing identities, including inline aggregates.
 # Joining all definitions (even unreachable ones) is intentionally conservative.
 import ir alias IR
-import mir_audit alias Audit
 import mir_flow alias Effects
 import types alias Types
 
@@ -13,6 +12,7 @@ let UPDATE = 8
 
 rec Edge(source: i64, target: i64)
 rec Site(kind: string, extent: i64)
+rec UpdateSite(receiver: i64, in_place: bool)
 export rec Report(text: string, error: string)
 
 # Extent is payload bytes for literal strings, element count for arrays.
@@ -68,116 +68,169 @@ def fresh_without_children(instruction: IR.Instruction) -> bool
 
 # Mark any receiver update, even fixed-size updates and inline field stores.
 # CoW can preserve or replace the backing identity; neither is assumed here.
-def update_receiver(instruction: IR.Instruction) -> i64
+def update_receiver(instruction: IR.Instruction) -> UpdateSite
 	match instruction
 		IR.ArrayAppend(dst, input, item)
-			return input
+			return UpdateSite(input, false)
 		IR.ArrayAppendTake(dst, input, item, take_item)
-			return input
+			return UpdateSite(input, false)
 		IR.DictInsert(dst, input, key, value)
-			return input
+			return UpdateSite(input, false)
 		IR.DictInsertTake(dst, input, key, value, takes)
-			return input
+			return UpdateSite(input, false)
 		IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArraySet | IR.FieldUpdate | IR.SetField | IR.ArrayGet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ReturnTake | IR.OptionalDefaultTake | IR.FunctionRef | IR.Invoke
-			return Effects.mutation_slot(instruction)
+			let mutated = Effects.mutation_slot(instruction)
+			return UpdateSite(mutated, mutated >= 0)
 
-# Iterative Kosaraju on logical PCs. A backwards edge alone does not
-# imply a cycle: early-drop edge trampolines often jump backwards into
-# otherwise acyclic code. Mark exactly the sites in cyclic SCCs, including
-# self-edges. This still says nothing about a loop's lifetime/iteration bound.
-def cyclic_sites(steps: Array[Audit.SlotAuditStep]) -> Array[bool]
-	var predecessors = Array[Array[i64]]()
-	var state = Array[i64]()
-	var stack = Array[i64]()
-	var assigned = Array[bool]()
+# Iterative Tarjan on logical PCs. The explicit DFS stack avoids C stack
+# overflow on long MIR bodies. Every instruction has at most two successors;
+# unlike Kosaraju, no reverse adjacency lists or finishing-order array are
+# needed. Backwards cleanup trampolines alone need not form a cycle.
+# Cyclic membership does not establish a loop's lifetime/iteration bound.
+def cyclic_sites(flows: Array[Effects.Flow]) -> Array[bool]
+	var discovered = Array[i64]()
+	var lowlink = Array[i64]()
+	var phase = Array[i64]()
+	var on_stack = Array[bool]()
+	var dfs_stack = Array[i64]()
+	var members = Array[i64]()
 	var cyclic = Array[bool]()
-	for step in steps
-		predecessors .= append([])
-		state .= append(0)
-		stack .= append(0)
-		assigned .= append(false)
+	for _ in flows
+		discovered .= append(-1)
+		lowlink .= append(0)
+		phase .= append(0)
+		on_stack .= append(false)
+		dfs_stack .= append(0)
+		members .= append(0)
 		cyclic .= append(false)
-	for pc in 0..len(steps)
-		let step = steps[!pc]
-		if step.next >= 0
-			predecessors[!step.next] = predecessors[!step.next].append(pc)
-		if step.other >= 0
-			predecessors[!step.other] = predecessors[!step.other].append(pc)
-	var order = Array[i64]()
-	for root in 0..len(steps)
-		if state[!root] != 0
+	var clock = 0
+	var count = 0
+	for root in 0..len(flows)
+		if discovered[!root] >= 0
 			continue
-		stack[!0] = root
-		state[!root] = 1
+		dfs_stack[!0] = root
 		var depth = 1
 		while depth > 0
-			let pc = stack[!depth - 1]
-			var target = -1
-			if state[!pc] == 1
-				target = steps[!pc].next
-				state[!pc] = 2
-			elif state[!pc] == 2
-				target = steps[!pc].other
-				state[!pc] = 3
-			else
-				order .= append(pc)
-				depth -= 1
-			if target >= 0 and state[!target] == 0
-				state[!target] = 1
-				stack[!depth] = target
-				depth += 1
-	# The same preallocated stack is now a queue of one SCC's members.
-	for offset in 0..len(order)
-		let root = order[!len(order) - 1 - offset]
-		if assigned[!root]
-			continue
-		stack[!0] = root
-		assigned[!root] = true
-		var size = 1
-		var cursor = 0
-		while cursor < size
-			let pc = stack[!cursor]
-			cursor += 1
-			for prior in predecessors[!pc]
-				if not assigned[!prior]
-					assigned[!prior] = true
-					stack[!size] = prior
+			let pc = dfs_stack[!depth - 1]
+			if discovered[!pc] < 0
+				discovered[!pc] = clock
+				lowlink[!pc] = clock
+				clock += 1
+				on_stack[!pc] = true
+				members[!count] = pc
+				count += 1
+			if phase[!pc] < 2
+				var target = flows[!pc].next
+				if phase[!pc] == 1
+					target = flows[!pc].other
+				phase[!pc] += 1
+				if target >= 0
+					if discovered[!target] < 0
+						dfs_stack[!depth] = target
+						depth += 1
+					elif on_stack[!target] and discovered[!target] < lowlink[!pc]
+						lowlink[!pc] = discovered[!target]
+				continue
+			if lowlink[!pc] == discovered[!pc]
+				# Every popped node belongs to this SCC. Tentatively mark
+				# cyclic, then clear the singleton case without a self-edge.
+				var size = 0
+				while count > 0
+					count -= 1
+					let member = members[!count]
+					on_stack[!member] = false
+					cyclic[!member] = true
 					size += 1
-		if size > 1 or steps[!root].next == root or steps[!root].other == root
-			for i in 0..size
-				cyclic[!stack[!i]] = true
+					if member == pc
+						break
+				if size == 1 and flows[!pc].next != pc and flows[!pc].other != pc
+					cyclic[!pc] = false
+			depth -= 1
+			if depth > 0
+				let parent = dfs_stack[!depth - 1]
+				if lowlink[!pc] < lowlink[!parent]
+					lowlink[!parent] = lowlink[!pc]
 	return cyclic
+
+# Exposure propagates from a destination backing to each source that may
+# retain it. Reverse adjacency and a worklist avoid repeated whole-edge scans
+# when the source/target order is unfavorable. Flags only gain bits (four
+# possible bits), so each slot enters the worklist at most four times after
+# initialization, including with cyclic or duplicate edges.
+def propagate_exposure(initial: Array[i64], edges: Array[Edge]) -> Array[i64]
+	var flags = initial
+	if len(edges) == 0
+		return flags
+	var heads = Array[i64]()
+	for _ in flags
+		heads .= append(-1)
+	var links = Array[i64]()
+	for i in 0..len(edges)
+		let target = edges[!i].target
+		links .= append(heads[!target])
+		heads[!target] = i
+	var pending = Array[i64]()
+	for i in 0..len(flags)
+		if flags[!i] != 0
+			pending .= append(i)
+	var cursor = 0
+	while cursor < len(pending)
+		let target = pending[!cursor]
+		cursor += 1
+		var index = heads[!target]
+		while index >= 0
+			let source = edges[!index].source
+			let merged = flags[!source] | flags[!target]
+			if merged != flags[!source]
+				flags[!source] = merged
+				pending .= append(source)
+			index = links[!index]
+	return flags
 
 # The report consumes verified, ownership-elaborated MIR and its decoded
 # logical reads (including loan owners). It is independent of slot layout.
 # No allocation policy, liveness or cleanup is changed by this analysis.
 export def report_function(function: IR.Function, functions: Array[IR.CallSignature], table: Types.TypeTable, id: i64) -> Report
-	let plan = Audit.slot_audit_plan(function, functions, table)
-	if plan.error != ""
-		return Report("", plan.error)
+	# Decode once. The compact FlowSlots operands do not need to be copied
+	# into the per-instruction read/consume arrays used by slot auditing.
+	let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, functions, table, function.borrows)
+	if decoded.error != ""
+		return Report("", decoded.error)
+	var lines = [f"/* S_ESCAPE_FUNCTION ${id} ${function.name} */\n"]
+	# SCC and exposure data are only observable at backing-allocation sites.
+	# Still decode/validate even a function without any reportable sites.
+	var has_sites = false
+	for instruction in function.body.instructions
+		if allocation(instruction, function, table).kind != ""
+			has_sites = true
+			break
+	if not has_sites
+		return Report("".join(lines), "")
 	var flags = Array[i64]()
 	var managed = Array[bool]()
 	for type in function.types
 		flags .= append(0)
 		managed .= append(Types.has_managed_children(table, type))
 	var edges = Array[Edge]()
-	let loops = cyclic_sites(plan.steps)
-	for pc in 0..len(plan.steps)
-		let step = plan.steps[!pc]
+	let loops = cyclic_sites(decoded.flows)
+	for pc in 0..len(decoded.flows)
+		let flow = decoded.flows[!pc]
 		let instruction = function.body.instructions[!pc]
-		let receiver = update_receiver(instruction)
-		if receiver >= 0
-			flags[!receiver] = flags[!receiver] | UPDATE
-		var dst = step.dst
-		if Effects.mutation_slot(instruction) >= 0
-			dst = receiver
+		let update = update_receiver(instruction)
+		if update.receiver >= 0
+			flags[!update.receiver] = flags[!update.receiver] | UPDATE
+		var dst = flow.dst
+		if update.in_place
+			dst = update.receiver
 		if dst >= 0 and managed[!dst] and not fresh_without_children(instruction)
-			for source in step.reads
+			for position in 0..Effects.slot_count(flow.inputs)
+				let source = Effects.slot_at(flow.inputs, position)
 				if source != dst and managed[!source]
 					edges .= append(Edge(source, dst))
 		let tag = IR.Instruction.index(instruction)
 		if tag == IR.Instruction.index(IR.Return) or tag == IR.Instruction.index(IR.ReturnTake)
-			for source in step.reads
+			for position in 0..Effects.slot_count(flow.inputs)
+				let source = Effects.slot_at(flow.inputs, position)
 				if managed[!source]
 					flags[!source] = flags[!source] | RETURNS
 		if tag == IR.Instruction.index(IR.Call) or tag == IR.Instruction.index(IR.Invoke)
@@ -203,20 +256,11 @@ export def report_function(function: IR.Function, functions: Array[IR.CallSignat
 	# graph is flow- and field-insensitive, so unrelated definitions and
 	# sibling fields may receive extra flags. Never interpret a call flag as
 	# proof that a backing actually escapes, or a zero flag as region safety.
-	var changed = true
-	while changed
-		changed = false
-		for offset in 0..len(edges)
-			let edge = edges[!len(edges) - 1 - offset]
-			let merged = flags[!edge.source] | flags[!edge.target]
-			if merged != flags[!edge.source]
-				flags[!edge.source] = merged
-				changed = true
-	var lines = [f"/* S_ESCAPE_FUNCTION ${id} ${function.name} */\n"]
-	for pc in 0..len(plan.steps)
+	flags = propagate_exposure(flags, edges)
+	for pc in 0..len(decoded.flows)
 		let site = allocation(function.body.instructions[!pc], function, table)
 		if site.kind != ""
-			let dst = plan.steps[!pc].dst
+			let dst = decoded.flows[!pc].dst
 			if dst < 0 or not managed[!dst]
 				return Report("", "invalid backing allocation destination")
 			lines .= append(f"/* S_ESCAPE_SITE ${id} ${pc} ${site.kind} ${site.extent} ${flags[!dst]} ${loops[!pc]} */\n")

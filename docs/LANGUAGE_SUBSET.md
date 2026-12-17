@@ -11,7 +11,7 @@ This reference describes the active native compiler, not the full [language desi
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64/f64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
-| Equality | Direct and nested dictionary content equality; direct array equality rejected | Order-independent `Dict` equality; nested array comparison is defined, direct array equality remains open (D15, §6.5) |
+| Equality | Structural record/union/optional and dictionary content equality (including nested arrays); composites containing `Fn` reject equality; direct array equality rejected | Order-independent `Dict` equality; direct array equality remains open (D15, §6.5) |
 | Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
 | Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing `Fn` values with concrete runtime signatures, transitive purity checks, bounded callback specialization | Context-free generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
@@ -673,6 +673,16 @@ recursive or forward record references, constructor bodies, and direct record
 formatting remain unimplemented.
 `python tests/test_rewrite_records.py` covers native behavior,
 canonical aliases, constructor order, invalid records and managed-field ARC.
+
+## Structural equality
+
+Direct `==`/`!=` on records, unions, optionals and dictionaries compare
+contents, recursively including nested array and dictionary values. Function
+values have no equality operation: a composite containing `Fn` at any nesting
+depth is rejected at compile time, rather than comparing internal function
+handles. Direct array `==`/`!=` remains rejected pending D15, even though
+arrays can be compared when nested in a comparable composite. See
+[`test_rewrite_equality.py`](../tests/test_rewrite_equality.py).
 
 ## Arrays and dictionaries
 
