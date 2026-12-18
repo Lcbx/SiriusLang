@@ -96,8 +96,9 @@ related suites and check their contents when choosing coverage.
   reports under `.build/`; a passing benchmark is not a correctness test.
 - For Windows argument handling or native portability, run the affected tests
   on Windows with MinGW GCC as well as other relevant hosts. In particular,
-  `io` exercises Unicode paths and argument boundaries. Record which hosts and
-  toolchains were actually checked.
+  `io` exercises Unicode paths and argument boundaries; it passed natively on
+  Windows with MinGW-w64 GCC 16.2.0, as well as on Linux. Record which hosts
+  and toolchains were actually checked for subsequent changes.
 
 See [build, test and audit tooling](TOOLING.md) for compiler overrides, audit
 configuration, bootstrap options and benchmark commands. The full suite does
