@@ -13,6 +13,7 @@ The target is people who want Python-like ergonomics with predictable, compiled 
 - **Explicit state changes:** functions cannot mutate caller bindings through parameters. Stateful computations receive state and return updated state; the caller reassigns it.
 - **Functional transformations:** pure array operations express independent computations, eligible for fusion, SIMD, and parallelization.
 - **Static duck typing:** structural compatibility through compile-time specialization (monomorphization).
+- **Module-level execution:** ordinary top-level Sirius code runs in the compiler and determines the declarations and constants to compile; there is no runtime module initialization (11, 13).
 - **Acyclic memory:** no mutable shared objects or escaping closures; scope-based drop and reference-counted buffers, with no tracing GC.
 - **Message-passing concurrency:** structured scopes, tasks and typed channels, with no shared mutable state and no `async`/`await`. Values cross task boundaries by move or by freezing; pure scopes are deterministic, and scheduling is an implementation policy (8.6, 8.7).
 
@@ -867,14 +868,101 @@ export def process(data)
 	return Stats.mean(data)
 ```
 
-**Target module semantics (not yet fully implemented):**
+**Target module semantics (accepted design, not yet fully implemented):**
 
 - One module per source file, named from its path relative to a source root (`Math/Stats.sirius` is `Math.Stats`). Case-sensitive names must resolve unambiguously; optional `namespace` declarations are deferred.
 - `import Math.Stats alias Stats` provides qualified access. Declarations are private by default; `export` makes them public, and `export Alias.member alias Name` re-exports a public member under a chosen name (omitting `alias Name` keeps the original name). Namespace-wide re-exports are deferred. There are no wildcard imports and no runtime module objects.
-- Imports are initially acyclic and resolved independently of statement order. Structural records stay compatible across modules; generic specialization uses the defining declaration and canonical concrete types.
-- Module-level `let` bindings are evaluated at **compile time** and cause no runtime module initialization. Evaluation is pure by default (no I/O; arbitrary native C is not available to the interpreter); effectful compile-time code requires an explicit per-package opt-in, and every compile-time result that reaches an exported signature or constant is part of the interface fingerprint (accepted, D28; fingerprint format proposed, D31).
+- **The module body is a compile-time program.** Ordinary top-level statements execute sequentially in the compiler's MIR interpreter, including `let`, `var`, assignment, `if`, `for`, `while` and calls to ordinary Sirius functions. The result is a set of declarations and immutable constants to compile, not executable runtime initialization code. Functions have no special `comptime` declaration form: a function may run during module evaluation and also be compiled for runtime use, subject to the operations available in each context. The complete rule set is in 11.1.
+- **Conditional declarations.** Executing a `def`, `rec`, `enum`, type alias or other declaration at module scope registers it in the module environment; declarations in unexecuted branches do not exist. This also applies to declarations nested under top-level control flow. Different branches may introduce the same name or distinct names, provided the *executed* declarations form a valid module. Introducing the same module name twice along an executed path is an error (overloads are distinct entries, 11.1 rule 9). Declarations may not appear inside loops (11.1 rule 6).
+- **Checking and resolution.** All source must lex and parse, including inactive branches. Top-level expressions and statements are type-checked as they execute; inactive branches do not have their bodies type-checked merely because they occur in the source. Runtime function bodies are resolved, specialized and checked against the *completed* module environment, so forward references and mutual recursion between selected declarations remain possible. A top-level expression can call only definitions already made available by execution or imports. The final module must type-check; exported interfaces must be valid. Rules 4, 5 and 12 to 14 of 11.1 fix the exact timing.
+- **Compile-time bindings.** Module-level `var` bindings are temporary state for module evaluation and cannot be exported or accessed as mutable runtime globals. `export let` publishes a frozen result of module execution. Compiled functions can refer to these immutable module constants without capturing local state. Ordinary Sirius value semantics apply during compilation (11.1 rules 10, 11 and 15 to 20).
+- **Imports.** Imported modules are evaluated before their dependents, in import-statement order (11.1 rule 1). For v1, imports remain statically resolved, acyclic and independent of statement order; conditional imports are not yet specified. Structural records stay compatible across modules; generic specialization uses the defining declaration and canonical concrete types.
+
+**Compiler arguments (accepted, D28).** `compiler_arguments() -> Array[string]` is a compile-time-only builtin returning arguments explicitly supplied for the package being compiled, or an empty array if none are supplied. It does not expose the compiler's own flags, source paths or executable arguments. The ordinary runtime `arguments()` builtin stays separate: `arguments()` cannot be evaluated during module compilation, and `compiler_arguments()` cannot be called by runtime-compiled code. It may be called only directly in module-level code, never inside a function body; its value is passed to helpers as an argument (proposed, 11.1 rule 21). Arguments are immutable, explicit build inputs, so changing them must invalidate affected compile-time results and interfaces. Package argument-passing and command-line syntax belong to D32.
+
+```sirius
+import Std.CLI alias cli
+
+# Std.CLI parsing API is illustrative; it is ordinary library code.
+let flags = cli.parse(compiler_arguments())
+
+if flags.use_simd
+	export def dot(a: Array[f64], b: Array[f64]) -> f64
+		return simd_dot(a, b)
+else
+	export def dot(a: Array[f64], b: Array[f64]) -> f64
+		var result = 0.0
+		for i in 0..len(a)
+			result += a[!i] * b[!i]
+		return result
+```
+
+Only one `dot` is defined by this module execution. The unselected definition is not checked as a runtime function, and consumers compile against the selected signature and implementation.
+
+**Effects and reproducibility.** Module execution is pure by default: it may call ordinary pure Sirius code, but not perform I/O or use hidden environmental state. `compiler_arguments()` is permitted because its value is an explicit build input. Effectful compile-time operations require an explicit per-package opt-in and must be supported by the interpreter; this does not implicitly enable executing native C. The v1 effect set and who may grant it are in 11.1 (rule 25). The exact build-system controls and tracking of other permitted effects remain open (D32). Compilation must track supplied arguments and imported compile-time dependencies; results that affect exported constants, types or declarations affect interface fingerprints (D31).
+
+**Limits of declaration generation.** Conditional declarations select from definitions present in source. Constructing arbitrary new declaration names, syntax or type definitions programmatically is not implied by module-level execution; compile-time type values and generated declarations are future, separately designed extensions (D26, D28). 11.1 lists the full v1 exclusions.
 
 **Separate compilation (deferred).** Module interfaces preserve exported types, signatures, layouts and inferred conventions. Libraries carry exported generic definitions as packed AST bundles for downstream specialization, with the declaration context and dependencies needed to resolve them. Compiled libraries also provide registration hooks for their contents so the compiler and interpreter can use compiled implementations; the interpreter requires adapters between its values and the compiled Sirius ABI. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. The AST bundle format, registration mechanism and ABI details remain open; see [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+
+### 11.1 Compile-time execution rules (proposed, D28)
+
+These rules complete the module-evaluation semantics above. They are **proposed**. Where they are stricter than the accepted text (declarations in loops, where `compiler_arguments()` may be called) the stricter rule is intended to replace it. The aim is that evaluating a module is a pure function of its source, its package arguments, its dependencies' interfaces and any explicitly granted effect inputs.
+
+**Order and checking**
+
+1. Imported modules are evaluated first, each once, in import-statement order wherever the imports appear. Then the module body runs top to bottom.
+2. A module's evaluation depends only on its source, its package arguments, its dependencies' interfaces and granted effect inputs. An importer cannot influence an imported module's evaluation.
+3. Module-level statements are declarations, `let`, `var`, assignment, `if`/`elif`/`else`, `for`, `while` and expression statements (including calls that trap, rule 24).
+4. Each statement is checked immediately before it executes. A compound statement's header (condition or iterable) is checked on entry and each block on its first entry. Top-level code sees only names already registered at that point.
+5. All source must lex and parse, including inactive branches. Only code that executes is type-checked.
+
+**Declarations and names**
+
+6. A declaration may appear only at the top level or inside a module-level `if`/`elif`/`else` chain (nested chains included). A declaration inside a `for` or `while` body is a parse error, even if the loop would run once or never. This removes duplicate-name failures that depend on loop counts.
+7. A `let` or other declaration directly in a module-level `if` chain registers in module scope, private unless marked `export`. A `var` is local to its block, and a `let` in a loop body is block-local.
+8. Registration is monotonic: declarations are added, never replaced, removed or shadowed.
+9. Registering the same name twice on one executed path is an error, keyed on the name and its overload key. Overloads for different nominal types in one module (`__add__`, `str`) are distinct entries (6.5).
+10. A module-level `var` exists only during evaluation. Functions cannot read it and it cannot be exported; the error names the variable.
+11. A top-level `let` is a constant visible to every function in the module, including functions defined earlier in the file.
+
+**Resolution consistency**
+
+12. A function called during evaluation needs every transitive callee already registered and every module constant it reads already evaluated. Otherwise the error says what is not yet defined at compile time.
+13. Each name, operator and `str` resolution made inside a function that runs at compile time is recorded. If a later registration would change any of them, the compiler reports an error naming that declaration, so final runtime checking never contradicts what was executed.
+14. A resolution or inference result is valid only for the environment in which it was made. An implementation must not reuse one across a registration that could change it.
+
+**Constant values**
+
+15. Supported constant values are `i64`, `f64`, `bool` and `string`; records, enums, unions and optionals; arrays and nested arrays; `SoA`; and noncapturing named function references. Pure scopes evaluate sequentially by their reference semantics (8.6).
+16. Not supported: scoped closures, channels, handles, effectful scopes and anything that refers to native state.
+17. Constants are immutable values with ordinary value semantics; mutating a copy detaches it. They can be shared across tasks without freezing (8.5).
+18. `Dict` constants are allowed only once the implementation iterates in insertion order (D23). Until then they are rejected.
+19. Floating-point constants are bit-exact. Compile-time evaluation supports `+ - * /`, `sqrt`, `fma`, `abs`, `min`, `max` and comparisons. Functions whose results are not correctly rounded across libraries (`sin`, `exp`, `pow`) are not compile-evaluable in v1.
+20. A configurable per-constant size cap turns an oversized table into a diagnostic rather than a huge data section.
+
+**Context-sensitive operations**
+
+21. `compiler_arguments()` may be called only directly in module-level code, not in function bodies. Its value is passed to helper functions as an argument. No function becomes compile-only, and library code never has to decide whose arguments apply.
+22. Operations that exist only at runtime are not compile-evaluable: `arguments()`, file I/O (outside the granted effects, rule 25) and every `extern C` call, pure or impure. Reaching one during evaluation is an error that names the first such call in the chain. It is reported at the point of use, not at the definition, like the purity errors of 5.5.
+23. `inline C` and `extern C` declarations may be registered, including under a condition, but are never executed (13.1). A module that merely contains them remains evaluable.
+
+**Effects, diagnostics and limits**
+
+24. Evaluation is pure: no `print` and no I/O. Failure is reported by a trap (5.6). A dedicated assertion form with a message is proposed, but its syntax is open.
+25. Effects are granted in the package manifest of the *consuming* package, per dependency (D32). A dependency cannot grant itself any. v1 permits only `read_text`, rooted in the package directory, and file content hashes enter the interface fingerprints. Writes, network, environment, clocks and randomness are excluded.
+26. A trap, failed assertion or exceeded limit during evaluation is a compile error that reports the module, the statement and a Sirius call stack. Evaluation of that module stops and its dependents are not compiled.
+27. Limits (step fuel counted in MIR instructions, never wall-clock time; call depth; memory; constant size) apply per module evaluation, are configurable per package, and default well above the interpreter's current guards. An exceeded limit names itself and never truncates silently.
+
+**Interfaces and tooling**
+
+28. A module's interface is its evaluation result: the exported declarations with their signatures, and the values of exported constants. Interface fingerprints (D31) include these together with the arguments and effect inputs that produced them.
+29. Checking takes an argument set. Results are cached by source hash, arguments, dependency interface hashes and effect inputs.
+30. If branches export the same name with different signatures, a lint reports it (default warning).
+31. Optimizers may prune function-level `if` conditions on constants, but both branches are always type-checked, so no semantics depend on pruning.
+32. Every compile-evaluable function must give identical results in the interpreter and in native code. Differential tests enforce this (13).
+
+**Out of scope for v1:** generated names, syntax or types and type values; conditional imports; declarations in loops; executing native C; replacing or shadowing registered declarations; compile-time reflection; effects beyond `read_text`; compile-time blocks inside functions and "must be constant" assertions, which wait for value parameters (D11, D26).
 
 ## 12. Python Familiarity
 
@@ -889,7 +977,7 @@ What Python users will expect, and what Sirius provides:
 
 ## 13. Execution model
 
-Native compilation and eventual interpretation must share the same typed MIR value semantics. A simple unoptimized interpreter should serve as the reference for differential testing, and support a REPL. Native and interpreted code should eventually interoperate. Compile-time evaluation is pure by default with effectful code behind an explicit per-package opt-in (D28 accepted); syntax and staging remain open. Tasks and channels (8.6) are part of the shared MIR semantics; an interpreter may run all tasks on one thread or under a seeded deterministic scheduler (8.7).
+Native compilation and eventual interpretation must share the same typed MIR value semantics. A simple unoptimized interpreter should serve as the reference for differential testing, and support a REPL. Native and interpreted code should eventually interoperate. At compile time, the compiler incrementally checks and interprets top-level Sirius statements using the same MIR semantics, registering selected declarations for subsequent whole-module resolution and native compilation (11, D28). This does not require interpreting unselected function bodies, or a second expression evaluator; declaration registration is a compiler operation, not a runtime effect. Pure execution is the default, with an explicit per-package opt-in for supported effects. Tasks and channels (8.6) are part of the shared MIR semantics; an interpreter may run all tasks on one thread or under a seeded deterministic scheduler (8.7).
 
 The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
@@ -935,9 +1023,12 @@ execution and duplication still require their own justification.
 Native C must obey the declared ABI and memory rules. Native source and Sirius
 runtime symbols share a C translation unit in the initial implementation;
 use non-conflicting names and do not alter generated-code or runtime contracts.
-Embedded C is native-only: an interpreter must reject a program containing
-these declarations or blocks until explicit support is designed. Numerical
-results need not match across C libraries or hardware platforms.
+Embedded C remains native-only: module evaluation may register `inline C` blocks
+and `extern C` declarations for subsequent native compilation, but cannot execute
+those C functions. Interpreted execution of runtime code depending on these
+native declarations remains unsupported until explicit interop is designed. A
+compile-time effects opt-in does not bypass this restriction. Numerical results
+need not match across C libraries or hardware platforms.
 
 ## 14. Decisions
 
@@ -987,7 +1078,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 - **D25 Multi-line lambda bodies.** *Accepted:* not supported. Use a nested `def`.
 - **D26 Generic syntax.** *Accepted (6.3, 6.4):* generic functions, records and unions; `Name[a, b]` parses as a subscript with a comma list, and name resolution chooses between type application and indexing. Open: partial type argument lists, result-context inference, value parameters and broader compile-time type expressions.
 - **D27 Tab handling.** *Accepted (4).*
-- **D28 Compile-time execution and overloads.** *Accepted (6.5, 11):* pure by default with a per-package effect opt-in; overloads belong to nominal types. Open: explicit compile-time syntax and staging.
+- **D28 Compile-time module execution and overloads.** *Accepted (6.5, 11, 13):* ordinary module-level code executes in the MIR interpreter; executed branches determine declarations and constants, while unselected function bodies are not checked; final runtime functions resolve against the completed module. `compiler_arguments() -> Array[string]` is a compile-time-only, package-scoped build input, distinct from runtime `arguments()`. Pure execution is the default, with an explicit per-package opt-in for supported effects; overloads belong to nominal types. No special compile-time block or function syntax is required. *Proposed (11.1):* evaluation order, declaration placement and scoping, resolution freezing, constant value classes, lexical `compiler_arguments()`, limits and failure reporting, and interface contents. Open: arbitrary generated declarations, compile-time type values, conditional imports, and detailed effect dependency tracking.
 
 **Concurrency**
 
@@ -999,7 +1090,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 - **D29 MIR design.** *Open:* SoA and `dup`/`drop` representation, portable formats and dispatch ABIs.
 - **D30 Backends.** *Proposed ([backend requirements](docs/LANGUAGE_IMPLEMENTATION.md#134-c-backend-requirements)):* C only until M2 and M3; interpreter for fast iteration; Cranelift and LLVM only on evidence.
 - **D31 Separate compilation.** *Proposed (11):* two-level fingerprints, with conventions, escape flags and layouts in the interface hash. Open: the interface format.
-- **D32 Packages and build tooling.** *Open.*
+- **D32 Packages and build tooling.** *Open:* package manifests, how build tools supply package-specific `compiler_arguments()` values, per-package effect opt-in syntax (grants are made by the consuming package, 11.1 rule 25) and dependency tracking for permitted effects.
 - **D33 FFI.** *Accepted (13.1):* module-level `inline C`, scalar `extern C def`, pure by default with an `impure` marker, native-only execution. Implemented: pure `i64`, `f64` and `bool` externals. Open: C strings, opaque types, record layouts, borrowed array views and build/link directives.
 
 **Unresolved gaps without a decision ID**
@@ -1024,6 +1115,7 @@ Long-term possibilities, **not an implementation priority order**. See [implemen
 
 - Strided views, advanced indexing, axis-specific reductions, and richer linear algebra.
 - Serialization and metadata built on compiler descriptors (runtime reflection stays a non-goal).
+- Extensions to compile-time execution (D28): conditional imports, constant conditions inside function bodies and "must be constant" assertions (with value parameters, D11/D26), generated declarations and type values, and effects beyond `read_text`.
 - Advanced Unicode operations and advanced static bounds analysis.
 - Mutual tail recursion.
 - A lightweight-thread backend for very many blocked tasks, as a scheduling-policy change that needs no language change (D34).
