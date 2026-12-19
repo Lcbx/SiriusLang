@@ -6,7 +6,7 @@ This reference describes the active native compiler, not the full [language desi
 
 | Area | Current compiler | Design target |
 | --- | --- | --- |
-| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11; verified scalar/string/record/array/dictionary/enum/optional/union MIR interpreter (`--interpret`) | General typed MIR interpretation and compile-time execution (§13) |
+| IR and execution | Checked syntax, flat typed per-function IR, explicit buffer duplication/consuming append and insert, native C11; partial interpreter for verified MIR from single files and linked modules, including named functions and recursive aggregates | General typed MIR interpretation and compile-time execution (§13) |
 | Numeric types | `i64`, `f64`, `bool`; wrapping integer and strict scalar binary64 arithmetic | Strict scalar numeric types including narrower signed/unsigned integers and `f32`/`f64`; strict floating-point operations (§6.1, §7.6) |
 | Arrays | Rank 1, nested arrays, specialized integer storage and generic AoS buffers; rank-one i64/f64 arithmetic and scalar/singleton broadcasting; explicit `SoA[T]` for nonempty records with independently counted ordinary columns | Static rank, dynamic shape, SoA columns, bounds proofs, broadcasting, pure transformations and fusion (§7) |
 | Ownership | Typed inline aggregate slots, retained string/array/dictionary storage, CoW, explicit buffer receiver transfers, inferred borrowed/consumed parameters, explicit transfers and cleanup | Scope-based drop, buffer RC, arenas and copy diagnostics (§8) |
@@ -52,7 +52,9 @@ The latter lowers to a foreign-call MIR instruction; ordinary Sirius calls and
 the built-in I/O operations remain supported. Unsupported MIR instructions or
 slot types are also rejected before execution. A maximum call depth of 128 and 1,000,000 steps per function call are
 interpreter guards only; native programs have no such language limits. This
-mode does not support compile-time evaluation. See
+mode does not support compile-time evaluation. It checks negative and very large
+array capacities, but does not model native capacity overflow checks exactly or
+reserve backing storage for capacity. See
 [`mir_interpret.sirius`](../src/mir_interpret.sirius) and
 [`test_rewrite_mir_interpreter.py`](../tests/test_rewrite_mir_interpreter.py).
 Native differential tests exercise the interpreter and C emitter, but cannot
@@ -616,8 +618,8 @@ sources and ARC; `tests/drivers/enum_ir_test_driver.sirius` checks enum typed IR
 ## Functions, optionals and records
 
 The compiler supports multiple functions with annotated parameters
-and results (`i64`, `f64`, `bool`, `string`, `Optional[T]` for executable payload types, record types, and
-recursively composed `Array[T]` annotations over supported element types). It collects all signatures
+and results, including scalars, records, enums, unions, function values and
+supported collection and optional types. It collects all signatures
 before checking bodies, so direct calls, forward calls and mutual recursion work
 natively. Parameters are immutable locals; functions have
 separate scopes and typed slot storage. Checked calls retain resolved function
@@ -659,10 +661,12 @@ native execution, string snapshots and ARC coverage.
 type-table snapshots and optional IDs that differ from the default table,
 including native execution, C emission and ARC auditing.
 
-`rec` declarations support `i64`, `f64`, `bool`, `string`, previously declared
-record types, and recursively composed arrays of these types as fields, positional
-construction, field reads, local bindings/assignment, and function parameters
-and results. Declarations may appear after their uses. Constructors evaluate
+`rec` declarations support scalar and previously declared composite field types,
+including records, enums, unions, optionals, arrays, dictionaries, SoA and
+function values. Records support positional construction, field reads, local
+bindings/assignment, and function parameters and results. Record declarations may
+appear after function uses, but record and union field types must be declared
+earlier. Constructors evaluate
 arguments in declaration order; canonical layouts sort fields by name. Different
 record names and declaration orders share a type when their field names and types
 match. Concrete annotations require matching field sets, as in the original
@@ -738,9 +742,9 @@ indices. Whole-column assignment (`rows.field = values`) on a mutable root requi
 There is no implicit `Array`/`SoA` conversion or SoA array literal. Explicit SoA uses ordinary array backing storage and requires no special
 native build flags. Ordinary arrays always retain row-oriented storage.
 
-`Array[T]` supports arbitrary acyclic nesting where `T` is `i64`,
-`f64`, `bool`, `string`, a previously declared record, or another supported array
-type (for example, `Array[Array[Token]]`). Nonempty
+`Array[T]` supports arbitrary acyclic nesting of supported runtime element types,
+including scalars, records, enums, unions, optionals, dictionaries, function
+values and other arrays (for example, `Array[Array[Token]]`). Nonempty
 literals (`[1, 2]`), `Array[T]()` for explicitly typed empty arrays, annotations, function
 parameters and results, `Array[T].with_capacity(n)` for typed empty reservations, `len(array)`, `.append(value)`, checked `[!index]`
 reads, `for item in array`, and mutable local indexed updates (`a[!i] = value`,
@@ -806,8 +810,8 @@ canonical element descriptor; `Array[i64]` keeps its specialized `S_Array_i64`
 representation. C emission derives managed element copy/drop and reads
 from the canonical element descriptor instead of enumerating nesting depths.
 Arrays of records use `S_Array` with layout-specific copy/drop callbacks. They support
-records containing `i64`, `bool`, `string`, primitive-element array fields, and
-record-valued fields, positional literals, `Array[RecordName]()` construction, snapshots, append, checked indexing,
+records with supported nested and managed fields, positional construction,
+`Array[RecordName]()` construction, snapshots, append, checked indexing,
 assignment of whole elements, iteration, parameters and results. Record-array
 reads return owned record values; CoW updates do not mutate other copies.
 Mutable arrays also support `tokens[!index].field = value` and compound
@@ -816,8 +820,9 @@ is read as a value, updated, and written back through the array CoW path.
 Generated C retains and releases array values across copies,
 function calls and returns.
 
-`Dict[K,V]` supports `i64` and `string` keys, recursively composed record,
-array and dictionary values, empty `Dict[K,V]()` construction, `.insert(key,
+`Dict[K,V]` supports `i64` and `string` keys and supported acyclic value types,
+including function values and recursively composed records, optionals, arrays,
+SoA and dictionaries. It supports empty `Dict[K,V]()` construction, `.insert(key,
 value)` returning a new dictionary, `len(dict)` and checked `dict[!key]` reads.
 Checked reads trap on missing keys; `.get(key)` and `[?key]` instead return `Optional[V]`
 for any supported dictionary value type, including managed records and nested
@@ -840,6 +845,22 @@ replaced and recursively updated, including paths such as
 Generated C reuses generic array copy/drop callbacks. Direct array formatting and
 general array methods remain unsupported. For array, nested-update and ownership
 regressions, see the [testing guide](TESTING.md#focused-suites-by-affected-area).
+
+## Program arguments and file I/O
+
+`arguments()` returns an `Array[string]` containing the executable name at
+index zero and the supplied arguments thereafter. It is an ordinary value: local
+updates preserve other snapshots. The interpreter supplies a source path or module
+entry at index zero instead, as described above.
+
+`read_text(path)` takes a string and returns `Optional[string]`: a successful
+read includes empty files, while a failed read returns `None`. The current runtime
+reads bytes without validating UTF-8. `write_text(path, text)` takes two strings,
+creates or replaces the file and returns `bool` for success. It writes the
+string's bytes, including embedded NULs; paths containing NUL are rejected.
+File operations and process-argument reads are excluded from function values and
+scalar maps, including through their callees. See [`test_rewrite_io.py`](../tests/test_rewrite_io.py) for native
+arguments, byte preservation, failure cases and Windows Unicode paths.
 
 ## Control flow, strings and arithmetic
 

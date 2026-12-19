@@ -28,8 +28,10 @@ For suite selection by affected functionality and required final checks, see
 the [testing guide](TESTING.md).
 
 The regression runner and individual suites require Python assertions (`-O` and
-`PYTHONOPTIMIZE` are rejected). Select an executable C compiler with `--cc` or
-`CC` (an executable name on PATH or an explicit path, not a command with flags).
+`PYTHONOPTIMIZE` are rejected). The ordinary Python build and test tools select GCC by default,
+falling back to Clang and then `cc` if GCC is unavailable. Select an executable
+with `--cc` or `CC` (`--cc` takes precedence); use a name on PATH or an explicit
+path, not a command with flags. An invalid explicit selection does not fall back.
 For example:
 
 ```sh

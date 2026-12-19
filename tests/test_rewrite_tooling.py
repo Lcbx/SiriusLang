@@ -99,6 +99,15 @@ def test_goldens(root):
 
 
 def test_selection(root, cc):
+    # Check automatic preference and fallback independently of the host PATH.
+    with patch.dict(os.environ, {}, clear=True), \
+         patch('build_support.shutil.which', side_effect=lambda name: name if name in ('gcc', 'clang', 'cc') else None), \
+         patch('build_support.resolve_executable', side_effect=lambda name: Path(name)):
+        assert require_cc() == 'gcc'
+    with patch.dict(os.environ, {}, clear=True), \
+         patch('build_support.shutil.which', side_effect=lambda name: name if name in ('clang', 'cc') else None), \
+         patch('build_support.resolve_executable', side_effect=lambda name: Path(name)):
+        assert require_cc() == 'clang'
     # Exercise an executable NAME rather than an absolute C compiler path.
     with patch.dict(os.environ, {'PATH': str(Path(cc).parent) + os.pathsep + os.environ.get('PATH', ''),
                                  'CC': 'nonexistent-sirius-cc'}):

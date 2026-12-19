@@ -36,13 +36,13 @@ cc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime
 On Windows with MinGW GCC in `PATH`, the equivalent PowerShell commands are:
 
 ```powershell
-python tools/build_compiler.py --cc gcc
+python tools/build_compiler.py
 .\sirius.exe examples/fibonacci.sirius output.c
 gcc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -lshell32 -o program.exe
 .\program.exe
 ```
 
-The runtime reads the Windows wide command line and converts argument values to UTF-8, independently of the active code page. Windows linkage needs `shell32` for command-line parsing; Python build tools add it automatically. Set `--cc clang`, `--cc gcc` or `CC` to select the C toolchain for Python tools.
+The runtime reads the Windows wide command line and converts argument values to UTF-8, independently of the active code page. Windows linkage needs `shell32` for command-line parsing; Python build tools add it automatically. The Python tools prefer GCC, falling back to Clang and then `cc`; set `--cc` or `CC` to select a toolchain explicitly.
 
 For source modules, `import Util alias U` resolves `Util.sirius` in the supplied source root. The entry is a module name, not a filename:
 

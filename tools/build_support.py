@@ -67,10 +67,10 @@ def require_cc(requested: str | None = None) -> str:
 	requested = requested or os.environ.get('CC')
 	if requested:
 		return str(resolve_executable(requested))
-	for name in ('clang', 'cc', 'gcc'):
+	for name in ('gcc', 'clang', 'cc'):
 		if shutil.which(name):
 			return str(resolve_executable(name))
-	raise SystemExit('A C11 compiler (clang, cc or gcc) is required')
+	raise SystemExit('A C11 compiler (gcc, clang or cc) is required')
 
 
 # Only registered compiler executables have the Sirius CLI. Native test drivers
