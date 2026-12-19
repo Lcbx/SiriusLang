@@ -15,7 +15,7 @@ from benchmark_rewrite_static_literals import PROFILE, STATIC
 from build_support import ARC_FLAGS, BuildCache, C_FLAGS, compiler_override, link_flags, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import RUNTIME, RUNTIME_C
-from test_support import require_assertions
+from test_support import ownership_policies, require_assertions
 
 PROBE = r'''#include "sirius_rewrite_runtime.h"
 #include <assert.h>
@@ -63,6 +63,7 @@ def main() -> i64
 
 
 def main():
+    policies = ownership_policies('default', 'reuse-slots')
     require_assertions()
     cc = require_cc()
     with tempfile.TemporaryDirectory(prefix='rewrite-array-sites-test-') as td:
@@ -102,7 +103,7 @@ def main():
                         raise AssertionError('duplicate profile accepted')
         compiler = compiler_override() or BuildCache(cc).rewrite_seed()
         source.write_text(SOURCE, encoding='utf-8')
-        for mode in ([], ['--reuse-slots']):
+        for mode in policies:
             run([compiler, '--escape-report', *mode, source, generated])
             code, sites = instrument(generated.read_text(encoding='utf-8'))
             generated.write_text(code, encoding='utf-8')

@@ -10,8 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -140,6 +139,7 @@ def main() -> i64
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -172,7 +172,7 @@ def main():
             ):
                 result = run_command([str(binary_path), case], env=env, capture_output=True, timeout=30)
                 assert result.returncode == 1 and message in result.stderr and normalize_newlines(result.stdout) == stdout, (case, result)
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             assert exclusion_counts(text) == {'excluded_fused_kernels': 7, 'excluded_column_kernels': 0}, policy
             assert scalar_reference(text)[1] == 7
@@ -214,7 +214,7 @@ def main():
             pass
         else:
             raise AssertionError('malformed kernel envelope accepted')
-    print('PASS array fusion: shape DAGs, slot versions, six policies, exact native ARC, reference parity and audit exclusions')
+    print('PASS array fusion: shape DAGs, slot versions, selected modes, exact native ARC, reference parity and audit exclusions')
 
 
 if __name__ == '__main__':

@@ -10,8 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path
 from rewrite_paths import DRIVERS, ENTRY, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from soa_scalar_reference import exclusion_counts
 
 SOURCE = '''rec Pair(a: i64, b: i64)
@@ -209,7 +208,7 @@ int main(int argc, char **argv) {
 '''
 
 
-def test_float_and_singleton(cc, cache, compiler, audit):
+def test_float_and_singleton(cc, cache, compiler, audit, policies):
     env = dict(os.environ, SIRIUS_ARC_AUDIT_REPORT='1')
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -237,7 +236,7 @@ def main() -> i64
 \tprint(saved.a[!0])
 \treturn 0
 '''
-            for policy in POLICIES:
+            for policy in policies:
                 c = emit(text, *policy)
                 assert exclusion_counts(c)['excluded_column_kernels'] == 0
                 assert exclusion_counts(c)['excluded_fused_kernels'] == 1
@@ -300,7 +299,7 @@ def main() -> i64
 		print(q.a[!0])
 	return 0
 '''
-            for policy in POLICIES:
+            for policy in policies:
                 c = emit(singleton, *policy)
                 assert exclusion_counts(c)['excluded_column_kernels'] == 0, policy
                 assert exclusion_counts(c)['excluded_fused_kernels'] == 2, policy
@@ -387,6 +386,7 @@ int main(int argc, char **argv) {{
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -401,7 +401,7 @@ def main():
             def emit(*opts):
                 run_command([str(compiler), *opts, str(source), str(generated)], check=True, timeout=120)
                 return generated.read_text(encoding='utf-8')
-            for policy in POLICIES:
+            for policy in policies:
                 text = emit(*policy)
                 # The self-projection is private; the separately retained projection
                 # in main must not be rewritten into an aggregate-consuming call.
@@ -441,7 +441,7 @@ def main():
     driver = cache.rewrite_driver('soa-kernel-reuse-ir', DRIVERS / 'soa_kernel_reuse_ir.sirius', extra_modules=MODULES)
     raw = run_command([str(driver)], capture_output=True, timeout=30)
     assert raw.returncode == 0 and b'S_MIR_FUNCTION' in raw.stdout and b'S_COLUMN_REGION_KERNEL' not in raw.stdout, raw
-    test_float_and_singleton(cc, cache, compiler, audit)
+    test_float_and_singleton(cc, cache, compiler, audit, policies)
     print('PASS aggregate array kernel reuse: actual compiled caller, column identity, sibling/projection aliases, shape and length traps, exact ARC')
 
 

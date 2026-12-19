@@ -17,9 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, C_FLAGS, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, RUNTIME, RUNTIME_C, SOURCE
-from test_support import run_list
+from test_support import ownership_modes, run_list
 from test_rewrite_loan_audit import loan_fixtures
-from test_rewrite_loan_mir import MODES
 from test_rewrite_slot_occupancy import SCALAR, alias_body, rejects as rejects_static
 from check_rewrite_slot_occupancy import check as check_slots
 
@@ -30,6 +29,7 @@ ENV = dict(os.environ, MSAN_OPTIONS='exit_code=86:halt_on_error=1')
 
 
 def main():
+    modes = ownership_modes()
     if os.environ.get('SIRIUS_TEST_MSAN') != '1':
         print('SKIP optional MemorySanitizer test (set SIRIUS_TEST_MSAN=1)')
         return
@@ -75,10 +75,10 @@ def main():
                     (DRIVERS / 'collection_update_take.sirius', b'PASS collection update takes\n'),
                     (DRIVERS / 'field_take.sirius', b'PASS field replacement takes\n'))
         for fixture, expected in fixtures:
-            for mode in MODES:
+            for mode in modes:
                 build(emit(fixture, mode))
                 clean(native(), expected)
-            print(f'PASS MSan ordinary native C: {fixture.name}, all six modes', flush=True)
+            print(f'PASS MSan ordinary native C: {fixture.name}, selected modes', flush=True)
 
         # First write to an uninitialized physical string slot must NOT use
         # the release-before-store helper. ARC root enumeration masks this

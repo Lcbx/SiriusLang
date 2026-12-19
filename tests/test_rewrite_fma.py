@@ -15,8 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from soa_scalar_reference import scalar_reference, exclusion_counts
@@ -120,6 +119,7 @@ def main() -> i64
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc(); cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     audit = ('-DSIRIUS_ARC_AUDIT','-ffp-contract=off')
@@ -148,7 +148,7 @@ def main():
                     r=run_command([str(binary),arg],env=env,capture_output=True,timeout=30)
                     message=b'SoA column length mismatch' if arg=='column' else b'array shape mismatch'
                     assert r.returncode==1 and message in r.stderr and not r.stdout,(arg,r)
-        for policy in POLICIES:
+        for policy in policies:
             code=emit(*policy)
             assert code.count('static inline S_Array *s_array_f64_fma(') == 1, policy
             assert ' = fma(k' in code, policy
@@ -168,7 +168,7 @@ def main():
             source.write_text('def main() -> i64\n\tlet x = '+expr+'\n\treturn 0\n')
             r=run_command([str(compiler),str(source),str(generated)],capture_output=True,timeout=60)
             assert r.returncode!=0,expr
-    print(f'PASS FMA: {len(expected)} output checks, exact rational oracle, shape/column traps, six ownership policies, fused/reference parity')
+    print(f'PASS FMA: {len(expected)} output checks, exact rational oracle, shape/column traps, selected modes, fused/reference parity')
 
 
 if __name__=='__main__': main()

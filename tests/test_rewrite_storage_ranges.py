@@ -9,8 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
@@ -73,6 +72,7 @@ UNGUARDED = ('-DSIRIUS_ARRAY_LOOP_UNGUARDED',)
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -95,7 +95,7 @@ def main():
                 r = run_command([binary, case], env=ENV, capture_output=True, timeout=30)
                 assert r.returncode == 1 and normalize_newlines(r.stdout) == b'0\n1\n' and b'index out of bounds' in r.stderr, (case, r)
 
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             if not policy:
                 # Both ordinary paths and the two equivalent SoA extents use
@@ -112,7 +112,7 @@ def main():
         native(loan, ARC_FLAGS)
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             native(emit(), ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-    print('PASS storage-path ranges: nested records, SoA length equivalence, unequal siblings, rebinding, six policies, ARC/loan/slot checks')
+    print('PASS storage-path ranges: nested records, SoA length equivalence, unequal siblings, rebinding, selected modes, ARC/loan/slot checks')
 
 
 if __name__ == '__main__':

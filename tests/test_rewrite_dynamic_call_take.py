@@ -16,8 +16,7 @@ from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import MODULES, DRIVERS
-from test_rewrite_array_layout import POLICIES
-from test_support import run_command
+from test_support import module_compile_flags, ownership_policies, run_command
 
 PARTIAL = '''rec Pair(left: Array[i64], right: Array[i64])
 
@@ -91,6 +90,7 @@ MIXED_EXPECTED = b'2\n2\n5\n2\n2\n5\n1\n'
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -102,9 +102,7 @@ def main():
 
         def emit(*flags, modules=False):
             if modules:
-                policy = next((f for f in flags if f in {p[0] for p in POLICIES if p}), '')
-                options = [f for f in flags if f != policy]
-                command = [compiler, *options, '--compile-modules' + (policy[1:] if policy else ''), root, 'Main', generated]
+                command = [compiler, *module_compile_flags(flags), root, 'Main', generated]
             else:
                 command = [compiler, *flags, source, generated]
             result = run_command(command, capture_output=True, timeout=90)
@@ -136,7 +134,7 @@ def main():
         assert '_take1(' not in text
         before = parse_profile(native(expected(size), ('-DSIRIUS_OWNERSHIP_PROFILE',)))
         assert before['i64_clone'] >= size and before['i64_copied'] >= size*(size-1)//2, before
-        for policy in POLICIES:
+        for policy in policies:
             emit('--loan-audit', *policy, modules=True)
             assert not native(expected(size))
 
@@ -149,7 +147,7 @@ def main():
         assert mixed_counts == counts['direct'], mixed_counts
 
         source.write_text(MIXED)
-        for policy in POLICIES:
+        for policy in policies:
             for audit in ([], ['--loan-audit']):
                 emit(*audit, *policy)
                 assert not native(MIXED_EXPECTED)
@@ -177,7 +175,7 @@ def main():
         check_slots(slot, plain)
 
         source.write_text(PARTIAL)
-        for policy in POLICIES:
+        for policy in policies:
             for audit in ([], ['--loan-audit']):
                 emit(*audit, *policy)
                 assert not native(PARTIAL_EXPECTED)

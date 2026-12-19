@@ -14,8 +14,7 @@ from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES
-from test_rewrite_array_layout import POLICIES
-from test_support import run_command
+from test_support import ownership_policies, run_command
 
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='1',
            SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
@@ -233,6 +232,7 @@ def main() -> i64
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -276,7 +276,7 @@ def main():
         for shared in (False, True):
             text = indexed_benchmark(n, shared)
             expected = b'35\n7\n8\n' + (b'2\n' if shared else b'')
-            for policy in POLICIES:
+            for policy in policies:
                 code = emit(text, *policy)
                 execute(code, expected)
                 execute(code, expected, ARC_FLAGS + REFERENCE)
@@ -297,7 +297,7 @@ def main():
             execute(loan, expected)
             if os.environ.get('SIRIUS_TEST_SANITIZERS'):
                 execute(code, expected, ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-        print('PASS indexed record: unique/shared parent, exact clone and ARC counts, six policies, reference and loan/slot audits', flush=True)
+        print('PASS indexed record: unique/shared parent, exact clone and ARC counts, selected modes, reference and loan/slot audits', flush=True)
 
         expected = b'2\n35\n4\n'
         code = emit(NESTED)
@@ -306,7 +306,7 @@ def main():
         reference = execute(code, expected, PROFILE + REFERENCE)
         assert (current['i64_clone'], current['i64_copied'], current['array_clone']) == (1, 2, 0), current
         assert (reference['i64_clone'], reference['i64_copied'], reference['array_clone']) == (33, 66, 0), reference
-        for policy in POLICIES:
+        for policy in policies:
             execute(emit(NESTED, *policy), expected)
         reused = emit(NESTED, '--reuse-slots')
         check_slots(emit(NESTED, '--slot-audit'), reused)
@@ -318,7 +318,7 @@ def main():
         assert code.count(HELPER) == 1, code
         current = execute(code, expected, PROFILE)
         assert (current['i64_clone'], current['i64_copied'], current['array_clone']) == (1, 2, 0), current
-        for policy in POLICIES:
+        for policy in policies:
             execute(emit(MANAGED, *policy), expected)
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             execute(code, expected, ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
@@ -339,7 +339,7 @@ def main():
             # Count both generic and specialized integer array clones.
             assert current['array_clone'] + current['i64_clone'] == new_clones, current
             assert reference['array_clone'] + reference['i64_clone'] == old_clones, reference
-            for policy in POLICIES:
+            for policy in policies:
                 execute(emit(text, *policy), expected)
             execute(code, expected, ARC_FLAGS + REFERENCE)
             reused = emit(text, '--reuse-slots')
@@ -359,7 +359,7 @@ def main():
             reference = execute(code, expected, PROFILE + REFERENCE)
             assert (current['array_clone'], current['i64_clone'], current['dict_clone']) == (int(shared), int(shared), int(shared)), current
             assert (reference['i64_clone'], reference['dict_clone']) == (33, 33), reference
-            for policy in POLICIES:
+            for policy in policies:
                 execute(emit(text, *policy), expected)
             execute(code, expected, ARC_FLAGS + REFERENCE)
             reused = emit(text, '--reuse-slots')
@@ -384,7 +384,7 @@ def main():
             assert clones(reference)[0] >= current_clones[0], reference
             if groups == 2:
                 assert clones(reference)[0] == old_clones[0], reference
-            for policy in POLICIES:
+            for policy in policies:
                 execute(emit(text, *policy), expected)
             execute(code, expected, ARC_FLAGS + REFERENCE)
             reused = emit(text, '--reuse-slots')
@@ -411,7 +411,7 @@ def main():
             reference = execute(code, expected, PROFILE + REFERENCE)
             assert (current['array_clone'], current['i64_clone'], current['dict_clone']) == (2*int(shared), int(shared), int(shared)), current
             assert (reference['i64_clone'], reference['dict_clone']) == (33, 33), reference
-            for policy in POLICIES:
+            for policy in policies:
                 execute(emit(text, *policy), expected)
             execute(code, expected, ARC_FLAGS + REFERENCE)
             reused = emit(text, '--reuse-slots')

@@ -10,8 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import module_compile_flags, ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from benchmark_rewrite_escape import parse_report, BORROWED_CALL, OWNED_CALL
@@ -161,6 +160,7 @@ MODULE_EXPECTED = b'bb!\nbb\n2\na?\n0\na\n'
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -171,9 +171,7 @@ def main():
         def emit(*args, modules=False):
             generated.unlink(missing_ok=True)
             if modules:
-                policy = next((arg for arg in args if arg in {p[0] for p in POLICIES if p}), '')
-                options = [arg for arg in args if arg != policy]
-                command = [compiler, *options, '--compile-modules' + (policy[1:] if policy else ''), root, 'Main', generated]
+                command = [compiler, *module_compile_flags(args), root, 'Main', generated]
             else:
                 command = [compiler, *args, source, generated]
             return run_command(command, capture_output=True, timeout=90)
@@ -190,7 +188,7 @@ def main():
 
         source.write_text(FUNCTIONS + BODY)
         # Both inferred and all-owned conventions, dense and reused slots.
-        for policy in POLICIES:
+        for policy in policies:
             for audit in ([], ['--loan-audit']):
                 result = emit(*audit, *policy)
                 assert result.returncode == 0, (policy, audit, result)
@@ -244,7 +242,7 @@ def main():
         shutil.copy(ROOT/'stdlib/Std/Functional.sirius', root/'Std/Functional.sirius')
         (root/'Callbacks.sirius').write_text(LIBRARY)
         (root/'Main.sirius').write_text(MODULE)
-        for policy in POLICIES:
+        for policy in policies:
             result = emit(*policy, '--loan-audit', modules=True)
             assert result.returncode == 0, (policy, result)
             assert 's_map_' not in generated.read_text()
@@ -258,7 +256,7 @@ def main():
             source.write_text(FUNCTIONS + 'def main() -> i64\n\t' + body + '\n\treturn 0\n')
             result = emit()
             assert result.returncode == 1 and not generated.exists(), (body, result)
-        print('PASS managed Fn values, all six ownership policies, dynamic loan auditing and ordinary generic mapping')
+        print('PASS managed Fn values, selected modes, dynamic loan auditing and ordinary generic mapping')
 
 
 if __name__ == '__main__':

@@ -11,8 +11,7 @@ from benchmark_rewrite_ownership import parse_profile
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -47,6 +46,7 @@ ALIASES_EXPECTED = b'12\n78\n78\n56\n12\n34\n'
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -73,7 +73,7 @@ def main():
                 assert r.returncode == 0, r
             return r.stderr
 
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             stderr = execute(text, audit)
             assert normalize_newlines(stderr) == b'Sirius ARC audit: clean exit\n', stderr
@@ -94,7 +94,7 @@ def main():
         assert counts['string_new'] == counts['string_free'] == 2002, counts
         assert counts['i64_new'] == counts['i64_free'] == 1001, counts
         source.write_text(ALIASES, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             assert normalize_newlines(execute(emit(*policy), audit, ALIASES_EXPECTED)) == b'Sirius ARC audit: clean exit\n'
         reuse = emit('--reuse-slots')
         check_slots(emit('--slot-audit'), reuse)

@@ -8,8 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME, RUNTIME_C
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -74,6 +73,7 @@ EXPECTED = ''.join(str(len(group))+'\n'+''.join(format(v,'.17g')+'\n' for v in g
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -95,7 +95,7 @@ def main():
             else:
                 assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0,expected,b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
         source.write_text(PROGRAM, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             for op in ('add','sub','mul','div','neg'):
                 assert f's_array_f64_{op}(' in text, op
@@ -137,7 +137,7 @@ def main():
         assert (r.returncode, normalize_newlines(r.stdout), r.stderr) == (0,b'PASS f64 array IR\n',b''), r
         unsafe = run_command([cc,'-std=c11','-ffast-math','-I',str(RUNTIME),'-c',str(RUNTIME_C),'-o',str(root/'unsafe.o')], capture_output=True, timeout=30)
         assert unsafe.returncode != 0 and b'Sirius f64 requires strict floating-point semantics' in unsafe.stderr, unsafe
-    print('PASS f64 arrays: strict binary64, broadcasting, six policies, ARC, loans, slots and typed MIR')
+    print('PASS f64 arrays: strict binary64, broadcasting, selected modes, ARC, loans, slots and typed MIR')
 
 if __name__ == '__main__':
     main()

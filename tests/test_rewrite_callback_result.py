@@ -10,8 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import module_compile_flags, ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
@@ -84,6 +83,7 @@ EXPECTED = b'true\nfalse\ntrue\n3.5\n4\n0\n0\n0\ntrue\ntrue\n-1\n12\n'
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -99,9 +99,7 @@ export extern C def widen(x: i64) -> f64
         source, generated, binary = root/'Main.sirius', root/'generated.c', executable_path(root/'native')
         def compile_source(*args):
             generated.unlink(missing_ok=True)
-            policy = next((arg for arg in args if arg in {p[0] for p in POLICIES if p}), '')
-            options = [arg for arg in args if arg != policy]
-            return run_command([compiler, *options, '--compile-modules' + (policy[1:] if policy else ''), root, 'Main', generated], capture_output=True, timeout=90)
+            return run_command([compiler, *module_compile_flags(args), root, 'Main', generated], capture_output=True, timeout=90)
         def native(extra=(), expected=EXPECTED):
             flags = ARC_FLAGS + tuple(extra)
             compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags + ('-I', str(ROOT/'tools')))
@@ -109,7 +107,7 @@ export extern C def widen(x: i64) -> f64
                 result = run_command([binary], capture_output=True, timeout=30)
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, result
         source.write_text(FUNCTIONS + BODY)
-        for policy in POLICIES:
+        for policy in policies:
             result = compile_source(*policy)
             assert result.returncode == 0, (policy, result)
             assert 's_map_' not in generated.read_text(), 'library map must not lower to intrinsic'

@@ -11,7 +11,7 @@ from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, r
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
 from instrument_rewrite_loans import instrument
-from test_support import run_list
+from test_support import ownership_modes, run_list
 from test_rewrite_arc_mir import COMBINED, MIXED_FIELDS
 
 # Manual deterministic probes exercise address reuse without relying on the
@@ -81,11 +81,11 @@ def loan_fixtures(root):
 
 
 def main():
+    modes = ownership_modes()
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
     flags = (*ARC_FLAGS, '-I', str(ROOT / 'tools'))
-    modes = ('', '--conservative-ownership', '--scope-drops', '--reuse-slots', '--combined-drops', '--combined-reuse')
     with tempfile.TemporaryDirectory(prefix='sirius-loan-') as td:
         root = Path(td)
         generated, modified, binary = root / 'generated.c', root / 'probe.c', executable_path(root / 'program')
@@ -101,7 +101,7 @@ def main():
                 compile_c(cache.cc, modified, binary, runtime, extra_flags=flags)
                 result = subprocess.run([binary], capture_output=True, env=env, timeout=30)
                 assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (0, expected, b'Sirius ARC audit: clean exit\n'), (fixture, mode, result)
-            print(f'PASS loan audit: {fixture.name}, all six ownership modes', flush=True)
+            print(f'PASS loan audit: {fixture.name}, selected modes', flush=True)
         # Fault in actual emitted C: change a borrowed parameter copy to a
         # different, equally live parameter. Exact roots cannot detect it.
         run_list([compiler, '--reuse-slots', DRIVERS / 'borrowed_slots.sirius', generated], check=True)

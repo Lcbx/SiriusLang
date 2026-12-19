@@ -11,8 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
@@ -102,6 +101,7 @@ EXPECTED = b'-14\n-7\n10\n-1\n0\n10\nfalse\ntrue\ntrue\n2\n4\n-6\n0.5\n6\n-92233
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -118,7 +118,7 @@ def main():
                 result = run_command([binary], capture_output=True, timeout=30)
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, result
         source.write_text(NATIVE + FUNCTIONS + BODY)
-        for policy in POLICIES:
+        for policy in policies:
             result = compile_source(*policy, source)
             assert result.returncode == 0, (policy, result)
             text = generated.read_text()

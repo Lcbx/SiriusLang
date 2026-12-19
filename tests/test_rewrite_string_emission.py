@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import run_command, build_runtime
+from test_support import ownership_policies, run_command, build_runtime
 from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, compile_rewrite_c
@@ -39,6 +39,7 @@ def byte_fixture():
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
@@ -76,8 +77,7 @@ def main() -> i64
         binary = executable_path(root / 'program')
         src.write_text(source, encoding='utf-8')
         build_runtime(cc, audit, '-DSIRIUS_ARC_AUDIT')
-        for mode in ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops'],
-                     ['--combined-drops'], ['--combined-reuse']):
+        for mode in policies:
             run_command([compiler, *mode, src, generated], capture_output=True, check=True, timeout=60)
             code = generated.read_text(encoding='utf-8')
             for value in values:
@@ -96,7 +96,7 @@ def main() -> i64
             src.write_text('def main() -> i64\n\tprint(' + literal + ')\n\treturn 0\n', encoding='utf-8')
             result = run_command([compiler, src, generated], capture_output=True, timeout=30)
             assert result.returncode == 1 and b'unsupported string escape' in result.stderr, result
-    print('PASS byte-exact C literals, escapes, interpolation and labels; six ownership modes and ARC audit')
+    print('PASS byte-exact C literals, escapes, interpolation and labels; selected modes and ARC audit')
 
 
 if __name__ == '__main__':

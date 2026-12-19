@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import build_runtime, run_list as run
+from test_support import ownership_modes, build_runtime, run_list as run
 from build_support import BuildCache, require_cc
 from benchmark_rewrite_ownership import parse_profile
 from project_paths import executable_path, normalize_newlines
@@ -162,7 +162,8 @@ def main() -> i64
 '''
 
 
-def growth_profiles(cache, compiler, root, source, generated, binary, audit):
+def growth_profiles(cache, compiler, root, source, generated, binary, audit, modes):
+    profile_modes = [mode for mode in modes if mode in ('', '--reuse-slots')]
     profile = build_runtime(cache.cc, root / 'profile.o', '-DSIRIUS_ARC_AUDIT', '-DSIRIUS_OWNERSHIP_PROFILE')
     for indexed in (False, True):
         for shared in (False, True):
@@ -176,7 +177,7 @@ def growth_profiles(cache, compiler, root, source, generated, binary, audit):
                 text = text.replace('var s = State(', 'var s = [State(').replace('SoA[Row]()))', 'SoA[Row]()))]').replace('s.part.', 's[!0].part.').replace('saved.part.', 'saved[!0].part.')
             sugar, n = re.subn(r'(?m)^(\t+)(s\S+) = \2\.(append|insert)\(', r'\1\2 .= \3(', text)
             assert n == 4, text
-            for mode in ('', '--reuse-slots'):
+            for mode in profile_modes:
                 profiles = []
                 for program in (text, sugar):
                     source.write_text(program, encoding='utf-8')
@@ -190,8 +191,9 @@ def growth_profiles(cache, compiler, root, source, generated, binary, audit):
                     assert profiles[0][field] == profiles[1][field], (indexed, shared, mode, field, profiles)
                 if not shared and not indexed:
                     assert all(profiles[1][kind + '_clone'] == 0 for kind in ('array', 'i64', 'dict')), profiles
-    print('PASS ordinary and compound growth: exact CoW clone/copy equivalence, nested arrays, SoA and dictionaries')
-    for mode in ('', '--conservative-ownership', '--scope-drops', '--reuse-slots'):
+    if profile_modes:
+        print('PASS ordinary and compound growth: exact CoW clone/copy equivalence, nested arrays, SoA and dictionaries')
+    for mode in modes:
         source.write_text(EFFECTFUL_GROWTH, encoding='utf-8')
         r = run([compiler, *([mode] if mode else []), source, generated])
         assert r.returncode == 0, (mode, r)
@@ -202,6 +204,7 @@ def growth_profiles(cache, compiler, root, source, generated, binary, audit):
 
 
 def main():
+    modes = ownership_modes('default', 'conservative', 'scope-drops', 'reuse-slots')
     cache = BuildCache(require_cc())
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory() as td:
@@ -210,13 +213,13 @@ def main():
         source, generated = root / 'input.sirius', root / 'output.c'
         binary = executable_path(root / 'program')
         source.write_text(PROGRAM, encoding='utf-8')
-        for mode in ('', '--conservative-ownership', '--scope-drops', '--reuse-slots'):
+        for mode in modes:
             r = run([compiler, *([mode] if mode else []), source, generated])
             assert r.returncode == 0, (mode, r)
             compile_rewrite_c(cache.cc, generated, binary, audit)
             r = run([binary])
             assert (r.returncode, normalize_newlines(r.stdout), r.stderr) == (0, EXPECTED, b''), (mode, r)
-        print('PASS compound dot calls: four ownership policies, evaluated-once paths, calls and CoW')
+        print('PASS compound dot calls: selected modes, evaluated-once paths, calls and CoW')
         for name, program, diagnostic in INVALID:
             source.write_text(program, encoding='utf-8')
             r = run([compiler, source, generated])
@@ -250,7 +253,7 @@ def main() -> i64
         r = run([binary])
         assert (r.returncode, normalize_newlines(r.stdout), r.stderr) == (0, b'10\n14\n10\n3\n20\n11\n', b''), r
         print('PASS generic and structural extension-call specialization')
-        growth_profiles(cache, compiler, root, source, generated, binary, audit)
+        growth_profiles(cache, compiler, root, source, generated, binary, audit, modes)
 
 
 if __name__ == '__main__':

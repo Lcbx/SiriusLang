@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ordinary record-array value semantics under all ownership modes."""
+"""Ordinary record-array value semantics under selected modes."""
 import os
 import re
 import sys
@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
-from test_support import run_command
+from test_support import ownership_policies, run_command
 from instrument_rewrite_loans import instrument
 from check_rewrite_slot_occupancy import check
-from test_rewrite_array_layout import PROGRAM as MIXED, EXPECTED as MIXED_EXPECTED, POLICIES
+from test_rewrite_array_layout import PROGRAM as MIXED, EXPECTED as MIXED_EXPECTED
 
 PROGRAM = '''enum Tag
 	First
@@ -126,6 +126,7 @@ BOUNDS = (
 # Exercise the consuming-read ABI directly; MIR currently does not infer a
 # consuming extraction for a trivial record. The miss must also consume.
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -137,7 +138,7 @@ def main():
         runtime = cache.runtime(flags)
         for program, expected in ((PROGRAM, EXPECTED), (MIXED, MIXED_EXPECTED), (FIELDS, FIELDS_EXPECTED)):
             source.write_text(program, encoding='utf-8')
-            for policy in POLICIES:
+            for policy in policies:
                 run_command([str(compiler), *policy, str(source), str(generated)], check=True, timeout=120)
                 text = generated.read_text(encoding='utf-8')
                 assert 's_array_make_soa(' not in text

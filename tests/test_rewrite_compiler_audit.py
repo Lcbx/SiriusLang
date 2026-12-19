@@ -9,7 +9,7 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import run_list
+from test_support import ownership_modes, run_list
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 
@@ -86,6 +86,7 @@ def audit_rejects(command, expected):
 
 
 def main():
+    modes = ownership_modes()
     cache = BuildCache(require_cc(), audit_compiler=True)
     # The explicitly audited compiler override can have alternate native flags.
     # Keep the no-override fault-injection check independently seeded.
@@ -95,7 +96,8 @@ def main():
         source = root / 'source.sirius'
         output = root / 'output.c'
         source.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
-        for flag in ('', '--conservative-ownership', '--scope-drops', '--early-drops', '--reuse-slots', '--combined-drops', '--combined-reuse'):
+        # Also check the legacy spelling whenever default emission is selected.
+        for flag in modes + (('--early-drops',) if '' in modes else ()):
             result = run_list([compiler, *([flag] if flag else []), source, output])
             assert result.returncode == 0 and result.stderr == b'', result
         source.write_text('def main() -> i64\n\treturn missing_name\n', encoding='utf-8')
@@ -153,7 +155,7 @@ def main():
             audit_rejects([plain], 'usage:')
             source.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
             audit_rejects([plain, source, output], 'exit 0')
-    print('PASS compiler ARC: all CLI modes, diagnostic and usage exits, full self-compilation, fault detection, unaudited override rejection')
+    print('PASS compiler ARC: selected CLI modes, diagnostic and usage exits, full self-compilation, fault detection, unaudited override rejection')
 
 
 if __name__ == '__main__':

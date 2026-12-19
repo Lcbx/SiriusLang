@@ -10,8 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import module_compile_flags, ownership_policies, run_command
 from check_rewrite_loan_operands import check as check_loans
 
 CALLBACKS = '''export rec Item(text: string, values: Array[i64])
@@ -188,6 +187,7 @@ INVALID = (
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -203,7 +203,7 @@ def main():
         def emit(policy=(), audit=False):
             generated.unlink(missing_ok=True)
             command = [compiler, *(['--loan-audit'] if audit else []),
-                       '--compile-modules' + (policy[0][1:] if policy else ''), root, 'Main', generated]
+                       *module_compile_flags(policy), root, 'Main', generated]
             return run_command(command, capture_output=True, timeout=90)
 
         def native(extra=()):
@@ -213,7 +213,7 @@ def main():
                 result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, EXPECTED, b''), result
 
-        for policy in POLICIES:
+        for policy in policies:
             for audit in (False, True):
                 result = emit(policy, audit)
                 assert result.returncode == 0, (policy, audit, result)
@@ -232,7 +232,7 @@ def main():
             assert result.returncode == 1 and not generated.exists(), (expression, result)
             if message:
                 assert message.encode() in result.stderr + result.stdout, (expression, result)
-        print('PASS ordinary functional helpers, managed snapshots, empty inputs and invalid signatures across all ownership policies')
+        print('PASS ordinary functional helpers, managed snapshots, empty inputs and invalid signatures across selected modes')
 
 
 if __name__ == '__main__':

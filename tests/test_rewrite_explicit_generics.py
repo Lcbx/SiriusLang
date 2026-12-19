@@ -10,8 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import module_compile_flags, ownership_policies, run_command
 
 LIBRARY = '''export enum Status
 	Ready
@@ -113,6 +112,7 @@ INVALID = [
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -122,11 +122,9 @@ def main():
         source, generated, binary = root/'Main.sirius', root/'generated.c', executable_path(root/'native')
         def emit(*opts):
             generated.unlink(missing_ok=True)
-            policy = next((arg for arg in opts if arg in {p[0] for p in POLICIES if p}), '')
-            flags = [arg for arg in opts if arg != policy]
-            return run_command([compiler, *flags, '--compile-modules' + (policy[1:] if policy else ''), root, 'Main', generated], capture_output=True, timeout=90)
+            return run_command([compiler, *module_compile_flags(opts), root, 'Main', generated], capture_output=True, timeout=90)
         source.write_text(HEADER + PROGRAM)
-        for policy in POLICIES:
+        for policy in policies:
             result = emit(*policy)
             assert result.returncode == 0, (policy, result)
             flags = ARC_FLAGS

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, compile_rewrite_c
-from test_support import build_runtime, run_command
+from test_support import ownership_policies, build_runtime, run_command
 
 
 PROGRAM = '''enum Tag
@@ -60,11 +60,10 @@ def main() -> i64
 \treturn 0
 '''
 EXPECTED = b'true\ntrue\n8\n-12\n5\ntrue\nfalse\ntrue\ntrue\n1\n6\nold\ntail\n13\n4\nempty\npresent\n1\n2\n0\nmiss\n'
-POLICIES = ([], ['--reuse-slots'], ['--conservative-ownership'], ['--scope-drops'],
-            ['--combined-drops'], ['--combined-reuse'])
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     compiler = BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory() as td:
@@ -74,7 +73,7 @@ def main():
         source, generated = root / 'layout.sirius', root / 'layout.c'
         binary = executable_path(root / 'layout')
         source.write_text(PROGRAM, encoding='utf-8')
-        for flags in POLICIES:
+        for flags in policies:
             run_command([str(compiler), *flags, str(source), str(generated)], check=True, capture_output=True, timeout=120)
             code = generated.read_text(encoding='utf-8')
             # Packed i64 cells use their own ABI. Generic trivial and managed
@@ -88,7 +87,7 @@ def main():
             compile_rewrite_c(cc, generated, binary, audit)
             result = run_command([str(binary)], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, EXPECTED, b''), (flags, result)
-        print('PASS mixed array layouts: all six policies, checked/optional access, rewrap, field updates and ARC snapshots')
+        print('PASS mixed array layouts: selected modes, checked/optional access, rewrap, field updates and ARC snapshots')
 
 
 if __name__ == '__main__':

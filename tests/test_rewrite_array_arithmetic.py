@@ -7,9 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
-from test_support import run_command
+from test_support import ownership_policies, run_command
 from rewrite_paths import DRIVERS, MODULES, ENTRY
-from test_rewrite_array_layout import POLICIES
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -81,6 +80,7 @@ EXPECTED = b''.join((str(v)+'\n').encode() for group in [
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -102,7 +102,7 @@ def main():
             else:
                 assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0,expected,b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
         source.write_text(PROGRAM, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             for op in ('add','sub','mul','div','rem'):
                 assert f's_array_i64_{op}(' in text, op
@@ -149,7 +149,7 @@ def main():
         verifier = cache.rewrite_driver('array-arithmetic-ir', DRIVERS/'array_arithmetic_ir_test_driver.sirius', extra_modules=MODULES)
         r = run_command([str(verifier)], capture_output=True, timeout=30)
         assert (r.returncode, normalize_newlines(r.stdout), r.stderr) == (0,b'PASS array arithmetic IR\n',b''), r
-    print('PASS integer array arithmetic: broadcasts, traps, six policies, ARC, loans, slots and typed MIR')
+    print('PASS integer array arithmetic: broadcasts, traps, selected modes, ARC, loans, slots and typed MIR')
 
 if __name__ == '__main__':
     main()

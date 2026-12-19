@@ -10,8 +10,7 @@ from build_support import BuildCache, require_cc, compile_c, C_FLAGS
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, RUNTIME, DRIVERS
 from project_paths import ROOT
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
@@ -61,6 +60,7 @@ EXPECTED = b'-7\n-9\ntrue\nfalse\n-9223372036854775808\n9\n-5.5\n-123\n-122\n10\
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -80,7 +80,7 @@ def main():
 
         # CRLF in the raw block must neither affect its bytes nor break line accounting.
         source.write_bytes((NATIVE + BODY).replace('\n', '\r\n').encode())
-        for policy in POLICIES:
+        for policy in policies:
             result = compile_source(*policy, source)
             assert result.returncode == 0, (policy, result)
             text = generated.read_text()

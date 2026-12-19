@@ -12,12 +12,11 @@ from build_support import (ARC_FLAGS, C_FLAGS, BuildCache, compile_c, compiler_o
                            link_flags, require_cc, run_command)
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, RUNTIME
+from test_support import ownership_modes
 from test_rewrite_loan_audit import loan_fixtures
 from test_rewrite_string_emission import byte_fixture, quoted
 
 STATIC = ('-DSIRIUS_STATIC_STRINGS',)
-MODES = ('', '--conservative-ownership', '--scope-drops', '--reuse-slots',
-         '--combined-drops', '--combined-reuse')
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 CLEAN = b'Sirius ARC audit: clean exit\n'
 
@@ -108,6 +107,7 @@ EXPECTED = (b'true\nfalse\ntrue\na\0b\nchanged\na\0b\n' + 'é\n'.encode() + b'3\
 
 
 def main():
+    modes = ownership_modes()
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     flags = (*STATIC, *ARC_FLAGS, '-I', str(ROOT / 'tools'))
@@ -132,7 +132,7 @@ def main():
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (0, expected, CLEAN), (mode, source, result)
             return code
 
-        for mode in MODES:
+        for mode in modes:
             code = native(fixture, mode, EXPECTED, (text,))
             assert text.read_bytes() == b'a\0b'
             assert code.count('{S_STRING_STATIC_RC, 3, "\\141\\000\\142"},') == 1
@@ -141,12 +141,12 @@ def main():
             assert 's_string_from_bytes(' not in code
             entries = re.findall(r'^\{S_STRING_STATIC_RC, (\d+), (".*")\},$', code, re.M)
             assert len(entries) == len(set(entries))
-        print('PASS deduplicated binary/UTF-8 literals, equality, dictionary keys, snapshots, returns, I/O and recursive loans in six modes', flush=True)
+        print('PASS deduplicated binary/UTF-8 literals, equality, dictionary keys, snapshots, returns, I/O and recursive loans in selected modes', flush=True)
 
         for source, expected in (*loan_fixtures(root), (DRIVERS / 'loan_scopes.sirius', b'7\n99\n9\n')):
-            for mode in MODES:
+            for mode in modes:
                 native(source, mode, expected)
-        print('PASS seven existing loan fixtures in six static-literal ownership modes', flush=True)
+        print('PASS seven existing loan fixtures in selected modes', flush=True)
 
         # Every byte in valid UTF-8, with octal encoding independent of
         # the target compiler's source encoding.

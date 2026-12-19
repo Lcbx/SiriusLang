@@ -11,8 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import module_compile_flags, ownership_policies, run_command
 
 # Defining modules intentionally cannot see the caller's enum or payload types.
 UTILITY = '''import Std.Types alias N
@@ -151,6 +150,7 @@ INVALID = [
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -163,10 +163,9 @@ def main():
         source, generated, binary = root/'Main.sirius', root/'out.c', executable_path(root/'native')
         def emit(*policy):
             generated.unlink(missing_ok=True)
-            mode = '--compile-modules' + (policy[0][1:] if policy else '')
-            return run_command([compiler, mode, root, 'Main', generated], capture_output=True, timeout=90)
+            return run_command([compiler, *module_compile_flags(policy), root, 'Main', generated], capture_output=True, timeout=90)
         source.write_text(HEADER + PROGRAM)
-        for policy in POLICIES:
+        for policy in policies:
             result = emit(*policy)
             assert result.returncode == 0, (policy, result)
             compile_c(cc, generated, binary, cache.runtime(ARC_FLAGS), extra_flags=ARC_FLAGS)

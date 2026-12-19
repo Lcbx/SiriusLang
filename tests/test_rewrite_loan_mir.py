@@ -12,12 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
-from test_support import run_list
+from test_support import add_ownership_option, ownership_modes, run_list
 from test_rewrite_loan_audit import loan_fixtures
 from instrument_rewrite_loans import instrument
 
-MODES = ('', '--conservative-ownership', '--scope-drops', '--reuse-slots',
-         '--combined-drops', '--combined-reuse')
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 CLEAN = b'Sirius ARC audit: clean exit\n'
 FULL_MODES = {'default': '--compile-modules', 'combined-reuse': '--compile-modules-combined-reuse'}
@@ -65,8 +63,10 @@ def audit_self_compilation(compiler, cache, root, mode, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--full-only', choices=(*FULL_MODES, 'all'),
-                        help='run only the specified whole-compiler audit(s), without fixtures')
+    selection = parser.add_mutually_exclusive_group()
+    add_ownership_option(selection)
+    selection.add_argument('--full-only', choices=(*FULL_MODES, 'all'),
+                           help='run only the specified whole-compiler audit(s), without fixtures')
     parser.add_argument('--full-timeout', type=int, default=1200, metavar='SECONDS',
                         help='native execution limit per whole-compiler audit (default: 1200)')
     args = parser.parse_args()
@@ -80,6 +80,7 @@ def main():
             for mode in modes:
                 audit_self_compilation(compiler, cache, Path(td), mode, args.full_timeout)
         return
+    modes = ownership_modes(args=args)
     runtime = cache.runtime(ARC_FLAGS)
     flags = (*ARC_FLAGS, '-I', str(ROOT / 'tools'))
     with tempfile.TemporaryDirectory(prefix='sirius-mir-loan-') as td:
@@ -112,12 +113,12 @@ def main():
         scope_fixture = DRIVERS / 'loan_scopes.sirius'
         fixtures = (*loan_fixtures(root), (scope_fixture, b'7\n99\n9\n'))
         for fixture, expected in fixtures:
-            for mode in MODES:
+            for mode in modes:
                 code = emit(fixture, mode)
                 if mode in ('--conservative-ownership', '--scope-drops'):
                     assert 'loan_capture_logical(' not in code and 'loan_call_begin(' not in code
                 clean(code, expected)
-            print(f'PASS MIR loan audit: {fixture.name}, all six ownership modes', flush=True)
+            print(f'PASS MIR loan audit: {fixture.name}, selected modes', flush=True)
 
         # Both selected fields have the same managed type, so an incorrect
         # shallow copy can preserve every ownership credit and still be wrong.

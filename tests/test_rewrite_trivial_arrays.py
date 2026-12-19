@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import run_command, build_runtime
+from test_support import ownership_policies, run_command, build_runtime
 from build_support import BuildCache, execute, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, compile_rewrite_c
@@ -88,6 +88,7 @@ def main() -> i64
 
 
 def main():
+    policies = ownership_policies('conservative', 'default', 'scope-drops')
     cc = require_cc()
     compiler = BuildCache(cc).rewrite_driver(
         'restart-compiler', ENTRY, extra_modules=MODULES)
@@ -99,7 +100,7 @@ def main():
         binary = executable_path(root / 'test')
         for i, (program, expected, managed, rewrap_managed) in enumerate(CASES):
             source.write_text(program, encoding='utf-8')
-            for flags in (['--conservative-ownership'], [], ['--scope-drops']):
+            for flags in policies:
                 execute([str(compiler), *flags, str(source), str(generated)])
                 c = generated.read_text(encoding='utf-8')
                 # Both ordinary and consuming construction must use the correct callbacks.
@@ -117,7 +118,7 @@ def main():
                 compile_rewrite_c(cc, generated, binary, audit)
                 result = run_command([str(binary)], capture_output=True, timeout=30)
                 assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), (i, flags, result)
-        print(f'PASS {len(CASES)} trivial/managed array cases in all three modes (ARC audited)')
+        print(f'PASS {len(CASES)} trivial/managed array cases in selected modes (ARC audited)')
 
 
 if __name__ == '__main__':

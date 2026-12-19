@@ -9,8 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from benchmark_rewrite_memory import MEMORY, checked_profile
@@ -141,6 +140,7 @@ int main(int argc, char **argv) {
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -165,7 +165,7 @@ def main():
                 if ARC_FLAGS[0] in flags:
                     assert normalize_newlines(r.stderr) == b'Sirius ARC audit: clean exit\n', r
             return r
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             assert 's_array_i64_with_capacity(' in text and 's_array_with_capacity(' in text
             assert 's_array_i64_append_cell(' in text and 's_array_trivial_append(' in text
@@ -236,7 +236,7 @@ def main():
             generated.unlink(missing_ok=True)
             r = run_command([compiler, source, generated], capture_output=True, timeout=90)
             assert r.returncode == 1 and not generated.exists(), (expr, r)
-    print('PASS array capacity: exact reservation, six policies, ARC, layout, ledgers and invalid programs')
+    print('PASS array capacity: exact reservation, selected modes, ARC, layout, ledgers and invalid programs')
 
 
 if __name__ == '__main__':

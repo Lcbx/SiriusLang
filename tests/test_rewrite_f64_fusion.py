@@ -12,8 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -128,6 +127,7 @@ def fixture():
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -153,7 +153,7 @@ def main():
                 for case, message in [('mismatch',b'array shape mismatch'),('empty-mismatch',b'array shape mismatch'),('dead',b'array shape mismatch'),('column-length',b'SoA column length mismatch')]:
                     result = run_command([str(binary_path), case], env=env, capture_output=True, timeout=30)
                     assert result.returncode == 1 and message in result.stderr and not result.stdout, (case,result)
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             # Six whole-function kernels and the float and integer update regions.
             # Dead array computations and division must remain materialized.
@@ -185,7 +185,7 @@ def main():
             pass
         else:
             raise AssertionError('malformed float kernel envelope accepted')
-    print('PASS f64 fusion: strict rounding, shape DAGs, mixed-type regions, six policies, native ARC and reference parity')
+    print('PASS f64 fusion: strict rounding, shape DAGs, mixed-type regions, selected modes, native ARC and reference parity')
 
 
 if __name__ == '__main__':

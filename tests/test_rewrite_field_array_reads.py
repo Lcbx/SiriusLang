@@ -10,8 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from benchmark_indexed_field_updates import program as indexed_benchmark
@@ -108,6 +107,7 @@ def main() -> i64
 INDEXED_EXPECTED = b'71\n72\n73\n3\n4\n103\n12\n14\n10\n13\n7\n9\n10\n7\n'
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -131,7 +131,7 @@ def main():
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
                 0, expected, b'Sirius ARC audit: clean exit\n'), result
 
-        for policy in POLICIES:
+        for policy in policies:
             code = emit(*policy)
             assert re.search(r's_array_i64_read_cell\([^\n]*\.f\d+\.f\d+,', code), policy
             assert re.search(r'array_get_\d+\([^\n]*\.f\d+\.f\d+,', code), policy
@@ -149,7 +149,7 @@ def main():
         if os.environ.get('SIRIUS_TEST_SANITIZERS'):
             execute(emit(), audit + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
         source.write_text(INDEXED, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             code = emit(*policy)
             # The extracted parent owns the selected inline record. Its old
             # value read and update address that record's field directly.
@@ -180,7 +180,7 @@ def main() -> i64
 	print(xs[!1].tag[!0])
 	return 0
 """, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             execute(emit(*policy), audit, b'14\n9\n123\n12\n')
         # Bound the redundant ARC traffic without requiring today's residual
         # CoW clones: subsequent improvements may reduce these counts further.
@@ -215,7 +215,7 @@ def main() -> i64
 	s.groups[!parent()].values[!inner()] {op} rhs()
 	return 0
 """, encoding='utf-8')
-            for policy in POLICIES:
+            for policy in policies:
                 emit(*policy)
                 compile_c(cc, generated, binary, cache.runtime(audit), extra_flags=audit)
                 result = run_command([str(binary)], capture_output=True, timeout=30)
@@ -229,7 +229,7 @@ def main() -> i64
         compile_c(cc, generated, binary, cache.runtime(audit), extra_flags=audit)
         result = run_command([str(binary)], capture_output=True, timeout=30)
         assert result.returncode != 0 and normalize_newlines(result.stdout) == b'71\n' and b'index out of bounds' in result.stderr, result
-    print('PASS direct storage-path reads: ordinary and SoA, indexed parents, six policies, snapshots, index evaluation, bounds, ARC/loan/slot checks')
+    print('PASS direct storage-path reads: ordinary and SoA, indexed parents, selected modes, snapshots, index evaluation, bounds, ARC/loan/slot checks')
 
 
 if __name__ == '__main__':

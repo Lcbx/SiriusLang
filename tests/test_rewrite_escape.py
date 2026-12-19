@@ -13,8 +13,8 @@ from benchmark_rewrite_computed_strings import computed_sites
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
-from test_support import run_list
-from test_rewrite_loan_mir import MODES, ENV, CLEAN
+from test_support import ownership_modes, run_list
+from test_rewrite_loan_mir import ENV, CLEAN
 
 EXPECTED = b'5\nreturned\nnested\nelement\noptional\nvalue\nprojection\n9\nsli\n2\n3\n2\n2\n10\n3\n8\nowned\n2\n3\nsecond\n2\n'
 
@@ -62,6 +62,7 @@ def rejects(code):
 
 
 def main():
+    modes = ownership_modes()
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
@@ -75,7 +76,7 @@ def main():
             result = run_list(args, check=True)
             assert not result.stderr, result
             return output.read_text(encoding='utf-8')
-        for mode in MODES:
+        for mode in modes:
             annotated = emit(fixture, mode)
             plain, sites = parse_report(annotated)
             assert plain == emit(fixture, mode, False)
@@ -84,7 +85,7 @@ def main():
             compile_c(cache.cc, output, binary, runtime, extra_flags=ARC_FLAGS)
             result = subprocess.run([binary], capture_output=True, env=ENV, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (0, EXPECTED, CLEAN), result
-        print('PASS escape facts, all six policies: direct/nested returns, arrays, dictionaries, unions, optionals, projections, snapshots, calls, loops and overwrites')
+        print('PASS escape facts, selected modes: direct/nested returns, arrays, dictionaries, unions, optionals, projections, snapshots, calls, loops and overwrites')
         # Static report and actual native site counts agree with the loop bounds.
         annotated = emit(fixture)
         measured, sites = instrument(annotated)
@@ -129,7 +130,7 @@ def main() -> i64
 	print(rows.label[!0])
 	return 0
 ''', encoding='utf-8')
-        for mode in MODES:
+        for mode in modes:
             annotated = emit(soa_source, mode)
             plain, sites = parse_report(annotated)
             # Reporting mode disables native kernels and range optimizations.
@@ -154,7 +155,7 @@ def main() -> i64
         hits, counters, _ = parse_counts(result.stderr, len(sites))
         assert all(n == 1 for s, n in zip(sites, hits) if s.name == 'make' and s.kind.startswith('array-'))
         runtime_coverage(sites, hits, counters)
-        print('PASS explicit SoA ordinary column allocation sites, all six policies and native site counts')
+        print('PASS explicit SoA ordinary column allocation sites, selected modes and native site counts')
         # Empty report is valid if the scalar program has no backing constructors.
         source = root / 'scalar.sirius'
         source.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')

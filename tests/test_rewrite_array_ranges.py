@@ -9,8 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -340,6 +339,7 @@ def main() -> i64
 SOA_EXPECTED = b'2\n5\n4\n6\n3\n13\n0\n0\n7\n5\n5\n11\n9\n13\n11\n0\n13\n19\n'
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -365,7 +365,7 @@ def main():
             r = run_command([binary, 'divide'], env=ENV, capture_output=True, timeout=30)
             assert r.returncode == 1 and not r.stdout and b'zero' in r.stderr, r
 
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             if not policy:
                 assert 's_array_i64_read_proven(' in text and 's_array_i64_write_proven(' in text
@@ -418,7 +418,7 @@ def main():
             assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, SOA_EXPECTED, b'Sirius ARC audit: clean exit\n'), r
             r = run_command([binary, 'shifted'], env=ENV, capture_output=True, timeout=30)
             assert r.returncode == 1 and normalize_newlines(r.stdout) == b'0\n' and b'index out of bounds' in r.stderr, r
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             if not policy:
                 assert text.count('s_array_i64_write_guarded_update(') == 6
@@ -438,7 +438,7 @@ def main():
             native(emit(), ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
     driver = cache.rewrite_driver('array-range-ir', DRIVERS/'array_range_ir.sirius', extra_modules=MODULES)
     run_command([driver], check=True, timeout=30)
-    print('PASS loop ranges and uniqueness: six policies, checked/unguarded fallback, ARC/CoW, loan/slot audits, bounds traps, MIR negatives')
+    print('PASS loop ranges and uniqueness: selected modes, checked/unguarded fallback, ARC/CoW, loan/slot audits, bounds traps, MIR negatives')
 
 
 if __name__ == '__main__':

@@ -8,8 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -72,6 +71,7 @@ EXPECTED = b'42\nfalse\n1\n7\n42\n43\n44\n101\n44\n201\n44\n301\n44\n3\n9\n0\n12
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_compiler()
@@ -94,7 +94,7 @@ def main():
                 assert b'SoA column length mismatch' in r.stderr, r
             else:
                 assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, expected, b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             assert DIAGNOSTIC in text
             execute(text, ())
@@ -115,7 +115,7 @@ def main():
             ('.append(Row(true, 1))', 'p.mass = p.mass.append(2)'),
         ):
             source.write_text(prefix + initializer + '\n\t' + assignment + '\n\tprint(999)\n\treturn 0\n', encoding='utf-8')
-            for policy in POLICIES:
+            for policy in policies:
                 execute(emit(*policy), audit, expected=b'', trap=True)
         # The first column can also be the integer ABI (including one-field
         # records). Check the last-use transfer and the length trap on that path.

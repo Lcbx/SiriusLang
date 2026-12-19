@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import run_list
+from test_support import ownership_policies, run_list
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 
@@ -83,6 +83,7 @@ int main(int argc, char **argv) {
 
 
 def main():
+    policies = ownership_policies('default', 'conservative', 'scope-drops', 'reuse-slots')
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
@@ -91,7 +92,7 @@ def main():
         source, generated = root / 'source.sirius', root / 'generated.c'
         binary = executable_path(root / 'program')
         source.write_text(SOURCE, encoding='utf-8')
-        for flags in ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots']):
+        for flags in policies:
             run_list([compiler, *flags, source, generated], check=True)
             compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_EDGE_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_EDGE_REPORT': '1'}):
@@ -115,7 +116,7 @@ def main():
         for mode, message in [('duplicate', b'heap child credits missing'), ('dict', b'heap child credits missing'), ('missing', b'missing array edge scanner'), ('missing-dict', b'missing dictionary edge scanner')]:
             result = run_list([binary, mode])
             assert result.returncode == 86 and message in result.stderr, (mode, result)
-    print('PASS recursive ARC edges: all emission modes, optional/union inactive fields, duplicate edges, missing scanner and CoW clone')
+    print('PASS recursive ARC edges: selected modes, optional/union inactive fields, duplicate edges, missing scanner and CoW clone')
 
 
 if __name__ == '__main__':

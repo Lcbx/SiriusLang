@@ -9,8 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 
 PROGRAM = '''enum Tag
 	First
@@ -147,6 +146,7 @@ int main(int argc, char **argv) {
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_compiler()
@@ -157,7 +157,7 @@ def main():
         source, generated = root / 'inline.sirius', root / 'inline.c'
         binary = executable_path(root / 'inline')
         source.write_text(PROGRAM)
-        for policy in POLICIES:
+        for policy in policies:
             run_command([str(compiler), *policy, str(source), str(generated)], check=True, timeout=120)
             text = generated.read_text()
             assert 'soa_make_R' not in text and 's_array_make_soa(' not in text
@@ -178,7 +178,7 @@ def main():
         r = run_command([str(binary)], env=probe_env, capture_output=True, timeout=30)
         assert (r.returncode, r.stdout, normalize_newlines(r.stderr)) == (0, b'', b'Sirius ARC audit: clean exit\n'), r
         source.write_text(COLUMN_RECORD)
-        for policy in POLICIES:
+        for policy in policies:
             run_command([str(compiler), *policy, str(source), str(generated)], check=True, timeout=120)
             check_shared_helpers(generated.read_text())
             compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)

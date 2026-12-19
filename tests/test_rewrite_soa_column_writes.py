@@ -9,8 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import WRITE, instrument
@@ -69,6 +68,7 @@ EXPECTED = b'123\n-9223372036854775808\n16\ntrue\n1\n7\n9\nfalse\n0\n28\n8\n30\n
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -91,7 +91,7 @@ def main():
                 assert r.returncode != 0 and b'index out of bounds' in r.stderr and normalize_newlines(r.stdout) == expected, r
             else:
                 assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, expected, b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             stores = re.findall(r'^.*s_array_(?:i64_write_cell|trivial_set)\(&\w+\[\d+\]\.f\d+[^\n]+', text, re.M)
             assert stores and all(WRITE.search(store) for store in stores)

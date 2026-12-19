@@ -9,8 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -83,6 +82,7 @@ CHECKED = ('-DSIRIUS_ARRAY_RANGE_CHECKED',)
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -107,7 +107,7 @@ def main():
                 r = run_command([binary, case], env=ENV, capture_output=True, timeout=30)
                 assert r.returncode == 1 and normalize_newlines(r.stdout) == b'123\n' and b'index out of bounds' in r.stderr, (case, r)
 
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             scatter = text.split('S_MIR_FUNCTION(2)\n', 1)[1].split('S_MIR_FUNCTION(3)\n', 1)[0]
             assert 'soa_set_' not in scatter, scatter

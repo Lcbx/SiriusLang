@@ -8,8 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from benchmark_rewrite_memory import MEMORY, checked_profile
@@ -172,6 +171,7 @@ int main(int argc, char **argv) {
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -193,7 +193,7 @@ def main():
                 assert r.returncode == 0, r
                 assert normalize_newlines(r.stderr) == (b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
             return r
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             for call in ('s_array_i64_read_cell(', 's_array_i64_write_cell(', 's_array_trivial_at(', 's_array_trivial_set('):
                 assert call in text, (policy, call)
@@ -254,7 +254,7 @@ def main() -> i64
                 diagnostic = (b'invalid trivial array storage' if case in ('wrong-width', 'managed') else
                               b'null array' if case == 'null-i64' else b'index out of bounds')
                 assert r.returncode == 1 and diagnostic in r.stderr and not r.stdout, (case, r)
-        print('PASS checked trivial cells: six policies, slow-path parity, ARC/CoW, loan/slot verification, bounds and ABI guards')
+        print('PASS checked trivial cells: selected modes, slow-path parity, ARC/CoW, loan/slot verification, bounds and ABI guards')
 
 
 if __name__ == '__main__':

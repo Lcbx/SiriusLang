@@ -26,6 +26,7 @@ suite for existing fixtures and its coverage.
    failure, while already running scripts finish. `--timeout` sets a per-script
    limit in seconds (0 disables it). Individual
    scripts can also be run as `python tests/test_rewrite_lexer.py`.
+   To shorten repeated native builds, [select ownership modes](#selecting-ownership-modes).
 2. If compiler sources in `src/` change, regenerate the committed seed and
    verify the fixed point:
 
@@ -47,6 +48,37 @@ suite for existing fixtures and its coverage.
    It discovers `tests/test_*.py`, including the independent bootstrap suite.
    Select a toolchain with `--cc gcc` or `--cc clang`, or set `CC`; standalone
    scripts use `CC`. Report failures or checks that could not be run.
+
+## Selecting ownership modes
+
+Use `--ownership default` for a quick run of the normal compiler policy.
+Repeat `--ownership` to exercise several policies in the same run. For example,
+these commands run one mode, compare two modes across the SoA suites, and
+select a mode directly on a standalone script.
+
+```sh
+python tools/test_all.py --match test_rewrite_array_layout --ownership default
+python tools/test_all.py --match 'test_rewrite_soa_*' --ownership default --ownership reuse-slots
+python tests/test_rewrite_loan_mir.py --ownership combined-reuse
+```
+
+The choices are `default`, `reuse-slots`, `conservative`, `scope-drops`,
+`combined-drops` and `combined-reuse`. See [ownership policies](TOOLING.md#alternate-ownership-modes)
+for the compiler options. Repeated names are deduplicated in the order
+given. Omitting the flag keeps each suite's usual selection, often all
+six. Use the unfiltered command for full regression coverage.
+
+The flag controls loops that repeat the same checks across ownership modes.
+Suites print their selected modes. Fixed comparisons, fault injections and
+audits can still compile other modes they require. Tests without a selectable
+loop run as usual. Use `--match` and `--exclude` to choose scripts independently.
+Participating standalone scripts list `--ownership` in their `--help` output.
+
+When adding a suite, call `ownership_policies()` from `test_support` once in
+`main()` and iterate over the returned argument lists with `*policy` in the
+compiler command. Pass names such as `ownership_policies('default', 'reuse-slots')`
+to set a smaller default matrix. Explicit selections replace those defaults.
+Keep both sides of any required comparison together.
 
 ## Focused suites by affected area
 

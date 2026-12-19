@@ -9,8 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -99,6 +98,7 @@ ENV = dict(os.environ, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='1', SIRIUS_ARC_AUDIT_MIR_
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -144,7 +144,7 @@ def main():
             assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (
                 0, EXPECTED, b'Sirius ARC audit: clean exit\n'), r
 
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             build = text.split('S_MIR_FUNCTION(1)\n', 1)[1].split('S_MIR_FUNCTION(2)\n', 1)[0]
             assert 'soa_append_' not in build and 'soa_make_' not in build, build
@@ -166,7 +166,7 @@ def main():
             native(emit(), ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
         source.write_text(UNIQUE)
         flags = PROFILE + MEMORY
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             assert DIAGNOSTIC not in text, text
             generated.write_text(text)
@@ -183,7 +183,7 @@ def main():
                 assert retained['ownership'][key] - counts[key] == 1025, (policy, profiles)
             assert optimized['memory'] == retained['memory'], (policy, profiles)
         source.write_text(NESTED_UNIQUE)
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             body = text.split('S_MIR_FUNCTION(0)\n', 1)[1]
             assert 'soa_append_' not in body, body

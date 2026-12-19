@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import run_list
+from test_support import ownership_policies, run_list
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
@@ -58,11 +58,10 @@ def corrupt_root(code, duplicate):
 
 
 def main():
+    policies = ownership_policies()
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
-    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'],
-             ['--combined-drops'], ['--combined-reuse'])
     with tempfile.TemporaryDirectory(prefix='sirius-arc-roots-') as td:
         root = Path(td)
         source, inline = root / 'source.sirius', root / 'inline.sirius'
@@ -76,7 +75,7 @@ def main():
                     (DRIVERS / 'scope_drops.sirius', b'11\n22\n11\n22\n11\n22\n8\nleft\n8\n6\n9\n1\n1\n2\n'),
                     (DRIVERS / 'edge_drops.sirius', b'1\n1\n2\n2\n1\n1\n10\n10\n20\n9\n2\n7\n2\n1\n2\n42\n'))
         for fixture, expected in fixtures:
-            for flags in modes:
+            for flags in policies:
                 run_list([compiler, *flags, fixture, generated], check=True)
                 compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
                 with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1',
@@ -88,7 +87,7 @@ def main():
                 roots = re.search(rb'(\d+) exact root checkpoints', result.stderr)
                 edges = re.search(rb'(\d+) edge checkpoints', result.stderr)
                 assert roots and edges and int(roots[1]) > 0 and roots[1] == edges[1], result
-            print(f'PASS exact ARC roots at every function boundary: {fixture.name}, all six emission modes', flush=True)
+            print(f'PASS exact ARC roots at every function boundary: {fixture.name}, selected modes', flush=True)
         run_list([compiler, '--conservative-ownership', inline, generated], check=True)
         code = generated.read_text(encoding='utf-8')
         for duplicate in (False, True):

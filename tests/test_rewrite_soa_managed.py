@@ -7,8 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from rewrite_paths import DRIVERS, MODULES
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
@@ -126,6 +125,7 @@ NESTED_EXPECTED = b'10\n20\n30\n1\n3\n4\n30\n40\n50\n'
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_compiler()
@@ -144,7 +144,7 @@ def main():
             compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags)
             r = run_command([str(binary)], env=env, capture_output=True, timeout=30)
             assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, expected, b'Sirius ARC audit: clean exit\n' if '-DSIRIUS_ARC_AUDIT' in flags else b''), r
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             _, kernels = scalar_reference(text)
             assert kernels == 0, policy
@@ -162,7 +162,7 @@ def main():
         source.write_text(ONLY_ROWS, encoding='utf-8')
         execute(emit(), audit, expected=b'12\n')
         source.write_text(NESTED, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             execute(emit(*policy), audit, expected=NESTED_EXPECTED)
         # Typed MIR exercises consuming construction/append/set/field update
         # and extraction, including repeated managed cell operands.

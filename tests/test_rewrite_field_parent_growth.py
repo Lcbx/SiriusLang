@@ -7,13 +7,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_rewrite_cell_restore import ENV, HELPER, PROFILE, REFERENCE
-from test_rewrite_array_layout import POLICIES
 from benchmark_rewrite_ownership import parse_profile
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
+from test_support import ownership_policies, run_command
 
 PROGRAM = '''rec Part(arrays: Array[Array[i64]], mappings: Array[Dict[string, string]])
 rec State(part: Part)
@@ -68,6 +67,7 @@ def main() -> i64
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -102,7 +102,7 @@ def main():
             reference = execute(code, expected, PROFILE + REFERENCE)
             assert (current['array_clone'], current['i64_clone'], current['dict_clone']) == (2*int(shared), int(shared), int(shared)), current
             assert (reference['i64_clone'], reference['dict_clone']) == (33, 33), reference
-            for policy in POLICIES:
+            for policy in policies:
                 execute(emit(text, *policy), expected)
             execute(code, expected, ARC_FLAGS + REFERENCE)
             reused = emit(text, '--reuse-slots')
@@ -112,7 +112,7 @@ def main():
             execute(loan, expected)
             if os.environ.get('SIRIUS_TEST_SANITIZERS'):
                 execute(code, expected, ARC_FLAGS + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
-        print('PASS field parent growth: unique/shared, all policies, exact clone counts and audits', flush=True)
+        print('PASS field parent growth: unique/shared, selected modes, exact clone counts and audits', flush=True)
         # An enclosing indexed record must also restore its extracted cell.
         text = PROGRAM.replace('var s = State(Part([[1, 2]], [Dict[string, string]().insert("key", "old")]))', 'var s = [State(Part([[1, 2]], [Dict[string, string]().insert("key", "old")]))]').replace('s.part.', 's[!0].part.').replace('saved.part.', 'saved[!0].part.')
         code = emit(text)
@@ -149,7 +149,7 @@ def main():
         code = emit(FALLBACK)
         assert HELPER not in code, code
         execute(code, b'2\n7\n7\n3\n3\n9\n')
-        for policy in POLICIES:
+        for policy in policies:
             code = emit(DISTINCT_PATHS, *policy)
             assert HELPER not in code, code
             execute(code, b'3\n3\n2\n1\n')

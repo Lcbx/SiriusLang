@@ -77,8 +77,8 @@ after each.
   is a no-op while one thread runs. `Task[R]` is a generational handle in a
   per-scope table (stale handles trap) and scope close waits for children.
   An empty run queue with blocked tasks and no timers traps, naming the
-  blocked operations. Tests: new `tests/test_rewrite_concurrency.py` using
-  temporary test-only open/close intrinsics: the §8.6 producer/consumer,
+  blocked operations. Add a concurrency suite (`test_rewrite_concurrency.py`)
+  using temporary test-only open/close intrinsics to cover the §8.6 producer/consumer,
   rendezvous, close races, deadlock, FIFO order.
 - [ ] M3, surface language: add `with ... as` to the lexer and parser;
   `with` accepts only scope values. The scope handle is a non-escaping type

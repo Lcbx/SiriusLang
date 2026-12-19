@@ -14,9 +14,8 @@ from benchmark_rewrite_static_literals import STATIC
 from build_support import ARC_FLAGS, C_FLAGS, BuildCache, compile_c, compiler_override, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, RUNTIME
-from test_support import require_assertions
+from test_support import ownership_modes, require_assertions
 
-MODES = ('', '--conservative-ownership', '--scope-drops', '--reuse-slots', '--combined-drops', '--combined-reuse')
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 SOURCE = '''rec Box(rows: Array[i64], words: Array[string])
 
@@ -97,6 +96,7 @@ int main(int argc, char **argv) {
 
 
 def main():
+    modes = ownership_modes()
     require_assertions()
     cc = require_cc()
     cache = BuildCache(cc)
@@ -118,13 +118,13 @@ def main():
         for abi in ((), STATIC):
             flags = (*abi, *ARC_FLAGS, *SENTINEL, *LAZY)
             runtime = cache.runtime(flags)
-            for mode in MODES:
+            for mode in modes:
                 run([compiler, *(['--static-literals'] if abi else []), '--loan-audit',
                      *([mode] if mode else []), source, generated])
                 compile_c(cc, generated, binary, runtime, extra_flags=(*flags, '-I', str(ROOT / 'tools')))
                 result = subprocess.run([binary], env=ENV, capture_output=True, timeout=30)
                 assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (0, EXPECTED, b'Sirius ARC audit: clean exit\n'), (mode, abi, result)
-        print('PASS 12 native loan/ARC/CoW configurations', flush=True)
+        print(f'PASS {2 * len(modes)} native loan/ARC/CoW configurations', flush=True)
         source = root / 'probe.c'
         source.write_text(PROBE, encoding='utf-8')
         flags = (*ARC_FLAGS, *SENTINEL)

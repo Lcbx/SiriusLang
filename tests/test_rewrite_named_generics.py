@@ -11,8 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import module_compile_flags, ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
@@ -124,6 +123,7 @@ INVALID_DECLARATIONS = [
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -135,9 +135,7 @@ def main():
         source, generated, binary = root/'Main.sirius', root/'generated.c', executable_path(root/'native')
         def emit(*opts):
             generated.unlink(missing_ok=True)
-            policy = next((arg for arg in opts if arg in {p[0] for p in POLICIES if p}), '')
-            flags = [arg for arg in opts if arg != policy]
-            return run_command([compiler, *flags, '--compile-modules' + (policy[1:] if policy else ''), root, 'Main', generated], capture_output=True, timeout=90)
+            return run_command([compiler, *module_compile_flags(opts), root, 'Main', generated], capture_output=True, timeout=90)
         def native(extra=()):
             flags = ARC_FLAGS + tuple(extra)
             compile_c(cc, generated, binary, cache.runtime(flags), extra_flags=flags + ('-I', str(ROOT/'tools')))
@@ -145,7 +143,7 @@ def main():
                 result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, EXPECTED, b''), result
         source.write_text(HEADER + BODY)
-        for policy in POLICIES:
+        for policy in policies:
             result = emit(*policy)
             assert result.returncode == 0, (policy, result)
             assert 's_map_' not in generated.read_text()

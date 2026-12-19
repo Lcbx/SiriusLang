@@ -12,12 +12,12 @@ from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, r
 from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots
 from project_paths import ROOT, executable_path, normalize_newlines
-from test_rewrite_array_layout import POLICIES
 from test_rewrite_cell_restore import ENV, HELPER, PROFILE, REFERENCE
-from test_support import run_command
+from test_support import ownership_policies, run_command
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -62,7 +62,7 @@ def main():
                     assert reference[storage + '_clone'] == count*n + parent, reference
                     assert current[storage + '_copied'] == count*size*int(shared) + parent, current
                     assert reference[storage + '_copied'] == count*size*n + parent, reference
-                for policy in POLICIES:
+                for policy in policies:
                     execute(emit(text, *policy), expected)
                 execute(code, expected, ARC_FLAGS + REFERENCE)
                 reused = emit(text, '--reuse-slots')
@@ -107,7 +107,7 @@ def main() -> i64
         reference = execute(code, expected, PROFILE + REFERENCE)
         assert current['i64_clone'] == 0 and current['array_clone'] == 1, current
         assert reference['i64_clone'] == n and reference['array_clone'] == 2*n, reference
-        for policy in POLICIES:
+        for policy in policies:
             execute(emit(composite, *policy), expected)
         reused = emit(composite, '--reuse-slots')
         check_slots(emit(composite, '--slot-audit'), reused)
@@ -130,7 +130,7 @@ def main() -> i64
         code = emit(text)
         assert HELPER not in code, code
         execute(code, b'1\n' + expected)
-    print('PASS multiple cell mutations: numeric and managed scatter, exact CoW counts, six policies, audits, bounds and call fallback')
+    print('PASS multiple cell mutations: numeric and managed scatter, exact CoW counts, selected modes, audits, bounds and call fallback')
 
 
 if __name__ == '__main__':

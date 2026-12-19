@@ -9,9 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS
-from test_support import run_command
+from test_support import ownership_policies, run_command
 from soa_scalar_reference import scalar_reference
-from test_rewrite_array_layout import POLICIES
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 
@@ -58,6 +57,7 @@ EXPECTED = b'5\n2152\n2152\nfalse\n1\n65\n7\n7\n2244\n2152\n0\n-9223372036854775
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -80,7 +80,7 @@ def main():
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
                 0, expected, b'Sirius ARC audit: clean exit\n' if audit else b''), result
         soa = ()  # Explicit SoA uses the ordinary array ABI.
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             assert 'soa_make_R' not in text and 's_array_make(' in text
             assert all(name not in text for name in ('soa_read_R', 'soa_set_R', 'soa_append_R', '_explicit('))

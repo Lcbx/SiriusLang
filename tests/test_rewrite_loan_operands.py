@@ -9,9 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, compiler_override, require_cc
 from check_rewrite_loan_operands import check
 from rewrite_paths import DRIVERS
-from test_support import run_list
+from test_support import ownership_modes, run_list
 from test_rewrite_loan_audit import loan_fixtures
-from test_rewrite_loan_mir import MODES
 
 
 def rejects(plain, audited, diagnostic):
@@ -24,6 +23,7 @@ def rejects(plain, audited, diagnostic):
 
 
 def main():
+    modes = ownership_modes()
     compiler = compiler_override() or BuildCache(require_cc()).rewrite_compiler()
     with tempfile.TemporaryDirectory(prefix='sirius-loan-operands-') as td:
         root = Path(td)
@@ -35,14 +35,14 @@ def main():
 
         fixtures = (*loan_fixtures(root), (DRIVERS / 'loan_scopes.sirius', b''))
         for fixture, _ in fixtures:
-            for mode in MODES:
+            for mode in modes:
                 stats = check(emit(fixture, mode), emit(fixture, mode, True))
                 assert stats['instructions'] > 0
                 if fixture.name == 'union_loans.sirius':
                     borrowing = mode not in ('--conservative-ownership', '--scope-drops')
                     for key in ('union_single_tag_definitions', 'union_multi_tag_definitions'):
                         assert (stats[key] > 0) == borrowing, stats
-            print(f'PASS actual borrowed operands: {fixture.name}, all six modes', flush=True)
+            print(f'PASS actual borrowed operands: {fixture.name}, selected modes', flush=True)
 
         # Grouped union fields have different physical indices per tag.
         fixture = DRIVERS / 'union_loans.sirius'

@@ -9,12 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
-from test_support import run_command
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
 from soa_scalar_reference import scalar_reference
-from test_rewrite_array_layout import POLICIES
 
 PROGRAM = '''rec Row(a: bool, b: i64, c: i64)
 def sum_b(a: Array[Row]) -> i64
@@ -132,6 +131,7 @@ COLUMN_EXPECTED = b'9223372036854775806\n9223372036854775807\n0\n15\n2\n0\n2\n'
 
 
 def main():
+    policies = ownership_policies()
     # User string literals containing the marker are not kernel envelopes.
     literal = 'const char *marker = "/* S_ARRAY_FUSION_KERNEL */";\n'
     assert scalar_reference(literal) == (literal, 0)
@@ -153,7 +153,7 @@ def main():
             result = run_command([str(binary)], env=env, capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
                 0, expected, b'Sirius ARC audit: clean exit\n' if audit else b''), result
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             execute(text, ())
             execute(text, ('-DSIRIUS_ARC_AUDIT',), audit=True)
@@ -164,7 +164,7 @@ def main():
         instrumented, _ = instrument(reused)
         execute(instrumented, ('-DSIRIUS_ARC_AUDIT', '-I', str(Path(__file__).resolve().parents[1] / 'tools')), audit=True)
         source.write_text(COLUMN_PROGRAM, encoding='utf-8')
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             _, n = scalar_reference(text)
             assert n == 0, (policy, n)

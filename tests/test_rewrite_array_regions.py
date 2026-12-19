@@ -9,8 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS
-from test_support import run_command
-from test_rewrite_array_layout import POLICIES
+from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
@@ -105,6 +104,7 @@ EXPECTED = b'-62\n-71\n7\nfirst\n0\n23\n1\nlabel\nc\n7\n13\n3\n3\n6\n2\n6\n2\n0\
 
 
 def main():
+    policies = ownership_policies()
     cc = require_cc()
     cache = BuildCache(cc)
     compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
@@ -132,7 +132,7 @@ def main():
         # branch, effect, dead, separated. The escaping t is not fused.
         expected_kernels = 10
         expected_columns = 0
-        for policy in POLICIES:
+        for policy in policies:
             text = emit(*policy)
             assert exclusion_counts(text) == {'excluded_fused_kernels': expected_kernels, 'excluded_column_kernels': expected_columns}, (policy, exclusion_counts(text))
             assert scalar_reference(text)[1] == expected_kernels + expected_columns
@@ -152,7 +152,7 @@ def main():
             execute(text, audit + ('-fsanitize=address,undefined', '-fno-omit-frame-pointer'))
     driver = cache.rewrite_driver('array-region-ir', DRIVERS/'array_region_ir_test_driver.sirius', extra_modules=MODULES)
     run_command([str(driver)], check=True, timeout=30)
-    print('PASS array regions: verified MIR boundaries, six policies, column updates, loops, effects, native ARC and reference parity')
+    print('PASS array regions: verified MIR boundaries, selected modes, column updates, loops, effects, native ARC and reference parity')
 
 
 if __name__ == '__main__':

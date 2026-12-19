@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from test_support import run_list
+from test_support import ownership_policies, run_list
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
@@ -101,11 +101,10 @@ def count(result):
 
 
 def main():
+    policies = ownership_policies()
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime(ARC_FLAGS)
-    modes = ([], ['--conservative-ownership'], ['--scope-drops'], ['--reuse-slots'],
-             ['--combined-drops'], ['--combined-reuse'])
     with tempfile.TemporaryDirectory(prefix='sirius-arc-mir-') as td:
         root = Path(td)
         generated, binary = root / 'generated.c', executable_path(root / 'program')
@@ -125,7 +124,7 @@ def main():
                     (DRIVERS / 'collection_extract_take.sirius', b'PASS collection extract takes\n'),
                     (DRIVERS / 'collection_update_take.sirius', b'PASS collection update takes\n'))
         for fixture, expected in fixtures:
-            for flags in modes:
+            for flags in policies:
                 run_list([compiler, *flags, fixture, generated], check=True)
                 compile_c(cache.cc, generated, binary, runtime, extra_flags=ARC_FLAGS)
                 result = run_audit(binary, 1)
@@ -136,7 +135,7 @@ def main():
                 sampled = run_audit(binary, 7, roots=11)
                 assert (sampled.returncode, normalize_newlines(sampled.stdout)) == (0, expected), (fixture, flags, sampled)
                 assert count(sampled) == (total - 1) // 7 + 1, sampled
-            print(f'PASS every MIR instruction and sampling: {fixture.name}, all six modes', flush=True)
+            print(f'PASS every MIR instruction and sampling: {fixture.name}, selected modes', flush=True)
 
         # Exercise the linked-module CLI with a managed cross-module call,
         # also verifying that fresh-output enforcement handles both modes.
