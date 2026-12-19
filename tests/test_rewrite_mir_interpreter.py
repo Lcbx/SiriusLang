@@ -809,12 +809,76 @@ def run(args, timeout=100):
     return run_command([str(arg) for arg in args], capture_output=True, timeout=timeout)
 
 
+def check_capacity_boundaries(root, compiler, cache, runtime):
+    # Ask the host C compiler for the actual emitted cell layouts; allocating
+    # near these limits is impractical, so only overflow cases run natively.
+    probe = root / 'capacity-layout.c'
+    binary = executable_path(root / 'capacity-layout')
+    probe.write_text('''#include "sirius_rewrite_runtime.h"
+#include <stdio.h>
+typedef struct { bool a; uint64_t b; bool c; } R;
+typedef struct { bool has_value; R value; } OptionalR;
+typedef struct { bool a; } A;
+typedef struct { uint64_t a; bool b; } B;
+typedef struct { uint64_t tag; union { A a; B b; } data; } U;
+int main(void) {
+    printf("%zu %zu %zu %zu %zu %zu %zu %zu %zu\\n", sizeof(S_Array_i64),
+           sizeof(int64_t), sizeof(bool), sizeof(double), sizeof(S_String *),
+           sizeof(R), sizeof(OptionalR), sizeof(U), sizeof(S_Array *));
+    return 0;
+}
+''', encoding='utf-8')
+    compile_rewrite_c(cache.cc, probe, binary, runtime)
+    result = run([binary])
+    assert result.returncode == 0, result
+    header, *widths = map(int, result.stdout.split())
+    types = ['i64', 'bool', 'f64', 'string', 'R', 'Optional[R]', 'U', 'Array[i64]']
+    # SIZE_MAX belongs to the host ABI, obtained from the native compiler.
+    probe.write_text('''#include <stdint.h>
+#include <stdio.h>
+int main(void) { printf("%zu\\n", SIZE_MAX); return 0; }
+''', encoding='utf-8')
+    compile_rewrite_c(cache.cc, probe, binary, runtime)
+    result = run([binary])
+    assert result.returncode == 0, result
+    size_max = int(result.stdout)
+    signed_max = (1 << 63) - 1
+    declarations = ('rec R(a: bool, b: i64, c: bool)\n'
+                    'rec A(a: bool)\nrec B(a: i64, b: bool)\nlet U = A | B\n')
+    branches = []
+    cases = []
+    for type_name, width in zip(types, widths):
+        limit = min(signed_max, (size_max - (header if type_name == 'i64' else 0)) // width)
+        for capacity, overflow in ((limit, False), (limit + 1, True)):
+            if capacity > signed_max:
+                continue
+            case = str(len(cases))
+            branches.append(f'\tif args[!1] == "{case}"\n\t\tlet xs = Array[{type_name}].with_capacity({capacity})\n\t\tprint(len(xs))\n\t\treturn 0\n')
+            cases.append((case, type_name, capacity, overflow))
+    source = root / 'capacity-boundaries.sirius'
+    generated = root / 'capacity-boundaries.c'
+    binary = executable_path(root / 'capacity-boundaries')
+    source.write_text(declarations + 'def main() -> i64\n\tlet args = arguments()\n' + ''.join(branches) + '\treturn 1\n', encoding='utf-8')
+    compiled = run([compiler, source, generated])
+    assert compiled.returncode == 0, compiled.stderr
+    compile_rewrite_c(cache.cc, generated, binary, runtime)
+    for case, type_name, capacity, overflow in cases:
+        interpreted = run([compiler, '--interpret', source, '--', case])
+        if overflow:
+            native = run([binary, case])
+            assert native.returncode != 0 and b'array too large' in native.stderr, (type_name, capacity, native)
+            assert interpreted.returncode != 0 and b'array too large' in interpreted.stderr, (type_name, capacity, interpreted)
+        else:
+            assert interpreted.returncode == 0 and normalize_newlines(interpreted.stdout) == b'0\n', (type_name, capacity, interpreted)
+
+
 def main():
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime()
     with tempfile.TemporaryDirectory(prefix='sirius-mir-interpreter-') as tmp:
         root = Path(tmp)
+        check_capacity_boundaries(root, compiler, cache, runtime)
         executable = executable_path(root / 'native')
         c_path = root / 'native.c'
         source = root / 'source.sirius'

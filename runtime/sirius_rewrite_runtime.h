@@ -38,6 +38,9 @@ void s_string_register_literals(const S_String *pool, size_t count);
 
 S_Array_i64 *s_array_i64_make(size_t n, const int64_t *values);
 S_Array_i64 *s_array_i64_with_capacity(int64_t capacity);
+/* Host C ABI traits for the reference interpreter's layout calculation. */
+int64_t s_interpret_abi(int64_t trait);
+int64_t s_interpret_capacity_limit(int64_t width, bool integer_array);
 /* Shared rank-one shape rule (a scalar has length one). */
 size_t s_array_i64_broadcast_length(size_t a, size_t b);
 /* Borrow both inputs; NULL denotes a scalar operand. Return one owned array.

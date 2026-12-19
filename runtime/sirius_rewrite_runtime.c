@@ -590,6 +590,25 @@ static size_t s_array_checked_capacity(int64_t capacity, size_t width, size_t ov
     if (!width || (uint64_t)capacity > (SIZE_MAX - overhead) / width) s_panic("array too large");
     return (size_t)capacity;
 }
+int64_t s_interpret_abi(int64_t trait) {
+    switch (trait) {
+    case 0: return (int64_t)sizeof(uint64_t);
+    case 1: return (int64_t)_Alignof(uint64_t);
+    case 2: return (int64_t)sizeof(bool);
+    case 3: return (int64_t)_Alignof(bool);
+    case 4: return (int64_t)sizeof(double);
+    case 5: return (int64_t)_Alignof(double);
+    case 6: return (int64_t)sizeof(void *);
+    case 7: return (int64_t)_Alignof(void *);
+    default: s_panic("invalid interpreter ABI trait");
+    }
+}
+int64_t s_interpret_capacity_limit(int64_t width, bool integer_array) {
+    if (width <= 0) s_panic("invalid interpreter array width");
+    size_t overhead = integer_array ? sizeof(S_Array_i64) : 0;
+    uint64_t limit = (SIZE_MAX - overhead) / (uint64_t)width;
+    return limit > INT64_MAX ? INT64_MAX : (int64_t)limit;
+}
 S_Array_i64 *s_array_i64_with_capacity(int64_t capacity) {
     size_t n = s_array_checked_capacity(capacity, sizeof(int64_t), sizeof(S_Array_i64));
     return s_array_i64_allocate(0, n, NULL);

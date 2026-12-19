@@ -52,9 +52,9 @@ The latter lowers to a foreign-call MIR instruction; ordinary Sirius calls and
 the built-in I/O operations remain supported. Unsupported MIR instructions or
 slot types are also rejected before execution. A maximum call depth of 128 and 1,000,000 steps per function call are
 interpreter guards only; native programs have no such language limits. This
-mode does not support compile-time evaluation. It checks negative and very large
-array capacities, but does not model native capacity overflow checks exactly or
-reserve backing storage for capacity. See
+mode does not support compile-time evaluation. Capacity checks model the host C
+ABI, assuming a matching ABI for emitted C. They do not reserve backing storage
+or reproduce native allocation failures. See
 [`mir_interpret.sirius`](../src/mir_interpret.sirius) and
 [`test_rewrite_mir_interpreter.py`](../tests/test_rewrite_mir_interpreter.py).
 Native differential tests exercise the interpreter and C emitter, but cannot

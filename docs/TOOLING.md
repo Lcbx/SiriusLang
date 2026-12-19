@@ -352,7 +352,7 @@ python tests/test_rewrite_bootstrap.py
 
 Regenerate the seed (omit `--check`) after compiler source changes. The compiler and its generated programs use `arguments()`, `read_text(string)` and `write_text(string, string)` for command-line arguments and text I/O. See [runtime contracts](../runtime/README.md) for ownership and byte-oriented behavior.
 
-The fixed point has been verified on Linux with Clang and GCC and on Windows with MinGW GCC. The prior compiler-process credit-audit regression run passed all 61 then-existing scripts on Linux/Clang. The subsequent recursive heap-edge scanner was verified with focused ownership tests and a sampled audited Clang fixed point. Exact physical-root reconciliation has since passed focused four-mode tests and a sampled audited Clang self-hosting fixed point. Broader Windows and exact-audit coverage remain open. Do not treat historical test counts as a fresh full-suite result.
+The fixed point has been verified on Linux with Clang and GCC and on Windows with MinGW GCC. The prior compiler-process credit-audit regression run passed all 61 then-existing scripts on Linux/Clang. The subsequent recursive heap-edge scanner was verified with focused ownership tests and a sampled audited Clang fixed point. Exact physical-root reconciliation has since passed focused four-mode tests and a sampled audited Clang self-hosting fixed point. Do not treat historical test counts as a fresh full-suite result.
 
 ## Benchmarks
 
@@ -382,8 +382,8 @@ records stack-write extent and compiler frame reports; repeat
 `--stack-limit-kib` to request constrained main-thread runs (e.g. 512, 1024,
 4096). For Windows use a native compiler executable and the available C
 compiler(s), without Linux stack-limit flags; the runner uses the project
-linker stack reservation and omits the pthread watermark. Windows execution
-has not yet been validated. See the [promotion gate](../TODO.md#correctness-and-promotion-gates).
+linker stack reservation and omits the pthread watermark. See the
+[benchmark protocol](../benchmarks/frames/README.md#slot-reuse-promotion-assessment).
 
 To compare analysis changes rather than host layouts, build old and new
 compilers with matching native flags and run

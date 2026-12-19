@@ -59,7 +59,7 @@ python tools/build_compiler.py --output .build/promotion-compiler
 python tools/benchmark_rewrite_slot_promotion.py --compiler .build/promotion-compiler --cc clang --cc gcc --repeats 3 --json .build/promotion.json
 ```
 
-Linux stack-write measurements support reuse, but dense remains default pending native Windows validation with verified PE stack reservations. Stack-write extent is not frame size or process RSS. Keep combined lexical cleanup separate. See [tooling](../../docs/TOOLING.md#benchmarks) for constrained-stack and platform details.
+Linux stack-write measurements support reuse; dense remains the default. Stack-write extent is not frame size or process RSS. Keep combined lexical cleanup separate. See [tooling](../../docs/TOOLING.md#benchmarks) for constrained-stack and platform details.
 
 ## Slot analysis cost
 

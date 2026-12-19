@@ -32,7 +32,7 @@ Records, optionals and union payloads are inline values; ARC tracks managed back
 ## Current optimization overview
 
 - **Allocation and lifetime:** parser/semantic span comparisons avoid materialized token strings; packed octal escapes and merged fallthrough/label fragments reduce C-emission temporaries; direct signed-decimal formatting avoids `snprintf`. After the borrow-convention fixed point, each decoded flow row is released after rewriting its function, sharing one local empty row. Cross-function validation and transfer eligibility use body-free call signatures; ownership passes progressively replace function rows in an owned module, preserving caller snapshots through CoW.
-- **Physical slot reuse:** independent occupancy and loan checks support the opt-in allocator. Linux stack measurements favor reuse, but Windows validation remains outstanding; combined lexical cleanup is a separate policy. [frames benchmark protocol](../benchmarks/frames/README.md).
+- **Physical slot reuse:** independent occupancy and loan checks support the opt-in allocator. Linux stack measurements favor reuse; combined lexical cleanup is a separate policy. [frames benchmark protocol](../benchmarks/frames/README.md).
 - **Backing allocation:** static literal pooling uses an opt-in string ABI. Lazy generic-array payload allocation (`SIRIUS_LAZY_EMPTY_ARRAY_DATA`) retains typed headers and defers storage until first append; specialized i64 arrays already defer empty payloads. The immortal i64 empty-header sentinel (`SIRIUS_EMPTY_I64_SENTINEL`) is an independent comparison. Both runtime flags are off by default.
 - **Measurements:** opt-in byte profiling distinguishes requested live bytes, capacity, cumulative allocation/resize requests and allocator-independent object counts. Site attribution follows generic array constructor lineages through growth and CoW.
 
@@ -1262,9 +1262,11 @@ preserved because the language has no user-facing bitcast or payload operation.
 Array construction, length, signed checked reads, functional append,
 copying, in-place local replacement, and capacity construction are supported;
 copy-on-write snapshots follow from Sirius value semantics of the evaluator
-arrays. The capacity argument is checked for negativity and blatantly oversized
-reservations, but no backing storage is reserved by the interpreter; ABI-sized
-capacity overflow checks are not yet modeled exactly. Arrays of records containing
+arrays. Capacity construction checks negativity and computes the native overflow
+limit from the interpreter host's C ABI, including inline aggregate layout and
+the specialized integer-array header. This models ordinary host C struct alignment;
+it assumes emitted C is built with a matching ABI. The interpreter does not reserve
+backing storage or reproduce native allocation failures. Arrays of records containing
 arrays, nested arrays with variable-width elements, and array-valued record field updates are supported. Shared
 `IR.field_update_type`, `Types.field_path_type` and canonical field descriptors
 are used for typed projection and in-place local update semantics; value

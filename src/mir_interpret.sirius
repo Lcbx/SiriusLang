@@ -2,6 +2,9 @@ import ir alias IR
 import mir_pipeline alias Pipeline
 import types alias Types
 
+extern C def s_interpret_abi(trait: i64) -> i64
+extern C def s_interpret_capacity_limit(width: i64, integer_array: bool) -> i64
+
 # Value executor for the same verified MIR preparation used by native output.
 # The canonical Types.TypeTable and verified MIR remain the source of aggregate
 # shape and instruction
@@ -15,6 +18,58 @@ rec Node(scalar: Scalar, size: i64, length: i64)
 rec Value(nodes: Array[Node], start: i64)
 export rec Result(value: i64, error: string)
 rec ValueResult(value: Value, error: string)
+
+# C storage layout on the interpreter host. The generated backend uses the
+# same member order and the host C ABI's ordinary alignment and padding.
+rec CellLayout(size: i64, alignment: i64)
+
+def padded(size: i64, alignment: i64) -> i64
+	let remainder = size % alignment
+	if remainder == 0
+		return size
+	return size + alignment - remainder
+
+def append_layout(first: CellLayout, second: CellLayout) -> CellLayout
+	var alignment = first.alignment
+	if second.alignment > alignment
+		alignment = second.alignment
+	return CellLayout(padded(first.size, second.alignment) + second.size, alignment)
+
+def native_layout(table: Types.TypeTable, type: i64) -> CellLayout
+	let descriptor = table.entries[!type]
+	match descriptor.kind
+		Types.I64 | Types.Enum | Types.FunctionType
+			return CellLayout(s_interpret_abi(0), s_interpret_abi(1))
+		Types.Bool
+			return CellLayout(s_interpret_abi(2), s_interpret_abi(3))
+		Types.F64
+			return CellLayout(s_interpret_abi(4), s_interpret_abi(5))
+		Types.String | Types.Array | Types.Dictionary
+			return CellLayout(s_interpret_abi(6), s_interpret_abi(7))
+		Types.Record | Types.ColumnArray
+			var layout = CellLayout(0, 1)
+			let fields = Types.storage_fields(table, type)
+			if len(fields) == 0
+				return CellLayout(1, 1)
+			for field in fields
+				layout = append_layout(layout, native_layout(table, field.type))
+			return CellLayout(padded(layout.size, layout.alignment), layout.alignment)
+		Types.Optional
+			let boolean = CellLayout(s_interpret_abi(2), s_interpret_abi(3))
+			let layout = append_layout(boolean, native_layout(table, descriptor.payload))
+			return CellLayout(padded(layout.size, layout.alignment), layout.alignment)
+		Types.Union
+			var payload = CellLayout(0, 1)
+			for field in descriptor.fields
+				let alternative = native_layout(table, field.type)
+				if alternative.size > payload.size
+					payload = CellLayout(alternative.size, payload.alignment)
+				if alternative.alignment > payload.alignment
+					payload = CellLayout(payload.size, alternative.alignment)
+			payload = CellLayout(padded(payload.size, payload.alignment), payload.alignment)
+			let tag = CellLayout(s_interpret_abi(0), s_interpret_abi(1))
+			let layout = append_layout(tag, payload)
+			return CellLayout(padded(layout.size, layout.alignment), layout.alignment)
 
 def number(integer: i64, floating: f64) -> Scalar
 	return Scalar(integer, floating, "")
@@ -637,9 +692,9 @@ def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], prog
 				let requested = node(slots[!capacity], 0).scalar.integer
 				if requested < 0
 					return ValueResult(zero_value(), "negative array capacity")
-				# Reject capacities too large even for an i64 cell. The native
-				# backend applies stricter ABI-specific limits for wider cells.
-				if requested > 1152921504606846975
+				let element = Types.array_element(module.type_table, function.types[!target])
+				let layout = native_layout(module.type_table, element)
+				if requested > s_interpret_capacity_limit(layout.size, element == Types.TYPE_I64)
 					return ValueResult(zero_value(), "array too large")
 				# Reserving physical storage is not observable in Sirius.
 				value = empty_array()
