@@ -28,13 +28,17 @@ int main(int argc, char **argv) {
     s_arc_audit_new(&object, 0);
     s_arc_audit_new(&other, 0);
     size_t *owner = &object, *alias = &other, *borrow = owner, *child = borrow;
-    uint64_t epoch = 0;
-    LoanProbe loan = {0}, nested = {0};
+    size_t *grandchild = child, *leaf = grandchild;
+    uint64_t epoch = 0, nested_scope = 0;
+    LoanProbe loan = {0}, nested = {0}, third = {0}, fourth = {0};
     const char *mode = argv[1];
     if (!strcmp(mode, "undefined")) loan_check(&loan);
     if (!strcmp(mode, "wrong-copy")) borrow = alias;
     loan_capture(&loan, &borrow, &owner, scan, NULL, &epoch);
-    loan_capture(&nested, &child, &borrow, scan, &loan, NULL);
+    loan_capture_logical(&nested, &child, &borrow, scan, &loan, NULL,
+                         NULL, &nested_scope, NULL);
+    loan_capture(&third, &grandchild, &child, scan, &nested, NULL);
+    loan_capture(&fourth, &leaf, &grandchild, scan, &third, NULL);
     if (!strcmp(mode, "wrong-live")) borrow = alias;
     if (!strcmp(mode, "changed-source")) {
         /* Transfer the root to another cell, no ARC transition. */
@@ -51,13 +55,31 @@ int main(int argc, char **argv) {
         object = 1;
         s_arc_audit_new(&object, 0);
     }
+    /* Restore the root pointer for ARC reconciliation without changing the
+       epoch, so only the operation under test can invalidate the loan. */
+    if (!strncmp(mode, "branch-", 7) && argc > 2 && !strcmp(argv[2], "taken")) {
+        if (!strcmp(mode, "branch-overwrite")) {
+            owner = alias; loan_write(&epoch);
+            owner = &object;
+        }
+        if (!strcmp(mode, "branch-consume")) {
+            size_t *moved = owner; owner = NULL; loan_write(&epoch);
+            owner = moved;
+        }
+        if (!strcmp(mode, "branch-parent-scope")) loan_write(&nested_scope);
+        if (!strcmp(mode, "branch-parent-reuse"))
+            loan_capture_logical(&nested, &child, &borrow, scan, &loan, NULL,
+                                 NULL, &nested_scope, NULL);
+    }
     const void *roots[] = {owner, alias};
     s_arc_audit_check_roots(roots, 2);
     if (!strcmp(mode, "dead")) {
         /* Check the actual stale borrowed cell without reading freed memory. */
         loan_scan(&loan, &borrow, false);
     }
-    loan_check(&nested);
+    loan_check(&fourth);
+    loan_finish(&fourth);
+    loan_finish(&third);
     loan_finish(&nested);
     loan_finish(&loan);
     s_arc_audit_release(&object, --object);
@@ -130,6 +152,16 @@ def main():
             assert result.returncode == 87 and message.encode() in result.stderr, (mode, result)
         assert subprocess.run([binary, 'clean'], capture_output=True, timeout=30).returncode == 0
         print('PASS eight independent loan fault probes; exact ARC reconciliation accepts the balanced faults')
+        branches = {'branch-overwrite': 'owning source cell overwritten or consumed',
+                    'branch-consume': 'owning source cell overwritten or consumed',
+                    'branch-parent-scope': 'borrowed logical lifetime ended',
+                    'branch-parent-reuse': 'borrowed source cell reused'}
+        for mode, message in branches.items():
+            clean = subprocess.run([binary, mode, 'skipped'], capture_output=True, timeout=30)
+            assert clean.returncode == 0, (mode, clean)
+            fault = subprocess.run([binary, mode, 'taken'], capture_output=True, timeout=30)
+            assert fault.returncode == 87 and message.encode() in fault.stderr, (mode, fault)
+        print('PASS four transitive owner and parent faults only on the executed branch')
 
 
 if __name__ == '__main__':
