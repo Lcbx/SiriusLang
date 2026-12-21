@@ -88,12 +88,11 @@ def main():
             result = run([compiler, source, generated])
             assert result.returncode == 1 and b'unsupported string escape' in result.stderr, result
         malformed_output = root / 'malformed.c'
-        for literal in (b'f"${\x80}"', b'f"${1 + \xbf}"', b'f"${f"${\x80}"}"'):
-            source.write_bytes(b'def main() -> i64\n\tprint(' + literal + b')\n\treturn 0\n')
-            result = run([compiler, source, malformed_output])
-            assert result.returncode == 1, result
-            assert normalize_newlines(result.stderr) == b'ERROR 2: invalid interpolation expression: INVALID_CHAR\n', result
-            assert not malformed_output.exists()
+        source.write_bytes('def main() -> i64\n\tprint(f"${\u00e9}")\n\treturn 0\n'.encode())
+        result = run([compiler, source, malformed_output])
+        assert result.returncode == 1, result
+        assert normalize_newlines(result.stderr) == b'ERROR 2: invalid interpolation expression: INVALID_CHAR\n', result
+        assert not malformed_output.exists()
         # A dependency loaded once through multiple import paths emits one warning.
         (root/'Lib.sirius').write_text('export def value() -> string\n\treturn "${lib}"\n', encoding='utf-8')
         (root/'Other.sirius').write_text('import Lib alias L\nexport def value() -> string\n\treturn L.value()\n', encoding='utf-8')

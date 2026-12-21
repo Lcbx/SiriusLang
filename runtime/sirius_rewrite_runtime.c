@@ -1876,10 +1876,15 @@ S_String *s_string_slice(const S_String *s,int64_t from,int64_t to) {
     return s_string_from_bytes(s->data+from,(size_t)(to-from));
 }
 S_Optional_i64 s_string_find(const S_String *s,const S_String *needle) {
-    if (needle->length>s->length) return (S_Optional_i64){false,0};
-    for (size_t i=0;i<=s->length-needle->length;i++)
-        if (!memcmp(s->data+i,needle->data,needle->length)) return (S_Optional_i64){true,(int64_t)i};
-    return (S_Optional_i64){false,0};
+    size_t length = needle->length;
+    if (length == 0) return (S_Optional_i64){true, 0};
+    if (length > s->length) return (S_Optional_i64){false, 0};
+    for (size_t i = 0; i <= s->length - length; i++) {
+        if (!memcmp(s->data + i, needle->data, length) &&
+                !s_string_continuation_at(s, i) && !s_string_continuation_at(s, i + length))
+            return (S_Optional_i64){true, (int64_t)i};
+    }
+    return (S_Optional_i64){false, 0};
 }
 bool s_string_starts_with(const S_String *s,const S_String *p) {
     return p->length<=s->length && !memcmp(s->data,p->data,p->length);

@@ -880,12 +880,46 @@ int main(void) { printf("%zu\\n", SIZE_MAX); return 0; }
             assert interpreted.returncode == 0 and normalize_newlines(interpreted.stdout) == b'0\n', (type_name, capacity, interpreted)
 
 
+def check_find_boundaries(root, compiler, cache, runtime):
+    source = root / 'find-boundaries.sirius'
+    generated = root / 'find-boundaries.c'
+    binary = executable_path(root / 'find-boundaries')
+    haystack_path, needle_path = root / 'haystack.txt', root / 'needle.txt'
+    source.write_text('''def main() -> i64
+\tlet args = arguments()
+\tlet haystack = read_text(args[!1]) else return 2
+\tlet needle = read_text(args[!2]) else return 3
+\tprint(haystack.find(needle) or -1)
+\treturn 0
+''', encoding='utf-8')
+    compiled = run([compiler, source, generated])
+    assert compiled.returncode == 0, compiled.stderr
+    compile_rewrite_c(cache.cc, generated, binary, runtime)
+    # Raw text reads supply byte sequences that valid source literals cannot express.
+    for haystack, needle, offset in (
+        (b'\xc3\xa9', b'\xa9', -1),  # Match would start inside é.
+        (b'\xc3\xa9', b'\xc3', -1),  # Match would end inside é.
+        (b'\xc3\xa9\xc3', b'\xc3', 2),  # Skip the split match and keep searching.
+        (b'\xa9', b'', 0),
+        (b'', b'', 0),
+        ('éé'.encode(), 'é'.encode(), 0),
+        ('é€😀\0é'.encode(), '😀\0é'.encode(), 5),
+    ):
+        haystack_path.write_bytes(haystack)
+        needle_path.write_bytes(needle)
+        for command in ([binary], [compiler, '--interpret', source, '--']):
+            result = run([*command, haystack_path, needle_path])
+            assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+                0, f'{offset}\n'.encode(), b''), (haystack, needle, result)
+
+
 def main():
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
     runtime = cache.runtime()
     with tempfile.TemporaryDirectory(prefix='sirius-mir-interpreter-') as tmp:
         root = Path(tmp)
+        check_find_boundaries(root, compiler, cache, runtime)
         check_capacity_boundaries(root, compiler, cache, runtime)
         executable = executable_path(root / 'native')
         c_path = root / 'native.c'

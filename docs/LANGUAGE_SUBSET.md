@@ -13,7 +13,7 @@ This reference describes the active native compiler, not the full [language desi
 | Concurrency | Single-threaded execution; no task scopes, channels, `Shared[T]` or parallel array transformations | Flat-only implicit parallel transformations; proposed structured tasks, channels and move-or-freeze transfers (§8.1, §8.5–8.7, D5, D34–D35) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Structural record/union/optional and dictionary content equality (including nested arrays); composites containing `Fn` reject equality; direct array equality rejected | Order-independent `Dict` equality; direct array equality remains open (D15, §6.5) |
-| Strings | Byte offsets for slicing, checked at UTF-8 code-point boundaries; limited `str` | Validated UTF-8, Unicode APIs and `str` for all types (§9, D22) |
+| Strings | Byte offsets for slicing and search, checked at UTF-8 code-point boundaries; limited `str` | Validated UTF-8, Unicode APIs and `str` for all types (§9, D22) |
 | Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing `Fn` values with concrete runtime signatures, transitive purity checks, bounded callback specialization | Context-free generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 | C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
@@ -165,6 +165,10 @@ not N-ary broadcasting or fusion. See `python tests/test_rewrite_functional_core
 `python tests/test_rewrite_function_values.py`.
 
 ## Source modules and specialization
+
+Entry files and imported modules must be valid UTF-8, including comments and
+inline C blocks. The compiler reports malformed sequences by line and by the
+one-based byte column where the sequence starts.
 
 Source-module loading and initial linking live in
 [`src/modules.sirius`](../src/modules.sirius), [`src/semantic.sirius`](../src/semantic.sirius)
@@ -896,9 +900,10 @@ String `.byte_at(index)` and `.find(needle)` return `Optional[i64]`; inferred
 or annotated optional bindings support copying and assignment. `optional or fallback`
 evaluates its fallback only on absence, including when a present payload is zero
 or false; fallback must have the optional payload's type.
-Byte indices outside the string return absence; search returns the first byte
-offset, with zero for an empty needle. Postfix `optional!` unwraps or traps on
-absence. `let value = optional else return expression` (also `var`) unwraps
+Byte indices outside the string return absence. Search returns the byte offset
+of the first match whose start and end are both UTF-8 code-point boundaries.
+An empty needle returns zero. Postfix `optional!` unwraps or traps on absence.
+`let value = optional else return expression` (also `var`) unwraps
 on success and evaluates the return expression only on absence. The new binding
 is visible after the statement; its annotation describes the unwrapped payload type.
 `f"...${expression}..."` and `f'...${expression}...'` evaluate embedded

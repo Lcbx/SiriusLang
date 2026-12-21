@@ -61,6 +61,7 @@ export enum TokenKind
 	InvalidBracket
 	UnclosedBracket
 	NativeBlock
+	InvalidUtf8
 
 export rec Token(kind: i64, start: i64, end: i64, line: i64, column: i64)
 
@@ -97,10 +98,66 @@ export def label(kind: i64) -> string
 		return "UNCLOSED_BRACKET"
 	if kind == TokenKind.index(NativeBlock)
 		return "NATIVE_BLOCK"
+	if kind == TokenKind.index(InvalidUtf8)
+		return "INVALID_UTF8"
 	return "UNKNOWN"
 
 def byte(source: string, offset: i64) -> i64
 	return source.byte_at(offset) or -1 # -1 marks an out-of-range byte
+
+def utf8_continuation(c: i64) -> bool
+	return c >= 128 and c <= 191 # 80..BF
+
+# Check a non-ASCII sequence. A zero width marks malformed or truncated input.
+def utf8_width(source: string, pos: i64, lead: i64) -> i64
+	if lead < 194 or lead > 244 # C2..F4
+		return 0
+	let second = byte(source, pos + 1)
+	if not utf8_continuation(second)
+		return 0
+	if lead < 224 # C2..DF
+		return 2
+	if not utf8_continuation(byte(source, pos + 2))
+		return 0
+	if lead < 240 # E0..EF
+		# E0 needs A0..BF to avoid overlong encodings. ED excludes surrogates.
+		if (lead == 224 and second < 160) or (lead == 237 and second >= 160)
+			return 0
+		return 3
+	# F0 needs 90..BF to avoid overlong encodings. F4 stops at U+10FFFF.
+	if (lead == 240 and second < 144) or (lead == 244 and second >= 144)
+		return 0
+	if not utf8_continuation(byte(source, pos + 3))
+		return 0
+	return 4
+
+def invalid_utf8_offset(source: string) -> i64
+	let end = len(source)
+	var pos = 0
+	while pos < end
+		let lead = byte(source, pos)
+		if lead < 128
+			pos += 1
+			continue
+		let width = utf8_width(source, pos, lead)
+		if width == 0
+			return pos
+		pos += width
+	return -1
+
+def invalid_utf8_token(source: string, offset: i64) -> Token
+	var pos = 0
+	var line = 1
+	var line_start = 0
+	while pos < offset
+		let c = byte(source, pos)
+		pos += 1
+		if c == ASCII_CR or c == ASCII_LF
+			if c == ASCII_CR and byte(source, pos) == ASCII_LF
+				pos += 1
+			line += 1
+			line_start = pos
+	return Token(TokenKind.index(InvalidUtf8), offset, offset + 1, line, offset - line_start + 1)
 
 def digit(c: i64) -> bool
 	return c >= ASCII_ZERO and c <= ASCII_NINE # 0-9
@@ -336,8 +393,11 @@ def tokenize_span(source: string, begin: i64, end: i64, first_line: i64, first_c
 	return tokens.append(Token(TokenKind.index(Eof), end, end, line, column))
 
 export def tokenize(source: string) -> Array[Token]
+	let invalid = invalid_utf8_offset(source)
+	if invalid >= 0
+		return [invalid_utf8_token(source, invalid)]
 	return tokenize_span(source, 0, len(source), 1, 1)
 
-# Include both braces so the ordinary bracket stack handles the interpolation.
+# The full source is already validated. Include both braces for the bracket stack.
 export def tokenize_interpolation(source: string, opening: i64, closing: i64, line: i64, column: i64) -> Array[Token]
 	return tokenize_span(source, opening, closing + 1, line, column)

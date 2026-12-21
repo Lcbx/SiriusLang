@@ -1372,6 +1372,8 @@ export def parse(source: string) -> State
 	for token in tokens
 		if token.kind >= Lex.TokenKind.index(Lex.InvalidChar) and token.kind != Lex.TokenKind.index(Lex.NativeBlock)
 			p.error = Lex.label(token.kind)
+			if token.kind == Lex.TokenKind.index(Lex.InvalidUtf8)
+				p.error = f"invalid UTF-8 source at byte column ${token.column}"
 			p.error_line = token.line
 			return p
 	while p.error == "" and current(p).kind != Lex.TokenKind.index(Lex.Eof)
