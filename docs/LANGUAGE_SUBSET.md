@@ -925,7 +925,7 @@ The runtime borrows the evaluated strings and allocates one result byte buffer;
 no managed operand array is allocated. Two-operand additions retain their
 binary implementation, and separate statements are not fused.
 Direct optional printing remains unsupported.
-`str(Optional[T])` is currently available only for `T = i64`. The general
+`str(Optional[T])` is currently available for `T = i64`, `bool`, and `f64`. The general
 recursive formatting contract in §9 is a target, not implemented yet.
 Scalar-only C
 programs need no string slots.

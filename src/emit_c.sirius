@@ -10,7 +10,6 @@ import lower alias Lower
 import escape alias Escape
 
 let OCTAL_ESCAPE_WIDTH = 4
-let OPTIONAL_FORMAT_BUFFER_SIZE = 32
 
 export rec Result(code: string, error: string, line: i64)
 
@@ -117,6 +116,22 @@ def output(value: string, type: IR.OutputType, stderr: bool) -> string
 			return f"${function}bool(${value} != 0);\n"
 		IR.Text
 			return f"${function}string(${value});\n"
+
+def scalar_format_expression(format: IR.ScalarFormat, value: string, some: bool) -> string
+	var function = "s_string_from_"
+	if some
+		function = "s_string_from_some_"
+	match format
+		IR.Integer
+			if some
+				return f"${function}i64(${value})"
+			return f"${function}i64(signed_value(${value}))"
+		IR.Floating
+			return f"${function}f64(${value})"
+		IR.Boolean
+			if some
+				return f"s_string_from_utf8(${value} ? \"Some(true)\" : \"Some(false)\")"
+			return f"s_string_from_utf8(${value} ? \"true\" : \"false\")"
 
 # Packed fixed-width octal escapes, in byte order (00–ff). Construct once
 # per emission, not once per byte; a slice still owns its own string.
@@ -2104,18 +2119,15 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				lines .= append(store_value(table, type, names[!dst], "(" + c_type(type, table) + "){0}", initialize))
 				lines .= append("}\n")
 			IR.StringFormat(dst, input, type)
-				let target = names[!dst]
+				let value = names[!input]
+				var expression = ""
 				match type
-					IR.Floating
-						lines .= append(store_named("store_string", target, "s_string_from_f64(" + names[!input] + ")", initialize))
-					IR.Integer
-						lines .= append(store_named("store_string", target, "s_string_from_i64(signed_value(" + names[!input] + "))", initialize))
-					IR.Boolean
-						lines .= append(store_named("store_string", target, "s_string_from_utf8(" + names[!input] + " ? \"true\" : \"false\")", initialize))
-					IR.OptionalInteger
-						let value = names[!input]
-						# Some( plus a signed i64 and closing parenthesis fits 27 bytes.
-						lines .= append("if (" + value + ".has_value) { char text[" + str(OPTIONAL_FORMAT_BUFFER_SIZE) + "]; snprintf(text, sizeof text, \"Some(%\" PRId64 \")\", " + value + ".value); " + store_named("store_string", target, "s_string_from_utf8(text)", initialize) + "} else { " + store_named("store_string", target, "s_string_from_utf8(\"None\")", initialize) + "}\n")
+					IR.PlainFormat(scalar)
+						expression = scalar_format_expression(scalar, value, false)
+					IR.OptionalFormat(payload)
+						let present = scalar_format_expression(payload, value + ".value", true)
+						expression = f"(${value}.has_value ? ${present} : s_string_from_utf8(\"None\"))"
+				lines .= append(store_named("store_string", names[!dst], expression, initialize))
 			IR.Output(input, type, stderr)
 				lines .= append(output(names[!input], type, stderr))
 			IR.StringSlice(dst, input, start, end)

@@ -407,6 +407,28 @@ def main() -> i64
 	print(a == b)
 	return 0
 '''
+CASES['optional_scalar_format'] = '''def main() -> i64
+	let absent_bool = bool?()
+	let absent_float = f64?()
+	let no = bool?(false)
+	let yes = bool?(true)
+	let negative_zero = f64?(-0.0)
+	let fraction = f64?(0.1)
+	let infinity = f64?(1.0 / 0.0)
+	let nan = f64?(0.0 / 0.0)
+	print(str(absent_bool))
+	print(str(absent_float))
+	print(str(no))
+	print(str(yes))
+	print(str(negative_zero))
+	print(str(fraction))
+	print(str(infinity))
+	print(str(nan))
+	print(str(i64?(-9223372036854775807 - 1)))
+	print(str(i64?(9223372036854775807)))
+	print(f"${absent_bool}:${no}:${yes}:${absent_float}:${negative_zero}:${fraction}")
+	return 0
+'''
 CASES['nested_optional_snapshots'] = '''def main() -> i64
 	let empty = Optional[i64]?()
 	let some_none = Optional[i64]?(i64?())
@@ -934,6 +956,14 @@ def main():
             actual = (interpreted.returncode, normalize_newlines(interpreted.stdout), normalize_newlines(interpreted.stderr))
             expected = (native.returncode, normalize_newlines(native.stdout), normalize_newlines(native.stderr))
             assert actual == expected, (name, actual, expected)
+            if name == 'optional_scalar_format':
+                expected_stdout = (
+                    b'None\nNone\nSome(false)\nSome(true)\nSome(-0)\n'
+                    b'Some(0.10000000000000001)\nSome(inf)\nSome(nan)\n'
+                    b'Some(-9223372036854775808)\nSome(9223372036854775807)\n'
+                    b'None:Some(false):Some(true):None:Some(-0):Some(0.10000000000000001)\n'
+                )
+                assert actual == (0, expected_stdout, b''), actual
         for name, (program, diagnostic) in TRAPS.items():
             source.write_text(program, encoding='utf-8')
             interpreted = run([compiler, '--interpret', source])

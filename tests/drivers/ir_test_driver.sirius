@@ -1,9 +1,16 @@
 import ir alias IR
 import mir_rewrite alias Rewrite
 import mir_verify alias Verify
+import mir_layout alias Layout
+import types alias Types
 
 def check(instructions: Array[IR.Instruction], slots: i64, expected: string) -> bool
 	return Verify.verify(IR.plain_program(instructions, slots, "", 0)) == expected
+
+def optional_format_error(table: Types.TypeTable, optional: i64, format: IR.FormatType) -> string
+	let code: Array[IR.Instruction] = [IR.MakeOptional(0, -1, false), IR.StringFormat(1, 0, format), IR.Constant(2, 0), IR.Return(2)]
+	let function = IR.owned_function("main", IR.plain_program(code, 3, "", 0), [], Types.TYPE_I64, [optional, Types.TYPE_STRING, Types.TYPE_I64])
+	return Layout.verify_module(IR.plain_module([function], 0, table, "", 0))
 
 def main() -> i64
 	if not check([], -1, "negative slot count")
@@ -124,7 +131,7 @@ def main() -> i64
 	let sliced = IR.plain_program([IR.StringConstant(0, "a\0bc"), IR.Constant(1, 1), IR.Constant(2, 3), IR.StringSlice(0, 0, 1, 2), IR.StringLength(3, 0), IR.Return(3)], 4, "", 0)
 	if Verify.verify(sliced) != ""
 		return 51
-	if not check([IR.StringConstant(0, "x"), IR.StringFormat(1, 0, IR.Integer()), IR.Constant(2, 0), IR.Return(2)], 3, "slot type mismatch")
+	if not check([IR.StringConstant(0, "x"), IR.StringFormat(1, 0, IR.PlainFormat(IR.Integer())), IR.Constant(2, 0), IR.Return(2)], 3, "slot type mismatch")
 		return 52
 	if not check([IR.Constant(0, 1), IR.Output(0, IR.Text(), true), IR.Return(0)], 1, "slot type mismatch")
 		return 53
@@ -132,7 +139,7 @@ def main() -> i64
 		return 54
 	if not check([IR.Output(0, IR.Boolean(), true), IR.Constant(0, 1), IR.Return(0)], 1, "undefined input slot")
 		return 55
-	let formatted = IR.plain_program([IR.Constant(0, -9223372036854775807 - 1), IR.StringFormat(1, 0, IR.Integer()), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0)
+	let formatted = IR.plain_program([IR.Constant(0, -9223372036854775807 - 1), IR.StringFormat(1, 0, IR.PlainFormat(IR.Integer())), IR.StringLength(2, 1), IR.Return(2)], 3, "", 0)
 	if not IR.has_strings(formatted) or Verify.verify(formatted) != ""
 		return 56
 	if not check([IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringByteAt(2, 0, 0), IR.Return(1)], 3, "slot type mismatch")
@@ -173,13 +180,22 @@ def main() -> i64
 				return 70
 			if not check([IR.StringConstant(0, "x"), IR.Constant(1, 0), IR.StringFind(2, 0, 0), IR.Output(2, type, stderr), IR.Return(1)], 3, "slot type mismatch")
 				return 71
-	if not check([IR.Constant(0, 1), IR.StringFormat(1, 0, IR.OptionalInteger()), IR.Return(0)], 2, "slot type mismatch")
+	let optional_integer_format = IR.OptionalFormat(IR.Integer())
+	if not check([IR.Constant(0, 1), IR.StringFormat(1, 0, optional_integer_format), IR.Return(0)], 2, "slot type mismatch")
 		return 72
-	if not check([IR.StringFormat(0, 1, IR.Boolean()), IR.Constant(1, 0), IR.Return(1)], 2, "undefined input slot")
+	if not check([IR.StringFormat(0, 1, IR.PlainFormat(IR.Boolean())), IR.Constant(1, 0), IR.Return(1)], 2, "undefined input slot")
 		return 73
-	let optional_text = IR.plain_program([IR.StringConstant(0, "x"), IR.StringFind(1, 0, 0), IR.StringFormat(2, 1, IR.OptionalInteger()), IR.StringLength(3, 2), IR.Return(3)], 4, "", 0)
+	let optional_text = IR.plain_program([IR.StringConstant(0, "x"), IR.StringFind(1, 0, 0), IR.StringFormat(2, 1, optional_integer_format), IR.StringLength(3, 2), IR.Return(3)], 4, "", 0)
 	if Verify.verify(optional_text) != ""
 		return 74
+	let optional_bool = Types.intern_optional(Types.runtime_types(), Types.TYPE_BOOL)
+	let optional_float = Types.intern_optional(optional_bool.table, Types.TYPE_F64)
+	let optional_boolean_format = IR.OptionalFormat(IR.Boolean())
+	let optional_floating_format = IR.OptionalFormat(IR.Floating())
+	if optional_format_error(optional_float.table, optional_bool.id, optional_boolean_format) != "" or optional_format_error(optional_float.table, optional_float.id, optional_floating_format) != ""
+		return 75
+	if optional_format_error(optional_float.table, optional_bool.id, optional_floating_format) != "main: slot type mismatch" or optional_format_error(optional_float.table, optional_float.id, optional_boolean_format) != "main: slot type mismatch"
+		return 76
 	# Variadic concat validates each operand, including repeated slots.
 	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 0, 0]), IR.StringLength(1, 0), IR.Return(1)], 2, "")
 		return 100

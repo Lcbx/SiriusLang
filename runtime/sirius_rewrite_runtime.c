@@ -1892,13 +1892,30 @@ bool s_string_starts_with(const S_String *s,const S_String *p) {
 bool s_string_ends_with(const S_String *s,const S_String *p) {
     return p->length<=s->length && !memcmp(s->data+s->length-p->length,p->data,p->length);
 }
-S_String *s_string_from_f64(double value) {
-    char buf[64];
+enum { S_SCALAR_FORMAT_CAPACITY = 64 };
+
+static S_String *s_string_from_some(const char *text, size_t length) {
+    char wrapped[S_SCALAR_FORMAT_CAPACITY + sizeof "Some()" - 1] = "Some(";
+    const size_t prefix = sizeof "Some(" - 1;
+    memcpy(wrapped + prefix, text, length);
+    wrapped[prefix + length] = ')';
+    return s_string_from_bytes(wrapped, prefix + length + 1);
+}
+
+static S_String *s_string_format_f64(double value, bool some) {
+    char buf[S_SCALAR_FORMAT_CAPACITY];
     int n = format_f64(buf, sizeof buf, value);
     if (n < 0 || (size_t)n >= sizeof buf) s_panic("floating formatting failed");
+    if (some) return s_string_from_some(buf, (size_t)n);
     return s_string_from_bytes(buf, (size_t)n);
 }
-S_String *s_string_from_i64(int64_t value) {
+S_String *s_string_from_f64(double value) {
+    return s_string_format_f64(value, false);
+}
+S_String *s_string_from_some_f64(double value) {
+    return s_string_format_f64(value, true);
+}
+static S_String *s_string_format_i64(int64_t value, bool some) {
     /* At most 19 decimal digits and a sign. Unsigned subtraction also
        handles INT64_MIN without overflowing a signed intermediate. */
     char buf[20];
@@ -1911,7 +1928,14 @@ S_String *s_string_from_i64(int64_t value) {
         magnitude /= 10;
     } while (magnitude);
     if (value < 0) *--start = '-';
+    if (some) return s_string_from_some(start, (size_t)(end - start));
     return s_string_from_bytes(start, (size_t)(end - start));
+}
+S_String *s_string_from_i64(int64_t value) {
+    return s_string_format_i64(value, false);
+}
+S_String *s_string_from_some_i64(int64_t value) {
+    return s_string_format_i64(value, true);
 }
 S_String *s_string_join(const S_String *sep,const S_Array *parts) {
     if (parts->size != sizeof(S_String *)) s_panic("join requires string array");

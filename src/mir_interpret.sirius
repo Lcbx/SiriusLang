@@ -74,6 +74,15 @@ def native_layout(table: Types.TypeTable, type: i64) -> CellLayout
 def number(integer: i64, floating: f64) -> Scalar
 	return Scalar(integer, floating, "")
 
+def format_scalar(format: IR.ScalarFormat, scalar: Scalar) -> string
+	match format
+		IR.Integer
+			return str(scalar.integer)
+		IR.Boolean
+			return str(scalar.integer != 0)
+		IR.Floating
+			return str(scalar.floating)
+
 def node(value: Value, index: i64) -> Node
 	return value.nodes[!value.start + index]
 
@@ -849,16 +858,12 @@ def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], prog
 				dst = target
 				var text = ""
 				match format
-					IR.Integer
-						text = str(node(slots[!input], 0).scalar.integer)
-					IR.Boolean
-						text = str(node(slots[!input], 0).scalar.integer != 0)
-					IR.Floating
-						text = str(node(slots[!input], 0).scalar.floating)
-					IR.OptionalInteger
+					IR.PlainFormat(scalar)
+						text = format_scalar(scalar, node(slots[!input], 0).scalar)
+					IR.OptionalFormat(payload)
 						let item = slots[!input]
 						if optional_present(item)
-							text = "Some(" + str(node(tagged_payload(item), 0).scalar.integer) + ")"
+							text = "Some(" + format_scalar(payload, node(tagged_payload(item), 0).scalar) + ")"
 						else
 							text = "None"
 				value = scalar_value(Scalar(0, 0.0, text))

@@ -1206,13 +1206,18 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if type == Types.TYPE_STRING
 					instructions .= append(IR.StringCopy(i, node.left))
 				else
-					var format: IR.FormatType = IR.Integer()
-					if type == Types.TYPE_BOOL
-						format = IR.FormatType.Boolean(IR.Boolean())
-					elif type == Types.TYPE_F64
-						format = IR.FormatType.Floating(IR.Floating())
-					elif Types.is_optional(checked.type_table, type)
-						format = IR.FormatType.OptionalInteger(IR.OptionalInteger())
+					let payload = Types.optional_payload(checked.type_table, type)
+					var scalar_type = type
+					if payload != Types.NO_TYPE
+						scalar_type = payload
+					var scalar: IR.ScalarFormat = IR.Integer()
+					if scalar_type == Types.TYPE_BOOL
+						scalar = IR.ScalarFormat.Boolean(IR.Boolean())
+					elif scalar_type == Types.TYPE_F64
+						scalar = IR.ScalarFormat.Floating(IR.Floating())
+					var format: IR.FormatType = IR.PlainFormat(scalar)
+					if payload != Types.NO_TYPE
+						format = IR.FormatType.OptionalFormat(IR.OptionalFormat(scalar))
 					instructions .= append(IR.StringFormat(i, node.left, format))
 			Parser.RangeBinding
 				instructions .= append(IR.Copy(i, node.left))

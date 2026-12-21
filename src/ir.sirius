@@ -92,9 +92,22 @@ export rec Floating()
 
 export let OutputType = Integer | Boolean | Text | Floating
 
-export rec OptionalInteger()
+export let ScalarFormat = Integer | Boolean | Floating
 
-export let FormatType = Integer | Boolean | OptionalInteger | Floating
+export rec PlainFormat(scalar: ScalarFormat)
+
+export rec OptionalFormat(payload: ScalarFormat)
+
+export let FormatType = PlainFormat | OptionalFormat
+
+export def scalar_format_type(format: ScalarFormat) -> i64
+	match format
+		Integer
+			return Types.TYPE_I64
+		Boolean
+			return Types.TYPE_BOOL
+		Floating
+			return Types.TYPE_F64
 
 export rec Output(input: i64, type: OutputType, stderr: bool)
 

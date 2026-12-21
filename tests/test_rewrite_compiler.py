@@ -247,6 +247,7 @@ def main() -> None:
 			'print("x".slice(0, 1, 2))\n\treturn 0', 'print("x".ends_with())\n\treturn 0',
 			'print("x".starts_with("x", "y"))\n\treturn 0', 'print("x".unknown("x"))\n\treturn 0']
 		invalid += ['print(str())\n\treturn 0', 'print(str(1, 2))\n\treturn 0',
+			'print(str(string?("x")))\n\treturn 0', 'print(f"${Optional[i64]?(i64?(1))}")\n\treturn 0',
 			'eprint()\n\treturn 0', 'eprint(1, 2)\n\treturn 0']
 		io_cases = [
 			('eprint(42)\n\teprint(-9223372036854775807 - 1)\n\teprint(true)\n\teprint(false)\n\teprint("é\\0x")\n\tprint("ok")\n\treturn 0', b'ok\n', '42\n-9223372036854775808\ntrue\nfalse\né\0x\n'.encode()),
@@ -264,6 +265,7 @@ def main() -> None:
 			('var text = "old"\n\tlet saved = text\n\tfor i in 0..4\n\t\ttext = f"${text}${i}"\n\tprint(saved)\n\tprint(text)\n\treturn 0', b'old\nold0123\n', b''),
 			('print(f"${-9223372036854775807 - 1}:${9223372036854775807}")\n\tprint(f"${"\\0".byte_at(0)}:${"".byte_at(0)}")\n\treturn 0', b'-9223372036854775808:9223372036854775807\nSome(0):None\n', b''),
 			('print(str(true))\n\tprint(str(false))\n\tprint(str("é\\0"))\n\tprint(str("abc".find("b")))\n\tprint(str("abc".find("z")))\n\treturn 0', 'true\nfalse\né\0\nSome(1)\nNone\n'.encode(), b''),
+			('var text = str(f64?(-0.0))\n\tlet saved = text\n\tfor i in 0..3\n\t\ttext = f"${bool?(i == 1)}:${f64?(0.5)}:${f64?()}"\n\tprint(saved)\n\tprint(text)\n\treturn 0', b'Some(-0)\nSome(false):Some(0.5):None\n', b''),
 			('print(f"${false and 1 / 0 == 0}:${true or 1 / 0 == 0}")\n\tprint(true or len(f"${1 / 0}") == 0)\n\treturn 0', b'false:true\ntrue\n', b''),
 			('print(f"${"abc".find("a") or 1 / 0}".starts_with("0"))\n\tprint(len(f"a${2}b"))\n\treturn 0', b'true\n3\n', b''),
 			('let text = f"${true}"\n\teprint(f"value=${text}")\n\ttext == "true" else return 1\n\treturn 0', b'', b'value=true\n'),

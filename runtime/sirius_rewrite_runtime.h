@@ -482,6 +482,8 @@ bool s_string_starts_with(const S_String *s, const S_String *prefix);
 bool s_string_ends_with(const S_String *s, const S_String *suffix);
 S_String *s_string_from_i64(int64_t value);
 S_String *s_string_from_f64(double value);
+S_String *s_string_from_some_i64(int64_t value);
+S_String *s_string_from_some_f64(double value);
 S_String *s_string_join(const S_String *separator, const S_Array *parts);
 /* Take ownership of arguments passed by the Sirius C emitter. */
 S_Optional_i64 s_string_byte_at_take(S_String *s, int64_t index);

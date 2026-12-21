@@ -2500,8 +2500,10 @@ def check_bodies(parsed: Parser.State, initial_table: Types.TypeTable, declarati
 					error = "str(enum) requires an explicit conversion"
 				elif Types.is_record(type_table, source) or Types.is_row_collection(type_table, source) or Types.is_dict(type_table, source)
 					error = "str(aggregate) is not yet supported"
-				elif Types.is_optional(type_table, source) and source != optional
-					error = "str(Optional[T]) is currently supported only for i64"
+				elif Types.is_optional(type_table, source)
+					let payload = Types.optional_payload(type_table, source)
+					if payload != Types.TYPE_I64 and payload != Types.TYPE_BOOL and payload != Types.TYPE_F64
+						error = "str(Optional[T]) is currently supported only for i64, bool and f64"
 			Parser.Add
 				let left = types[!node.left - node_base]
 				let right = types[!node.right - node_base]
