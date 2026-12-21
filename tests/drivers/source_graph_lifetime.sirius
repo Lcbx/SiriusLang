@@ -27,8 +27,8 @@ def shared(root: string) -> i64
 			return 3
 	return report(raw)
 
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	if len(args) != 3
 		return 4
 	if args[!2] == "shared"

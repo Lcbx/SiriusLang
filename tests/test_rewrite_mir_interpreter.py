@@ -888,7 +888,7 @@ int main(void) { printf("%zu\\n", SIZE_MAX); return 0; }
     source = root / 'capacity-boundaries.sirius'
     generated = root / 'capacity-boundaries.c'
     binary = executable_path(root / 'capacity-boundaries')
-    source.write_text(declarations + 'def main() -> i64\n\tlet args = arguments()\n' + ''.join(branches) + '\treturn 1\n', encoding='utf-8')
+    source.write_text(declarations + 'def main(cli_args) -> i64\n\tlet args = cli_args\n' + ''.join(branches) + '\treturn 1\n', encoding='utf-8')
     compiled = run([compiler, source, generated])
     assert compiled.returncode == 0, compiled.stderr
     compile_rewrite_c(cache.cc, generated, binary, runtime)
@@ -907,8 +907,8 @@ def check_find_boundaries(root, compiler, cache, runtime):
     generated = root / 'find-boundaries.c'
     binary = executable_path(root / 'find-boundaries')
     haystack_path, needle_path = root / 'haystack.txt', root / 'needle.txt'
-    source.write_text('''def main() -> i64
-\tlet args = arguments()
+    source.write_text('''def main(cli_args) -> i64
+\tlet args = cli_args
 \tlet haystack = read_text(args[!1]) else return 2
 \tlet needle = read_text(args[!2]) else return 3
 \tprint(haystack.find(needle) or -1)
@@ -981,8 +981,7 @@ def main():
             assert not interpreted.stdout, (name, interpreted.stdout)
         # Program arguments propagate through calls, and I/O results and bytes
         # agree with native execution, including missing files and empty text.
-        source.write_text('''def execute_io() -> i64
-\tlet args = arguments()
+        source.write_text('''def execute_io(args: Array[string]) -> i64
 \tprint(len(args))
 \tprint(args[!3])
 \tprint(args[!4])
@@ -992,8 +991,8 @@ def main():
 \tprint(read_text(args[!5]) or "missing")
 \tprint(write_text(args[!5], text))
 \treturn 0
-def main() -> i64
-\treturn execute_io()
+def main(cli_args) -> i64
+\treturn execute_io(cli_args)
 ''', encoding='utf-8')
         input_path = root / 'input file.txt'
         output_path = root / 'output file.txt'
@@ -1012,10 +1011,13 @@ def main() -> i64
             assert interpreted_bytes == output_path.read_bytes() == contents
         # argv[0] identifies the source or entry, and the separator is optional
         # when there are no program arguments.
-        source.write_text('def main() -> i64\n\tprint(arguments()[!0])\n\treturn 0\n', encoding='utf-8')
+        source.write_text('def main(cli_args) -> i64\n\tprint(cli_args[!0])\n\treturn 0\n', encoding='utf-8')
         for extra in ([], ['--']):
             result = run([compiler, '--interpret', source, *extra])
             assert result.returncode == 0 and result.stdout.strip().decode('utf-8') == str(source), result
+        source.write_text('def main(argv: Array[string]) -> i64\n\tvar copy = argv\n\tcopy[!1] = "changed"\n\tprint(argv[!1])\n\tprint(copy[!1])\n\treturn 0\n', encoding='utf-8')
+        result = run([compiler, '--interpret', source, '--', 'original'])
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'original\nchanged\n', b''), result
         unintended_output = root / 'must-not-be-generated.c'
         invalid_args = run([compiler, '--interpret', source, unintended_output])
         assert invalid_args.returncode == 2 and b'usage:' in invalid_args.stderr and not unintended_output.exists(), invalid_args
@@ -1055,7 +1057,7 @@ def main() -> i64
                 (modules / (module + '.sirius')).write_text(text, encoding='utf-8')
             result = run([compiler, '--interpret-modules', modules, 'Main'])
             assert result.returncode == 1 and diagnostic.encode() in result.stderr and not result.stdout, (name, result)
-        (modules / 'Main.sirius').write_text('def main() -> i64\n\tlet args = arguments()\n\tprint(args[!0])\n\tprint(args[!1])\n\treturn 0\n', encoding='utf-8')
+        (modules / 'Main.sirius').write_text('def main(cli_args) -> i64\n\tlet args = cli_args\n\tprint(args[!0])\n\tprint(args[!1])\n\treturn 0\n', encoding='utf-8')
         result = run([compiler, '--interpret-modules', modules, 'Main', '--', 'module argument'])
         assert result.returncode == 0 and normalize_newlines(result.stdout) == b'Main\nmodule argument\n', result
         (modules / 'Main.sirius').write_text('def main() -> i64\n\tprint("${marker}")\n\treturn 0\n', encoding='utf-8')

@@ -58,10 +58,10 @@ def joined(a: Array[i64], i: i64, bypass: bool) -> i64
 		if i >= len(a)
 			return -1
 	return a[!i]
-def main() -> i64
+def main(cli_args) -> i64
 	let a = Columns([3, 4], [5], ["a"])
-	if len(arguments()) > 1
-		let case = arguments()[!1]
+	if len(cli_args) > 1
+		let case = cli_args[!1]
 		if case == "mismatch"
 			return mismatch(a, 1)
 		if case == "reassigned"

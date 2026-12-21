@@ -1,6 +1,6 @@
 # Standalone filesystem walker; run with a single directory argument.
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	len(args) == 2 else return 2
 	let root = args[!1]
 	let names = list_dir(root) else return 2

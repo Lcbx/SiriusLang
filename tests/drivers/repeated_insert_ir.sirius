@@ -14,7 +14,7 @@ def module(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTabl
 def output_value(code: Array[IR.Instruction], dictionary: i64, key: string) -> Array[IR.Instruction]
 	return code.append(IR.StringConstant(3, key)).append(IR.DictRead(4, dictionary, 3, false)).append(IR.Output(4, IR.Text(), false))
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let t = Types.TYPE_STRING
 	let i = Types.TYPE_I64
 	let d = Types.intern_dict(Types.runtime_types(), t, t)
@@ -69,7 +69,7 @@ def main() -> i64
 	let baseline = Emit.emit_conservative(raw)
 	let taken = Emit.emit_conservative(optimized)
 	let reuse = Emit.emit_reuse(optimized)
-	let args = arguments()
+	let args = cli_args
 	if baseline.error != "" or taken.error != "" or reuse.error != ""
 		print(baseline.error)
 		print(taken.error)

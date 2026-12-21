@@ -196,8 +196,8 @@ def branch_float(a: Array[f64]) -> Array[f64]
 			b[!i] -= 0.5
 	return b
 
-def main() -> i64
-	let args = arguments()
+def main(cli_args) -> i64
+	let args = cli_args
 	if len(args) > 1
 		if args[!1] == "shifted"
 			return shifted([3, 4])
@@ -303,8 +303,8 @@ def shifted(a: SoA[Row]) -> i64
 		total += a.a[!i + 1]
 	return total
 
-def main() -> i64
-	if len(arguments()) > 1
+def main(cli_args) -> i64
+	if len(cli_args) > 1
 		return shifted(SoA[Row]().append(Row(1, 2.0, 3.0)))
 	var a = SoA[Row]().append(Row(1, 2.0, 3.0)).append(Row(4, 5.0, 6.0))
 	let saved = a.b

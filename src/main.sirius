@@ -43,8 +43,8 @@ def interpreted_arguments(args: Array[string], entry: i64) -> Array[string]
 			result .= append(args[!i])
 	return result
 
-def main() -> i64
-	var args = arguments()
+def main(cli_args: Array[string]) -> i64
+	var args = cli_args
 	let strict_warnings = len(args) > 1 and args[!1] == "--warnings-as-errors"
 	if strict_warnings
 		let original = args

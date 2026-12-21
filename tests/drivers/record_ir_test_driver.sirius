@@ -5,7 +5,7 @@ import types alias Types
 def program(instructions: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable) -> IR.Module
 	return IR.plain_module([IR.owned_function("main", IR.plain_program(instructions, len(types), "", 0), [], Types.TYPE_I64, types)], 0, table, "", 0)
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let initial = Types.runtime_types()
 	let wide = Types.intern_record(initial, [Types.RecordField("z", Types.TYPE_I64), Types.RecordField("a", Types.TYPE_STRING)])
 	let same = Types.intern_record(wide.table, [Types.RecordField("a", Types.TYPE_STRING), Types.RecordField("z", Types.TYPE_I64)])
@@ -117,7 +117,7 @@ def main() -> i64
 	let invalid_state = program([IR.Constant(0, 7), IR.MakeRecord(1, state.id, [0], IR.NoTransfer()), IR.Return(0)], [integer, state.id], state_table)
 	if Layout.verify_module(invalid_state) != "main: slot type mismatch"
 		return 35
-	let args = arguments()
+	let args = cli_args
 	if len(args) == 2 and args[!1] == "--trap"
 		let caller = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "owned"), IR.MakeRecord(1, small.id, [0], IR.NoTransfer()), IR.Call(2, 1, [1], IR.NoTransfer()), IR.Return(2)], 3, "", 0), [], integer, [string, small.id, integer])
 		let callee = IR.owned_function("fail", IR.plain_program([IR.Constant(1, 1), IR.Constant(2, 0), IR.Divide(3, 1, 2), IR.Return(3)], 4, "", 0), [small.id], integer, [small.id, integer, integer, integer])

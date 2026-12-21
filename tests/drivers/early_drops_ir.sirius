@@ -6,7 +6,7 @@ import emit_c alias Emit
 
 # A high-bit slot is live around a loop; a different high-word slot is
 # used twice by one instruction and dies once. MoveInit consumes its input.
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	var types = [Types.TYPE_I64, Types.TYPE_I64, Types.TYPE_I64, Types.TYPE_I64, Types.TYPE_BOOL]
 	for slot in 5..63
 		types = types.append(Types.NO_TYPE)
@@ -38,7 +38,7 @@ def main() -> i64
 				continue
 	if drops63 != 1 or drops64 != 1 or drops65 != 3
 		return 4
-	let args = arguments()
+	let args = cli_args
 	let result = Emit.emit_early_drops(raw)
 	if result.error != "" or not write_text(args[!1], result.code)
 		return 5

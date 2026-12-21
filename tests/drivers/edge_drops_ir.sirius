@@ -6,7 +6,7 @@ import emit_c alias Emit
 
 # The unused parameter is released on entry, not on the loop's backedge
 # to original instruction zero. A second parameter is live around the loop.
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let i = Types.TYPE_I64
 	let t = Types.TYPE_STRING
 	let b = Types.TYPE_BOOL
@@ -35,7 +35,7 @@ def main() -> i64
 			print(j)
 			return 4
 	let result = Emit.emit_early_drops(raw)
-	let args = arguments()
+	let args = cli_args
 	if result.error != "" or not write_text(args[!1], result.code)
 		return 5
 	return 0

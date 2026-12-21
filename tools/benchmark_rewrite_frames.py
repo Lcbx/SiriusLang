@@ -21,7 +21,7 @@ from project_paths import executable_path
 from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, SOURCE
 
 FUNCTION = re.compile(r'^static inline [^\n]+?\bf(\d+)\([^\n]*\) \{\n', re.M)
-MAIN = re.compile(r'^int main\(int argc, char \*\*argv\) \{.*\}\n?$', re.M)
+MAIN = re.compile(r'^int main\(int argc, char \*\*argv\) \{[\s\S]*\}\n?\Z', re.M)
 DECL = re.compile(r'^([^\n]+?)\b([vf]|[dsab]|[rou]\d+)\[(\d+)\]( = \{0\})?; \(void\)\2;\n', re.M)
 MIR_FUNCTION = re.compile(r'^S_MIR_FUNCTION\((\d+)\)\n')
 BORROW_DECL = re.compile(r'^([^\n]+?)\b(borrowed\d+); \(void\)&\2;\n', re.M)
@@ -148,9 +148,10 @@ def instrument(code, sample_every):
                       *rewritten])
     # Keep the generated main unchanged apart from normal-exit reporting.
     tail = main[0]
-    tail = re.sub(r'return \(int\)signed_value\((f\d+\(\))\);',
-                  r'int frame_status = (int)signed_value(\1); frame_report(); return frame_status;', tail)
-    if tail == main[0]:
+    tail, replacements = re.subn(
+        r'return \(int\)signed_value\((f\d+\((?:s_arguments\(\))?\)|result)\);',
+        r'int frame_status = (int)signed_value(\1); frame_report(); return frame_status;', tail)
+    if replacements != 1:
         raise ValueError('unrecognized generated main')
     parts.append(tail + code[main.end():])
     # C11 wall-clock timing, deliberately separate from plain runtime timing.

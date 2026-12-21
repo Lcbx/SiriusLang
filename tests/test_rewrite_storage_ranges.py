@@ -50,10 +50,10 @@ def shrunk(a: Box) -> i64
 		print(i)
 		total += b.columns.x[!i]
 	return total
-def main() -> i64
+def main(cli_args) -> i64
 	let a = Box(Columns([3, 4], [9], [1.5, 2.5]), SoA[Row]().append(Row(1, 2)).append(Row(4, 8)))
-	if len(arguments()) > 1
-		if arguments()[!1] == "unrelated"
+	if len(cli_args) > 1
+		if cli_args[!1] == "unrelated"
 			return unrelated(a)
 		return shrunk(a)
 	let b = inc(a)

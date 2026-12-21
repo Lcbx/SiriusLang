@@ -350,7 +350,7 @@ python tools/generate_bootstrap.py --check
 python tests/test_rewrite_bootstrap.py
 ```
 
-Regenerate the seed (omit `--check`) after compiler source changes. The compiler and its generated programs use `arguments()`, `read_text(string)` and `write_text(string, string)` for command-line arguments and text I/O. See [runtime contracts](../runtime/README.md) for ownership and byte-oriented behavior.
+Regenerate the seed (omit `--check`) after compiler source changes. The compiler and its generated programs receive command-line arguments through `main` and use `read_text(string)` and `write_text(string, string)` for text I/O. See [runtime contracts](../runtime/README.md) for ownership and byte-oriented behavior.
 
 The fixed point has been verified on Linux with Clang and GCC and on Windows with MinGW GCC. The prior compiler-process credit-audit regression run passed all 61 then-existing scripts on Linux/Clang. The subsequent recursive heap-edge scanner was verified with focused ownership tests and a sampled audited Clang fixed point. Exact physical-root reconciliation has since passed focused four-mode tests and a sampled audited Clang self-hosting fixed point. Do not treat historical test counts as a fresh full-suite result.
 

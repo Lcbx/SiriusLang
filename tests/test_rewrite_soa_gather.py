@@ -37,10 +37,10 @@ def optional(p: Box, i: i64) -> Optional[Row]
 	return p.rows[?i]
 def optional_one(p: SoA[One], i: i64) -> Optional[One]
 	return p[?i]
-def main() -> i64
+def main(cli_args) -> i64
 	var box = Box(make())
-	if len(arguments()) > 1
-		let which = arguments()[!1]
+	if len(cli_args) > 1
+		let which = cli_args[!1]
 		if which == "positive"
 			print(gather(box, 2).a)
 		elif which == "negative"

@@ -5,7 +5,7 @@ import emit_c alias Emit
 
 # Deliberately sparse logical IDs, including holes across bitset word boundaries.
 # Each physical storage class has a known count independent of source lowering.
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let base = Types.runtime_types()
 	let first_dict = Types.intern_dict(base, Types.TYPE_I64, Types.TYPE_STRING)
 	let second_dict = Types.intern_dict(first_dict.table, Types.TYPE_STRING, Types.TYPE_I64)
@@ -44,7 +44,7 @@ def main() -> i64
 	if emitted.error != ""
 		eprint(emitted.error)
 		return 1
-	let args = arguments()
+	let args = cli_args
 	if not write_text(args[!1], emitted.code)
 		return 2
 	let reused = Emit.emit_reuse(module)

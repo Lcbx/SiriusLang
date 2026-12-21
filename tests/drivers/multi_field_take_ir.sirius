@@ -29,7 +29,7 @@ def loan_group(code: Array[IR.Instruction], types: Array[i64], parameters: Array
 		return false
 	return len(prepared.layout.bounds[!0].field_takes) == wanted
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let t = Types.TYPE_STRING
 	let i = Types.TYPE_I64
 	let b = Types.TYPE_BOOL
@@ -81,6 +81,6 @@ def main() -> i64
 	if emitted.error != ""
 		print(emitted.error)
 		return 6
-	if not write_text(arguments()[!1], emitted.code)
+	if not write_text(cli_args[!1], emitted.code)
 		return 7
 	return 0

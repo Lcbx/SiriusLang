@@ -74,7 +74,7 @@ def read(box: Box, n: i64) -> i64
 def forward(value: string) -> string
 	return value
 
-def main() -> i64
+def main(cli_args) -> i64
 	let a = same()
 	let b = forward("a\0b")
 	let c = "a\0c"
@@ -97,7 +97,7 @@ def main() -> i64
 	print(a.starts_with("a\0"))
 	print(a.ends_with("\0b"))
 	print(f"${a}${c}")
-	let path = arguments()[!1]
+	let path = cli_args[!1]
 	print(write_text(path, b))
 	print(read_text(path) or "missing")
 	return 0

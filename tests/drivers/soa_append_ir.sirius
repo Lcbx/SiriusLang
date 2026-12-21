@@ -9,7 +9,7 @@ def module(table: Types.TypeTable, code: Array[IR.Instruction], types: Array[i64
 	let f = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([f], 0, table, "", 0)
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let source = "rec Row(a: i64, b: string)\ndef build(n: i64) -> SoA[Row]\n\tvar a = SoA[Row]()\n\tfor j in 0..n\n\t\ta = a.append(Row(j, str(j)))\n\treturn a\ndef main() -> i64\n\treturn 0\n"
 	let raw = Lower.lower(source)
 	if raw.error != "" or Layout.verify_module(raw) != ""
@@ -87,7 +87,7 @@ def main() -> i64
 	# length reads, not skip the checks and enter the raw aggregate store.
 	var code = mismatch.append(IR.Jump(5)).append(IR.MakeRecord(4, soa.id, [2, 3], IR.TransferPositions([0, 1]))).append(IR.Return(0))
 	var checks = 1
-	let args = arguments()
+	let args = cli_args
 	if len(args) > 2
 		# Replace the length-defining column. A conditional branch targets
 		# the replacement, with a different diagnostic on the other edge.

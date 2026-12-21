@@ -339,7 +339,9 @@ export def verify_module_signatures(module: IR.Module, check_types: bool) -> str
 	if not Types.in_bounds(module.entry, len(module.functions))
 		return "invalid entry function"
 	let entry = module.functions[!module.entry]
-	if len(entry.parameters) != 0 or entry.result != Types.TYPE_I64
+	if len(entry.parameters) > 1 or entry.result != Types.TYPE_I64
+		return "invalid entry signature"
+	if len(entry.parameters) == 1 and entry.parameters[!0] != Types.find_array(module.type_table, Types.TYPE_STRING)
 		return "invalid entry signature"
 	# verify_types establishes runtime admissibility for every descriptor:
 	# the currently supported kinds refer only to validated earlier IDs.

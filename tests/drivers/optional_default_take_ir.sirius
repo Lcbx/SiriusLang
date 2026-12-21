@@ -15,7 +15,7 @@ def count(module: IR.Module) -> i64
 			takes += 1
 	return takes
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let t = Types.TYPE_STRING
 	let i = Types.TYPE_I64
 	let o = Types.intern_optional(Types.runtime_types(), t)
@@ -69,11 +69,11 @@ def main() -> i64
 		print(count(loan_optimized))
 		return 7
 	let emitted = Emit.emit(raw)
-	if emitted.error != "" or not write_text(arguments()[!1], emitted.code)
+	if emitted.error != "" or not write_text(cli_args[!1], emitted.code)
 		print(emitted.error)
 		return 8
 	let reused = Emit.emit_reuse(raw)
-	if reused.error != "" or not write_text(arguments()[!2], reused.code)
+	if reused.error != "" or not write_text(cli_args[!2], reused.code)
 		print(reused.error)
 		return 9
 	print("PASS optional default MIR takes")

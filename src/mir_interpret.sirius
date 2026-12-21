@@ -1077,7 +1077,10 @@ export def execute(input: IR.Module, arguments: Array[string]) -> Result
 	var program_args = empty_array()
 	for argument in arguments
 		program_args = array_append(program_args, scalar_value(Scalar(0, 0.0, argument)))
-	let evaluated = interpret_function(module, module.entry, [], program_args, 0)
+	var entry_args = Array[Value]()
+	if len(module.functions[!module.entry].parameters) == 1
+		entry_args .= append(program_args)
+	let evaluated = interpret_function(module, module.entry, entry_args, program_args, 0)
 	if evaluated.error != ""
 		return Result(0, evaluated.error)
 	return Result(node(evaluated.value, 0).scalar.integer, "")

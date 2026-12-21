@@ -27,11 +27,11 @@ def main():
         build_runtime(cache.cc, audited, '-DSIRIUS_ARC_AUDIT')
         source.write_text('''def read(path)
 	return read_text(path)
-def args()
-	return arguments()
-def main() -> i64
-	let a = args()
-	var b = arguments()
+def args(value: Array[string]) -> Array[string]
+	return value
+def main(cli_args) -> i64
+	let a = args(cli_args)
+	var b = cli_args
 	b[!1] = "changed"
 	print(len(a))
 	print(a[!2])
@@ -66,10 +66,43 @@ def main() -> i64
         original.unlink()
         result = run(cmd)
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (7, b'5\n\nchanged\n', b''), result
+        # Both inferred and annotated entry parameters are ordinary immutable
+        # array values. Exercise an unused parameter and a retained snapshot as
+        # well as the no-parameter entry under the exact ARC root audit.
+        for signature, body in [
+            ('main()', 'return 0'),
+            ('main(argv)', 'return 0'),
+            ('main(argv)', 'print(argv[!1])\n\treturn 0'),
+            ('main(argv: Array[string])', 'var copy = argv\n\tcopy[!1] = "changed"\n\tprint(argv[!1])\n\tprint(copy[!1])\n\treturn 0'),
+        ]:
+            source.write_text(f'def {signature} -> i64\n\t{body}\n', encoding='utf-8')
+            compiled = run([str(compiler), str(source), str(generated)])
+            assert compiled.returncode == 0, (signature, compiled.stderr)
+            compile_rewrite_c(cache.cc, generated, binary, audited)
+            checked = run([str(binary), 'original'])
+            expected = (b'original\nchanged\n' if 'var copy' in body else
+                        b'original\n' if 'print' in body else b'')
+            assert (checked.returncode, normalize_newlines(checked.stdout), checked.stderr) == (0, expected, b''), (signature, checked)
         # Linking without the runtime must fail.
         wrong = run([cache.cc, *C_FLAGS, '-Wno-unused-function', '-I', str(RUNTIME), str(generated), *link_flags(cache.cc), '-o', str(binary)])
         assert wrong.returncode != 0 and b's_rewrite_init' in wrong.stderr, wrong
-        for expression in ['arguments(1)', 'read_text()', 'read_text(1)', 'read_text("a", "b")',
+        for signature, body in [
+            ('main(a: i64)', 'return 0'),
+            ('main(a: Array[i64])', 'return 0'),
+            ('main(a, b)', 'return 0'),
+            ('main(a)', 'a = []\n\treturn 0'),
+        ]:
+            source.write_text(f'def {signature} -> i64\n\t{body}\n', encoding='utf-8')
+            generated.unlink(missing_ok=True)
+            rejected = run([str(compiler), str(source), str(generated)])
+            assert rejected.returncode == 1 and not generated.exists(), (signature, rejected)
+        source.write_text('def arguments() -> i64\n\treturn 17\ndef main() -> i64\n\tprint(arguments())\n\treturn 0\n', encoding='utf-8')
+        compiled = run([str(compiler), str(source), str(generated)])
+        assert compiled.returncode == 0, compiled.stderr
+        compile_rewrite_c(cache.cc, generated, binary, audited)
+        result = run([str(binary)])
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, b'17\n', b''), result
+        for expression in ['arguments()', 'arguments(1)', 'read_text()', 'read_text(1)', 'read_text("a", "b")',
                            'write_text("a")', 'write_text("a", 1)', 'write_text(1, "a")', 'write_text("a", "b", "c")']:
             source.write_text(f'def main() -> i64\n\tlet result = {expression}\n\treturn 0\n')
             generated.unlink(missing_ok=True)
@@ -102,8 +135,7 @@ def main() -> i64
         unicode_root.mkdir()
         unicode_source = unicode_root / 'Main.sirius'
         unicode_c = unicode_root / 'generated-é.c'
-        unicode_source.write_text('''def main() -> i64
-	let a = arguments()
+        unicode_source.write_text('''def main(a: Array[string]) -> i64
 	print(len(a))
 	print(a[!1])
 	print(a[!2])
@@ -134,7 +166,7 @@ def main() -> i64
         assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
             0, expected, b''), result
         assert output_path.read_bytes() == input_path.read_bytes()
-    print('PASS rewrite I/O: argv snapshots, Unicode Windows arguments/paths, binary text and empty files, failures, early exit, 8 invalid calls, ABI isolation, native lexer and typed IR drivers; ARC audited', flush=True)
+    print('PASS rewrite I/O: entry signatures, argv snapshots, Unicode Windows arguments/paths, binary text and empty files, failures, invalid calls, ABI isolation, native lexer and typed IR drivers; ARC audited', flush=True)
 
 
 if __name__ == '__main__':

@@ -64,8 +64,8 @@ def separated(a: Array[i64], b: Array[i64]) -> i64
 	print(99)
 	let q = t * 2 + 1
 	return len(q)
-def main() -> i64
-	let args = arguments()
+def main(cli_args) -> i64
+	let args = cli_args
 	if len(args) > 1
 		if args[!1] == "effect"
 			return effect([1, 2], [3, 4, 5])

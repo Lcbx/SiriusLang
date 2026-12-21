@@ -1,8 +1,8 @@
 import parser alias Parser
 import modules alias Modules
 
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	if len(args) != 3
 		return 99
 	let graph = Modules.load(args[!1], args[!2])

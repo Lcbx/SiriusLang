@@ -26,10 +26,10 @@ def scatter(p: Box, i: i64, row: Row) -> Box
 	var q = p
 	q.rows[!i] = row
 	return q
-def main() -> i64
+def main(cli_args) -> i64
 	var box = Box(make())
-	if len(arguments()) > 1
-		let which = arguments()[!1]
+	if len(cli_args) > 1
+		let which = cli_args[!1]
 		if which == "positive"
 			box.rows[!2] = item()
 		elif which == "negative"

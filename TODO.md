@@ -198,7 +198,7 @@ written in Sirius itself: regenerate the seed after each.
   error, a type error in an inactive branch accepted, a late registration
   freeze error.
 - [ ] C5, context rules, limits and diagnostics: infer compile-evaluability
-  transitively (no `arguments()`, file I/O or `extern C` call) with the
+  transitively (no file I/O or `extern C` call) with the
   first-call-in-chain error at the point of use (rule 22), reusing the
   concurrency M1 `is_effectful` predicate for impure calls. Enforce that
   `compiler_arguments()` appears only in module-level code (rule 21). Add the

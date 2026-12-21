@@ -19,7 +19,7 @@ def count(m: IR.Module, take: bool) -> i64
 				let unused = 0
 	return n
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let s = Types.TYPE_STRING
 	let i = Types.TYPE_I64
 	let numeric = Types.intern_record(Types.runtime_types(), [Types.RecordField("n", i)])
@@ -62,7 +62,7 @@ def main() -> i64
 		return 9
 	let emitted = Emit.emit(raw)
 	let reused = Emit.emit_reuse(raw)
-	if emitted.error != "" or reused.error != "" or not write_text(arguments()[!1], emitted.code) or not write_text(arguments()[!2], reused.code)
+	if emitted.error != "" or reused.error != "" or not write_text(cli_args[!1], emitted.code) or not write_text(cli_args[!2], reused.code)
 		print(emitted.error)
 		print(reused.error)
 		return 10

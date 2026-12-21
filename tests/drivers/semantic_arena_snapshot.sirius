@@ -13,8 +13,8 @@ def fingerprint(nodes: Array[Parser.Node]) -> i64
 		digest = digest * 31 + item.scope
 	return digest
 
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	if len(args) != 2
 		return 2
 	let source = read_text(args[!1]) else return 2

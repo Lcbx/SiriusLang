@@ -41,7 +41,7 @@ structural equality, optional construction/default/unwrap and scalar formatting,
 union construction/index/matching and payload projection, string operations
 including byte lookup, substring search and joining string arrays,
 control flow, direct/recursive and indirect calls, arguments, text file I/O, output and traps.
-`arguments()[!0]` is the source path for single-file interpretation and the
+The first entry argument is the source path for single-file interpretation and the
 entry name for module interpretation; subsequent elements follow `--`.
 It is not a general-purpose
 REPL and does not change ordinary native C compilation.
@@ -293,8 +293,7 @@ Generated C is deterministic, and managed values retain ARC and CoW semantics.
 See [`tests/test_rewrite_generics.py`](../tests/test_rewrite_generics.py) and
 [`tests/test_rewrite_inferred_generics.py`](../tests/test_rewrite_inferred_generics.py).
 The standalone semantic interface uses the same concrete result resolver.
-`main` requires
-`main() -> i64`. Generic specialization in the two-argument single-file CLI,
+`main` has the entry signature described below. Generic specialization in the two-argument single-file CLI,
 source-to-source re-exports and some constructor/type forms remain deferred.
 Modules must form an acyclic graph. See
 [`tests/test_rewrite_modules.py`](../tests/test_rewrite_modules.py),
@@ -310,7 +309,8 @@ byte offsets. Test with `python tests/test_rewrite_lexer.py`.
 For paired native lexer timings run `python tools/benchmark_rewrite_lexer.py`;
 this does not measure end-to-end compilation.
 
-The current compiler requires one entry `def main() -> i64`. Function bodies accept integer
+The current compiler requires one entry `def main() -> i64`, `def main(args) -> i64`,
+or `def main(args: Array[string]) -> i64`. Function bodies accept integer
 expressions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `<<`, `>>`, unary `-`, and parentheses), `let` and `var`
 bindings, assignments (`=`, `+=`, `-=`, `*=`, `/=`), integer `print`,
 `if`/`elif`/`else`, `while`, early `return`,
@@ -635,7 +635,7 @@ argument or transfer an eligible dead argument, at most once per slot. The
 callee initializes its parameter slots directly. Call results transfer
 ownership to the caller. Duplicate declarations, invalid arguments and mismatched
 returns fail during checking.
-`main` must remain `main() -> i64`; definitions of the builtins `len`, `str`,
+Definitions of the builtins `len`, `str`,
 `print` and `eprint` are reserved. Calls are currently expressions; standalone
 call statements are not yet supported. Checked IR carries a shared `Types.TypeTable`:
 type IDs index canonical descriptors, and an `Optional` descriptor contains its
@@ -852,8 +852,8 @@ regressions, see the [testing guide](TESTING.md#focused-suites-by-affected-area)
 
 ## Program arguments and file I/O
 
-`arguments()` returns an `Array[string]` containing the executable name at
-index zero and the supplied arguments thereafter. It is an ordinary value: local
+An entry parameter receives an `Array[string]` containing the executable name at
+index zero and the supplied arguments thereafter. It is an ordinary immutable parameter: local
 updates preserve other snapshots. The interpreter supplies a source path or module
 entry at index zero instead, as described above.
 
@@ -862,7 +862,7 @@ read includes empty files, while a failed read returns `None`. The current runti
 reads bytes without validating UTF-8. `write_text(path, text)` takes two strings,
 creates or replaces the file and returns `bool` for success. It writes the
 string's bytes, including embedded NULs; paths containing NUL are rejected.
-File operations and process-argument reads are excluded from function values and
+File operations are excluded from function values and
 scalar maps, including through their callees. See [`test_rewrite_io.py`](../tests/test_rewrite_io.py) for native
 arguments, byte preservation, failure cases and Windows Unicode paths.
 

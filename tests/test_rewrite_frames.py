@@ -124,6 +124,21 @@ def main():
                 pass
             else:
                 raise AssertionError('malformed cleanup range accepted')
+        # Both entry ABIs must retain their normal status and arguments after
+        # inserting the report: inferred borrowing and conservative ownership.
+        source.write_text('def main(argv: Array[string]) -> i64\n\tprint(len(argv))\n\treturn 7\n', encoding='utf-8')
+        for options, wrapper in [([], 'S_Array *args = s_arguments();'),
+                                 (['--conservative-ownership'], 's_arguments()));')]:
+            run_command([str(compiler), *options, str(source), str(generated)], capture_output=True, check=True, timeout=240)
+            code = generated.read_text(encoding='utf-8')
+            assert wrapper in code[code.index('int main('):], options
+            profile, rows = instrument(code, 1)
+            path.write_text(profile, encoding='utf-8')
+            compile_rewrite_c(cache.cc, path, binary, audited)
+            result = run_command([str(binary), 'argument'], capture_output=True, timeout=30)
+            assert result.returncode == 7 and normalize_newlines(result.stdout) == b'2\n', result
+            parse_counts(result.stderr, rows, 1)
+            assert rows[-1]['calls'] == rows[-1]['returns'] == 1, rows
     print('PASS frame measurement: exact recursive calls/returns, both return edges, inline records, scalar-only frames, ARC, sampling, sparse ranges and malformed layout rejection')
 
 

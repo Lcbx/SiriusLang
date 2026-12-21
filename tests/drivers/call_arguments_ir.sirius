@@ -5,8 +5,8 @@ import types alias Types
 import lower alias Lower
 
 # Inspect the actual source-lowered calls, not just hand-constructed MIR.
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	let source = read_text(args[!1]) else return 1
 	let raw = Lower.lower(source)
 	if Layout.verify_module(raw) != ""

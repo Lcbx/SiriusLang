@@ -11,7 +11,7 @@ def make_module(code: Array[IR.Instruction], types: Array[i64], table: Types.Typ
 	let function = IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)
 	return IR.plain_module([function], 0, table, "", 0)
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let t = Types.TYPE_STRING
 	let i = Types.TYPE_I64
 	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("a", t), Types.RecordField("b", t), Types.RecordField("c", t)])
@@ -222,7 +222,7 @@ def main() -> i64
 	# Exercise all emit paths, including interval reuse. Explicit taking IR
 	# keeps projection transfers visible even if inferred borrowing could
 	# otherwise make a read-only projection a loan.
-	let args = arguments()
+	let args = cli_args
 	let baseline = Emit.emit_conservative(raw)
 	let taken = Emit.emit_conservative(optimized)
 	let reuse = Emit.emit_reuse(optimized)

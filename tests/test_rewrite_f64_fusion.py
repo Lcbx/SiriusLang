@@ -71,8 +71,8 @@ def literal(values):
 
 
 def fixture():
-    lines = [FUNCTIONS, '''def main() -> i64
-	let args = arguments()
+    lines = [FUNCTIONS, '''def main(cli_args) -> i64
+	let args = cli_args
 	if len(args) > 1
 		if args[!1] == "mismatch"
 			return len(affine([1.0,2.0], [3.0,4.0,5.0], 2.0))

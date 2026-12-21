@@ -120,7 +120,7 @@ def invalid_field_updates(table: Types.TypeTable, array: i64, dictionary: i64) -
 	let join = entry(outer.table, prefix.append(IR.Constant(5, 0)).append(IR.Branch(5, 8)).append(IR.Drop(4)).append(IR.FieldUpdate(4, [0, 0], IR.FieldAppend(), -1, 0, IR.NoTransfer())).append(IR.Return(0)), types)
 	return invalid(dropped) and invalid(join)
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let array = Types.find_array(Types.runtime_types(), Types.TYPE_I64)
 	let dict = Types.intern_dict(Types.runtime_types(), Types.TYPE_I64, Types.TYPE_I64)
 	let table = dict.table
@@ -252,7 +252,7 @@ def main() -> i64
 	let overwrite_c = Emit.emit_conservative(overwrite)
 	if overwrite_c.error != "" or Emit.emit_conservative(Ownership.elaborate_ownership(overwrite)).code != overwrite_c.code
 		return 28
-	let args = arguments()
+	let args = cli_args
 	if not write_text(args[!5], overwrite_c.code)
 		return 29
 	if not write_text(args[!4], return_c.code)

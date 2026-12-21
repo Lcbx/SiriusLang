@@ -1,7 +1,7 @@
 import lexer alias Lex
 
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	let source = read_text(args[!1]) or ""
 	var count = 0
 	for i in 0..20

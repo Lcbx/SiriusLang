@@ -31,8 +31,8 @@ def stats(name: string, module: IR.Module) -> i64
 	print(name + " functions=" + str(len(module.functions)) + " slots=" + str(slots) + " holes=" + str(holes) + " instructions=" + str(instructions) + " nops=" + str(nops) + " words=" + str(words) + " max_slots=" + str(max_slots))
 	return 0
 
-def main() -> i64
-	let args = arguments()
+def main(cli_args: Array[string]) -> i64
+	let args = cli_args
 	let raw = Lower.lower_graph(Modules.load(args[!1], "main"))
 	if stats("raw", raw) != 0
 		return 1

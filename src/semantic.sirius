@@ -200,7 +200,7 @@ export def prepare_constants(parsed: Parser.State, imported: Dict[string, i64]) 
 	for declaration in parsed.constants
 		let target = name(parsed, declaration.token)
 		result.error_line = parsed.tokens[!declaration.token].line
-		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text" or target == "main"
+		if (reserved.get(target) or false) or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "read_text" or target == "write_text" or target == "main"
 			return constant_error(result, "duplicate or reserved constant: " + target)
 		reserved .= insert(target, true)
 		let token = parsed.tokens[!declaration.value_token]
@@ -851,7 +851,7 @@ export def prepare_declarations_with_roots(parsed: Parser.State, initial_table: 
 	# canonical descriptors. A bare label call is valid only when unambiguous.
 	for enumeration in parsed.enums
 		let target = name(parsed, enumeration.token)
-		if (record_types.get(target) or Types.NO_TYPE) != Types.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		if (record_types.get(target) or Types.NO_TYPE) != Types.NO_TYPE or target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or (target == "Array" or target == "SoA") or target == "Dict" or target == "Optional" or (len(target) == 2 and target == "Fn") or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "read_text" or target == "write_text"
 			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types, sum_roots), "duplicate or reserved enum: " + target, parsed.tokens[!enumeration.token].line)
 		var labels = Array[string]()
 		for label in enumeration.labels
@@ -934,7 +934,7 @@ export def prepare_declarations_with_roots(parsed: Parser.State, initial_table: 
 				error = "duplicate record or enum: " + target
 			elif (enum_labels.get(target) or Types.NO_TYPE) != Types.NO_TYPE
 				error = "record name conflicts with enum label: " + target
-			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (len(target) == 2 and target == "Fn") or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+			elif target == "main" or target == "i64" or target == "f64" or target == "bool" or target == "string" or target == "Optional" or (len(target) == 2 and target == "Fn") or (target == "Array" or target == "SoA") or target == "Dict" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "read_text" or target == "write_text"
 				error = "reserved record name: " + target
 			if error != ""
 				return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types, sum_roots), error, parsed.tokens[!record.token].line)
@@ -971,7 +971,7 @@ export def prepare_declarations_with_roots(parsed: Parser.State, initial_table: 
 			error = "function name conflicts with type: " + target
 		elif (enum_labels.get(target) or Types.NO_TYPE) != Types.NO_TYPE
 			error = "function name conflicts with enum label: " + target
-		elif (len(target) == 2 and target == "Fn") or target == "i64" or target == "f64" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "arguments" or target == "read_text" or target == "write_text"
+		elif (len(target) == 2 and target == "Fn") or target == "i64" or target == "f64" or target == "len" or (len(target) == 13 and target == "map_intrinsic") or Types.intrinsic_named(target) != Types.InvalidIntrinsic() or target == "str" or target == "print" or target == "eprint" or target == "read_text" or target == "write_text"
 			error = "reserved builtin function: " + target
 		var patterns = Array[TypePattern]()
 		var parameters = Array[i64]()
@@ -1021,6 +1021,10 @@ export def prepare_declarations_with_roots(parsed: Parser.State, initial_table: 
 				type = resolved.type
 				if type == Types.NO_TYPE
 					error = "unknown type: " + name(parsed, token)
+			elif target == "main"
+				let interned = Types.intern_array(type_table, Types.TYPE_STRING)
+				type_table = interned.table
+				type = interned.id
 			parameter_types .= insert(parameter, type)
 			parameters .= append(type)
 		var result = Types.NO_TYPE
@@ -1044,8 +1048,11 @@ export def prepare_declarations_with_roots(parsed: Parser.State, initial_table: 
 				for type in parameters
 					if not IR.foreign_scalar(type)
 						error = "external parameter requires i64, f64 or bool"
-		if target == "main" and (len(parameters) != 0 or result != Types.TYPE_I64)
-			error = "main must have signature main() -> i64"
+		if target == "main"
+			if len(parameters) > 1 or result != Types.TYPE_I64
+				error = "main must have signature main() or main(args: Array[string]) -> i64"
+			elif len(parameters) == 1 and parameters[!0] != Types.find_array(type_table, Types.TYPE_STRING)
+				error = "main must have signature main() or main(args: Array[string]) -> i64"
 		if error != ""
 			return Preparation(type_table, Declarations(signatures, external_targets, record_types, constructors, enum_labels, functions, parameter_types, sum_roots), error, parsed.tokens[!function.token].line)
 		functions .= insert(target, len(signatures))

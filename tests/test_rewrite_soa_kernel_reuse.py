@@ -280,9 +280,9 @@ def step(p: SoA[Single], bias: Array[{cell}]) -> SoA[Single]
 	var q = p
 	q.a = q.a * {two} + bias
 	return q
-def main() -> i64
+def main(cli_args) -> i64
 	let q = SoA[Single]().append(Single({one}))
-	let args = arguments()
+	let args = cli_args
 	if len(args) > 1
 		if args[!1] == "empty"
 			print(len(step(q, Array[{cell}]())))
@@ -315,7 +315,7 @@ def main() -> i64
                         assert r.returncode == 1 and message in r.stderr, (policy,flags,case,r)
             # Diagnostic escaping must work even when no function has a
             # runtime string slot (e.g. a purely numeric native program).
-            numeric_only = singleton[:singleton.index('def main()')] + f'''def main() -> i64
+            numeric_only = singleton[:singleton.index('def main(')] + f'''def main() -> i64
 	let q = SoA[Single]().append(Single({one}))
 	print(step(q, [{four}]).a[!0])
 	return 0

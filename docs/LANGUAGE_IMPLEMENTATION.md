@@ -124,7 +124,7 @@ backing identities, including the children of inline records, optionals and
 unions. Managed input-to-result edges model copies, moves, construction,
 projection, updates and possible call-result aliases. In-place updates also
 flow new children into the receiver. Fresh string results, fresh dictionaries,
-arguments and file reads do not share their input backing; fresh arrays can
+the internal MIR argument instruction and file reads do not share their input backing; fresh arrays can
 still retain managed elements. Clears and overwrites do not kill edges.
 
 Exposure flags propagate backwards along these edges until stable. A reverse
@@ -150,7 +150,7 @@ i64 array, generic array with managed or trivial elements, or dictionary.
 Dynamic reserved-array sites are classified by integer or generic ABI. Extent is literal string payload bytes or initial array element count; -1 is
 unknown/flexible (including computed strings and dictionaries). CoW clones,
 allocator-internal allocations and conditional/multi-object helpers such as
-`read_text` and `arguments` are not site-attributed. The analysis is
+`read_text` and the internal MIR argument instruction are not site-attributed. Entry-parameter allocation occurs in the native wrapper. The analysis is
 flow-insensitive, field-insensitive and intraprocedural; even flag-free sites
 are not proven safe for a region, and cyclic membership does not establish a
 loop bound. It trusts verified MIR effects and runtime contracts. No runtime

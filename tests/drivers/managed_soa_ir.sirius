@@ -9,7 +9,7 @@ import emit_c alias Emit
 def module(code: Array[IR.Instruction], types: Array[i64], table: Types.TypeTable) -> IR.Module
 	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)], 0, table, "", 0)
 
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let t = Types.TYPE_STRING
 	let i = Types.TYPE_I64
 	let row = Types.intern_record(Types.runtime_types(), [Types.RecordField("text", t)])
@@ -92,7 +92,7 @@ def main() -> i64
 	if result.error != ""
 		print(result.error)
 		return 3
-	let args = arguments()
+	let args = cli_args
 	if not write_text(args[!1], result.code)
 		return 4
 	return 0

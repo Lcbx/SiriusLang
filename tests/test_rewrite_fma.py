@@ -49,8 +49,8 @@ def show(a: Array[f64]) -> i64
 	for x in a
 		print(x)
 	return 0
-def main() -> i64
-	let args = arguments()
+def main(cli_args) -> i64
+	let args = cli_args
 	if len(args) > 1
 		if args[!1] == "unfused"
 			return len(array([1.0,2.0], [1.0], [1.0,2.0,3.0]))

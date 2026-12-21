@@ -2479,6 +2479,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	var prepared = Pipeline.prepare_emission_with_kernels(raw, early_drops, scope_drops, reuse, not escape_report)
 	if prepared.layout.error != ""
 		return Result("", prepared.layout.error, prepared.module.line)
+	let entry_function = prepared.module.functions[!prepared.module.entry]
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	let floating_types = Types.floating_types(prepared.module.type_table)
 	var floating = false
@@ -2586,7 +2587,18 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			prepared.layout.cleanups[!id] = empty_plan
 		if len(prepared.layout.bounds) != 0
 			prepared.layout.bounds[!id] = Ranges.RangeFacts([], [], [], [], [], [])
-	lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(f${prepared.module.entry}()); }\n")
+	if len(entry_function.parameters) == 0
+		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(f${prepared.module.entry}()); }\n")
+	elif IR.borrow_owner(entry_function.borrows, 0) >= 0
+		let scanner = audit_scanner(prepared.module.type_table, entry_function.parameters[!0])
+		var loan_start = ""
+		var loan_end = ""
+		if loan_audit
+			loan_start = f"LoanProbe entry_token = {0}; loan_capture_logical(&entry_token, &args, &args, ${scanner}, NULL, NULL, NULL, NULL, NULL); LoanCall entry_call = {${prepared.module.entry}, 1, &entry_token}; loan_call_begin(&entry_call);\n"
+			loan_end = "loan_call_end(&entry_call);\n"
+		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} S_Array *args = s_arguments();\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame entry_frame; const S_ArcAuditRootRange entry_roots[] = {{&args, 1, sizeof(args), ${scanner}}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&entry_frame, entry_roots, 1);\n#endif\n${loan_start}uint64_t result = f${prepared.module.entry}(args);\n${loan_end}#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&entry_frame);\n#endif\ns_array_release(args); return (int)signed_value(result); }\n")
+	else
+		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(f${prepared.module.entry}(s_arguments())); }\n")
 	return Result("".join(lines), "", 0)
 
 export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result

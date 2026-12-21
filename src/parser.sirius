@@ -675,10 +675,6 @@ def expression(p: State, minimum: i64) -> Parsed
 			if matches(next, "]")
 				next = fail(next, "expected array element after comma")
 		result = node(expect(next, "]"), ArrayLiteral(), arguments, count, token)
-	elif width == 9 and matches(next, "arguments") and next_matches(next, "(")
-		next.index += 1
-		next = expect(next, "(")
-		result = node(expect(next, ")"), Arguments(), -1, -1, token)
 	elif (width == 9 or width == 10) and (matches(next, "read_text") or matches(next, "write_text")) and next_matches(next, "(")
 		let writing = matches(next, "write_text")
 		next.index += 1

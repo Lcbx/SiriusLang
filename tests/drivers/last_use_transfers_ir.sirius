@@ -7,7 +7,7 @@ import emit_c alias Emit
 # One dead receiver and one observable snapshot of each container; an inline
 # record, tagged union and optional copied along a last-use chain. Also test a
 # copy live on only one branch, a loop-carried source and an explicit Drop.
-def main() -> i64
+def main(cli_args: Array[string]) -> i64
 	let array = Types.find_array(Types.runtime_types(), Types.TYPE_I64)
 	let dict = Types.intern_dict(Types.runtime_types(), Types.TYPE_I64, Types.TYPE_I64)
 	let record = Types.intern_record(dict.table, [Types.RecordField("text", Types.TYPE_STRING)])
@@ -56,7 +56,7 @@ def main() -> i64
 	let bad_module = IR.plain_module([bad], 0, optional.table, "", 0)
 	if Ownership.drop_dead_values(bad_module).error != "main: initialization requires empty destination" or Emit.emit_early_drops(bad_module).error == ""
 		return 4
-	let args = arguments()
+	let args = cli_args
 	let normal = Emit.emit_conservative(raw)
 	let early = Emit.emit(raw)
 	if normal.error != "" or early.error != "" or not write_text(args[!1], normal.code) or not write_text(args[!2], early.code)
