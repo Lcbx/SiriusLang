@@ -169,6 +169,11 @@ def main() -> i64
 	let s = "ab\\0cd"
 	print(len(s))
 	print(s.slice(2, 4) == "\\0c")
+	let utf8 = "Aé€😀"
+	print(utf8.slice(1, 3))
+	print(utf8.slice(3, 6))
+	print(utf8.slice(6, len(utf8)))
+	print(len(utf8.slice(3, 3)))
 	print("ab" < "ac")
 	print(format(12, false, 1.5))
 	return 0
@@ -758,7 +763,10 @@ TRAPS = {
     'nested_array_read_oob': ('def main() -> i64\n\tlet xs = [[1], [2, 3]]\n\treturn xs[!0][!1]\n', 'index out of bounds'),
     'record_field_array_write_oob': ('rec R(xs: Array[i64])\ndef main() -> i64\n\tvar x = R([1])\n\tx.xs[!1] = 9\n\treturn 0\n', 'index out of bounds'),
     'array_negative_capacity': ('def main() -> i64\n\tlet xs = Array[i64].with_capacity(-1)\n\treturn len(xs)\n', 'negative array capacity'),
-    'string_slice': ('def main() -> i64\n\tlet s = "abc"\n\tprint(s.slice(2, 1))\n\treturn 0\n', 'string slice out of bounds'),
+    'string_slice': ('def main() -> i64\n\tlet s = "é"\n\tprint(s.slice(1, 3))\n\treturn 0\n', 'string slice out of bounds'),
+    'string_slice_split_start': ('def main() -> i64\n\tprint("😀".slice(2, 4))\n\treturn 0\n', 'string slice offset splits a UTF-8 code point'),
+    'string_slice_split_end': ('def main() -> i64\n\tprint("€".slice(0, 2))\n\treturn 0\n', 'string slice offset splits a UTF-8 code point'),
+    'string_slice_split_empty': ('def main() -> i64\n\tprint("é".slice(1, 1))\n\treturn 0\n', 'string slice offset splits a UTF-8 code point'),
     'missing_optional': ('def main() -> i64\n\treturn i64?()!\n', 'missing optional value'),
 }
 
@@ -900,7 +908,7 @@ def main():
             compile_rewrite_c(cache.cc, c_path, executable, runtime)
             native = run([executable])
             assert native.returncode != 0 and diagnostic.encode() in native.stderr, (name, native)
-            assert interpreted.returncode != 0 and diagnostic.encode() in interpreted.stderr, (name, interpreted)
+            assert interpreted.returncode == 1 and interpreted.stderr.startswith(b'ERROR ') and diagnostic.encode() in interpreted.stderr, (name, interpreted)
             assert normalize_newlines(interpreted.stdout) == normalize_newlines(native.stdout), (name, interpreted, native)
         for name, (program, diagnostic) in UNSUPPORTED.items():
             source.write_text(program, encoding='utf-8')

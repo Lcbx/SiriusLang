@@ -269,19 +269,16 @@ def interpolated(p: State) -> Parsed
 		let end = Lex.interpolation_end(state.source, pos + 2)
 		if end < 0
 			return Parsed(fail(state, "unclosed interpolation"), -1)
-		# Reuse the ordinary expression parser in the same arena and scope.
-		# Parentheses suppress indentation; remap tokens to original byte offsets.
-		let embedded = Lex.tokenize("(" + state.source.slice(pos + 2, end) + ")")
+		let opening = pos + 1
+		let embedded = Lex.tokenize_interpolation(state.source, opening, end, token.line, token.column + opening - token.start)
 		let first = len(state.tokens)
 		for i in 1..len(embedded)
 			let part = embedded[!i]
 			if part.kind >= Lex.TokenKind.index(Lex.InvalidChar)
 				return Parsed(fail(state, "invalid interpolation expression: " + Lex.label(part.kind)), -1)
-			let offset = pos + 1 + part.start
-			state.tokens .= append(Lex.Token(part.kind, offset, pos + 1 + part.end, token.line, token.column + offset - token.start))
+			state.tokens .= append(part)
 		state.index = first
 		let value = expression(state, PREC_OR)
-		# The wrapper's final ')' maps to the source interpolation's '}'.
 		let value_id = value.node
 		state = expect(value.state, "}")
 		let formatted = node(state, StringConvert(), value_id, -1, token_id)

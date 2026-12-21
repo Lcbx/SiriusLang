@@ -178,7 +178,7 @@ def main() -> None:
 		]
 		string_cases += [
 			('let text = "hello world"\n\tprint(text.slice(0, 5))\n\tprint(text.slice(6, len(text)))\n\tprint(len(text.slice(0, 0)))\n\tprint(len(text.slice(len(text), len(text))))\n\treturn 0', b'hello\nworld\n0\n0\n'),
-			('print("AéZ".slice(1, 3))\n\tprint(len("AéZ".slice(1, 2)))\n\tprint("a\\0bc".slice(1, 3))\n\tprint("a\\0bc".starts_with("a\\0"))\n\tprint("a\\0bc".ends_with("\\0bc"))\n\treturn 0', 'é\n1\n\0b\ntrue\ntrue\n'.encode()),
+			('let text = "Aé€😀"\n\tprint(text.slice(1, 3))\n\tprint(text.slice(3, 6))\n\tprint(text.slice(6, len(text)))\n\tprint(len(text.slice(3, 3)))\n\tprint("a\\0bc".slice(1, 3))\n\tprint("a\\0bc".starts_with("a\\0"))\n\tprint("a\\0bc".ends_with("\\0bc"))\n\treturn 0', 'é\n€\n😀\n0\n\0b\ntrue\ntrue\n'.encode()),
 			('print("".starts_with(""))\n\tprint("".ends_with(""))\n\tprint("a".starts_with("ab"))\n\tprint("a".ends_with("ab"))\n\tprint("abc".starts_with("b"))\n\tprint("abc".ends_with("b"))\n\treturn 0', b'true\ntrue\nfalse\nfalse\nfalse\nfalse\n'),
 			('let text = "abcd"\n\tprint((text + "!").slice(1, 4).ends_with("d"))\n\tprint(text.slice(1, 3).slice(0, 1) + "x")\n\tprint(not text.starts_with("z"))\n\treturn 0', b'true\nbx\ntrue\n'),
 			('var text = "abcd"\n\tlet saved = text\n\tfor i in 0..4\n\t\ttext = text.slice(1, len(text))\n\tprint(len(text))\n\tprint(saved)\n\treturn 0', b'0\nabcd\n'),

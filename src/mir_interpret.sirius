@@ -828,6 +828,11 @@ def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], prog
 				let text = node(slots[!input], 0).scalar.text
 				if from < 0 or to < from or to > len(text)
 					return ValueResult(zero_value(), "string slice out of bounds")
+				# UTF-8 continuation bytes start with the bits 10.
+				let start_byte = text.byte_at(from) or 0
+				let end_byte = text.byte_at(to) or 0
+				if (start_byte & 192) == 128 or (end_byte & 192) == 128
+					return ValueResult(zero_value(), "string slice offset splits a UTF-8 code point")
 				value = scalar_value(Scalar(0, 0.0, text.slice(from, to)))
 			(IR.StringStarts | IR.StringEnds)(target, left, right)
 				dst = target

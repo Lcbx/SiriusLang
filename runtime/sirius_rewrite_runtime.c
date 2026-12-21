@@ -1866,8 +1866,13 @@ S_String *s_string_from_bytes(const char *bytes,size_t n) {
     data[n]='\0';
     return s;
 }
+static bool s_string_continuation_at(const S_String *s, size_t offset) {
+    return offset < s->length && ((unsigned char)s->data[offset] & 0xC0) == 0x80;
+}
 S_String *s_string_slice(const S_String *s,int64_t from,int64_t to) {
     if (from<0 || to<from || (uint64_t)to>s->length) s_panic("string slice out of bounds");
+    if (s_string_continuation_at(s, (size_t)from) || s_string_continuation_at(s, (size_t)to))
+        s_panic("string slice offset splits a UTF-8 code point");
     return s_string_from_bytes(s->data+from,(size_t)(to-from));
 }
 S_Optional_i64 s_string_find(const S_String *s,const S_String *needle) {

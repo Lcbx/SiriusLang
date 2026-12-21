@@ -176,18 +176,17 @@ def operator_length(c: i64, n: i64, third: i64) -> i64
 		return 1
 	return 0
 
-export def tokenize(source: string) -> Array[Token]
+def tokenize_span(source: string, begin: i64, end: i64, first_line: i64, first_column: i64) -> Array[Token]
 	var tokens = Array[Token]()
 	var brackets = Array[i64]()
 	var depth = 0
 	var indent = 0
-	var pos = 0
-	var line = 1
-	var column = 1
+	var pos = begin
+	var line = first_line
+	var column = first_column
 	var at_line_start = true
 	var has_code = false
-	let size = len(source)
-	while pos < size
+	while pos < end
 		if at_line_start
 			var tabs = 0
 			var spaces = false
@@ -228,7 +227,7 @@ export def tokenize(source: string) -> Array[Token]
 			column += 1
 			continue
 		if c == ASCII_HASH # # comment
-			while pos < size and byte(source, pos) != ASCII_LF and byte(source, pos) != ASCII_CR # LF, CR
+			while pos < end and byte(source, pos) != ASCII_LF and byte(source, pos) != ASCII_CR # LF, CR
 				pos += 1
 				column += 1
 			continue
@@ -268,7 +267,7 @@ export def tokenize(source: string) -> Array[Token]
 			let begin_column = column
 			pos += 3
 			column += 3
-			while pos < size and not (byte(source, pos) == c and byte(source, pos + 1) == c and byte(source, pos + 2) == c)
+			while pos < end and not (byte(source, pos) == c and byte(source, pos + 1) == c and byte(source, pos + 2) == c)
 				let raw = byte(source, pos)
 				if raw == ASCII_CR or raw == ASCII_LF
 					if raw == ASCII_CR and byte(source, pos + 1) == ASCII_LF
@@ -278,7 +277,7 @@ export def tokenize(source: string) -> Array[Token]
 				else
 					column += 1
 				pos += 1
-			if pos >= size
+			if pos >= end
 				return tokens.append(Token(TokenKind.index(UnclosedString), start, start + 3, begin_line, begin_column))
 			pos += 3
 			column += 3
@@ -289,7 +288,7 @@ export def tokenize(source: string) -> Array[Token]
 			kind = TokenKind.index(String)
 			pos += 1
 			var closed = false
-			while pos < size
+			while pos < end
 				let next = byte(source, pos)
 				if next == ASCII_LF or next == ASCII_CR # LF, CR
 					break
@@ -328,10 +327,17 @@ export def tokenize(source: string) -> Array[Token]
 		column += pos - start
 		has_code = true
 	if depth != 0
-		return tokens.append(Token(TokenKind.index(UnclosedBracket), size, size, line, column))
+		return tokens.append(Token(TokenKind.index(UnclosedBracket), end, end, line, column))
 	if has_code
-		tokens .= append(Token(TokenKind.index(Newline), size, size, line, column))
+		tokens .= append(Token(TokenKind.index(Newline), end, end, line, column))
 	while indent > 0
-		tokens .= append(Token(TokenKind.index(Dedent), size, size, line, 1))
+		tokens .= append(Token(TokenKind.index(Dedent), end, end, line, 1))
 		indent -= 1
-	return tokens.append(Token(TokenKind.index(Eof), size, size, line, column))
+	return tokens.append(Token(TokenKind.index(Eof), end, end, line, column))
+
+export def tokenize(source: string) -> Array[Token]
+	return tokenize_span(source, 0, len(source), 1, 1)
+
+# Include both braces so the ordinary bracket stack handles the interpolation.
+export def tokenize_interpolation(source: string, opening: i64, closing: i64, line: i64, column: i64) -> Array[Token]
+	return tokenize_span(source, opening, closing + 1, line, column)

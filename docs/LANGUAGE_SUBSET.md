@@ -13,7 +13,7 @@ This reference describes the active native compiler, not the full [language desi
 | Concurrency | Single-threaded execution; no task scopes, channels, `Shared[T]` or parallel array transformations | Flat-only implicit parallel transformations; proposed structured tasks, channels and move-or-freeze transfers (§8.1, §8.5–8.7, D5, D34–D35) |
 | Dictionaries | Native runtime, `i64`/`string` keys, unspecified hash-slot iteration | Library implementation over buffers, structural hashable keys; separate deferred `OrderedDict` (§6.5, §7.6, §10) |
 | Equality | Structural record/union/optional and dictionary content equality (including nested arrays); composites containing `Fn` reject equality; direct array equality rejected | Order-independent `Dict` equality; direct array equality remains open (D15, §6.5) |
-| Strings | Byte-oriented slicing and storage; limited `str` | Validated UTF-8, code-point boundary slicing, Unicode APIs and `str` for all types (§9, D22) |
+| Strings | Byte offsets for slicing, checked at UTF-8 code-point boundaries; limited `str` | Validated UTF-8, Unicode APIs and `str` for all types (§9, D22) |
 | Functions | Direct calls, bounded structural and named generic module specialization, named noncapturing `Fn` values with concrete runtime signatures, transitive purity checks, bounded callback specialization | Context-free generic function references, noncapturing lambda syntax, structural constraints (§5.5, §6.4) |
 | Modules | Linked acyclic source graph; compile-time `i64` constant subset | General compile-time evaluation, re-exports, portable interfaces with layout and parameter conventions (§11, D31) |
 | C interop | Raw module C blocks and typed `i64`/`f64`/`bool` externals, assumed pure | Further ABI types and build integration (D33) |
@@ -884,9 +884,9 @@ references, release overwritten values, and are cleaned up on every return.
 IR verification rejects mixing string and scalar storage. String `.slice(start,
 end)`, `.starts_with(prefix)` and `.ends_with(suffix)` support chaining on any
 string expression. Slice offsets are bytes and must satisfy
-`0 <= start <= end <= len(text)`; empty slices and empty prefixes/suffixes work.
-The current byte-oriented runtime does not establish the design’s validated
-UTF-8 and code-point-boundary invariants (§9, D22).
+`0 <= start <= end <= len(text)`. Both offsets must fall on UTF-8 code-point
+boundaries, including for empty slices. Empty prefixes and suffixes work.
+String construction and input validation remain partial (§9, D22).
 `separator.join(Array[string])` assembles strings in one runtime operation,
 preserving UTF-8 bytes and embedded NULs; an empty array produces an empty
 string. The separator is inserted only between elements.
