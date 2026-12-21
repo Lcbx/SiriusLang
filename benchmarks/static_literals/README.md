@@ -21,6 +21,13 @@ python tools/benchmark_rewrite_static_literals.py --compiler .build/sirius --cc 
 python tests/test_rewrite_static_literals.py
 ```
 
+On Windows with MinGW GCC in `PATH`:
+
+```powershell
+python tools/benchmark_rewrite_static_literals.py --cc gcc --repeats 7 --rss --json .build/static-literals-windows-gcc.json
+python tools/test_all.py --match test_rewrite_static_literals
+```
+
 The three matched builds are the original flexible-array heap ABI, the
 experimental pointer descriptor with **all** literals still allocated on the
 heap, and the same descriptor with pooled static literals. Heap strings
@@ -28,21 +35,40 @@ continue to use a single allocation; the experimental descriptor costs one
 additional machine word. The heap-only descriptor control isolates the cost
 of the extra pointer and sentinel checks from allocation elimination.
 
-The runner checks ordinary heap emission against the stripped escape report,
-counts actual baseline heap-site executions, and verifies that the pooled
-profile eliminates exactly the executed literal allocations from `string_new`,
-`string_free`, and `alloc_calls`. It requires all other non-string counters to
-match (including reallocation and CoW). Static retain/release are no-op and
-not counted as heap transitions. Remaining site counts are the baseline
-execution counts with literal sites removed; this does not refine escape
-precision or prove any region lifetime. No pool descriptors are counted as
-heap objects. Peak live buffers are object counts, not bytes.
+The runner counts heap literal constructor calls in a temporary instrumented
+copy of ordinary emitted C, with the same optimizations as pooled emission.
+Each executed call must account for one fewer `string_new`, `string_free`,
+and `alloc_calls` in the pooled profile. Non-string counters, including
+reallocation and CoW, must match. Static retain and release require no heap
+transitions. Peak live buffers count heap objects. Use the separate
+[escape benchmark](../escape/README.md) for site attribution by allocation
+kind and lifetime.
 
 Timings use separate ordinary uninstrumented executables on a matched source
 module graph, rotating run order serially. Time includes process launch and
 native output writing but excludes output file verification. Each compiler
 build must reproduce both the ordinary and pooled reference C byte for byte.
-RSS is sampled separately with GNU time for the ordinary output request. Raw
-sample distributions, binary sizes, site counts and counter totals are
-included in the JSON reports; small timing differences are not statistically
-established. Builds use `-O2`, default ownership policy, Linux x86-64.
+Peak process memory is measured separately for the ordinary output request
+using GNU time on Linux and peak working set on Windows. The JSON reports
+include raw timing samples, binary sizes, literal site counts and counter
+totals. The default build uses `-O2` and default ownership.
+[Windows counter definition](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters)
+
+## Assessment
+
+On Windows x86-64 with MinGW GCC, the descriptor increased the string header
+from 16 to 24 bytes. The heap-only descriptor control kept the same allocation
+counts and had overlapping translation times with the flexible heap build.
+Pooling removed roughly three fifths of allocation calls and cut the median
+compiler translation time by about a quarter over seven runs. The single peak
+working-set measurement per variant put all three within half a MiB. The
+earlier Linux GCC and Clang results in Git history also showed allocation and
+translation savings with little change in peak RSS.
+
+The Windows static-literal suite passed byte-exact output, exact MIR ARC and
+emitted loan checks across all six ownership modes. The independent slot
+occupancy comparisons and the mismatched-runtime link test also passed. Each
+benchmark compiler variant reproduced both C outputs byte for byte. Keep
+pooling opt-in. The measured timing benefit covers compiler self-translation,
+and heap strings carry the extra descriptor word whenever the experimental
+ABI is enabled.

@@ -5,8 +5,7 @@ The compiler is independently self-hosted on Linux and Windows with MinGW GCC. S
 ## Correctness and promotion gates
 
 - [ ] Extend independent borrowed-lifetime verification for genuinely untested path-sensitive owner overwrite/consume combinations and transitive owner chains, with concrete counterexample fixtures. The existing loan and occupancy regressions already cover joins, backedges, physical loan-cell reuse, lexical exits, bad projections, ordered-operand faults, and branch-specific root overwrite/consume and ancestor invalidation in a four-deep synthetic loan chain; do not treat these as missing infrastructure. Preserve sparse initialization and independent ARC, loan, occupancy and ordinary MemorySanitizer checks.
-- [ ] Keep combined scope/last-use cleanup experimental pending independent correctness and performance evidence. Check scope-edge resets before considering scratch regions.
-- [ ] Assess static literal pooling separately: descriptor ABI cost, portability, ARC/loan correctness, timing and RSS. Ordinary heap strings remain default.
+- [ ] Keep combined scope/last-use cleanup experimental pending independent correctness and performance evidence. Check remaining scope-edge reset cases before considering scratch regions. Native ARC covers managed array slot reuse after `break` and `continue`, and the occupancy regression rejects a missing reset on either edge.
 
 ## Language conformance
 
