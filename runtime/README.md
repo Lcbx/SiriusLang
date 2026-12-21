@@ -1,64 +1,16 @@
-# Rewrite native runtime
+# Native runtime
 
-This C11 runtime is the sole runtime of the current compiler. It retains the rewrite's existing ABI, including `sirius_rewrite_runtime.h` and `s_rewrite_init`.
-
-From the repository root:
-
-```sh
-cc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
-```
-
-The committed C seed and compiler/IR drivers link this same runtime.
+The C11 runtime and header serve emitted programs, the C seed, compiler and IR drivers. The generated entry calls `s_rewrite_init`. [Build and link commands](../docs/LANGUAGE_GUIDE.md#run-a-program)
 
 ## Scalar binary64
 
-`s_f64_from_bits` reconstructs a compile-time rounded binary64 literal;
-`s_f64_from_i64` performs exact nearest-even integer conversion and
-`s_i64_from_f64` checks the range before truncating. Printing and string
-formatting use 17 significant digits and canonical nonfinite spellings.
-Compile both the generated C and runtime without fast-math, under ordinary
-binary64 evaluation and round-to-nearest. Use `-ffp-contract=off`; generated
-floating-point functions request no implicit contraction, but Clang
-`-ffp-contract=fast` can override source pragmas. Generic array cells of `double` need no
-managed-child callbacks. Both generated floating C and the runtime reject
-fast-math and non-binary64 evaluation. Explicit scalar FMA uses C11 `fma`
-from `<math.h>`; it performs a single rounding, regardless of hardware
-instruction selection.
+`s_f64_from_bits` reconstructs a rounded literal. `s_f64_from_i64` converts nearest-even and `s_i64_from_f64` checks range before truncation. Formatting uses 17 significant digits and canonical nonfinite spellings. Explicit contraction calls C11 `fma`. Build both units with strict binary64, normal rounding and `-ffp-contract=off`. The runtime and generated floating C reject fast-math and non-binary64 evaluation.
 
 ## Numerical array arithmetic
 
-`S_Array_i64` kernels (`s_array_i64_add`, `sub`, `mul`, `div`, `rem` with
-that prefix) borrow both operands and return an owned exact-length result.
-A null array pointer denotes its separate scalar argument. At least one
-operand must be an array. Shapes must match or have a singleton operand;
-length one broadcasts to zero as well. The shape check precedes allocation
-and the element loops. No mutable aliases or input credits escape. The
-kernels use portable C11 unsigned wrapping and checked signed division;
-the compiler can auto-vectorize nontrapping loops. Each result participates
-in ordinary integer-array allocation and ARC accounting. No additional
-runtime flags are needed. `s_array_i64_broadcast_length` is the shared shape
-rule for the unfused kernels and the emitter's straight-line expression DAGs.
-`s_array_f64_add`, `sub`, `mul`, `div` borrow ordinary trivial-cell `S_Array`
-buffers or scalar operands using the same broadcasting traversal. The separate
-`s_array_f64_neg` kernel preserves signed zero. Float division follows IEEE
-binary64, not the integer trap rules. Intrinsic array helpers are now generated in C by the compiler, with one
-array/scalar pair per operand. They validate the entire broadcast shape
-before allocation or cell evaluation and directly call the scalar intrinsic.
-Unfused floating kernels allocate a fresh
-exact-length generic buffer with no child callbacks. Fused floating kernels
-use the internal `s_array_f64_data` read-only span and either `s_array_f64_make`
-for fresh storage or `s_array_f64_unique_data` for a transferred unique buffer.
-Both accessors check ordinary trivial-cell layout; the writable accessor also
-checks uniqueness. Spans are local to the kernel and their owners remain live.
+Integer kernels borrow `S_Array_i64` and return owned arrays. Float kernels use trivial `double` cells in ordinary `S_Array` buffers. Null array operands designate scalars. At least one operand is an array. The common shape check, including singleton-to-zero broadcasting, precedes allocation and cell operations. Integer loops use unsigned wrapping and checked division. Floating arithmetic preserves binary64 behavior, including signed zero and explicit FMA.
 
-A fused integer function can allocate its final buffer with `s_array_i64_make`
-or reuse a unique owned input and writes it using unsigned wrapping C11
-expressions. A floating fused function writes fresh or reused `double` cells in the
-original arithmetic dependency order under strict FP flags. Both reuse paths
-can be disabled with `SIRIUS_ARRAY_FRESH_RESULT`. Native ARC builds register the
-actual result and owned parameter roots. Define
-`SIRIUS_ARRAY_UNFUSED_REFERENCE` when compiling generated C to select the
-ordinary MIR reference instead.
+Fused kernels preserve dependency order. Float spans check trivial-cell layout and writable access also checks uniqueness. Owners remain live for all span uses. Fused results may reuse transferred unique storage or allocate fresh owned storage. `SIRIUS_ARRAY_FRESH_RESULT` disables reuse, and `SIRIUS_ARRAY_UNFUSED_REFERENCE` selects the ordinary MIR path.
 
 ## Inline trivial append
 
@@ -75,326 +27,50 @@ layout or source-level operation is required.
 
 ## Explicit SoA
 
-Explicit `SoA[Record]` is an inline aggregate of ordinary independently
-counted array columns. It requires no special native runtime flag. Integer
-columns use `S_Array_i64 *`; other columns use generic `S_Array *` cells. Managed cells use the existing type-specific copy/drop callbacks and ARC scanners. Record fields remain ordinary AoS columns, and explicit nested SoA values are supported. The compiler lowers row gather/scatter into ordinary array operations and record construction; the container itself has no runtime allocation or
-reference count. Ordinary array setters and append operations detach only
-written shared columns. Row operations preserve the equal-length invariant;
-empty values allocate ordinary empty array headers and follow the existing
-empty-payload policies. Exact ARC scanners visit each column pointer in the
-inline value, including in nested collections. Ordinary array profiling
-counters include these allocations, copies and references.
-First-class projection retains the existing ordinary array buffer, without
-copying its payload; no extra runtime helper is needed. Whole-column
-replacement uses the ordinary store helpers after a generated equal-length
-check. Gathers retain managed children and scatters transfer owned cells into ordinary arrays.
+An inline SoA holds one ordinary counted array pointer per field. Integer columns use `S_Array_i64 *`; other columns use `S_Array *`, including ordinary AoS record-valued columns and arrays of nested SoA. Managed cells use typed callbacks and scanners. Gather retains managed fields. Scatter moves owned cells, and shared writes detach only affected columns. Empty columns follow ordinary array allocation. Column projection retains the existing buffer, and whole-column replacement checks equal length before storing it. The container has no allocation or count of its own.
 
 ## Experimental static string ABI
 
-`--static-literals` emits a deduplicated module-wide table of `S_String`
-headers and C byte literals, requiring `-DSIRIUS_STATIC_STRINGS` in both the
-emitted C and runtime translation units. Ordinary emission and the default
-flexible-array ABI remain available. This is an experimental ABI, not a
-language or ownership-policy change.
+Compile pooled `--static-literals` output and the runtime with `SIRIUS_STATIC_STRINGS`. Headers carry length, count and a data pointer. Heap strings still use one allocation, with inline bytes after the extra pointer. Static descriptors use immutable C bytes, explicit lengths and a reserved `SIZE_MAX` count. Retain/release are no-ops for these process-lifetime values. Ordinary string operations behave identically on either representation.
 
-In this ABI, a string header stores its reference count, byte length and
-`const char *data`. For heap strings the data immediately follows the header
-in the same allocation; the pointer costs one extra word. A static string's
-count is the reserved `SIZE_MAX` sentinel and its bytes are immutable,
-NUL-terminated C storage. Embedded NUL bytes within the explicit length are
-preserved. Static headers have process lifetime. Retaining and releasing them
-is a no-op; heap counts cannot increment into the sentinel. Ordinary string
-operations read either representation identically. Concatenation, slicing,
-formatting, joining and reading files still construct ordinary owned strings.
-The static descriptor table is not a region and does not permit mutation or
-resize. The separately opt-in empty i64 array experiment also has an
-immortal static header (see below).
-
-`s_string_register_literals` is called before the generated entry function.
-It is a link-time guard against accidentally linking a flexible-array runtime
-and is a no-op in a matching non-audited runtime. In audit builds it registers
-each actual static header address as an immortal leaf with a nonzero stable
-identity and **zero** shadow ownership credits. Scanning a root/edge to such
-an address validates registration but does not increment its incoming credit
-count. Physical scans and normal-exit auditing verify the sentinel; retain
-and release reject sentinel-valued addresses without immortal registration.
-Unregistered addresses, duplicate registration, forged heap sentinels and
-corrupted static refcounts fail the independent fault controls. Static nodes
-cannot relocate or acquire child scanners. They are excluded from heap leak
-counts and their ledger metadata is freed on normal exit. Loan identities
-remain non-dereferencing lookups, including for static descriptors. Equal
-pooled literal values intentionally share one identity; this does not prove
-that the emitter selected the correct literal bytes.
-
-Ownership profiling counts **heap** string creations, real retain/release
-transitions and frees, not no-op operations on static references. Peak live
-buffer counts exclude static descriptors. The static data and descriptor
-bytes are not included in allocator/heap metrics. ARC reconciliation cannot
-establish ownership-credit balance for static values because none is needed;
-all heap-object checks and logical slot/loan checks still apply.
+`s_string_register_literals` guards linkage to the matching ABI and registers immortal leaf addresses under ARC. Each has a stable identity and zero shadow credits. Scans validate registration and the sentinel. Forged, duplicate and unregistered descriptors fail. Static leaves cannot relocate or acquire child scanners. Profiles exclude static bytes and no-op credit transitions. Pooling deliberately gives equal literal bytes one identity.
 
 ## Experimental empty-array allocation policies
 
-Lazy payload allocation is the primary experiment; the i64 header sentinel
-is an independent comparison rather than a requirement for it.
+These independent, opt-in runtime switches preserve the ABI and ordinary emitted C.
 
-Two independently selectable runtime-only flags preserve the existing C
-ABI and ordinary generated C. Both are off by default. For example:
+- `SIRIUS_EMPTY_I64_SENTINEL` gives zero-length constructions a typed static header with `SIZE_MAX` count, zero extent and no payload. Retain/release check the actual address. Null remains absent. Append allocates fresh owned storage. ARC lazily registers the singleton as an immortal leaf and validates its sentinel and extent.
+- `SIRIUS_LAZY_EMPTY_ARRAY_DATA` keeps typed generic headers and skips the initial dummy payload. The first append allocates via the normal reserve path. `realloc(NULL, n)` counts as a resize with zero old bytes.
 
-```sh
-cc -std=c11 -O2 -DSIRIUS_EMPTY_I64_SENTINEL -DSIRIUS_LAZY_EMPTY_ARRAY_DATA \
-    -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
-```
-
-`SIRIUS_EMPTY_I64_SENTINEL` returns the same statically initialized, typed
-`S_Array_i64` header for every zero-length construction. It has `SIZE_MAX`
-refcount, length and capacity zero, and no payload. It is not `NULL`:
-null remains an absent owner. Retain/release check the actual singleton
-address, not an arbitrary sentinel-valued header. Appending returns fresh
-unique heap storage containing the new element; the singleton never grows,
-relocates, acquires an ARC credit or exposes a valid element index. Bounds
-checks still reject writes to empty arrays. All nonempty allocation, CoW and
-ownership paths otherwise remain unchanged.
-
-The ARC auditor lazily registers the actual singleton on first construction
-as an immortal leaf, including a stable nonzero loan identity. Exact scans,
-normal-exit checks and sentinel operations verify its count and zero extent.
-Unknown addresses are not accepted as immortal. Distinct empty values share
-an identity by design; this is not a proof of correct logical slot selection.
-Audit registration remains single-threaded, as with the existing ARC ledger.
-
-`SIRIUS_LAZY_EMPTY_ARRAY_DATA` retains generic array headers (which carry
-size and copy/drop callbacks) but skips their dummy element-sized payload
-when the initial length is zero. The normal reserve path already accepts
-NULL data from `s_array_new`, and allocates on first append. Under the byte
-profiler, `realloc(NULL, n)` is still a resize request with zero old bytes.
-This is not a generic header sentinel: eliminating those headers needs a
-separate typed-descriptor design. Neither experiment changes dictionary
-storage or the growth policy for nonempty arrays.
-
-The heap ownership and memory profiles exclude the static header and no-op
-sentinel retains/releases. Counts of empty-buffer clones may fall without
-any reduction in copied elements. Both flags compose with either string ABI.
+Both compose with either string ABI. Profiles exclude sentinel storage and no-op transitions. Removing empty clones can reduce counts without reducing copied elements.
 
 ## Compiler I/O
 
-- On POSIX, `s_rewrite_init(argc, argv)` borrows the host argument vector for
-  the lifetime of native `main`. On Windows, `s_arguments()` obtains the
-  UTF-16 command line with `GetCommandLineW`/`CommandLineToArgvW` and strictly
-  converts each argument to UTF-8 instead of inheriting the CRT code page.
-  Every call constructs a fresh owned string array, including the executable
-  name and empty arguments, and releases the temporary Windows argv vector.
-  No managed global root is needed. Windows native links require `shell32`
-  (`-lshell32` for MinGW, `shell32.lib` auto-linked for MSVC).
-- `s_read_text` borrows a path and returns an owned `S_Optional_string` (absent
-  on I/O failure, present even for an empty file). `s_write_text` borrows both
-  inputs and returns a boolean success flag. These operate on bytes, including
-  embedded NUL data; filesystem paths containing NUL are rejected. Windows
-  filesystem operations use the inherited UTF-8 to wide-path conversion.
-- `SIRIUS_ARC_AUDIT` enables shadow credits on allocation, retain, release and
-  relocation, and rejects live credits on normal exit. The audit ledger uses
-  an address-indexed hash table with a separate iterable live-object list;
-  ordinary builds have no ledger or managed-layout changes. The compiler
-  audit harness requests an explicit clean-exit marker with
-  `SIRIUS_ARC_AUDIT_REPORT=1`. The marker is emitted even for a normal exit
-  without any allocation, but never after a panic or an audit failure.
-  The existing reserved audit-failure exit code is 86. Generated-program
-  panic tests still receive the original panic diagnostic and do not require
-  normal-exit cleanup.
-- `SIRIUS_ARC_AUDIT_EDGE_INTERVAL=N` enables whole-live-heap scans at the
-  first generated function entry and then every N function entries/returns
-  (0 or unset disables them). `SIRIUS_ARC_AUDIT_EDGE_REPORT=1` additionally
-  reports the number of checkpoints on normal exit. Scans are independent of
-  copy/drop callbacks: type-specialized cell scanners traverse inline record
-  fields, present optional payloads and active union alternatives. Arrays scan
-  initialized elements and dictionaries scan occupied keys/values; every owned
-  occurrence is counted, including aliases. Constructors register their
-  scanners, CoW clones preserve them, and runtime-built string arrays also
-  register them. A collection with copy/drop callbacks must be configured by
-  the time a checkpoint runs; a NULL scanner explicitly denotes a leaf cell.
-  Before scanning child edges, every live object's physical reference count
-  is read from its registered field offset and compared with shadow credits.
-  This covers all five managed buffer families, including leaves and moved
-  allocations. The same check runs for exact root and MIR scans. It detects
-  unhooked count changes at checkpoints, not between them. The offset is
-  ledger metadata only; no common managed header or ordinary-build cost.
-  Scans reject untracked children and insufficient incoming credits. An enabled
-  edge interval with no executed checkpoints fails normal-exit auditing.
-- `SIRIUS_ARC_AUDIT_ROOT_INTERVAL=N` enables exact reconciliation of heap
-  edges and physical owning frame roots at the same function boundaries.
-  `SIRIUS_ARC_AUDIT_ROOT_REPORT=1` reports exact checkpoint counts. A frame
-  describes each managed owning storage group by its address, cell count,
-  stride and typed recursive scanner. Borrowed storage is excluded; reused
-  cells are enumerated once. In sparse emission modes, root auditing alone
-  initializes all managed owning cells to empty before parameter assignment,
-  so unwritten storage is never read. Transfers clear caller cells before
-  the callee registers its owned parameters; return checkpoints precede
-  result transfer and frame removal. Both intervals can be enabled; when
-  due together the exact scan includes the heap scan. Exact mode rejects
-  missing generated frames, unmatched frame exits and zero checkpoints on
-  normal exit. Generated C and runtime must both define `SIRIUS_ARC_AUDIT`.
-- `SIRIUS_ARC_AUDIT_MIR_INTERVAL=N` enables exact reconciliation at the
-  first executed prepared-MIR instruction label and then every Nth label
-  (0 or unset disables it). This independently enables typed frame
-  registration and audit-only sparse initialization, even with the function
-  root interval disabled. Checkpoints run before each complete instruction,
-  after the preceding instruction's stores, transfers and clears, including
-  CFG edge drops and returned call results. The function and MIR label are
-  printed on a failed scan; the IDs refer to the prepared IR used for C
-  emission, not source line numbers. `SIRIUS_ARC_AUDIT_MIR_REPORT=1` reports
-  the executed scan count on normal exit; requesting checks but executing
-  none is an audit failure. Function-boundary and MIR sampling counters are
-  independent; enabling both may scan twice at adjacent boundaries.
-  These checks are outside runtime helpers; they do not audit transient
-  states, validate borrowed-pointer lifetimes independently or prove ordinary
-  sparse initialization correct. Ordinary builds compile out scanner metadata,
-  audit-only initialization and checkpoints, though emitted C includes the
-  checkpoint macros. `S_MIR_FUNCTION` declares the diagnostic function ID
-  once and `S_MIR_LABEL` combines each branch target with its checkpoint.
-  Edge, root and MIR intervals share sampling logic but retain independent counts.
+On POSIX, `s_rewrite_init(argc, argv)` borrows the process argument vector. Windows reads the wide command line with `GetCommandLineW`/`CommandLineToArgvW` and strictly converts it to UTF-8. Link `shell32` on Windows (`-lshell32` on MinGW, auto-linked by MSVC). Every `s_arguments()` call returns a fresh owned array including the executable name and empty arguments, with no managed global root.
 
-The initial fork intentionally retains inherited functions not yet used by the
-rewrite. Remove or redesign these when the corresponding ABI changes are made;
-there is no compatibility requirement for the old compiler.
+`s_read_text` borrows its path and returns an owned optional string, present even for an empty file. `s_write_text` borrows both inputs and returns success. Text operations preserve arbitrary bytes including NULs. Paths reject NULs and use wide path conversion on Windows.
+
+## ARC auditing
+
+`SIRIUS_ARC_AUDIT` tracks shadow credits through allocation, relocation, retain and release. A hash ledger holds addresses and an iterable live-object list. Audit failure exits with status 86. Normal exit requires no live heap credits and can print a clean marker via `SIRIUS_ARC_AUDIT_REPORT=1`, including for programs with no allocations. Panics preserve their ordinary status and have no normal-exit cleanup requirement.
+
+Heap, root and MIR scans compare physical counts to shadow credits and use typed scanners independent of copy/drop callbacks. They traverse initialized array cells and occupied dictionary entries, including inline record fields and active tagged payloads. Heap scans check that tracked children have at least as many credits as incoming heap edges. Root and MIR scans add each owned frame cell once, excluding borrows, and reconcile the total exactly with shadow credits. Sparse audit frames zero owning slots before assigning parameters. Transfers clear the caller before entering the callee. Return-boundary scans precede frame removal. MIR checkpoints run before the next instruction, after prior stores and edge cleanups.
+
+Intervals sample independently and require at least one executed checkpoint. Checks are outside runtime helpers and cannot validate transient states, borrowed lifetimes or ordinary sparse initialization. `S_MIR_FUNCTION` and `S_MIR_LABEL` provide diagnostic IDs. Ordinary builds compile out scanners, checkpoints and audit-only initialization. [Configuration](../docs/TOOLING.md#arc-checkpoints)
 
 ## Experimental native loan probe
 
-The ARC ledger now assigns a nonzero monotonic identity to each registered
-allocation, preserved by relocation and never reused on release. The audit-only
-`s_arc_audit_identity` lookup does not dereference the address or change credits.
-Ordinary builds retain the same runtime layout and code.
+`tools/instrument_rewrite_loans.py` instruments a temporary C copy. Compile both units with `SIRIUS_ARC_AUDIT` and include `tools/`. Non-dereferencing allocation identity lookups survive relocation and do not change refcounts. The observer compares ordered managed-reference snapshots including nulls and aliases, physical write epochs and borrowed-parent definition epochs. Failures exit with status 87 and a function/label/cell diagnostic.
 
-`tools/instrument_rewrite_loans.py` adds an opt-in observer to a temporary copy
-of generated C; it does not change compiler emission, MIR or the bootstrap.
-Use it with `SIRIUS_ARC_AUDIT`, including both the runtime and generated C:
-
-```sh
-python tools/instrument_rewrite_loans.py bootstrap/compiler.c .build/loan.c
-clang -std=c11 -O0 -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/loan.c runtime/sirius_rewrite_runtime.c -lm -o .build/loan
-SIRIUS_ARC_AUDIT_MIR_INTERVAL=2000000 SIRIUS_ARC_AUDIT_REPORT=1 .build/loan --compile-modules src main .build/loan-output.c
-cmp bootstrap/compiler.c .build/loan-output.c
-python tests/test_rewrite_loan_audit.py
-```
-
-The observer uses generated type scanners to capture exact ordered managed
-reference occurrences (address and allocation identity), including nulls and
-aliases, in the source projection at a borrowed definition. It then verifies
-that the actual borrowed cell matches the snapshot. Each observed read checks
-both source and value, physical owning-cell write epochs, and transitive
-borrowed-parent definition epochs. It checks only inline managed fields, never
-dereferences the managed allocation itself, and does not add ownership credits.
-Known generated assignments, store helpers, array setters and releases advance
-source-cell epochs. Dead loans are not scanned at unrelated checkpoints.
-Failures exit with status 87 and a function/label/cell diagnostic. The native
-fixture test uses every-MIR ARC reconciliation alongside loan observation.
-
-This is deliberately an investigation tool, not an independent proof of the
-MIR's logical origin: expected source expressions come from emitted C, so an
-incorrect origin already present in that C can be accepted. Pattern coverage
-is specific to the current generated-C format, and is not an exhaustive C
-write analysis. A reused physical borrowed cell has no logical-slot identity;
-borrowed parameters begin a local origin at the copied C parameter rather than
-carrying a caller-origin token. A lexical exit with no emitted write is not
-observed, and scalar payload differences, arbitrary native mutations and
-unexecuted paths are outside coverage. The probe shares the ARC allocation
-registry and type scanners, so it is independent of credit reconciliation,
-not of all runtime metadata. Retain the external probe as a complementary
-observer of actual emitted C reads and writes.
+The C-derived probe trusts source expressions reconstructed from generated C. It cannot catch a wrong origin already in those expressions. It recognizes current C forms, starts a local parameter origin and cannot see lexical exits without writes. [Probe regression](../tests/test_rewrite_loan_audit.py)
 
 ## Experimental MIR-driven loan audit
 
-The compiler also accepts an explicit `--loan-audit` prefix before any native
-emission mode (single-file or linked modules). It builds the audit plan from
-final verified logical MIR, before using the physical layout to emit checks.
-Ordinary emission does not build the plan, include the probe header, or emit
-any of these checks. This audit variant requires `SIRIUS_ARC_AUDIT` in the
-runtime and generated C, and `tools/loan_probe.h` on the include path:
+`--loan-audit` derives logical reads, writes, moves, projections and valid CFG edges from final MIR. Generated checks require `SIRIUS_ARC_AUDIT` and `tools/loan_probe.h`. All occupants of one physical cell share a write epoch, while logical loan/scope epochs remain separate. The audit checks the executed edge and ends lexical loans at the edge before the next instruction. It captures the expected projection before stores and validates actual copied references afterwards.
 
-```sh
-python tools/build_compiler.py --output .build/sirius
-.build/sirius --loan-audit --combined-reuse tests/drivers/loan_scopes.sirius .build/loan-mir.c
-clang -std=c11 -O0 -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/loan-mir.c runtime/sirius_rewrite_runtime.c -lm -o .build/loan-mir
-SIRIUS_ARC_AUDIT_MIR_INTERVAL=1 SIRIUS_ARC_AUDIT_REPORT=1 .build/loan-mir
-python tests/test_rewrite_loan_mir.py
-```
+For each borrowed call argument, the caller captures a non-owning token in parameter order, anchored to its loan or owner. The callee checks function ID, token count and its actual copied argument, then binds the new loan to that token. Pending frames are consumed at entry so recursive calls can create more. The caller validates and frees tokens after return. These checks are single-threaded and add no ownership credits.
 
-The logical plan independently decodes direct borrowed reads, writes,
-consumption, in-place mutation, the expected source and field path of each
-loan definition, borrowed argument positions, CFG successors and lexical
-exits on each edge. C emission maps these facts to actual storage. Each
-logical loan has its own snapshot and generation; all occupants of a tracked
-physical cell share a write epoch, including logical slots that are not loan
-sources themselves. Logical scope epochs are separate from physical epochs:
-leaving the scope of an old occupant must not invalidate a different active
-occupant. The executed predecessor/label pair is checked against the MIR CFG,
-then the corresponding lexical invalidations run before the next instruction.
-Loan checks run before instruction effects; definitions capture the expected
-projection and compare the actual copied managed references after the store.
-
-For direct calls, the caller captures a non-owning token for every borrowed
-parameter in parameter order, from the intended logical argument (with its
-own parent loan or physical owner epoch). The callee accepts a pending frame
-with the correct function ID and token count, verifies its actual C parameter
-against the token and links its own loan to that token. The frame is consumed
-at entry, so recursive calls can supply new frames. Tokens remain alive in
-the caller until the call returns; they are checked and freed afterwards.
-This adds no ownership credits. The current pending frame and ARC registry
-are single-threaded; they are not a concurrent ABI.
-
-The two observers share the native allocation identity registry, type scanners
-and snapshot implementation. Fault injection demonstrates that a wrong
-emitted nested field and swapped live borrowed arguments can pass both exact
-ARC and the C-derived probe but fail the MIR-driven audit. The latter also
-rejects stale logical reads after physical reuse, reads injected after a real
-lexical exit without an overwrite, and executed CFG edges absent from MIR.
-Diagnostics report status 87 and the prepared function/PC (plus logical slot,
-argument position or parameter where applicable).
-
-This is independent of the C assignment expression and ARC credit balance,
-not an independent implementation of MIR semantics or slot layout. It trusts
-the prepared MIR, decoded effect/operand metadata, shared layout mapping and
-ARC registry. A wrong actual ordinary C operand can still escape if the
-expected operand remains valid; unmodeled native writes that preserve the
-same references may also escape. It checks managed reference occurrences,
-not scalar equality or arbitrary C memory accesses. The external C probe
-remains useful for observing actual borrowed reads/writes. Neither is a proof
-of unexecuted paths or ordinary sparse initialization (exact ARC scans still
-initialize otherwise unwritten owning cells).
-
-Complementary tools check ordinary emission without executing the loan
-instrumentation. `tools/check_rewrite_loan_operands.py` compares separately
-emitted ordinary and `--loan-audit` C for the same graph and ownership mode.
-At each prepared MIR label it compares the set of actual borrowed cells with
-the MIR-derived logical reads mapped to physical cells, verifies exact borrow
-projections and parameter assignments, and rejects unexpected direct borrowed
-assignments. It also checks recognized owner-cell writes against expected
-physical epoch changes. This last check is one-way (sparse-elided clears can
-have an epoch change without an actual write) and excludes return cleanup.
-A substituted live string operand can pass both exact ARC and native MIR loan
-checks but fails this check. It is format-specific and trusts the shared
-physical mapping: it does not prove repeated operand positions, general
-memory effects, helper internals or initialized logical occupancy of a reused
-cell. Comments and literals are ignored, not interpreted as C accesses.
-
-`tests/test_rewrite_sparse_init.py` is an opt-in Linux x86-64 Clang
-MemorySanitizer test, compiling both generated C and the runtime without ARC.
-Twelve fixtures pass in six modes; ordinary default and combined-reuse
-compiler self-compilation also reproduce their C under MSan at `-O0`.
-Replacing the first initialization of an uninitialized string slot with a
-release-before-store helper passes exact ARC (frame zeroing masks the bug)
-but fails MSan. MSan observes executed uninitialized uses, not arbitrary
-wrong initialized values or unexecuted paths. Neither result promotes a
-policy. See [tooling commands](../docs/TOOLING.md#ordinary-emission-checks).
-
-The independent slot occupancy checker uses dense `--slot-audit` C and
-ordinary reused C, without consulting the candidate allocator's mapping or
-intervals. It checks ordered actual operands, logical occupants of scalar,
-borrowed and owned cells on all prepared CFG edges, and ordinary frame
-initialization/cleanup. It detects a consistent wrong scalar allocation
-that produces incorrect output while passing exact ARC and MSan. Unlike the
-native loan checks it does not observe runtime object identities, and it
-trusts the dense reference, logical effects and helper contracts. See
-[language implementation](../docs/LANGUAGE_IMPLEMENTATION.md#independent-physical-occupancy-checking-experimental).
+Wrong nested fields or swapped live arguments can pass credit reconciliation and the C-derived probe but fail this audit. Invalid edges, stale physical generations and ended lexical loans can also fail. The audit trusts shared layout, decoded MIR and the ARC registry. It checks managed references in executed code. A mismatched actual operand can still escape if the expected operand is valid. Separate operand checks compare ordinary C with the audit, physical occupancy checks compare dense and reused C, and MSan checks executed uninitialized uses. [Commands and coverage](../docs/TOOLING.md#ordinary-emission-checks)
 
 ## Consuming collection operands
 

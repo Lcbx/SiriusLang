@@ -1,6 +1,6 @@
 # Sirius — Language Implementation
 
-The active compiler is self-hosted in Sirius and emits C11. Source and tests establish current behavior; [LANGUAGE_DESIGN.md](../LANGUAGE_DESIGN.md) defines intended semantics. This document collects compiler algorithms, representation choices, ownership and optimization details. The [supported subset](LANGUAGE_SUBSET.md) is the user-facing reference, [tooling](TOOLING.md) covers commands, and [runtime contracts](../runtime/README.md) specify the C ABI. [TODO.md](../TODO.md) tracks pending work. [Benchmark protocols](../benchmarks/README.md) describe how to obtain fresh evidence. See [specialization and result inference](generics.md) for the semantic pipeline.
+The self-hosted compiler emits C11 and runs verified MIR in a partial interpreter. See the [implemented subset](LANGUAGE_SUBSET.md) for current language behavior, [design](LANGUAGE_DESIGN.md) for targets and [runtime](../runtime/README.md) for the C ABI.
 
 ## Architecture and status
 
@@ -29,133 +29,25 @@ are compiler-internal interfaces, not source-language APIs.
 
 Records, optionals and union payloads are inline values; ARC tracks managed backing buffers, not individual records. Ordinary arrays use specialized i64 or generic AoS storage. Explicit `SoA[T]` supports independently counted ordinary columns with managed and composite field values and zero-copy first-class projections and whole-column replacement; ranked arrays, general cross-block fusion and general interpretation are targets. Straight-line homogeneous integer and strict floating-array expressions have bounded DAG fusion, including verified single-block regions outlined into ordinary MIR helpers. Ordinary emission uses verified borrowing, last-use transfers and drops with dense physical cells. Scope-only, conservative, reuse and combined policies remain differential or experimental modes.
 
-## Current optimization overview
-
-- **Allocation and lifetime:** parser/semantic span comparisons avoid materialized token strings; packed octal escapes and merged fallthrough/label fragments reduce C-emission temporaries; direct signed-decimal formatting avoids `snprintf`. After the borrow-convention fixed point, each decoded flow row is released after rewriting its function, sharing one local empty row. Cross-function validation and transfer eligibility use body-free call signatures; ownership passes progressively replace function rows in an owned module, preserving caller snapshots through CoW.
-- **Physical slot reuse:** independent occupancy and loan checks support the opt-in allocator. Linux stack measurements favor reuse; combined lexical cleanup is a separate policy. [frames benchmark protocol](../benchmarks/frames/README.md).
-- **Backing allocation:** static literal pooling uses an opt-in string ABI. Lazy generic-array payload allocation (`SIRIUS_LAZY_EMPTY_ARRAY_DATA`) retains typed headers and defers storage until first append; specialized i64 arrays already defer empty payloads. The immortal i64 empty-header sentinel (`SIRIUS_EMPTY_I64_SENTINEL`) is an independent comparison. Both runtime flags are off by default.
-- **Measurements:** opt-in byte profiling distinguishes requested live bytes, capacity, cumulative allocation/resize requests and allocator-independent object counts. Site attribution follows generic array constructor lineages through growth and CoW.
-
-The detailed sections below document the current mechanisms and their limits; the representation and backend section distinguishes implemented mechanisms from proposals.
-
 ## Native logical loan auditing (experimental)
 
-`--loan-audit` requests a `LoanAuditPlan` from final verified MIR before native
-emission. `mir_audit.sirius` records direct borrowed reads, logical writes/consumes,
-projection origins, borrowed call positions, successors and lexical edge
-exits; `emit_c.sirius` maps physical cell generations independently of the
-logical loan and scope IDs. The audit checks expected source projections and
-caller-origin snapshots against actual copied references, with no added
-ownership credits. Union projection origins record the tag-to-field mapping;
-audit emission independently selects the active payload before scanning it. Ordinary emission does not construct the plan or emit
-these checks. See [runtime contracts](../runtime/README.md#experimental-mir-driven-loan-audit)
-for dynamic checks, fault coverage and the remaining independence gaps.
+`mir_audit.sirius` plans direct borrow reads, logical writes and consumes, projection origins, borrowed operand positions and lexical exits from final verified MIR. Under `--loan-audit`, the emitter tracks physical cell generations independently of logical loan IDs. Origins and caller-token snapshots check copied references without adding credits. Tagged projections select the active payload. [Runtime checks](../runtime/README.md#experimental-mir-driven-loan-audit)
 
 ## Independent physical occupancy checking (experimental)
 
-`--slot-audit` emits a **dense** sparse-cleanup reference with comments for
-logical slot IDs, parameter count, final decoded MIR reads (including implicit
-loan owners), destinations, consumes and CFG edges, plus the cleanup plan's
-initialization, elided clear and return-root choices. It is supported for the
-default/early-drops and combined-drops policies, not for reused, scope-only or
-conservative emission. Removing the comments reproduces ordinary dense C.
-Ordinary builds do not construct the audit plan or emit its metadata.
+`--slot-audit` annotates dense default or combined-drops C with logical operands, CFG edges, initialization, clears and return roots. Stripping the comments reproduces ordinary C. The checker recovers the logical-to-physical map from ordered storage occurrences in corresponding reused C, including repeated operands. It checks declared types and one-to-one dense coverage, ignoring audit-only initialization.
 
-`tools/check_rewrite_slot_occupancy.py` compares that reference with ordinary
-C emitted under the corresponding reuse policy. It recovers the mapping from
-ordered storage occurrences in parameter assignments and prepared instruction
-bodies. All occurrences of each logical slot must name one declared compatible
-cell; the remaining C text must match. This compares operand order and repeated
-occurrences, not just sets. The reference's mapping must be one-to-one and cover
-its declared cells. The candidate's allocator intervals and mapping are not
-exported or consulted. The ordinary candidate declarations determine which
-cells really start zeroed; the ARC-only frame setup is excluded.
-
-An independent forward worklist merges *possible occupants* at basic-block
-entries, with distinct states for uninitialized storage, initialized empty
-storage and each logical ID. Every read must see the required ID on all
-incoming paths. Distinct simultaneous logical effects must not alias; owner
-writes must not discard a different owned value, even if it is never read
-again. The checker models consumes, empty-clear elision, conditional releases
-and return cleanup, and revisits loop headers after a backedge changes their
-state. It is conservative at joins and not a path-feasibility solver.
-
-This is independent of interval construction and coloring, not of the entire
-compiler: it trusts decoded logical effects and the dense C reference and
-cleanup choices, compares native text rather than interpreting arbitrary C,
-and does not validate helper internals or detect a common-mode emission bug.
-It checks ordinary frame occupancy, not heap identities or lexical lifetime
-semantics independently. Retain the runtime ARC and loan audits and MSan as
-complementary checks. See [tooling](TOOLING.md#ordinary-emission-checks).
+An independent forward worklist merges possible occupants (uninitialized, empty or logical IDs) at joins and revisits loop headers. Reads must see the required occupant on every incoming path. The checker rejects overlapping effects, lost owned values, bad consumes and cleanup errors. It relies on decoded logical effects, dense emission and helper contracts. ARC, loan audits and MSan cover different properties. [Commands](TOOLING.md#ordinary-emission-checks)
 
 ## Static string literal pool (experimental)
 
-`--static-literals` requests a module-wide literal pool during native emission,
-after verified logical MIR preparation. `emit_c.sirius` visits `StringConstant`
-instructions in deterministic function/instruction order; a byte-string
-`Dict[string, i64]` deduplicates values and assigns first-occurrence IDs.
-The pool is emitted before function bodies. Each constant produces an address
-of a real static `S_String` descriptor with explicit byte length and octal
-C literal data, rather than a call to `s_string_from_bytes`. This preserves
-binary text and is independent of slot coloring and early/scope drops. No
-ownership MIR operations, cleanup rules or borrow conventions change. The
-ordinary ABI and non-pooled emission remain the defaults.
-
-Static storage requires the experimental descriptor ABI (`SIRIUS_STATIC_STRINGS`
-in both C translation units), not C extensions that initialize flexible-array
-members or alias incompatible struct types. An optional literal-pool register
-call precedes the entry function and makes the runtime audit ledger aware of
-immortal leaf identities. See [runtime contracts](../runtime/README.md#experimental-static-string-abi).
-Static emission composes with the loan and dense slot audits. The escape
-report describes heap constructor sites, so it is deliberately not combined
-with static emission; the [static literal benchmark](../benchmarks/static_literals/README.md)
-measures heap site executions and reconciles the actual eliminated allocations
-against the pooled runtime profile instead. Allocation semantics of computed
-strings and collections are unchanged.
+`--static-literals` assigns first-occurrence IDs to verified `StringConstant` byte strings in deterministic order. The emitter substitutes static descriptors for heap constructors with ordinary ownership MIR. The runtime can register immortal leaves for auditing. Use the same `SIRIUS_STATIC_STRINGS` ABI in both C units. This option composes with loan and dense slot audits. The escape report is a separate heap-site mode. [Static literal ABI](../runtime/README.md#experimental-static-string-abi)
 
 ## Backing allocation report (experimental)
 
-`--escape-report` requests a reporting-only analysis from `escape.sirius` on
-final verified logical MIR, using the same decoded logical read facts as the
-slot audit (including transitive loan owners), directly from packed MIR flow
-operands rather than re-materializing audit-only read/consume arrays. It does
-not participate in optimization or correctness. Each managed slot is a conservative carrier of
-backing identities, including the children of inline records, optionals and
-unions. Managed input-to-result edges model copies, moves, construction,
-projection, updates and possible call-result aliases. In-place updates also
-flow new children into the receiver. Fresh string results, fresh dictionaries,
-the internal MIR argument instruction and file reads do not share their input backing; fresh arrays can
-still retain managed elements. Clears and overwrites do not kill edges.
+`--escape-report` emits reporting-only comments from final verified logical MIR. Managed slots conservatively carry backing identities, including inline aggregate children. Copies, construction, projections, writes and calls create possible flow edges. Overwrites do not kill edges. A reverse worklist propagates four exposure bits (1 return, 2 borrowed call, 4 owning call, 8 update). Iterative Tarjan SCCs mark potentially repeated sites, including singleton self-edges.
 
-Exposure flags propagate backwards along these edges until stable. A reverse
-adjacency worklist propagates newly acquired bits to predecessor identities;
-its processing is bounded by the four monotone flag bits, rather than by
-repeated passes over every edge. If no allocation site is reportable, the
-function still passes decoded MIR validation but skips SCC and exposure
-construction and emits only the function header. The flags
-are a bitmask: 1 = possible return, 2 = borrowed call, 4 = owning call,
-8 = receiver update. A call flag is unproven exposure, not a confirmed escape;
-all direct calls are treated conservatively, including recursive calls. A
-separate iterative Tarjan SCC calculation on the logical CFG marks allocation
-sites that can execute repeatedly within a frame. It visits both successors
-directly without constructing reversed adjacency arrays, and uses explicit
-DFS/component stacks rather than C recursion. Singleton components count only
-when they have a self-edge; backwards cleanup trampolines alone do not mark a
-cycle.
-
-The comments preceding each generated function are `S_ESCAPE_FUNCTION id name`
-and `S_ESCAPE_SITE id pc kind extent flags cyclic`. Each explicit fresh
-primary allocation is classified as a literal/computed string, specialized
-i64 array, generic array with managed or trivial elements, or dictionary.
-Dynamic reserved-array sites are classified by integer or generic ABI. Extent is literal string payload bytes or initial array element count; -1 is
-unknown/flexible (including computed strings and dictionaries). CoW clones,
-allocator-internal allocations and conditional/multi-object helpers such as
-`read_text` and the internal MIR argument instruction are not site-attributed. Entry-parameter allocation occurs in the native wrapper. The analysis is
-flow-insensitive, field-insensitive and intraprocedural; even flag-free sites
-are not proven safe for a region, and cyclic membership does not establish a
-loop bound. It trusts verified MIR effects and runtime contracts. No runtime
-or physical slot representation changes are made. Stripping the comments
-reproduces ordinary C in all ownership policies.
+`S_ESCAPE_FUNCTION id name` and `S_ESCAPE_SITE id pc kind extent flags cyclic` identify primary string, array and dictionary allocations. Extent is literal bytes or initial element count (-1 if unknown). `flags` is a bitmask of possible return (1), borrowed call (2), owning call (4) and receiver update (8). Call exposure is conservative. `cyclic` marks a site in a control-flow cycle that can execute repeatedly within a frame. Runtime clones, argument wrappers, file reads and internal allocations are outside site attribution. Flow-insensitive, field-insensitive, intraprocedural exposure establishes neither a lifetime bound nor region safety. Stripped emission matches ordinary C. [Measurement protocol](../benchmarks/escape/README.md)
 
 ## Parser token comparisons
 
@@ -428,319 +320,45 @@ Combined modes remain experimental; they require separate correctness and perfor
 
 ## IR, verification and testing
 
-It lowers the checked flat syntax arena to typed per-function IR
-used by C generation (`./sirius input.sirius output.c`).
-AST nodes store `NodeKind` enum values, with exhaustive matches in semantic
-analysis and lowering. IR instructions are labeled unions with exhaustive
-matches in C emission.
-Grouped match tests (`TagAny`) operate on verified distinct, nonnegative tags.
-For groups of at least four tags, C emission uses an unsigned bounded range
-for contiguous tags, a guarded bit mask for a span of at most 63 positions,
-or a bounded complement for wide dense groups. Other groups keep equality
-chains. The bound also excludes out-of-range values before shifting; masks
-fit a positive Sirius `i64`. This does not change MIR, tag order or payload
-extraction.
-C emission normally assigns one dense physical cell per typed, non-borrowed
-logical slot, grouped by scalar/pointer storage family or exact inline aggregate
-type. Source lowering omits untyped arena holes; eliminated loan slots and
-sparse hand-written MIR still allocate no C storage. `--reuse-slots` and
-`--compile-modules-reuse-slots` enable experimental lifetime-based reuse after
-borrow inference and last-use drops/transfers. Backward CFG liveness (including
-owner dependencies) and forward may-ownership at block boundaries extend
-instruction-use/definition/consume intervals. The allocator assigns disjoint
-intervals to compatible cells, checks the resulting mapping, and retains
-logical MIR IDs. It includes conditional `Clear` writes even when their logical
-slot may be empty, and keeps possibly occupied roots until they are cleared or
-transferred. Borrowed slots reuse compatible non-owning cells in a disjoint
-storage group range, using the same verified intervals and owner dependencies.
-They are never initialized or cleaned as owning roots. In all last-use
-layouts the final verifier tracks all possibly owned slots and supplies a
-sparse cleanup plan. C omits `Clear` for a proven-empty slot and releases only
-possibly occupied slots at each return, excluding the transferred result.
-Whole-slot result writes that are definitely empty (including consumed
-receivers reset before result storage) bypass overwrite-release helpers.
-Possible ownership at a join or backedge still requires replacement cleanup;
-field replacements and explicit drops are unchanged. The verifier also
-marks possibly owned but not definitely initialized slots at conditional
-releases or replacements. Only storage groups containing such a slot need
-entry zeroing; all other cells are written before any read of their contents.
-Reuse keeps owning and borrowed cells separate and excludes overlapping
-possibly owned intervals; consuming operations reset their old cells.
-Logical MIR cleanup lists remain complete and verified. Conservative and
-standalone scope-drop emission retain full-frame zeroing and cleanup. Final verification shares
-decoded flow information with interval construction; only interval envelopes
-and sparse emission plans survive verification. Boundary extrema are computed
-with packed-bitset sweeps and the first-fit search is grouped by compatible
-storage. ARC/CoW policy is unchanged. Reuse is opt-in because it reduces frame
-sizes but adds compilation time; see the
-`tests/test_rewrite_slots.py` exercises sparse typed IR, all storage classes,
-multiple returns, joins, backedges, conditional clears and borrow dependencies,
-including sequential/overlapping borrowed projections and mixed C types.
-The emitter verifies slot bounds, jump targets, initialization on every
-incoming path and return placement before execution or emission.
-`Pipeline.prepare_emission` validates the canonical type table at the raw MIR
-boundary, then reuses that unchanged table throughout ownership elaboration,
-borrow inference, last-use or lexical drops and final emission verification.
-Function signatures, bodies and borrow maps are still checked at their
-existing boundaries. Standalone public verifier and analysis entry points
-validate their own input tables; there is no public flag to skip validation.
-Decoded flows pack up to three small input or consumed slot IDs into a word
-in `FlowSlots`; longer lists or IDs outside the packed range share existing
-operand arrays or spill to full-width storage. Direct occurrences precede
-all implicit owner reads, with ordering and duplicates preserved. No new
-program slot limit, verifier boundary or generated-program layout is introduced.
-Borrow canonicalization and scalar-field scheduling transfer decoded flow and
-instruction arrays through owned local values when possible. Final generic
-ID remapping in `lower_graph` validates all targets but only rewrites changed
-call instructions; unchanged bodies are shared. Retained snapshots still
-have ordinary CoW semantics.
-The specialization worklist likewise rewrites only generic call
-sites, committing a changed function after successful resolution. It skips
-work entirely when the module graph contains no templates; final call-ID
-validation still runs. Changed bodies may clone once to preserve the original
-error snapshot, rather than grow a replacement by appending all instructions.
-The two passes retain their distinct discovery and validation responsibilities.
-C emission completes module-wide type/helper, literal-pool and prototype
-prepasses before clearing any verified rows. The emitter retains a call
-signature table, then releases each emitted function and its cleanup and
-interval rows from its private prepared value. Caller snapshots remain
-valid under normal CoW. This targets post-verification emission overlap, not the earlier compiler-wide peak. The final string join occurs after dropping the prepared module.
-Loan stability uses the existing CFG partition: only block entries store
-predecessor lists, using the same inline/spill representation as decoded
-operand lists. Interior instructions have the implicit predecessor PC minus
-one. The backwards proof still checks each visited instruction for owner
-writes, consumes, lexical activity and entry-path validity; it does not
-approximate a whole block by its endpoints. This reduces short-lived i64
-array allocations without changing the verifier boundary or ownership policy.
-Cross-block proofs read their seeds directly from the read history, walk
-linear predecessors without queueing them, and reuse a stack of deferred
-join alternatives. A shared visited bitset prevents repeated instruction
-checks across seeds and loops. The stack stores pending alternatives, not
-the complete traversal history.
-Local names are resolved through scoped dictionaries. Straight-line IR uses a linear
-verification pass; control flow uses a worklist with initialization facts
-stored only at basic-block entries. Facts are bitsets with one `i64` word per
-64 slots; joins intersect definite facts and union tracked possible facts.
-Within a block, transfers update a local state. After convergence, a forward
-replay verifies each instruction and derives the same sparse cleanup plan in
-instruction order. The retained fact matrix grows with block count times slot
-words rather than instruction count times slot words; CFG coordinates are
-still per instruction.
+Lowering converts checked syntax into typed per-function MIR. AST kinds and MIR instructions use exhaustive matches in compiler passes. For grouped matches, `TagAny` verifies distinct nonnegative tags. At four or more tags, emission can select an unsigned bounded range, a guarded positive bit mask over up to 63 positions or a bounded complement for a wide dense group. Other groups use equality chains. The tag bounds precede shifts.
 
-C output is assembled as fragments and joined once. Lowering removes unreachable
-block markers after exits and remaps jumps before verification. The existing
-checked representation and flat IR are not yet the full target HIR/MIR. A
-conservative ownership elaboration pass expands borrowed `ArrayAppend` and
-`DictInsert` into `DupInit` of the buffer reference and `ArrayAppendTake` or
-`DictInsertTake`. Take consumes only its receiver; the remaining operands are
-borrowed and the result is owned. The C emitter clears the consumed cell before
-storing the result, including when input and destination are the same slot.
-Control-flow verification removes consumed slots from definite availability,
-then adds the destination; any later use must have a new definition on every
-incoming path. The pass remaps branches, jumps, short-circuit and optional-default
-targets, and verifies both the raw and expanded programs. Conservative elaboration preserves the original copy semantics. Direct
-source-level transfers avoid unnecessary clones in unshared accumulation. No aggregate wrapper reference counting is introduced. All six
-typed copy instructions elaborate to `Clear` and `DupInit`, and `Move`
-expands to `Clear` and `MoveInit`. Strict `Drop` applies
-to strings, buffers and inline aggregates. A move consumes its source without
-retaining it (self-move is the identity); a drop releases managed children and
-invalidates its slot. Both clear consumed storage when applicable. Explicit
-`Clear` releases any old value and zeroes the cell, even when it is already
-empty; unlike strict `Drop`, it does not require definite availability.
-`DupInit` borrows its source and writes into an empty destination, while
-`MoveInit` consumes its source and writes into an empty destination. These
-initialization operations emit direct C assignments rather than store helpers
-with implicit release. Self-copy and self-move are verified identities. Distinct
-owned slots may alias a buffer; clearing one does not invalidate the other's
-credit. The verifier tracks possible initialization by union at CFG joins and
-loops, in addition to definite availability by intersection, and rejects an
-initialization if its destination might be occupied. An init immediately
-preceded by an unbypassable clearing operation has a local emptiness proof;
-the may-fact matrix only tracks destinations that need a CFG proof. Fresh update-receiver
-slots use `DupInit` without a preceding `Clear`, since every path consumes
-that temporary before revisiting its definition. Constructors, calls, other
-result operations and parameter initialization still use the old store contract.
-Source lowering recognizes a narrow set of direct transfers before elaboration:
-fresh array/dictionary literals and fresh record constructor results move into
-bindings; fresh managed constructor arguments are explicitly dropped after construction
-(conservative mode retains them first; last-use mode can absorb the drops). Ordinary length, index and get operations borrow their
-variable receiver directly. A plain whole-binding assignment `v = v.append(x)`
-or `v = v.insert(k, x)` evaluates its arguments and then emits a same-slot
-`ArrayAppendTake`/`DictInsertTake`. Identical inline record paths, e.g.
-`state.child.items = state.child.items.append(x)`, use
-`FieldUpdate(record, path, kind, key, value, takes)`. The explicit
-`FieldUpdateKind` selects `FieldAppend`, `FieldInsert` or `FieldReplace`;
-append has no key operand (`key = -1` is the canonical unused field).
-Append and insert consume and restore the child buffer in one instruction.
-For nested self-growth such as `state.groups[!i].values = state.groups[!i].values.append(x)`,
-lowering may also reuse the target's checked indexed parent extraction.
-Both paths must refer to the same binding, record fields and ordinary array
-indices. Compound dot-call assignments share the evaluated target nodes;
-independently parsed paths require identical integer literal spellings or the
-same unconverted scalar binding for each index. A common path matcher reports
-success separately from the list of removable RHS snapshots, which is empty
-for a shared path. This omits only redundant path reads, not argument
-evaluation or the original target checks and reverse writebacks.
-Direct indexed self-growth (`arrays[!i] = arrays[!i].append(x)` or
-`mappings[!i] = mappings[!i].insert(k, v)`) also reuses matching stable
-parent paths and the target index, retaining the final checked RHS read
-at its original evaluation point. It lowers to a consuming append/insert
-into the extracted cell slot and the ordinary reverse indexed writeback.
-The direct form also accepts a final inline field path when the ordinary
-direct field-replacement matcher verifies its exact reverse writeback. It
-keeps that target projection for the checked RHS read; borrow inference
-can canonicalize it into a loan, and the final consuming field store
-restores the same path. Independently parsed calls or different index
-expressions retain independent reads or the ordinary retained extraction
-fallback; compound assignments may reuse an effectful index because its
-expression was already evaluated once.
-Replacement uses an i64 index and passes the field cell directly to the
-same checked runtime set helpers as `ArraySet`. Lowering recognizes the
-reverse record writebacks of `state.child.items[!i] = value` and outer
-writeback of `state.nodes[!i].field = value`, preserving earlier checked
-reads and compound/RHS evaluation order. For field-only array targets,
-compound assignments share the original evaluated index with a direct
-`FieldArrayRead` of the old value before evaluating the RHS; unused
-path snapshots are omitted. The same lowering applies to the final inline
-field suffix of an indexed parent update (`state.groups[!i].part.values[!j]`)
-when the parent's reverse indexed writeback matches the original extraction.
-It removes intermediate projections, not the logical parent extraction or
-its writeback. The native backend can additionally move a managed record,
-array or dictionary cell out of unique parent storage, using the existing owned extraction
-slot, when a verified single-block sequence restores it to the same unchanged
-index and storage path with a consuming writeback. The bounded proof admits
-scalar and string reads of the extracted value, local scalar arithmetic,
-string construction/concatenation and ownership cleanup, and consecutive leaf
-updates: indexed replacements, verified field appends/inserts, or consuming
-array appends/dictionary inserts with the same extracted receiver and destination
-slot. Local inline record construction, copying, field staging, explicit record
-ownership transfers and cleanup are permitted before the first update, including
-managed fields. Direct reads, destinations and consumes must avoid absent parents,
-protected indices and borrowed operands; consuming the active extracted cell is
-allowed only for verified self-growth or exact restoration. This covers both
-numeric and managed SoA row scatter without a special SoA rule. Each leaf update
-may consume nonreceiver operands, including owned dictionary keys and values.
-Only self-growth may consume and reinitialize the receiver. No new extraction
-or general local computation is admitted after
-the first mutation, and no further leaf mutation is admitted after reverse
-writeback begins.
-Balanced indexed extractions can nest: the proof tracks enclosing cells,
-root-relative field paths and indices and requires their consuming restorations
-in reverse order. A direct loan of an active owned cell's array field may be
-created for the next nested extraction (including a multi-field path). That
-loan may be used only by the matching indexed extraction, which must be paired
-with a consuming store to the same field path and index. Other borrowed
-operands, calls, parent observations, ambiguous borrow origins, redefinitions
-and alternate control-flow entries retain ordinary extraction. The initial
-extraction can likewise use a direct loan from an owned record field when the
-writeback path matches; borrowed roots and more general managed computations
-retain the existing fallback.
-Restoration and borrow canonicalization share physical projection decoding
-from verified direct inputs and field selectors; restoration does not use
-loan-audit metadata. Writeback and self-growth use decoded direct operands
-and consumed slots, not a second interpretation of ownership flags.
-A separate operation whitelist excludes effects that slot reads and writes
-alone cannot describe. The proof scans at most 48 instructions in either
-direction within a basic block; doubling the limit found no additional
-eligible extraction in the indexed-update benchmarks or compiler source
-graph. Exact storage identity includes the root slot and full
-field path. It must not be confused with extent equivalence (SoA sibling
-columns have equal lengths but independent ownership). Loan stability and
-conditional bounds proofs share root invalidation on definition, consume or
-in-place mutation; loop extent proofs separately admit length-preserving cell
-replacement. Lexical exits and secondary dictionary cursor writes retain their
-analysis-specific checks.
-The runtime checks parent uniqueness and bounds, clears the moved cell with a
-typed zero value, and otherwise retains the ordinary copying path. The
-existing inner write and outer taking store handle child CoW and restoration.
-Exact ARC scans account for the actual remaining credits at every checkpoint;
-the loan audit derives the early root invalidation from verified MIR.
-`SIRIUS_CELL_RESTORE_REFERENCE` disables the physical move for differential
-execution. There is no new MIR opcode, record reference count or partial-
-ownership runtime flag. The matched `tools/benchmark_indexed_field_updates.py`
-measures ARC and payload copies with and without a snapshot; `--child-size`
-varies the inner array size; `--kind deep`, `--kind managed` and `--kind mixed`
-measure direct three-level updates, managed replacements and mixed field/index
-paths; `--kind append` and `--kind insert` measure nested field collection
-growth, and `--kind direct-append` / `--kind direct-insert` measure direct
-indexed collection growth. `--kind field-append` / `--kind field-insert`
-measure direct indexed growth with a record-field parent. `--kind scatter`
-and `--kind managed-scatter` measure multiple ordinary field replacements during
-nested numeric and string-bearing row scatter, respectively.
-Source lowering shares the inline-field suffix representation (root, root-first
-selectors and leaf-first projection nodes) between checked field reads and
-indexed replacements. Fused growth and replacement share exact reverse
-field/index writeback predicates. The paired stable-growth matcher separately
-checks binding and selector identity and effect-free index equivalence;
-projection use counts, scope and conversion restrictions remain specific to
-each lowering path. This is source path recognition, not a broader MIR
-restoration proof.
-The verifier checks the record path, leaf
-container and operand types, and definite parent initialization. Paths not matching a verified field-only suffix,
-conversions of the receiver path, chained append/insert updates, nonself
-append/insert assignments and persistent iteration snapshots retain
-conservative lowering. Argument expressions run
-before the update, and other genuine or temporary aliases still trigger the
-runtime uniqueness check. Unshared accumulation should avoid receiver clones and unnecessary retains;
-aggregate field reads remain owned. Shared accumulation must preserve snapshots. The default pass
-adds general last-use moves, aggregate transfers and earlier drops, including
-managed indexed extraction from a dead receiver. Field-array replacement
-reuses this analysis to move a dead replacement credit at position two.
-Returns elaborate directly to `ReturnTake(input, cleanup_slots)` with no
-extra result slot or return-specific `Dup`. Before borrow inference all managed
-slots own their values; afterward the explicit borrow map excludes non-owning
-parameters and projections from cleanup. A return ends
-that control-flow path, so the terminator transfers its existing credit,
-clears its cell, and releases the listed slots (including independent aliases).
-The verifier requires the canonical ascending list of all owned managed
-slots, including the emptied result cell for managed results, and definite
-availability of the return operand. This covers partially initialized and
-already consumed slots: the conservative emitter uses zero/null representations
-for empty cells so release helpers are safe on them. Source-level variable reads may still create retained copies if the ownership
-and stable-owner proofs cannot establish a loan. Inline records/optionals/unions have no runtime
-ownership flags or reference counts. The conservative emitter maps the verified full cleanup list onto physical
-owning cells. The last-use emitter instead consumes a sparse cleanup plan
-from the final verifier, whose may-initialization mask covers every owning
-slot. The verifier collects the plan only after CFG convergence (or directly
-in straight-line code). A possibly owned slot is never omitted merely because
-it is dead to value liveness. Physical reuse retains the same conservative
-intervals, including explicit clears; roots remaining at a return cannot
-share a physical cell. For reuse, final verification also returns its
-converged packed must/may entry rows and the exit rows from its validation
-replay, masked to exactly the owning slots. This replaces a second forward
-may-ownership solver: the owning bits have the same consume-then-define
-transfer and union at joins. Straight-line functions keep just the entry and
-exit row. These facts are retained only for the function being laid out;
-compaction rebuilds them in the new coordinates. Backward liveness starts
-with each block's GEN row (the transfer of the empty set), shares an immutable
-single-successor row, and skips transfer on unchanged OUT facts. Both solvers
-still converge to the same least fixed point. Interval extension sweeps whole
-boundary rows in forward and reverse order, visiting a slot only at its first
-and last occupied/live boundary. The same plan provides ordered instruction indices
-for whole-slot initialization without an overwrite release. The plan also
-identifies possible-only ownership at a remaining release site: the emitter
-zeros that slot's entire compatible storage group on entry. Other groups
-need no entry writes. Unwritten storage is distinct from a written empty
-representation and is never read by the specialized emission. The MIR
-verifier and conservative emission keep their existing contracts.
-See `tests/test_rewrite_ownership_ir.py` and
-[ownership benchmarks](../benchmarks/ownership/README.md).
-Boolean `and`/`or` short-circuit, with `and` binding more tightly than `or`.
-The flat expression arena stores a logical start before the right operand and
-a final copy after it; one conditional-copy IR instruction skips that operand.
-Both operands are type-checked even when the left value decides the result.
-`elif` chains reuse nested branch markers and are parsed iteratively.
-First-class range values are not yet supported. Range
-loops lower to scalar copies, comparisons, increments and existing branches;
-they do not allocate an array of elements.
-It does not implement the removed compiler's artifact formats or CLI.
+### Verification and storage
 
-`python tests/test_rewrite_compiler.py` builds the rewrite natively,
-checks invalid inputs and generated C against explicit expectations. Run the complete native suite with `python tools/test_all.py`.
-`python tools/benchmark_rewrite_compiler.py` measures a small supported program;
-its results do not represent full compiler performance.
-Use `--bindings 1000` to exercise many distinct local names. The benchmark includes process startup and is not a full-graph compiler measurement.
+`Pipeline.prepare_emission` validates the canonical type table at the raw MIR boundary and reuses it across the ownership and final verification passes. Standalone verifier and analysis entry points validate their own tables. Function IDs, instructions, jumps, operand types, initialization and returns are checked at their respective boundaries. `FlowSlots` packs up to three small operand IDs, spilling other sequences to full-width storage. It preserves ordered direct uses and duplicates ahead of implicit loan owner reads.
 
+The straight-line verifier runs linearly. The CFG worklist intersects definite initialization and unions possible occupancy at block entries, then replays instructions to check operands and derive the sparse cleanup plan. Bitset storage scales with block count and the number of slot words. Loan stability walks predecessors from read-history seeds, sharing a visited bitset and a stack of deferred join alternatives. It tests individual writes, consumes and lexical validity even within a block. Interior instructions have one implicit predecessor.
+
+Dense emission allocates one compatible cell per used logical slot, excluding eliminated or untyped holes. Reuse colors nonoverlapping intervals from verified may-occupancy and backward liveness, including clear writes and loan dependencies. It keeps borrowed and owned cells in distinct groups. Entry and exit boundary extrema come from packed bitset sweeps. Layout uses the verifier's converged owning rows instead of a second forward solver. The candidate mapping is checked while logical IDs remain stable. Only verified interval envelopes and cleanup plans survive. [Frame measurements](../benchmarks/frames/README.md)
+
+Last-use layouts omit clears of proven-empty slots and release only possibly occupied roots at return, excluding the transferred result. Potential owners at joins or backedges remain in cleanup even when dead to value liveness. Proven-empty destinations can initialize directly. A group needs entry zeroing only when a possible owner at a remaining release/replacement is not definitely initialized. Borrowed cells are never zeroed or cleaned as owners. Conservative and standalone scope-drop emission retain full-frame cleanup and zeroing.
+
+### Ownership instructions
+
+Conservative elaboration changes borrowed `ArrayAppend` and `DictInsert` into `DupInit` of the buffer and a consuming append/insert. The receiver is consumed, other operands are borrowed by default and the result is owned. The caller clears the moved cell before storing the result, including same-slot updates. Raw and expanded MIR are verified, with remapped control flow and consumption removing definite availability before any new definition.
+
+Copies and moves elaborate to `Clear` then `DupInit` or `MoveInit`. `Clear` also accepts an empty cell. Strict `Drop` requires an owned initialized value. `DupInit` borrows and retains, and `MoveInit` transfers. Both need an empty destination. Self-copy and self-move are identities. An immediately preceding unbypassable clear or a fresh update temporary consumed on every revisit path can prove emptiness locally. Distinct slots may hold independent credits for the same buffer.
+
+`ReturnTake(input, cleanup_slots)` moves the return credit, clears its cell and ends the current path. Its logical cleanup list contains all owning managed slots in canonical order, including the result slot when managed. The borrow map excludes loans. Sparse native cleanup derives from verified possible ownership and never treats dead-but-owned aliases as empty.
+
+### Direct update lowering and balanced restoration
+
+Fresh values can move into bindings. Variable receiver length/index/get operations borrow directly. A self-update such as `v = v.append(x)` evaluates arguments before a same-slot consuming instruction. Inline paths use typed `FieldUpdate` with `FieldAppend`, `FieldInsert` or `FieldReplace`. An unused append key is canonically `-1`. Updates preserve the evaluated index, the original bounds check and compound RHS ordering.
+
+Inline-field paths share representation and exact reverse-writeback checks across field reads, field replacement and paired growth. Nested self-growth can reuse matching parent extraction when root, selectors and indices agree. Separate source indices must use identical literal spellings or the same unconverted binding. A compound dot-call already has an evaluated path and can reuse it even with an effectful index. Direct indexed self-growth retains the final checked RHS read at its original evaluation point and writes back in reverse. Field-only paths read the old cell directly for compound assignment before evaluating the RHS. Unmatched paths, conversions, chained updates and iteration snapshots keep ordinary value-preserving lowering.
+
+The backend can take a managed cell from unique parent storage when a bounded same-block proof verifies exact restoration. The proof uses decoded direct reads, consumes and projection selectors, independently of audit metadata. It checks at most 48 instructions in either direction. A larger limit found no extra candidates in measured fixtures.
+
+- Match root and complete path and protect index and parent state. SoA column extent equivalence does not imply owning-cell identity.
+- Admit selected scalar/string work, local record staging and cleanup before mutation. Consecutive leaf updates may take independent operands, but only verified self-growth consumes and reinitializes the active receiver. No new extraction or general local computation follows the first mutation. No leaf mutation follows the start of writeback.
+- For nested extraction, restore enclosing cells in reverse order. A direct loan of an owned record's field may feed its paired indexed extraction and exact consuming restoration. Calls, parent observations, other borrowed operands, alternate entries and ambiguous origins retain the ordinary copy path.
+
+The runtime checks uniqueness and bounds, clears the moved cell and uses ordinary child CoW plus the taking writeback. Shared parents keep the copying path. Exact ARC observes remaining credits and MIR loan audits model early invalidation. `SIRIUS_CELL_RESTORE_REFERENCE` disables the physical move. [Indexed update tests](../tests/test_rewrite_cell_restore.py) · [Benchmark](../tools/benchmark_indexed_field_updates.py)
+
+### Emission lifetimes
+
+The emitter completes type/helper, prototype and literal prepasses, then releases private verified function rows after writing their fragments. A call signature table survives, caller snapshots retain their contents through CoW, and the final string join occurs after releasing the prepared module. This saves emission overlap. Final generic ID remapping validates every target and rewrites only changed instructions. The specialization worklist also commits only changed rows, skipping template-free graphs.
+
+Boolean short-circuiting uses a conditional-copy instruction to skip the right operand, while both operands are type-checked. `and` binds tighter than `or`. Ranges lower to scalar copies, comparisons and jumps. The flat checked arena and MIR are the current pipeline. [Target pipeline](#131-pipeline)
 
 ## Scalar binary64 implementation
 
@@ -769,7 +387,7 @@ for floating cells; ordinary generic arrays and inline SoA columns use
 
 ## Representation and backend strategies
 
-These notes were moved from the design document. Decision IDs refer to [the open decisions](../LANGUAGE_DESIGN.md#14-open-decisions). This section describes both implemented mechanisms and explicitly labeled proposals; proposed strategies do not establish current features or accepted language semantics. Section numbers below retain their original design references. Where a reference points to a semantic rule, consult the design.
+Section numbers and decision IDs refer to the [language design](LANGUAGE_DESIGN.md#14-decisions).
 
 ### 6.6 Layout
 
@@ -854,6 +472,8 @@ Start with portable C11 kernels over contiguous columns. Hoist checked span acqu
 Evaluate [SIMD Everywhere (SIMDe)](https://github.com/simd-everywhere/simde) as a portable intrinsic backend when auto-vectorization is insufficient, not as a required language/runtime dependency. GCC/Clang vector extensions are another candidate. Compile for a baseline ISA (SSE2 or NEON where appropriate) and consider multi-versioned hot loops and runtime dispatch only after target-specific measurements. SIMDe does not provide compiler fusion or ownership proofs. No SIMD register types or target-specific intrinsics are required at the Sirius source level. Preserve wrapping integers and observable traps; default floating-point order, rounding and contraction constraints still apply. In particular do not reassociate floating-point reductions or enable fast-math implicitly.
 
 The isolated numerical benchmark compares scalar and auto-vectorized AoS/SoA kernels with odd lengths and unaligned columns.
+
+### Numerical kernels, fusion and reuse
 
 **Rank-one numerical arithmetic kernels:** typed MIR reuses `Add`, `Subtract`,
 `Multiply`, `Divide`, `Remainder` and `Negate` for scalar and `Array[i64]`
@@ -1050,7 +670,7 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 **Thread confinement and implicit parallelism (D5; not implemented).**
 
-- Ordinary buffers belong to one task at a time and use non-atomic counts. Proposed tasks and channels transfer values by move or freeze; see 8.5 below and [design 8.6](../LANGUAGE_DESIGN.md#86-tasks-scopes-and-channels-proposed-d5-d35).
+- Ordinary buffers belong to one task at a time and use non-atomic counts. Proposed tasks and channels transfer values by move or freeze; see 8.5 below and [design 8.6](LANGUAGE_DESIGN.md#86-tasks-scopes-and-channels-proposed-d5-d35).
 - A parallel operation (`map`, `filter`, `generate`, reductions) runs in parallel only when its element, result, and captured-value types are flat, with no managed children: scalars, inline records of scalars, and columns of those. Workers read borrowed input columns and write disjoint parts of freshly allocated outputs, so they never retain or release a shared buffer.
 - Managed temporaries created inside a callback cannot escape it and stay thread-local. MIR verification can enforce the rule by rejecting `dup` and `drop` of any value derived from an input borrow inside a parallel callback.
 - Operations over managed element types run sequentially and report a performance diagnostic, not an error (principle 3).
@@ -1075,7 +695,7 @@ Array buffers are reference-counted with copy-on-write. Reference counts are non
 
 - `Shared[T]` is the proposed explicit shared-ownership type for frozen immutable data. Reading through it borrows; storing or dropping a handle manages shared ownership. It is not implemented.
 - The design also proposes freezing values crossing task boundaries when they cannot be moved uniquely. Reachable buffers are marked shared with atomic counts; later writes follow CoW. Freezing is one-way per buffer, and nested buffers require traversal. Representation, safe transitions from non-atomic counts, and extraction from nested frozen contents need implementation work; do not assume one atomic count or immortal nested buffers.
-- Proposed scopes, tasks and channels are also unimplemented. Scope exit waits for child tasks; channel operations are impure and closing is explicit. Pure scopes have sequential reference semantics; effectful interleavings are unspecified. Scheduling must release the running-task budget while a task waits. See [design 8.6–8.7](../LANGUAGE_DESIGN.md#86-tasks-scopes-and-channels-proposed-d5-d35) for the contract and open decisions.
+- Proposed scopes, tasks and channels are also unimplemented. Scope exit waits for child tasks; channel operations are impure and closing is explicit. Pure scopes have sequential reference semantics; effectful interleavings are unspecified. Scheduling must release the running-task budget while a task waits. See [design 8.6–8.7](LANGUAGE_DESIGN.md#86-tasks-scopes-and-channels-proposed-d5-d35) for the contract and open decisions.
 
 ### Functional lowering and library representations
 
@@ -1127,77 +747,31 @@ preallocated accumulator and a consuming selected target, transfers remove the
 per-iteration CoW clones even when other compatible targets borrow; shared
 backing still requires copying.
 
-Named generic signatures carry a flat, prefix-ordered arena of type patterns.
-Fixed leaves are canonical type IDs; variable leaves are declaration-local
-indices, and aggregate nodes describe type applications. This is not a
-runtime descriptor extension. Matching a call's concrete arguments binds
-variables consistently and materializes the declared result in the canonical
-type table, or requests concrete-body inference for an omitted result. A selected body gets concrete parameter bindings and a local type
-namespace for the same variables. The declaration signature remains unchanged
-throughout checking, including recursive calls; only the checked instance
-published to lowering carries its concrete signature, stored as a single entry
-with `Checked.signature_base` preserving its defining-module index. The
-full-module signature array is not cloned per selected instance. Result-only
-and failed checks retain the declaration table without publishing an instance.
-Both named and blind
-instances reuse the existing defining-module/argument-ID specialization cache.
-`Std.Functional.map` uses this path with `Array[R]` construction; no
-`ElementwiseCall` or callback-specific type query is needed. Contextual generic
-function references also reuse the same result worklist and specialization cache;
-see [contextual references](generics.md#contextual-generic-function-references).
+### Specialization and result inference
 
-Module declaration preparation is separate from checking concrete bodies.
-The linker registers one immutable declaration environment for each module with
-generic templates or omitted ordinary results and reuses it with the current
-append-only type table. Once an ordinary-only module has been checked, lowered
-and exported, its resolver environment payload is released. Modules with
-templates retain their defining namespace for late specialization. Stable
-slot IDs and persistent result keys remain. An ordinary-only module uses a
-local array indexed by declaration ID for omitted result signatures and active
-resolution markers; that array is discarded with the environment after its
-concrete exports have been published. Generic results (including those demanded
-by the ordinary module) and results needed by retained template environments
-stay in the persistent signature cache. The CLI passes the validated postorder
-unit array directly to `lower_units`, whose local indexed replacements release
-processed source units rather than holding a borrowed graph until linking ends.
-Ordinary modules can release their parsed payload before later modules are
-lowered; template environments retain the source needed for late specialization.
-If a caller retains a graph snapshot, CoW preserves its units. The loader still
-parses the complete graph before lowering, and retired location metadata remains.
-Matched self-compilation and multi-module profiles show lower peak requested
-heap, not a streaming loader or a bound on process RSS. Semantic call requests carry effective argument types
-and source origins; the reachable MIR worklist uses these requests after
-pruning to assign concrete function IDs.
+`semantic.sirius` prepares module declarations independently of concrete body checks. Named signatures store prefix-ordered type patterns with canonical fixed leaves, declaration-local variables and aggregate applications. The checker binds runtime arguments and any explicit type suffix, substitutes types into local annotations and constructors, and checks or requests the result. Unannotated parameters specialize independently. The namespace and template signature stay intact for recursive calls.
 
-Omitted ordinary and generic results are inferred with the concrete checker,
-not a second symbolic rule engine. Both result-only attempts and concrete
-selected-body checks use function-local node, type, reference and parameter
-storage. `Checked.node_base` maps absolute source IDs to checked-array offsets
-without rebasing syntax operands, scopes, fact maps or specialization requests.
-The full-module checker uses base zero. An unresolved dependency suspends
-the attempt; an explicit depth-first worklist resolves it and retries only
-that body. Repeated suspensions can resume from one transaction-local body
-checkpoint, retaining lexical and semantic prefix facts but not a type-table
-or resolver snapshot. The two mutable i64 prefix arrays (types and references)
-are held separately from the borrowed continuation and transferred to the
-checker through ordinary inferred ownership; the worklist releases its old
-credits before resuming. The first suspension and nested jobs while a checkpoint
-is occupied replay normally. Active signatures detect recursive inference cycles, while cached
-signatures avoid rechecking completed dependencies. There is no native checker
-nesting limit. The inferred generic and reachable MIR budgets remain independent
-128-instance limits. The resolver publishes updated types and results only on
-success; an error rolls back the transaction. Successful ordinary result
-checks contribute their node rewrites, types, references, conversions,
-constructor/match facts and call requests to one module-local checked arena.
-The ordinary module check skips those completed bodies and fills the remaining
-body intervals, preserving source-order requests for lowering. This arena
-is temporary, not a persistent instance or type-table cache. Generic bodies
-are still checked again for lowering, but only within their selected node
-interval. The selected concrete signature is also body-local. The declaration
-table and defining-module metadata remain module-wide during checking; this
-does not eliminate all module-size-dependent work. Bounded resumption reduces
-repeated prefix work without retaining a full chain of suspended bodies.
-Named generic parameters replace the removed provisional callback-result query. See [specialization assessment](generics.md).
+A concrete check publishes one signature in `Checked.signatures`; `Checked.signature_base` preserves its declaration ID. `Checked.node_base` maps absolute source IDs to body-local node/type/reference arrays while syntax operands, scopes and request origins retain original IDs. Result-only and failed checks publish no substituted signature. This avoids copying the template table per instance. Matched profiling showed less copying without establishing a reduction in peak requested bytes for large unused-template graphs.
+
+A `SpecializationRequest` carries the caller, origin, target, effective argument types and result. The linker resolves local/imported declaration IDs and schedules only origins that survive MIR pruning. Direct calls and function references share the defining-declaration/canonical-arguments cache. Non-inferable named parameters require a key suffix of explicit arguments in declaration order. Fully inferable explicit calls share inferred keys. Runtime arity ignores that suffix. Unused templates are removed before final verification.
+
+#### Contextual generic function references
+
+A concrete `Fn` context fixes the input signature. For unresolved named `Fn` argument patterns, the enclosing call binds concrete arguments first, then resolves pending references with fixed input types. An inferred result may bind further variables. Lack of progress fails the call. Only a complete set of callback facts is committed, so retries do not duplicate requests. Deferred requests may be discovered out of source-node order, and the linker can seek back by origin. The same worklist, remap and MIR signature/purity verification apply to the resulting concrete function IDs.
+
+#### Specialized sum-type patterns
+
+`TypeTable.sum_origins` tracks canonical enum/union IDs and parent IDs independently of descriptor identity, runtime layouts and call keys. Conflicting roots mark an ID ambiguous across modules. Final specialization sees the completed declaration graph, so a later conflict is rejected even if a result was cached earlier. Alias-specific call keys are deferred.
+
+Tag-only set operations use the alias resolver and project selected fields onto subject tags. Grouped sets reuse ordinary coverage, exact payload checks and narrowed binding/tag remapping without building a runtime value or intermediate descriptor.
+
+#### Result resolution and module lifetime
+
+Ordinary and generic result inference use the concrete checker. A blocked body emits a `ResultDemand` to a depth-first worklist. Active keys diagnose recursive cycles, while annotations anchor cycles. The first dependency suspension replays the body. After a repeat suspension, a single transaction-local `BodyContinuation` may retain lexical and semantic prefix facts at the blocked node. Nested demands replay while that slot is occupied. The worklist transfers owned type/reference prefix arrays back to the checker, avoiding measured CoW copies. Resumption uses the current append-only type table and retries idempotent argument conversions. Matched workloads reduced allocations and prefix work with no material peak-memory change. The generic result and reachable MIR instance budgets are independent 128-instance limits.
+
+Ordinary module roots share a transaction for type interning, result caches and checked facts. Successful ordinary checks transfer nodes, types, references, conversions, pattern facts and requests into one module-local `BodyFacts` arena. Ready bits avoid rechecking those bodies and requests retain discovery order. Failures discard tentative state. Generic resolution caches signatures and rechecks just the selected body when lowering. Prior per-function dictionaries and range indices did not justify their cost.
+
+`ResultResolver` retains prepared namespaces and persistent signatures needed by templates. An ordinary-only module uses declaration-indexed scratch when available and retires it with the prepared environment after lowering and export. A second unfinished environment uses persistent storage. The linker consumes the postorder source-unit array and empties processed slots, releasing parsed ordinary units while preserving stable location IDs and caller snapshots. Template environments keep their defining source. The loader still parses the full graph before lowering. [Benchmark protocols](../benchmarks/memory/README.md#specialization-and-inference)
 
 The target specializes higher-order calls and inlines callbacks without heap closure allocation. Under the D2 proposal, a scoped closure is specialized on its body or passed with a stack-allocated capture environment. Purity inference can be a hidden per-function bit; `Fn` values need no runtime purity flag. Specializations are cached by concrete signature; different record layouts receive separate specializations. Monomorphization enables SoA and transparent layouts at a code-size cost.
 
@@ -1227,104 +801,11 @@ The middle IR is the key structural decision. Parsing is a small fraction of the
 
 ##### Partial MIR interpreter
 
-`src/mir_interpret.sirius` executes typed MIR prepared by the same default
-`mir_pipeline` used for native C emission. It does not emit C.
-`./sirius --interpret path/to/file.sirius` runs the single-file lowering path;
-`./sirius --interpret-modules source-root Entry` uses the ordinary source graph
-loader and linked specialization path. Both prepare and verify the resulting module,
-then reject
-unsupported instructions/types before producing output. The verifier remains
-shared with the native backend. Compiled artifacts are not supported in this mode.
+`mir_interpret.sirius` executes the default prepared MIR for both single-file and linked commands. A preflight pass rejects foreign declarations, C blocks and unsupported slot types or instructions across the entire module, including unused functions.
 
-The execution domain includes `i64`, `bool`, `f64`, strings, enums, optionals,
-tagged unions, dictionaries, recursively nested inline records and ordinary rank-one arrays
-nested through array elements or record fields. Values use preorder scalar/aggregate
-nodes with subtree sizes, array lengths and active optional/union tags. This representation contains **runtime data only**: canonical
-`Types.TypeTable` descriptors define field order and element types, and the
-shared typed MIR verifier remains responsible for instruction legality. The
-interpreter represents projected subtrees as shared views, so projecting a column does not
-copy its elements; a view may retain the enclosing node buffer until dropped.
-Elementwise operations traverse operands sequentially and build a single result
-buffer. Updates preserve snapshots by constructing or copying the affected value.
-The representation does not model C layout, native buffers or ARC counters. Record construction,
-copies, field reads/updates and calls use Sirius value semantics, preserving snapshots
-when another record copy changes. String literals, concatenation, formatting of
-scalars and optional integers, length, comparison, slicing, prefix/suffix tests and text
-output are implemented. Scalar arithmetic/conversions/comparisons, integer
-bitwise operations, jumps, short-circuiting, local loops and recursive calls
-remain supported. Trap cases include division by zero, signed division overflow,
-invalid shift counts, and nonrepresentable f64-to-i64 conversion. Integer
-operations use Sirius's wrapping semantics; floating constants are decoded
-from the already-rounded IEEE-754 binary64 MIR bit patterns, including signed
-zero, subnormals, infinities and NaNs. Floating NaN payload bits are not
-preserved because the language has no user-facing bitcast or payload operation.
+Values use preorder nodes with subtree sizes, lengths and active tags. Canonical descriptors supply types and field order. Projection shares a subtree view, which can retain the enclosing buffer. Updates operate on Sirius values and preserve snapshots. Dictionaries use linear lookup of key/value subtrees, with unspecified iteration order. Named function handles store verified module-local IDs. SoA uses the same prepared record of columns as native MIR.
 
-Array construction, length, signed checked reads, functional append,
-copying, in-place local replacement, and capacity construction are supported;
-copy-on-write snapshots follow from Sirius value semantics of the evaluator
-arrays. Capacity construction checks negativity and computes the native overflow
-limit from the interpreter host's C ABI, including inline aggregate layout and
-the specialized integer-array header. This models ordinary host C struct alignment;
-it assumes emitted C is built with a matching ABI. The interpreter does not reserve
-backing storage or reproduce native allocation failures. Arrays of records containing
-arrays, nested arrays with variable-width elements, and array-valued record field updates are supported. Shared
-`IR.field_update_type`, `Types.field_path_type` and canonical field descriptors
-are used for typed projection and in-place local update semantics; value
-navigation walks recorded subtree sizes without duplicating type layouts.
-Optional indexing (`[?i]`) produces present/absent interpreted values. Enum tags,
-optional constructors/copies/defaults/unwraps, union construction/copies/index
-and tag tests (including grouped matches), and single/grouped payload field
-projections use shared typed MIR and `Types.TypeTable` for descriptor identity,
-variant order and payload fields. `IR.RewrapValue` recursively converts supported
-record-to-union, optional and array values; no second type checker or runtime
-layout description is introduced. Equality recursively covers optionals and
-unions, including managed payload snapshots. Dictionary entries use key and value
-subtrees, with linear lookup and independent value snapshots. Construction, insert
-and replacement, checked and optional lookup, length, iteration, field updates,
-recursive conversion and order-independent content equality are supported for
-both `i64` and string keys. Iteration order is unspecified and may differ from
-native C; tests compare order-independent results.
-Named noncapturing function values store verified module-local function IDs;
-indirect calls use the same value argument and execution path as direct calls.
-They may be stored in supported aggregates and retain snapshot semantics.
-Explicit SoA values use the same record-of-columns storage and ordinary MIR
-operations as native compilation; the shared preparation inserts any required
-column-length checks before execution.
-String byte lookup and substring search return interpreted optionals, and join
-reads ordinary string arrays, including snapshots and empty arrays. These
-operations use the same byte-oriented string semantics as native execution.
-Arguments are supplied by the interpreter driver, with the source path or module
-entry as `argv[0]`; text file operations use the compiler's ordinary runtime.
-Rank-one integer and floating arithmetic, `fma` and named scalar maps validate the
-full broadcast shape before evaluating any cells. Singleton operands broadcast
-to zero-length arrays; checked integer arithmetic and callback traps propagate
-from the first evaluated cell. `fma` uses the same single-rounding operation as
-native code for both scalar and array results.
-
-A preflight pass rejects `inline C` blocks and `extern C def` declarations
-before any program code runs. Each external declaration lowers to a wrapper
-containing `IR.ForeignCall`, which is not executed by the interpreter; ordinary
-Sirius calls and built-in I/O have separate supported MIR instructions. The
-preflight also rejects unsupported slot types or instructions and checks the
-entire prepared module, including unused functions.
-String values (including in records) rely on the compiler's ordinary immutable
-string implementation; the interpreter executes ownership-rewritten MIR with
-value semantics and does not model native ARC. The evaluator preserves array CoW
-results, but does not model native buffer uniqueness, capacity or ARC/drop.
-More collection shapes and their lifetime audits remain
-future work. The runner has explicit safety limits of 128 nested calls and 1,000,000 instructions per call, reporting a capability error
-rather than changing language semantics. All limits and unsupported cases are
-interpreter limitations, not restrictions on native programs.
-
-`tests/test_rewrite_mir_interpreter.py` compares source programs executed by
-`--interpret` against native C11 emission, and tests traps,
-unsupported operations and invalid sources. This remains a partial executor;
-a REPL, compile-time staging, artifact formats and mixed native/interpreted
-execution remain future work. C interop remains native-only under D33.
-
-The interpreter and native output share MIR transformations, so their comparison
-checks execution and C emission but cannot independently validate those shared
-transformations. The interpreter is not yet a REPL.
+The interpreter decodes rounded binary64 MIR constants, uses the same checked arithmetic and validates broadcast shapes before computing cells. Capacity limits model the host C ABI. Allocation, physical layouts, native buffer uniqueness and ARC are outside this model. Native/interpreter differential tests share MIR transformations and verify execution and emission. [Command limits and supported operations](LANGUAGE_SUBSET.md#reference-mir-interpretation)
 
 #### 13.3 MIR execution modes (design target)
 
@@ -1345,7 +826,7 @@ before generated Sirius functions, converts word-storage `i64` to signed
 `int64_t` at the C boundary, and lets the C compiler/linker check the native ABI.
 No runtime callback dispatch or effect inference is added. Named scalar foreign functions can be lifted by `map_intrinsic` or ordinary library `map`; mapped callbacks remain
 fusion boundaries pending trap-preserving optimization. The trusted purity
-contract is in the [design](../LANGUAGE_DESIGN.md#131-c-interop-d33).
+contract is in the [design](LANGUAGE_DESIGN.md#131-c-interop-d33).
 
 #### 13.4 C backend requirements
 

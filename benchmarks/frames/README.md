@@ -1,56 +1,15 @@
 # Native compiler frames
 
-This measures frame zero initialization and return cleanup in the compiler's
-C backend, not allocation counts or record reference counts.
-Records, unions and optionals are inline; cleanup recursively visits their
-managed children. The benchmark itself does not change compiler or runtime policy.
-
-From the repository root:
-
 ```sh
-python tools/benchmark_rewrite_frames.py --json .build/frames-current.json
-# Reuse C emitted by the current compiler for src/main.sirius:
-python tools/benchmark_rewrite_frames.py --generated /path/to/compiler.c --json .build/frames-current.json
+python tools/benchmark_rewrite_frames.py --json .build/frames.json
 python tests/test_rewrite_frames.py
 ```
 
-The runner builds the compiler with the committed seed if necessary, emits the full
-compiler graph, then builds two native compilers with strict Clang/GCC C11
-flags (default `-O0`). It runs three uninstrumented full-graph translations
-and one instrumented translation, requiring byte-identical output to the
-input compiler C in all runs. Build time is excluded. Use `--repeats`,
-`--sample-every`, `--optimization` and `--timeout` to adjust the workload.
-The schema-2 report contains emitted-C, expected-output and runtime hashes,
-toolchain, per-function storage groups, static cell counts for each return
-site, call counts, dynamic cleanup visits and raw timing totals.
+Supply `--generated PATH` for existing compiler C. By default the runner measures three uninstrumented translations and one instrumented translation, requiring byte-identical fixed points. Use `--repeats`, `--sample-every`, `--optimization` and `--timeout` to adjust the workload.
 
-The profiler instruments a temporary C copy, checking the dense slot declarations,
-result transfers/resets and cleanup block at each return. It accepts both complete
-and selective cleanup ranges, including nonzero starts and single-cell releases;
-it rejects out-of-range or overlapping ranges, mismatched helpers and unknown
-return formats. This is a layout check, not an ownership proof. Each function
-entry and return is counted exactly, and each executed return adds its own
-static cleanup-cell count. Entry visits remain `calls × zero_cells`. Scalar
-slots are excluded; a large inline aggregate counts as one cell, not one byte
-or one reference credit. These are source-level visits, not hardware store or
-release counts. The report now counts explicit non-owning `borrowed_cells`
-separately. They are defined by the verified MIR before use, not zeroed or
-released, and are excluded from entry/return visits. Experimental physical
-slot reuse preserves this distinction. Only owning groups with an explicit
-entry initializer contribute zeroing visits; uninitialized owning groups
-remain included in physical layout counts and return-cleanup bounds.
+The profiler checks storage declarations and typed cleanup ranges and counts exact entry and return visits. Entry visits count explicitly initialized owning cells. Borrowed and scalar cells are excluded. Inline aggregate cells count once independently of their bytes or child references. Return visits count the cleanup cells at the executed return.
 
-The separate profile samples the first invocation and every 256th thereafter
-per function (configurable). C11 `timespec_get` measures entry declarations,
-return cleanup blocks and a nearby empty clock interval. Entry parameter
-retains and result transfer are excluded. Raw samples include measurement
-overhead, compiler scheduling and recursive managed-child releases; an
-empty interval is only a clock-floor reference. Reversed clock samples are
-counted and discarded. Sampling can be biased by recurring control paths;
-rare functions have few samples. Do not equate weighted estimates with a
-measured speedup or subtract them from whole-process time as guaranteed
-savings. The uninstrumented translation timings are the comparison baseline.
-
+The default clock sampling uses the first and every 256th call, excluding parameter retains and result transfers. Empty intervals provide a clock-floor reference. Reversed samples are discarded. Profiling overhead, sampling bias and recursive drops make weighted estimates unsuitable as speedup claims. Compare uninstrumented translation timings.
 
 ## Slot reuse promotion assessment
 
@@ -59,8 +18,12 @@ python tools/build_compiler.py --output .build/promotion-compiler
 python tools/benchmark_rewrite_slot_promotion.py --compiler .build/promotion-compiler --cc clang --cc gcc --repeats 3 --json .build/promotion.json
 ```
 
-Linux stack-write measurements support reuse; dense remains the default. Stack-write extent is not frame size or process RSS. Keep combined lexical cleanup separate. See [tooling](../../docs/TOOLING.md#benchmarks) for constrained-stack and platform details.
+The runner compares dense/reused hosts, checks byte-identical output per policy and times serially at `-O0` and `-O2`. Linux x86-64/aarch64 also records stack-write extent and frame reports. Repeat `--stack-limit-kib` for constrained-stack runs. Windows uses the linker reservation without a pthread watermark. Linux measurements favor reuse, while dense remains the default. Keep combined lexical cleanup separate. Frame sizes, stack writes and RSS measure different things.
 
 ## Slot analysis cost
 
-Compare matched hosts with `benchmark_rewrite_slot_analysis.py` on the same source graph; require equal generated output for each policy. Full logical compaction is not a default optimization.
+```sh
+python tools/benchmark_rewrite_slot_analysis.py --baseline OLD --candidate NEW --source old-src --json .build/slot-analysis.json
+```
+
+The runner alternates host/policy order and checks matching output hashes per policy. `--gnu-time /usr/bin/time` adds peak RSS. Full logical compaction remains experimental.

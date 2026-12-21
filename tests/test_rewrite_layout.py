@@ -29,7 +29,9 @@ def main() -> None:
     assert not (ROOT / 'runtime/sirius_runtime.c').exists()
     discovered = set(select_scripts(ROOT / 'tools', groups=('rewrite',)))
     assert discovered == suites, (suites - discovered, discovered - suites)
-    for document in (REWRITE / 'README.md', REWRITE / 'TODO.md', REWRITE / 'LANGUAGE_DESIGN.md'):
+    for document in (REWRITE / 'README.md', REWRITE / 'TODO.md',
+                     REWRITE / 'docs' / 'LANGUAGE_DESIGN.md',
+                     REWRITE / 'docs' / 'LANGUAGE_GUIDE.md'):
         text = document.read_text(encoding='utf-8')
         for target in re.findall(r'python ((?:tests|tools)/[^`\s]+\.py)', text):
             assert (ROOT / target).is_file(), (document, target)

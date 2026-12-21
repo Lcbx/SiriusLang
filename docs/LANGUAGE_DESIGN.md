@@ -1,51 +1,22 @@
 # Sirius — Language Design
 
-This document defines intended language semantics, syntax, guarantees and open decisions. It is not a feature inventory. See [implemented language subset](docs/LANGUAGE_SUBSET.md) for current behavior, [language implementation](docs/LANGUAGE_IMPLEMENTATION.md) for compiler algorithms and representation proposals, and [TODO.md](TODO.md) for priorities. Proposed rules are not accepted until explicitly marked as such.
+This document specifies intended semantics and records design decisions. For current behavior see the [implemented subset](LANGUAGE_SUBSET.md) and [implementation](LANGUAGE_IMPLEMENTATION.md). [Development priorities](../TODO.md)
 
 ## 1. Summary
 
-Sirius is a functional, statically typed, compiled-first language with Python-like syntax and numpy-style array processing built into the core. Programs look imperative (`var`, loops, `xs[!i] = v`), but the semantics are pure: every value is independent, and mutation is a notation for producing a new value that the compiler turns into an in-place update when it can prove sole ownership.
-
-The target is people who want Python-like ergonomics with predictable, compiled performance: simulations, games, signal and image processing, and numeric tools. There is no GPU target.
-
-- **Immutable values:** records and arrays have value semantics, with copy-on-write (CoW) for efficient updates.
-- **Local imperatives:** mutable bindings and conventional loops express sequential algorithms and local state.
-- **Explicit state changes:** functions cannot mutate caller bindings through parameters. Stateful computations receive state and return updated state; the caller reassigns it.
-- **Functional transformations:** pure array operations express independent computations, eligible for fusion, SIMD, and parallelization.
-- **Static duck typing:** structural compatibility through compile-time specialization (monomorphization).
-- **Module-level execution:** ordinary top-level Sirius code runs in the compiler and determines the declarations and constants to compile; there is no runtime module initialization (11, 13).
-- **Acyclic memory:** no mutable shared objects or escaping closures; scope-based drop and reference-counted buffers, with no tracing GC.
-- **Message-passing concurrency:** structured scopes, tasks and typed channels, with no shared mutable state and no `async`/`await`. Values cross task boundaries by move or by freezing; pure scopes are deterministic, and scheduling is an implementation policy (8.6, 8.7).
+Sirius is a statically typed, compiled-first language for simulations, games, signal and image processing, and numerical tools. Python-like syntax combines local state changes with independent values, static specialization and functional arrays. Native and interpreted execution share typed MIR. The target includes compile-time module execution and proposed message-passing concurrency.
 
 ## 2. Goals and Non-Goals
 
-**Goals**
+Provide a small core, a rich library, strict numerics and predictable costs. Array operations can fuse, vectorize or run in parallel while preserving their semantics. Floating-point results need not be bit-identical across platforms. The compiler stays understandable and self-hosted.
 
-- Familiar to Python users, with a small core and a rich standard library.
-- Pure value semantics: no aliasing surprises, easy parallelism, and replays and undo that are almost free.
-- Array programming as a core feature: fusion, SIMD, and explicit column-oriented collections.
-- Predictable performance, with tooling that shows where it is lost.
-- Predictable numerics: strict arithmetic by default, explicit contraction and defined transformations. Cross-platform bit-identical floating-point results are not a language guarantee.
-- Concurrency without shared mutable state: tasks and channels with structured lifetimes, deterministic when pure, and with scheduling kept out of program meaning.
-- A compiler small enough to understand and self-host, built on one typed MIR that serves native compilation and interpretation alike.
-
-**Non-goals**
-
-- GPU execution.
-- General-purpose pointers or manual memory management. Native pointers appear only at the FFI boundary.
-- Dynamic typing or runtime reflection. `Any` and runtime type introspection are therefore not part of the language.
-- Competing with Rust or C++ on systems programming.
+GPU execution, runtime typing or reflection, general pointers, manual memory management and tracing GC are outside scope.
 
 ## 3. Design Principles
 
-1. **Semantics first, representation second.** Physical layout within a collection and in-place mutation are optimizations that never change what a program means. `Array[T]` and `SoA[T]` explicitly distinguish row and column operations.
-2. **Correct first, fast second.** Every program works without any optimization analysis. Analyses only remove costs.
-3. **Lenient by default, strict on request.** A missed optimization is a warning, not an error, and can be promoted to an error where it matters.
-4. **Small core.** If something can be written in the language itself, it lives in the standard library.
-5. **Make costs visible.** Copies, gathers, and boxing are reported in diagnostics rather than hidden.
-6. **Minimize overlapping constructs.** Functional operations transform collections; imperative control flow handles sequencing and local state. Higher-level utilities (`fold`, `scan`, `each`) are ordinary library code over simpler primitives.
-7. **Keep state changes explicit.** Caller-visible changes are never hidden inside calls, which preserves clear data flow and room for parallel execution.
-8. **Scheduling is policy, not semantics.** Thread counts, queueing and start order are implementation choices that may change between targets and releases. A program written to the rules of 8.6 never depends on how many threads exist or when a task starts.
+- Optimize independent values without changing semantics. Make row/column layout explicit, and diagnose copies, gathers and boxing. Missed optimizations can warn or be promoted to errors by request.
+- Keep sequencing and state updates explicit. Library helpers express higher-level transformations over a small core.
+- Treat scheduling and storage reuse as implementation policy. Correct programs work without relying on optimization, thread counts or task start order.
 
 ## 4. Syntax and Bindings
 
@@ -111,179 +82,37 @@ The last line replaces the local state with the function result. Whether storage
 
 ### 5.1 Mutable value semantics
 
-- Every value is independent. There is no observable aliasing and no general reference type.
-- `var` bindings, loops, and field or indexed assignment are allowed. They denote functional updates of a value nobody else can see.
-- Passing a value to a function is semantically a copy. Whether it is physically a copy, a borrow, or a move is the compiler's choice and invisible to the program, as are inline versus indirect storage and passing by hidden reference (layout and calling-convention choices).
-- **CoW:** storage may be modified in place when exclusively owned and safe to overwrite; otherwise it is copied. Nested values support structural sharing.
-
-```sirius
-var point = {x = 10, y = 20}
-let original = point
-
-point.x += 5
-
-# point.x == 15
-# original.x == 10
-```
+Values are independent. Parameter passing is semantically a copy. Physical copies, borrows, moves and indirect storage are implementation choices. Mutable bindings update only their own values. CoW can reuse exclusively owned storage and share untouched children.
 
 ### 5.2 Records, destructuring, and updates
 
-Records are structural values written `{x = 10, y = 20}`. Field and checked indexed assignments require a mutable root binding.
+Records have named fields. Spreads, deletion and explicit replacements run top to bottom, with later fields overriding earlier ones. For example, `{point.*, del y, x = 30}` copies the fields of `point`, removes `y` and sets `x`. Field and checked indexed updates evaluate indices once and write back from the leaf to a mutable root.
 
-Record updates use spreading. Operations run top to bottom and later fields override earlier ones:
+Named destructuring evaluates the source once. `let {first = .a, b} = value` selects `a` into `first` and `b` into `b`. The same patterns work in `for` headers. Named record results and destructuring replace tuples and positional unpacking (D6). Nested patterns are deferred.
 
-```sirius
-let updated = {
-	point.*,
-	del y,
-	x = 30,
-	z = 40,
-}
-```
-
-Indexed assignment follows the same value semantics. Nested paths and compound assignments evaluate indices once and rebuild the modified value from the leaf to the root using CoW:
-
-```sirius
-var a = [1, 2, 3]
-a[!1] = 10
-```
-
-**Destructuring.** A declaration can destructure named fields. The source is evaluated once; `.a` and `.b` select fields of that source, never positions:
-
-```sirius
-let {first = .a, second = .b} = value
-```
-
-A bare name selects the same-named field, so `let {a, b} = value` is shorthand for `let {a = .a, b = .b} = value`, exactly as in multiple assignment below. The same patterns are accepted in `for` headers (accepted, D6): `for {index, value} in enumerate(xs)`. Together with named-record results, this is why the language has no tuples.
-
-**Multiple assignment** (accepted, D8) mixes new bindings with reassignment of existing mutable bindings. In the pattern, a bare name reassigns an existing `var`, `let name` declares an immutable binding, and `var name` declares a mutable one. Names select same-named fields; `name = .field` selects a differently named field:
-
-```sirius
-var memo = Memo(expensive, Dict[i64, i64]())
-{memo, let value} = memo.eval(42)
-
-{let a, var b, c = .other} = result
-```
-
-The right-hand side is evaluated once and all fields are read before any target changes, so assignments take effect simultaneously. Targets must be distinct; missing fields, reassignment of immutable bindings, and type changes are compile-time errors. Unlisted fields are ignored. Destructuring is named, never positional, and nested patterns are initially excluded (there are no tuples or positional unpacking, D6).
+In a multiple assignment (D8), bare targets reassign existing `var` bindings and `let`/`var` targets declare new bindings. For example, `{let a, var b, c = .other} = result` reads all selected fields before changing any targets. Targets must be distinct and type-compatible. Unlisted fields are ignored.
 
 ### 5.3 Functions, constructors, and methods
 
-Functions have two mutually exclusive modes.
+A `def` explicitly returns a value. A `rec` publishes its parameters as structural fields, and an optional body can compute or override fields. Published fields must be initialized unconditionally. Branches may override existing fields. Constructors cannot return early or capture locals. `pub x` publishes and freezes a binding, `pub x = expr` creates or overrides a field, and `pub value.x` abbreviates `pub x = value.x`.
 
-**Evaluator** (`def`) explicitly returns a value:
+A method is an ordinary function with first parameter `this`. `p.move(dx, dy)` statically resolves to `move(p, dx, dy)`. A matching function-valued field and method would be ambiguous (proposed). Record updates do not rerun constructors, so a stored computed field retains its previous value. Use methods for derived values that should follow their inputs.
 
-```sirius
-def add(a, b)
-	return a + b
-```
-
-**Constructor** (`rec`) automatically publishes its parameters into an immutable structural record. An optional body adds computed fields or overrides parameters:
-
-```sirius
-rec Point(x, y)
-	pub length = sqrt(x*x + y*y)
-```
-
-A parameter-only constructor needs no body: `rec Pair(x: i64, y: i64)`. `def` is reserved for evaluators; constructors must use `rec`.
-
-- Fields must be initialized unconditionally. Branches may override existing fields, not introduce new ones.
-- Constructors cannot return early or mix `pub` with `return expr`.
-- `pub x` publishes a binding and freezes ordinary assignment; `pub x = expr` creates or overrides a published field (including an implicit `rec` field); `pub value.x` abbreviates `pub x = value.x`.
-- Constructors do not capture enclosing local bindings, and unknown free names are rejected.
-- Computed fields are stored like any other field, including as SoA columns (7.2).
-
-**Methods** are ordinary functions whose first parameter is named `this`, invoked with dot syntax. `p.move(dx, dy)` statically resolves to `move(p, dx, dy)`, without virtual dispatch or receiver capture. If a receiver has both a function-valued field and an extension method of the same name, the call is an ambiguity error (proposed), so adding a field can never silently redirect existing calls.
-
-```sirius
-def move(this, dx, dy)
-	return {
-		this.*,
-		x = this.x + dx,
-		y = this.y + dy,
-	}
-
-var p = Point(3.0, 4.0)
-p .= move(1.0, 2.0)
-```
-
-A record update does not rerun a constructor, so computed fields keep their old values: after `p .= move(1.0, 2.0)`, `p.length` still holds the earlier length. Express derived values that must follow their inputs as methods.
-
-Compound dot-call assignment (`target .= method(args)`) evaluates the mutable
-assignment target once, calls the method with its current value as the first
-argument, and assigns the returned value back. Chained calls such as
-`xs .= filter(f).sorted()` use the target as the receiver of the first call;
-only the final result must have exactly the target's type. Field paths and
-checked indexed paths use the same evaluation and writeback rules as other
-compound assignments. No caller binding is mutated by the method, and no
-implicit result coercion or destructuring target is permitted. This is syntactic
-sugar for an ordinary call and assignment, not a separate mutation primitive;
-it should expose the same ownership-transfer opportunities as the equivalent
-explicit assignment while retaining once-only target evaluation.
+`target .= method(args).other()` evaluates the mutable path once and writes back the chain's result, which must have the target's exact type. Field and checked indexed paths use ordinary compound-assignment rules. Destructuring targets are excluded.
 
 ### 5.4 Control flow: guards, loops, and recursion
 
-Conventional loops are the primary mechanism for sequential algorithms, aggregation, and effects:
-
-```sirius
-var total = 0
-for x in values
-	total += x
-```
-
-**Guards.** An expression guard requires a scalar `bool`. Execution continues when it is `true`; otherwise the `else` branch terminates the current path with `return`, `break`, or `continue`. The condition is evaluated once. A guard is a statement, not a boolean-valued expression; optional extraction (`let value = optional else return fallback`) is a separate, value-binding form.
-
-```sirius
-value >= 0 else return -1
-found else continue
-ready else break
-```
-
-**Recursion.** Ordinary recursion is supported. Direct self-tail recursion uses `recur`, guaranteed to lower to a loop:
-
-```sirius
-def factorial(n, acc = 1)
-	if n <= 1
-		return acc
-	recur factorial(n - 1, acc * n)
-```
-
-`match` on unions is covered in 6.3.
+Loops sequence effects and local updates. A guard evaluates one scalar `bool`. On false, its `else` exits with `return`, `break` or `continue`. Optional extraction uses the separate form `let value = optional else return fallback`. Ordinary recursion is supported in the design. Direct self-tail recursion with `recur` is guaranteed to lower to a loop.
 
 ### 5.5 Evaluation, lambdas, and callbacks
 
-- A program entry has the signature `def main() -> i64`, `def main(args) -> i64`, or `def main(args: Array[string]) -> i64`. When present, the immutable parameter receives the executable name at index zero followed by the command-line arguments. Ordinary value semantics apply to copies passed to helpers or changed locally.
-- Evaluation is strict (eager).
-- Higher-order functions (`map`, `reduce`, `filter`, and similar) specialize statically. Passing a lambda does not require heap allocation; implementation strategies are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
-- Functions and lambdas are first-class values with concrete function types `Fn[parameters..., return]`, determined by parameter types and return type, not by implementation identity. Every `Fn` is pure (see Callback purity below). Lambda parameter types are specialized from a contextual `Fn` type where one exists; otherwise annotate them.
-- Generic function references specialize statically when their input parameter types are determined by a concrete `Fn` context or by the other arguments to a typed higher-order function. Result types are checked or inferred without executing the callback; a function value itself always has a single concrete signature. Function references do not require scalar signatures; parameters and results are ordinary supported value types. See the [implemented subset](docs/LANGUAGE_SUBSET.md#noncapturing-function-values) for current syntax and restrictions.
-- **Two kinds of function value (accepted, D2).**
-  - A *function reference* is a named function or a noncapturing lambda. It is an unowned reference and can be stored in records and arrays, returned, and passed anywhere an `Fn` is expected.
-  - A *scoped closure* is a lambda or nested `def` that reads surrounding local bindings. Captures are taken **by value**: the closure sees a snapshot of the captured bindings at the point it is formed, so no aliasing is possible. A scoped closure may only be passed as an argument to a parameter of type `Fn` (and forwarded onward as such an argument). It cannot be stored in a record, array, or `var`, returned, or converted to a function reference; the compiler rejects those uses statically. The rule is a property of the program, not of an optimization.
-  - The type is `Fn[...]` in both cases. A scoped closure requires no heap allocation. Capture by value cannot create cycles, since a closure captures only values that already exist; the escape restriction keeps v1 closures allocation-free.
-  - *Escape inference (accepted, D2).* Each parameter that receives an `Fn`, including a generic parameter instantiated with one, has an inferred `escapes` flag. It is set when the callee stores, returns or converts the value, or forwards it to an escaping parameter. Calls through an `Fn` value are treated as escaping. A scoped closure may be passed only to a non-escaping parameter, and the error is reported at the call site. Module interfaces record the flags.
-  - Module constants may be referenced without capture; bound receivers are not implicit.
-- Stored function values stay noncapturing. Where a callback must be stored, or the callee is not generic over the closure, pass explicit context:
+Evaluation is eager. The entry returns `i64` and optionally receives immutable `Array[string]` arguments, beginning with the executable name.
 
-```sirius
-import Std.Functional alias F
+A pure `Fn[parameters..., result]` has a concrete structural signature. Higher-order functions specialize statically. Context supplies generic reference or lambda input types, and result checking or inference never runs the callback. A noncapturing function reference can be stored, returned and passed wherever its signature matches. Use explicit context for stored callbacks that need extra values. [Current callback syntax](LANGUAGE_SUBSET.md#noncapturing-function-values)
 
-def main() -> i64
-	let values = [1, 2]
-	let scale = 3
-	let offset = 2
-	# Scoped closure: captures scale and offset by value and is never stored.
-	let result = F.map(values, fn(x) x * scale + offset)
-	# Equivalent with explicit context, which also works for stored callbacks.
-	let ctx = {scale = 3, offset = 2}
-	let same = F.map_with_context(values, ctx, fn(x, env) x * env.scale + env.offset)
-	# result and same are both [5, 8]
-	return result[!0] + same[!1]
-```
+D2 records the scoped-closure design. A lambda or nested `def` may capture an immutable snapshot by value and pass it to a non-escaping `Fn` parameter without heap allocation. Scoped closures cannot be stored, returned or converted to function references. Each `Fn` parameter has an inferred escape flag if stored, returned, converted or forwarded into an escaping position. Indirect calls are conservatively escaping. Interfaces record these flags, and invalid arguments are diagnosed at the call site. Module constants do not require capture. Escaping closures are deferred, and the active v1 implementation target is noncapturing functions.
 
-- **Escaping closures** (captures that are stored in a value or returned) are not part of v1. If added, they will be a separate, explicitly costed feature (D2).
-
-**Callback purity.** Callbacks to `map`, `filter`, `generate`, and similar may run in any order: sequentially, vectorized, fused, or in parallel. They must therefore be pure, and **every `Fn` is pure by definition** (accepted): a function is pure when it performs no observable I/O and calls only pure functions. C externals are assumed pure by contract unless declared `impure` (§13.1). Purity of Sirius functions is inferred transitively with no surface annotation; an impure function cannot be converted to `Fn`, and the error names the first impure call in the chain. Sequenced effects are written with loops, not callbacks, and concurrent effects with tasks and channels (8.6). Local variables and local mutation are permitted; inputs, explicit context, and captured values are immutable. A parallel operation runs in parallel only when its captured values are flat as well (8.1). Panics are permitted; see 5.6 and 7.6 for how a failing element is reported.
+Purity is inferred transitively. A pure function can update locals and trap. Observable I/O is sequenced in imperative code and proposed tasks, not in `Fn` callbacks. C externals are pure by contract unless declared `impure` (§13.1). Diagnostics identify the first impure call in the chain. Callbacks may be reordered or parallelized subject to flat-type and trap rules (§7.6, §8.1).
 
 ### 5.6 Errors and fatal failures
 
@@ -304,7 +133,7 @@ def main() -> i64
 - **Checked and saturating arithmetic** are named functions, not operators (accepted, D18): `checked_add(a, b) -> Optional[i64]`, `saturating_add(a, b) -> i64`, and likewise for `sub`, `mul`, and `neg`. Wrapping stays the operator default.
 - **Division (accepted, D7).** `/` is IEEE division on floats and is a compile-time error on integers. Integer `//` rounds toward negative infinity, and `%` satisfies `a == (a // b) * b + a % b`, so a nonzero remainder has the divisor's sign, as in Python. Both trap as listed in 5.6. Truncating division and remainder are the library functions `div_trunc` and `rem_trunc`; `rem_euclid` is also a library function.
 - Bitwise `&`, `|`, `<<`, and `>>` operate on `i64`. They are distinct from `|` in type-union expressions and from elementwise `&`, `|`, `~` on boolean arrays.
-- Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded (7.6). The scalar and rank-one array `f64` subset is implemented; see the [supported subset](docs/LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
+- Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded (7.6). The scalar and rank-one array `f64` subset is implemented; see the [supported subset](LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
 - `Vec2`, `Vec3`, `Vec4`, `Mat4`, and similar small vector types are ordinary records, not special SIMD registers (7.3).
 
 ### 6.2 Structural records
@@ -433,94 +262,13 @@ Identity follows the structural rules applied to the substituted types.
 
 ### 6.4 Generics and constraints
 
-Types are inferred, and generic functions specialize for concrete argument types (monomorphization):
+Generic bodies specialize against concrete arguments. Unannotated parameters require only the operations the body performs, so `def tail_length(animal) -> f64` can read `animal.tail_length` across distinct record layouts. Named parameters express relationships and may coexist with unannotated ones. Repeated occurrences bind one canonical type. Type parameters are local to the function and usable in annotations and typed constructors. Omitted results are inferred from the concrete body. Generic records and unions follow §6.3.
 
-```sirius
-def norm(p)
-	return sqrt(p.x*p.x + p.y*p.y)
-```
+`name[A, B](...)` supplies every named type argument in declaration order. Parameters used only in the result or body require explicit types. Partial lists and result-context inference remain open (D26).
 
-`norm` works with any compatible record containing `x` and `y`.
-Unannotated ("blind") parameters impose no nominal type requirement. Each
-instantiated body is checked against the actual argument types and the
-operations it performs; unused fields do not need to agree across instances:
+Specialized match patterns resolve `S | T` and `S - T` with §6.3's label, parent, payload and ordering rules. `T(narrowed)` binds the narrowed value. A tag-only `S - T` can intentionally cover all nonmembers of a proper subset, as in [`Std.Types.narrow`](../stdlib/Std/Types.sirius). Overlap and exhaustiveness are checked after substitution, and ambiguous origins are rejected. No runtime type reflection or implicit widening is introduced.
 
-```sirius
-rec Dog(barking: f64, tail_length: f64)
-rec Cat(laziness: f64, tail_length: f64)
-
-def tail_length(animal) -> f64
-	return animal.tail_length
-```
-
-Named type parameters express relationships between arguments and results,
-without replacing implicit structural specialization:
-
-```sirius
-def map[T, R](values: Array[T], callback: Fn[T, R]) -> Array[R]
-	var result = Array[R].with_capacity(len(values))
-	for i in 0..len(values)
-		result = result.append(callback(values[!i]))
-	return result
-```
-
-`T` and `R` are inferred by matching the argument types to the declared type
-patterns. Repeated occurrences of a named parameter must agree on one
-canonical type. Type parameters are local to the function, and may be used in
-its annotations and typed constructors. This is static specialization, not
-runtime type reflection. Named and omitted parameter annotations may coexist.
-Named parameters must be inferable from arguments or explicitly supplied at
-the call site. Return annotations are optional for named and blind generic
-functions; omitted results are inferred from their concrete bodies. Generic
-record and union declarations are described in §6.3.
-
-**Explicit function type arguments and generic type expressions (D26).**
-`name[A, B](...)` supplies the concrete types of the named parameters in
-declaration order. A type parameter used only in the result or body is valid
-when explicitly supplied. Explicit types must agree with the ordinary argument
-type checks; omitting the type argument list retains argument-based inference.
-Partial type argument lists and result-context inference are separate decisions.
-
-Type parameters and type-set expressions may be used in match patterns.
-After substitution of concrete type arguments, `S | T` and `S - T` are
-resolved as compile-time type expressions using the same constructor identity,
-parent, payload and ordering rules as type-set aliases (§6.3). The expression
-is not a runtime value or a dynamic type test. `T(narrowed)` is a whole-subset
-binding, and `S - T` is a tag-only pattern covering the complementary set.
-The ordinary overlap and exhaustiveness checks apply to the specialized
-patterns. Parent provenance must remain available during specialization;
-ambiguous origins are rejected rather than inferred from structural equality.
-
-These features permit narrowing to be an ordinary library function:
-
-```sirius
-def narrow[S, T](value: S) -> Optional[T]
-	match value
-		T(narrowed)
-			return T?(narrowed)
-		S-T
-			return T?()
-
-let child = narrow[Royals, Children](royal)
-```
-
-This definition requires `S` and `T` to share a parent and `T` to be a
-nonempty proper subset of `S`, with identical corresponding payload types.
-Existing rules reject subtraction of absent constructors and empty type sets,
-so equal or unrelated types are not valid instantiations of this definition.
-The two arms partition `S`; the complementary arm intentionally handles every
-nonmember of `T`. This is a type-set algorithm, not a default policy for concrete
-matches. No special narrowing operation is required. The same rules apply to enums and
-payload-bearing unions. Specialization introduces no runtime type reflection
-or implicit widening.
-
-- Structural compatibility is checked at compile time. Functions specialize for concrete argument types; implementation-specific caching and layout specialization are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations).
-- Constraints are named capabilities such as `Eq`, `Hash`, `Ord`, `Num`, and `Format`. They give early, readable errors and are satisfied **structurally**, by the existence of the required operations, with no `impl` declarations (accepted, D10). `Format` means a type has `str` (section 9).
-- Optional annotations support recursion, interfaces, and numeric precision.
-- Users cannot override hashing or key equality (accepted, D10): keys are structural (6.5). `str` is customized by an overload `def str(this: T) -> string` on a nominal type (6.5), which interpolation and composite formatting use. Associated types are not planned for v1.
-- There is no general row-polymorphic solver and no runtime structural lookup for static values.
-- Not supported in v1: polymorphic recursion, and existentials without boxing. Recursive types depend on the boxing rule of 6.6 (D9).
-- Open: whether constraints can abstract over uniqueness or ownership (D3).
+Constraints such as `Eq`, `Hash`, `Ord`, `Num` and `Format` are structurally satisfied by operations (D10). `Format` requires `str`, customizable by a nominal overload. User-defined hashing and key equality, associated types, general row-polymorphic solving, polymorphic recursion and unboxed existentials are excluded in v1. Constraint syntax and ownership abstraction remain open.
 
 ### 6.5 Operators, equality, and hashing
 
@@ -543,15 +291,15 @@ def __add__(a: Vector, b: Vector) -> Vector
 - **Equality:** `==` and `!=` compare values of the same static type. Scalars use their usual comparisons (`f64` follows IEEE-754: NaN is unequal to itself, and signed zeros are equal). Records compare fields recursively, optionals compare presence then payload, and tagged unions compare the active label then payload. Nested arrays in records or optionals compare by length and elements. Comparison has no ownership or identity effect.
 - **Array equality (accepted, D15):** `Array[T] == Array[T]` is whole-value equality returning a scalar `bool`: equal lengths, then elementwise equality with the element rules above (so `[NaN] == [NaN]` is `false`). Elementwise comparison uses named functions (`equal`, `greater`, and so on).
 - **Dictionary equality:** `Dict[K,V]` is an unordered mapping. Two dictionaries of the same type compare equal when they contain equivalent keys and equal corresponding values, regardless of insertion order or storage layout. Equal dictionaries can therefore iterate in different orders. Values compare recursively, as in records (including nested arrays). Key matching uses dictionary key equivalence, not ordinary `==`. Direct and nested dictionary comparison follow the same rule.
-- **Dictionary iteration (accepted, D23):** `Dict` preserves insertion order. Replacing the value of an existing key keeps its position; a new key, including one reinserted after deletion, goes to the end. Growth and CoW preserve the order. Iteration observes a snapshot of the value.
+- **Dictionary iteration (D23):** Iteration observes a snapshot in unspecified order. An insertion-ordered collection is deferred as a separate `OrderedDict`.
 - **No equality for functions.** A composite comparison requiring an unsupported equality (for example, a record containing a function) is a compile-time error.
-- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, and tagged unions whose payloads are recursively such keys. Arrays, dictionaries, and functions are not keys. Hashes depend on values and union tags, never identities, and are implementation details, not stable serialized values. Key equivalence differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. Hash algorithms and seed policy are implementation choices (D23). They cannot change lookup or equality; they do not affect iteration order. A fixed seed is not hash-flooding resistant; seeded hashing for untrusted keys remains an implementation/security decision.
+- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, and tagged unions whose payloads are recursively such keys. Arrays, dictionaries, and functions are not keys. Hashes depend on values and union tags, never identities, and are implementation details, not stable serialized values. Key equivalence differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. Hash algorithms and seed policy are implementation choices (D23). They cannot change lookup or equality. A fixed seed is not hash-flooding resistant; seeded hashing for untrusted keys remains an implementation/security decision.
 
 ### 6.6 Layout and recursive types
 
 Records are inline by default. Physical layout does not affect structural identity or value semantics. Layout annotations (provisional), including `@layout(aos)` for FFI and I/O, are separate from types.
 
-Recursive types are accepted (D9): recursion is through named declarations, not anonymous structural types. The defining module and name identify types within a recursive group. Cycle-closing edges are automatically boxed by a deterministic rule, with diagnostics identifying them; no override annotation in v1. The [boxing and layout strategy](docs/LANGUAGE_IMPLEMENTATION.md#66-layout) is an implementation proposal.
+Recursive types are accepted (D9): recursion is through named declarations, not anonymous structural types. The defining module and name identify types within a recursive group. Cycle-closing edges are automatically boxed by a deterministic rule, with diagnostics identifying them; no override annotation in v1. The [boxing and layout strategy](LANGUAGE_IMPLEMENTATION.md#66-layout) is an implementation proposal.
 
 ### 6.7 Handles instead of pointers
 
@@ -561,7 +309,7 @@ Recursive types are accepted (D9): recursion is through named declarations, not 
 
 ### 6.8 Type identity
 
-Type identity is structural across modules and execution modes (subject to the labeled-union and recursive-type rules). Ordinary values have no user-facing runtime type ID, reflection or dynamic typing. Canonical compiler descriptors are described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#68-type-descriptors-compiler-internal).
+Type identity is structural across modules and execution modes (subject to the labeled-union and recursive-type rules). Ordinary values have no user-facing runtime type ID, reflection or dynamic typing. Canonical compiler descriptors are described in [implementation](LANGUAGE_IMPLEMENTATION.md#68-type-descriptors-compiler-internal).
 
 ## 7. Arrays and Numerics
 
@@ -613,11 +361,11 @@ def sum_mass(particles: SoA[Particle]) -> i64
 
 Field-first access `ps.mass[!i]` reads a cell without gathering a row. Assignment to a mutable root, such as `ps.mass[!i] += delta`, changes only that logical field and preserves snapshots. Row-first access `ps[!i]` gathers a record; `ps.append(p)` and `ps[!i] = p` scatter its fields. Row operations visit the columns, and explicit conversion via row extraction and append transposes the data. Growth and shared writes can also entail copying. SoA is intended for workloads dominated by column operations, not a universally cheaper array representation.
 
-First-class column projection (`ps.mass` as an `Array[i64]`) returns an independent array value sharing the existing column buffer. Reassigning or updating that projected array does not change `ps`; updating `ps.mass[!i]` does not change an earlier projected value. Optional indexing follows ordinary array semantics. Whole-column assignment (`ps.mass = values`) on a mutable root requires an ordinary array of the column element type and traps if its length differs from the collection length. It shares or transfers the incoming backing buffer rather than copying the payload. The length check precedes the replacement. The representations for column sharing, tagged unions and nested arrays are described in the [implementation document](docs/LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). Each top-level record field is a column of its own type, including managed and composite values. Record-valued columns remain ordinary `Array[Record]` rather than being recursively transposed. A field declared as `SoA[T]` can itself hold an explicit nested SoA value. Empty record types currently cannot be used as rows. These operations are implemented for the current acyclic runtime types; segment flattening and ranked storage remain targets.
+First-class column projection (`ps.mass` as an `Array[i64]`) returns an independent array value sharing the existing column buffer. Reassigning or updating that projected array does not change `ps`; updating `ps.mass[!i]` does not change an earlier projected value. Optional indexing follows ordinary array semantics. Whole-column assignment (`ps.mass = values`) on a mutable root requires an ordinary array of the column element type and traps if its length differs from the collection length. It shares or transfers the incoming backing buffer rather than copying the payload. The length check precedes the replacement. The representations for column sharing, tagged unions and nested arrays are described in the [implementation document](LANGUAGE_IMPLEMENTATION.md#72-soa-representation) (D12, D13). Each top-level record field is a column of its own type, including managed and composite values. Record-valued columns remain ordinary `Array[Record]` rather than being recursively transposed. A field declared as `SoA[T]` can itself hold an explicit nested SoA value. Empty record types currently cannot be used as rows. These operations are implemented for the current acyclic runtime types; segment flattening and ranked storage remain targets.
 
 ### 7.3 Small vectors
 
-`Vec2`, `Vec3`, `Vec4` and `Mat4` are ordinary records; no special SIMD register type is exposed. SoA primarily enables SIMD across independent array elements and fused numerical kernels, not just compact storage. Vectorization is a backend decision and must preserve wrapping arithmetic, observable traps and the default floating-point rules (7.6). See [SIMD strategy](docs/LANGUAGE_IMPLEMENTATION.md#73-two-kinds-of-simd).
+`Vec2`, `Vec3`, `Vec4` and `Mat4` are ordinary records; no special SIMD register type is exposed. SoA primarily enables SIMD across independent array elements and fused numerical kernels, not just compact storage. Vectorization is a backend decision and must preserve wrapping arithmetic, observable traps and the default floating-point rules (7.6). See [SIMD strategy](LANGUAGE_IMPLEMENTATION.md#73-two-kinds-of-simd).
 
 ### 7.4 Functional transformations and fusion
 
@@ -677,14 +425,14 @@ Functions accept compatible scalars or arrays. Reductions initially operate over
 - **Virtual lane width (accepted, D16):** 8 elements for every element type. A tail shorter than 8 is padded with the operation's identity, which for addition is `-0.0`, so `sum([-0.0])` is `-0.0`. The empty sum is `+0.0`.
 - FMA contraction is explicit, not automatic. `fma(a, b, c)` computes the product plus the addend with a single rounding to the operand floating type. Ordinary `a * b + c` rounds each operation separately. `fma` accepts matching floating scalars or arrays, with the usual broadcasting rules and no implicit numeric conversion.
 - `@fast` opts a function out of these guarantees (accepted, D17). It applies per function, lexically, with no package-wide default. It drops only the reassociation and FMA-contraction constraints, never traps or integer wrapping, and an inlined callee keeps its own mode.
-- `Dict` iterates in insertion order (6.5), so results that depend on that order are reproducible for the same sequence of operations. It is not a sorted order.
+- `Dict` traversal has unspecified order (6.5).
 - Decimal literals must parse to correctly rounded values in every execution mode.
 - When several elements of a vectorized or parallel operation trap, the failure at the lowest element index is reported (accepted, D4). The choice is deterministic.
 - Cross-platform bit-identical numerical results are not guaranteed, including results of mathematical C library functions. Strict arithmetic and explicit contraction still apply to Sirius operations. Applications needing bitwise reproducibility across targets must choose and validate appropriate implementations.
 
 ### 7.7 Execution independence
 
-Hardware selection, vector width and instruction selection must respect the defined arithmetic and transformation semantics above; platform-specific floating-point library results may differ. See [CPU targeting](docs/LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
+Hardware selection, vector width and instruction selection must respect the defined arithmetic and transformation semantics above; platform-specific floating-point library results may differ. See [CPU targeting](LANGUAGE_IMPLEMENTATION.md#77-cpu-targeting) for the backend strategy.
 
 ## 8. Memory and Concurrency Model
 
@@ -692,19 +440,19 @@ Hardware selection, vector width and instruction selection must respect the defi
 
 Values are independent; sharing and copy-on-write are invisible except through performance and diagnostics. Ordinary backing buffers use reference counting; inline aggregate values are not separately counted. A missed uniqueness proof is not a program error. Nested updates preserve value semantics whether or not a buffer can be reused.
 
-**Thread confinement (accepted for v1, D5):** ordinary buffers are thread-confined: reference counts are non-atomic, and a buffer belongs to one task at a time. Implicit parallel transformations (`map`, `filter`, `generate`) initially accept only flat element, result and captured-value types with no managed children. Managed callback temporaries remain thread-local and cannot escape. Operations over managed types run sequentially with a performance diagnostic, not an error. Widening these rules is a separate decision. Tasks and channels (8.6) cross thread boundaries only by *move* or by *freeze* (8.5). See [implementation strategy](docs/LANGUAGE_IMPLEMENTATION.md#81-strategy-lenient-with-optional-strictness).
+**Thread confinement (accepted for v1, D5):** ordinary buffers are thread-confined: reference counts are non-atomic, and a buffer belongs to one task at a time. Implicit parallel transformations (`map`, `filter`, `generate`) initially accept only flat element, result and captured-value types with no managed children. Managed callback temporaries remain thread-local and cannot escape. Operations over managed types run sequentially with a performance diagnostic, not an error. Widening these rules is a separate decision. Tasks and channels (8.6) cross thread boundaries only by *move* or by *freeze* (8.5). See [implementation strategy](LANGUAGE_IMPLEMENTATION.md#81-strategy-lenient-with-optional-strictness).
 
 ### 8.2 Deterministic lifetimes
 
 Owned values use scope-based deterministic drop; there are no finalizers, so exact drop timing is not observable. No tracing GC is needed because values cannot form mutable shared cycles. Allocation strategy (stack, arena or heap) is a compiler choice that is never visible in the language, and is distinct from library pools (`Pool[T]`, §6.7). There is no region syntax and no lifetime syntax (D21).
 
-Because drop timing is unobservable, no language feature may depend on it. Channel closing (8.6) is therefore explicit. See [ownership implementation proposals](docs/LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
+Because drop timing is unobservable, no language feature may depend on it. Channel closing (8.6) is therefore explicit. See [ownership implementation proposals](LANGUAGE_IMPLEMENTATION.md#82-ownership-of-everything-else).
 
 ### 8.3 Parameter conventions
 
 Parameters are immutable in source. The compiler infers borrowed or consumed conventions without changing value semantics; consumption permits reuse when the caller gives up its value. Conventions belong in module interfaces (§11).
 
-**Accepted (D3):** infer conventions per specialization, including recursive groups. `Fn` values have a fixed borrowed convention, with adapter copies when required. An edit that adds a caller copy should be diagnosable. Explicit exported convention annotations remain open. See [inference strategy](docs/LANGUAGE_IMPLEMENTATION.md#83-parameter-conventions).
+**Accepted (D3):** infer conventions per specialization, including recursive groups. `Fn` values have a fixed borrowed convention, with adapter copies when required. An edit that adds a caller copy should be diagnosable. Explicit exported convention annotations remain open. See [inference strategy](LANGUAGE_IMPLEMENTATION.md#83-parameter-conventions).
 
 ### 8.4 In-place diagnostics
 
@@ -728,7 +476,7 @@ Controls:
 
 ### 8.5 Shared data
 
-`Shared[T]` is the opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](docs/LANGUAGE_IMPLEMENTATION.md#85-shared-data).
+`Shared[T]` is the opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](LANGUAGE_IMPLEMENTATION.md#85-shared-data).
 
 **Freezing (proposed, D5).** A value used by more than one task is *frozen*: its reachable buffers are marked shared and their reference counts become atomic. A write through a frozen buffer follows ordinary CoW: it copies unless the writer holds the only reference. Moves and sends freeze a value when it is not uniquely owned or the sender keeps using it (8.6); `Shared[T]` is the explicit, typed form. Freezing is a one-way mark per buffer, so it is O(1) for flat buffers and proportional to the number of nested buffers otherwise. The copies and freezes it causes are reported by the diagnostics of 8.4 (for example, *this send freezes 4 MB because `a` is used again on line 14*). Freezing never changes what a program means.
 
@@ -848,7 +596,7 @@ let literal = f"Braces: {x}; marker: \${name}"
 
 **Planned contents**
 
-- Collections built on arrays: `Dict`, `Set`, `Deque`, and `Heap`. Rank-1 `Array[T]` plays the role of Python's list. `Dict` preserves insertion order; dictionary key and equality rules are in 6.5.
+- Collections built on arrays: `Dict`, `Set`, `Deque`, and `Heap`. Rank-1 `Array[T]` plays the role of Python's list. Dictionary key, equality and iteration rules are in 6.5.
 - `Std.Functional`: `fold` and friends (`count_if`, `any`, `all`, `find_index`, `partition`, `enumerate`, `map_with_context`), written as ordinary functions over loops.
 - `Std.Numeric` and math: matrices and vectors, quaternions, explicitly seeded deterministic random number generators, FFT, and linear algebra.
 - `Std.Filesystem`, I/O, and time. Filesystem failures are returned as `Result`-style unions.
@@ -904,7 +652,7 @@ Only one `dot` is defined by this module execution. The unselected definition is
 
 **Limits of declaration generation.** Conditional declarations select from definitions present in source. Constructing arbitrary new declaration names, syntax or type definitions programmatically is not implied by module-level execution; compile-time type values and generated declarations are future, separately designed extensions (D26, D28). 11.1 lists the full v1 exclusions.
 
-**Separate compilation (deferred).** Module interfaces preserve exported types, signatures, layouts and inferred conventions. Libraries carry exported generic definitions as packed AST bundles for downstream specialization, with the declaration context and dependencies needed to resolve them. Compiled libraries also provide registration hooks for their contents so the compiler and interpreter can use compiled implementations; the interpreter requires adapters between its values and the compiled Sirius ABI. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. The AST bundle format, registration mechanism and ABI details remain open; see [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+**Separate compilation (deferred).** Module interfaces preserve exported types, signatures, layouts and inferred conventions. Libraries carry exported generic definitions as packed AST bundles for downstream specialization, with the declaration context and dependencies needed to resolve them. Compiled libraries also provide registration hooks for their contents so the compiler and interpreter can use compiled implementations; the interpreter requires adapters between its values and the compiled Sirius ABI. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. The AST bundle format, registration mechanism and ABI details remain open; see [language implementation](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
 ### 11.1 Compile-time execution rules (proposed, D28)
 
@@ -938,7 +686,7 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 15. Supported constant values are `i64`, `f64`, `bool` and `string`; records, enums, unions and optionals; arrays and nested arrays; `SoA`; and noncapturing named function references. Pure scopes evaluate sequentially by their reference semantics (8.6).
 16. Not supported: scoped closures, channels, handles, effectful scopes and anything that refers to native state.
 17. Constants are immutable values with ordinary value semantics; mutating a copy detaches it. They can be shared across tasks without freezing (8.5).
-18. `Dict` constants are allowed only once the implementation iterates in insertion order (D23). Until then they are rejected.
+18. `Dict` constants remain deferred. The proposed insertion-order gate needs revision under D23.
 19. Floating-point constants are bit-exact. Compile-time evaluation supports `+ - * /`, `sqrt`, `fma`, `abs`, `min`, `max` and comparisons. Functions whose results are not correctly rounded across libraries (`sin`, `exp`, `pow`) are not compile-evaluable in v1.
 20. A configurable per-constant size cap turns an oversized table into a diagnostic rather than a huge data section.
 
@@ -967,69 +715,23 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 
 ## 12. Python Familiarity
 
-What Python users will expect, and what Sirius provides:
-
-- Lists (rank-1 `Array[T]`), dicts, sets, and strings as value types.
-- f-strings, `for x in xs`, and named record destructuring. Draft 0.1 promised comprehensions and tuple unpacking; both are dropped (accepted, D6). Scoped closures (5.5) make `map` and `filter` with captured locals as direct as a comprehension, and named-record destructuring (5.2) replaces tuples.
-- A REPL and a fast debug backend. This matters more for adoption than any type system feature. The MIR interpreter (§13) is the natural basis.
-- Hot reload for game development, as a design constraint on the debug backend.
-
-**Deliberate differences:** static types; `let`/`var` bindings and immutable parameters; tab-only indentation with no colons; `${expr}` interpolation instead of `{expr}`; `rec` constructors and structural records instead of classes; non-escaping lambdas; wrapping integers instead of bignums; `//` for integer division, with `/` rejected on integers; no `s[i]` on strings; no aliasing.
+Sirius keeps familiar loops, rank-one collection operations and interpolated strings, with static types, named records and independent values. It uses tabs, `${expr}` interpolation, wrapping integers and named destructuring. A MIR-based REPL and hot reload are targets.
 
 ## 13. Execution model
 
 Native compilation and eventual interpretation must share the same typed MIR value semantics. A simple unoptimized interpreter should serve as the reference for differential testing, and support a REPL. Native and interpreted code should eventually interoperate. At compile time, the compiler incrementally checks and interprets top-level Sirius statements using the same MIR semantics, registering selected declarations for subsequent whole-module resolution and native compilation (11, D28). This does not require interpreting unselected function bodies, or a second expression evaluator; declaration registration is a compiler operation, not a runtime effect. Pure execution is the default, with an explicit per-package opt-in for supported effects. Tasks and channels (8.6) are part of the shared MIR semantics; an interpreter may run all tasks on one thread or under a seeded deterministic scheduler (8.7).
 
-The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](docs/LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+The compiler pipeline, backend requirements, bootstrap and implementation milestones are maintained in [language implementation](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
 ### 13.1 C interop (D33)
 
-```sirius
-inline C """
-    #include <math.h>
-    static bool is_even(int64_t x) { return x % 2 == 0; }
-"""
+Module-level `inline C` embeds raw source. `extern C def` declares a symbol with explicit Sirius types and ordinary module visibility. The initial ABI maps `i64`, `f64`, `bool` to `int64_t`, `double`, `bool`. Names must coexist with generated and runtime symbols. String conversion and lifetime, NUL policy, opaque types, records, borrowed buffers, ownership transfer and a callback ABI need separate decisions.
 
-extern C def sqrt(x: f64) -> f64
-export extern C def is_even(x: i64) -> bool
-extern C impure def clock_ms() -> i64
-```
+Pure externals depend only on explicit arguments and a fixed environment. They can allocate temporarily and mutate local storage, and must tolerate reordering and concurrent calls where the language allows them. They cannot expose I/O, hidden state changes or `errno` and FP status flags to Sirius. They must not retain or mutate Sirius-owned memory or change the caller's rounding mode or trap configuration. Purity alone does not establish termination, totality or freedom from traps. Speculative execution and duplication require separate justification.
 
-`inline C` introduces module-level raw C source. `extern C def` declares a
-native function with explicit parameter and result types; the symbol has the
-same spelling in C. Normal Sirius visibility, qualified imports and call typing
-apply. Native code is a trusted extension, not inspected by Sirius. The initial
-boundary supports `i64`, `f64` and `bool` as C `int64_t`, `double` and `bool`.
-String conversions and their lifetime and NUL policy, opaque types, records and
-borrowed buffers require separate ABI decisions. There is no implicit ownership
-transfer or callback ABI in the initial boundary.
+`extern C impure def` permits I/O, clocks and hidden native state. Calls run in program order and are never removed, duplicated or reordered. Transitive callers are impure and cannot become `Fn` or run in pure compile-time evaluation. The same ABI, memory and FP rules apply.
 
-**Purity contract.** An external C function declared without `impure` is assumed observationally pure.
-Results depend on explicit
-arguments and the fixed execution environment; temporary allocation and local
-mutation are allowed, but externally observable I/O, hidden state changes,
-retention or mutation of Sirius-owned memory, and changes to the caller's
-rounding mode or trap configuration are outside the contract. C math may set
-`errno` or floating-point status flags, but these must not be observable by
-Sirius code.
-Native code must not expose such effects through pure externals. It must be
-safe to reorder independent calls and run them concurrently where the ordinary
-language permits. Violating the contract is outside Sirius's guarantees; the
-compiler does not verify C bodies, and no call count or effect order is promised.
-Purity does not imply totality, termination or absence of traps; speculative
-execution and duplication still require their own justification.
-
-**Impure externals (accepted, D33).** `extern C impure def` declares a function that may perform I/O, read clocks or keep hidden native state. Calls run in program order and are never reordered, duplicated or removed. A Sirius function that calls one is impure, so it cannot become an `Fn` or run during pure compile-time evaluation. The rules on Sirius-owned memory, rounding mode and trap configuration still apply.
-
-Native C must obey the declared ABI and memory rules. Native source and Sirius
-runtime symbols share a C translation unit in the initial implementation;
-use non-conflicting names and do not alter generated-code or runtime contracts.
-Embedded C remains native-only: module evaluation may register `inline C` blocks
-and `extern C` declarations for subsequent native compilation, but cannot execute
-those C functions. Interpreted execution of runtime code depending on these
-native declarations remains unsupported until explicit interop is designed. A
-compile-time effects opt-in does not bypass this restriction. Numerical results
-need not match across C libraries or hardware platforms.
+Compile-time execution may register C blocks and declarations. Executing native C remains native-only, including with compile-time effect grants. Libraries and hardware may differ in numerical results.
 
 ## 14. Decisions
 
@@ -1071,7 +773,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 **Strings and library**
 
 - **D22 Strings.** *Accepted (9).*
-- **D23 Dict order and hashing.** *Accepted (6.5):* insertion-ordered `Dict`, no separate `OrderedDict`, no user-defined hashing. Open: seed policy and collision resistance.
+- **D23 Dict order and hashing.** *Accepted (6.5):* `Dict` is unordered and uses structural key equivalence. `OrderedDict` is deferred. Hash seeding is open.
 - **D24 Prelude contents.** *Accepted (10).* Open: whether `Result` is included.
 
 **Syntax**
@@ -1089,7 +791,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 **Implementation and tooling**
 
 - **D29 MIR design.** *Open:* SoA and `dup`/`drop` representation, portable formats and dispatch ABIs.
-- **D30 Backends.** *Proposed ([backend requirements](docs/LANGUAGE_IMPLEMENTATION.md#134-c-backend-requirements)):* C only until M2 and M3; interpreter for fast iteration; Cranelift and LLVM only on evidence.
+- **D30 Backends.** *Proposed ([backend requirements](LANGUAGE_IMPLEMENTATION.md#134-c-backend-requirements)):* C only until M2 and M3; interpreter for fast iteration; Cranelift and LLVM only on evidence.
 - **D31 Separate compilation.** *Proposed (11):* two-level fingerprints, with conventions, escape flags and layouts in the interface hash. Open: the interface format.
 - **D32 Packages and build tooling.** *Open:* package manifests, how build tools supply package-specific `compiler_arguments()` values, per-package effect opt-in syntax (grants are made by the consuming package, 11.1 rule 25) and dependency tracking for permitted effects.
 - **D33 FFI.** *Accepted (13.1):* module-level `inline C`, scalar `extern C def`, pure by default with an `impure` marker, native-only execution. Implemented: pure `i64`, `f64` and `bool` externals. Open: C strings, opaque types, record layouts, borrowed array views and build/link directives.
@@ -1103,32 +805,6 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 
 ## 15. Future Improvements
 
-Long-term possibilities, **not an implementation priority order**. See [implementation directions](docs/LANGUAGE_IMPLEMENTATION.md#functional-lowering-and-library-representations) and the active [TODO.md](TODO.md).
+Potential extensions include advanced array indexing and reductions, Unicode operations, separate compilation, more compile-time effects, mutual tail recursion and lightweight task scheduling. See the [backlog](../TODO.md) for priorities.
 
-**High priority**
-
-- Parallel transformations (D5); advanced fusion and SIMD lowering are implementation work.
-- More precise purity and effect analysis.
-- Atomic RC and freezing for shared buffers, a scheduler that counts only running tasks, and `select`, timeouts and cancellation (D5, D34, D35).
-- Advanced pattern matching and richer algebraic data types beyond labeled variants.
-
-**Medium priority**
-
-- Strided views, advanced indexing, axis-specific reductions, and richer linear algebra.
-- Serialization and metadata built on compiler descriptors (runtime reflection stays a non-goal).
-- Extensions to compile-time execution (D28): conditional imports, constant conditions inside function bodies and "must be constant" assertions (with value parameters, D11/D26), generated declarations and type values, and effects beyond `read_text`.
-- Advanced Unicode operations and advanced static bounds analysis.
-- Mutual tail recursion.
-- A lightweight-thread backend for very many blocked tasks, as a scheduling-policy change that needs no language change (D34).
-
-**Low priority / potentially unnecessary**
-
-- Full row-polymorphic constraint solver.
-- Conditional constructor fields.
-- General automatic tail-call optimization.
-- Mutable shared objects and general exception unwinding.
-- Generalized NumPy ufunc dispatch and user-level SIMD intrinsics.
-- Generalized unions beyond constructor-labeled record alternatives.
-- Escaping closures (D2).
-
-**Language influences:** Python (syntax), NumPy (arrays), Codon (compiled numerics), Roc (immutable values and CoW), Koka (FBIP and ARC), Futhark (functional arrays), NESL (segmented array flattening), Rust (per-package lint levels), Zig (compiler implementation and C toolchain). GPU kernel compilation is a non-goal.
+Sirius draws on Python syntax, NumPy arrays, Codon numerics, Roc values, Koka ownership, Futhark and NESL arrays, Rust lint scopes and Zig tooling.

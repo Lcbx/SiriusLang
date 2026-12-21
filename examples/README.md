@@ -1,39 +1,25 @@
 # Sirius examples
 
-These programs originated in the original compiler. The following six were compiled with the current compiler, linked with the C11 runtime using Clang and executed against their existing golden outputs (December 5, 2026). They are not yet part of the automatic regression runner.
+These examples compiled with the current compiler and matched their [golden outputs](expected_output/) on Windows with MinGW GCC. Use the [language guide](../docs/LANGUAGE_GUIDE.md#run-a-program) to compile and run them.
 
 | Example | Demonstrates |
 | --- | --- |
-| [`fibonacci.sirius`](fibonacci.sirius) | Local state, functions and range loops |
-| [`fizzbuzz.sirius`](fizzbuzz.sirius) | Integer remainder and conditionals |
-| [`bitwise_rgb.sirius`](bitwise_rgb.sirius) | Integer bitwise operations |
-| [`insertion_sort.sirius`](insertion_sort.sirius) | Array mutation and loops |
-| [`prime_sieve.sirius`](prime_sieve.sirius) | Array-based numerical algorithms |
-| [`word_frequencies.sirius`](word_frequencies.sirius) | Dictionaries and string counting |
+| [Fibonacci](fibonacci.sirius) | Functions, local state and ranges |
+| [FizzBuzz](fizzbuzz.sirius) | Remainder and conditionals |
+| [Bitwise RGB](bitwise_rgb.sirius) | Bitwise operations |
+| [Insertion sort](insertion_sort.sirius) | Indexed array updates |
+| [Prime sieve](prime_sieve.sirius) | Array-based numerical algorithms |
+| [Word frequencies](word_frequencies.sirius) | Dictionaries and string counting |
 
-From the repository root:
-
-```sh
-python tools/build_compiler.py
-./sirius examples/fibonacci.sirius output.c
-cc -std=c11 -ffp-contract=off -I runtime output.c runtime/sirius_rewrite_runtime.c -lm -o program
-./program
-```
-
-Expected output is in [`expected_output/`](expected_output/).
+[Generic choose](generic_choose.sirius) also matched its golden output. Compile it with `./sirius --compile-modules examples generic_choose choose.c` to specialize the function for integers, strings and structural records.
 
 ## Awaiting porting
 
-The other seven examples are historical reference material and did not compile in the same check. Keep their source and golden outputs as migration targets, not claims of current support.
-
-| Example | First observed obstacle |
+| Example | First issue in single-file compilation |
 | --- | --- |
-| [`cow_nested.sirius`](cow_nested.sirius) | Old expression/record syntax |
-| [`event_log.sirius`](event_log.sirius) | Standalone function call statement |
-| [`filesystem_walk.sirius`](filesystem_walk.sirius) | `list_dir` not exposed by the current compiler |
-| [`game_of_life.sirius`](game_of_life.sirius) | Standalone function call statement |
-| [`generic_choose.sirius`](generic_choose.sirius) | Structural record literal syntax |
-| [`geometry.sirius`](geometry.sirius) | Floating-point expressions |
-| [`matrix_multiplication.sirius`](matrix_multiplication.sirius) | Floating-point expressions |
+| [Nested CoW](cow_nested.sirius) | Binding syntax |
+| [Event log](event_log.sirius), [Game of Life](game_of_life.sirius), [Matrix multiplication](matrix_multiplication.sirius) | Standalone call statements |
+| [Filesystem walk](filesystem_walk.sirius) | Unavailable `list_dir` |
+| [Geometry](geometry.sirius) | Undeclared `sqrt` |
 
-These are initial diagnostic sites, not exhaustive porting requirements. See the [current language subset](../docs/LANGUAGE_SUBSET.md).
+These programs and their golden outputs are porting references.

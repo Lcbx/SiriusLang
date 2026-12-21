@@ -1,6 +1,6 @@
 # Standard library
 
-The native-tested [`Std.Functional`](Std/Functional.sirius) module provides ordinary sequential rank-one array transformations. Include the module in the explicit source root and use `import Std.Functional alias F`; no implicit library search path exists.
+Place [`Std.Functional`](Std/Functional.sirius) under the source root and use `import Std.Functional alias F` for sequential rank-one array transforms.
 
 | Operation | Semantics |
 | --- | --- |
@@ -20,22 +20,15 @@ The native-tested [`Std.Functional`](Std/Functional.sirius) module provides ordi
 | `any(values, predicate)` / `all(values, predicate)` | Short-circuit at the first true/false result respectively; empty input gives `false`/`true`. |
 | `map_same(values, callback)` / `map_append(values, callback, output)` | Earlier generic helpers for same-type updates and appending into a supplied output. |
 
-Named type patterns relate the input, accumulator, context and result types; callbacks may take and return managed values. Empty inputs do not invoke callbacks. Exact-size results reserve their capacity; filtering grows only for accepted elements. All returned values preserve ordinary CoW semantics, including saved scan states. No broadcasting or fusion is implied by these sequential helpers.
+Callbacks can take and return managed values. Empty inputs skip callbacks. Exact-size results reserve capacity and ordinary CoW preserves snapshots.
 
-[`Std.Types`](Std/Types.sirius) provides `narrow[S, T](value: S) -> Optional[T]`.
-It accepts a parent-sharing nonempty proper subset `T` of `S`, preserving the
-selected payload and remapping tags. It is implemented using generic match
-patterns and compile-time set subtraction, not a built-in cast. Include the
-module in the source root and use `import Std.Types alias N` followed by
-`N.narrow[Source, Subset](value)`.
+[`Std.Types`](Std/Types.sirius) provides `narrow[S, T](value: S) -> Optional[T]` using generic match patterns and set subtraction. `T` must be a nonempty proper subset of `S` from the same parent. A successful result preserves the payload and remaps the tag. Import `Std.Types alias N` to call `N.narrow[Source, Subset](value)`.
 
-The two historical modules below remain porting references, not supported modules. They are not automatically imported, built or tested by the active compiler.
+## Porting references
 
 | Module | Original role | Main porting dependencies |
 | --- | --- | --- |
 | [`Std.Numeric`](Std/Numeric.sirius) | Checked matrix operations | `f64`, record and union syntax, design-conformant numerical behavior |
 | [`Std.Filesystem`](Std/Filesystem.sirius) | Directory walking and structured filesystem results | Current record syntax and exposed directory/error primitives |
 
-The current compiler provides a small built-in core (`len`, `str`, console output, arguments and text-file I/O, plus collection operations). The core also provides callback-first reference intrinsic `map_intrinsic(f, a, ...)` and scalar C interop. Named `Fn` values (including managed signatures), contextual generic references and bounded callback specialization are supported; context-free generic references, lambda syntax and general type-query syntax remain gaps. Runtime C functions alone do not establish source-language support.
-
-When porting a module, check the [language design, §10](../LANGUAGE_DESIGN.md#10-standard-library), adapt the API to current semantics and add native, invalid-input and ownership tests. Prefer implementing general missing language features over special-casing legacy library code. The eventual module root and import search policy are still design work; the current compiler uses one explicit source root.
+When porting a module, check the [library design](../docs/LANGUAGE_DESIGN.md#10-standard-library) and add native, invalid-input and ownership tests.

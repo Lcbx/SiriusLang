@@ -1,84 +1,27 @@
 # Choosing tests
 
-Run commands from the repository root with Python 3.10+ and a C11 compiler.
-Tests require Python assertions; do not use `python -O` or `PYTHONOPTIMIZE`.
-The focused suites below are starting points: select every affected area, including
-the language feature that uses a changed compiler or runtime mechanism. Add a
-regression for a new behavior or a concrete failure, and inspect the relevant
-suite for existing fixtures and its coverage.
+Run from the root with Python assertions enabled and a C11 toolchain.
 
 ## Normal workflow
 
-1. Run focused suites while developing. For example:
+```sh
+python tools/test_all.py --list --match '*lexer*' --match '*frontend*'
+python tools/test_all.py --match '*lexer*' --match '*frontend*'
+python tools/test_all.py
+```
 
-   ```sh
-   python tools/test_all.py --list --match '*lexer*' --match '*frontend*'
-   python tools/test_all.py --match '*lexer*' --match '*frontend*'
-   ```
+`--match` and `--exclude` accept quoted shell patterns against script names or stems. `--jobs` defaults to at most four scripts. `--timeout` is per script (0 disables it). `--fail-fast` finishes already running scripts and skips pending ones. Standalone suites are also runnable from `tests/`. Toolchain and compiler overrides are described in [tooling](TOOLING.md#test-configuration).
 
-   `--match` and `--exclude` accept shell-style patterns matched against each
-   script's name or stem, not fixture names. Repeated matches are alternatives;
-   exclusions still apply. Quote patterns so the shell does not expand them.
-   `--list` previews selection. The runner executes up to four scripts at once
-   by default (or fewer if the machine has fewer CPUs); set `--jobs 1` for
-   sequential execution or choose another limit with `--jobs`. Output is grouped
-   by script as each finishes. `--fail-fast` stops starting new scripts after a
-   failure, while already running scripts finish. `--timeout` sets a per-script
-   limit in seconds (0 disables it). Individual
-   scripts can also be run as `python tests/test_rewrite_lexer.py`.
-   To shorten repeated native builds, [select ownership modes](#selecting-ownership-modes).
-2. If compiler sources in `src/` change, regenerate the committed seed and
-   verify the fixed point:
-
-   ```sh
-   python tools/generate_bootstrap.py
-   python tools/generate_bootstrap.py --check
-   ```
-
-   Regeneration checks the self-hosting fixed point but does not run fixtures.
-   The bootstrap regression also checks a clean copy, the committed seed and a
-   native program built with the regenerated compiler. No interpreter is needed
-   for self-compilation.
-3. Before finishing, run the full regression suite after any regeneration:
-
-   ```sh
-   python tools/test_all.py
-   ```
-
-   It discovers `tests/test_*.py`, including the independent bootstrap suite.
-   Select a toolchain with `--cc gcc` or `--cc clang`, or set `CC`; standalone
-   scripts use `CC`. Report failures or checks that could not be run.
+After a compiler change, run `python tools/generate_bootstrap.py` and `python tools/generate_bootstrap.py --check` before the full suite. The independent bootstrap suite also builds a clean copy and executes a generated snapshot program.
 
 ## Selecting ownership modes
 
-Use `--ownership default` for a quick run of the normal compiler policy.
-Repeat `--ownership` to exercise several policies in the same run. For example,
-these commands run one mode, compare two modes across the SoA suites, and
-select a mode directly on a standalone script.
-
 ```sh
-python tools/test_all.py --match test_rewrite_array_layout --ownership default
 python tools/test_all.py --match 'test_rewrite_soa_*' --ownership default --ownership reuse-slots
 python tests/test_rewrite_loan_mir.py --ownership combined-reuse
 ```
 
-The choices are `default`, `reuse-slots`, `conservative`, `scope-drops`,
-`combined-drops` and `combined-reuse`. See [ownership policies](TOOLING.md#alternate-ownership-modes)
-for the compiler options. Repeated names are deduplicated in the order
-given. Omitting the flag keeps each suite's usual selection, often all
-six. Use the unfiltered command for full regression coverage.
-
-The flag controls loops that repeat the same checks across ownership modes.
-Suites print their selected modes. Fixed comparisons, fault injections and
-audits can still compile other modes they require. Tests without a selectable
-loop run as usual. Use `--match` and `--exclude` to choose scripts independently.
-Participating standalone scripts list `--ownership` in their `--help` output.
-
-When adding a suite, call `ownership_policies()` from `test_support` once in
-`main()` and iterate over the returned argument lists with `*policy` in the
-compiler command. Pass names such as `ownership_policies('default', 'reuse-slots')`
-to set a smaller default matrix. Explicit selections replace those defaults.
-Keep both sides of any required comparison together.
+Choices are `default`, `reuse-slots`, `conservative`, `scope-drops`, `combined-drops` and `combined-reuse`. These select repeatable fixture matrices. Fixed comparisons and fault tests retain their required modes. Omit the option for full coverage. Participating suites use `ownership_policies()` from `test_support` to select the matrix. [Compiler policies](TOOLING.md#alternate-ownership-modes)
 
 ## Focused suites by affected area
 
@@ -105,33 +48,7 @@ related suites and check their contents when choosing coverage.
 
 ## Additional checks when relevant
 
-- For compiler-process ARC changes, run `python tools/test_all.py
-  --audit-compiler` and `python tools/generate_bootstrap.py --audit-compiler
-  --check`. This audits the compiler process; fixture-level ARC tests exercise
-  generated programs separately. Loan and slot audits are distinct opt-in
-  checks; see [tooling](TOOLING.md#mir-driven-borrowed-reference-auditing).
-- For a runtime or backend change involving borrowing, reused slots or sparse
-  initialization, select the relevant `loan_*`, `slot_occupancy` and
-  `sparse_init` suites. `sparse_init` is skipped unless explicitly enabled; a
-  successful default run does not provide sparse-initialization coverage. It
-  requires Linux x86-64 and Clang with the MemorySanitizer runtime:
-
-  ```sh
-  SIRIUS_TEST_MSAN=1 python tests/test_rewrite_sparse_init.py
-  ```
-
-  The [tooling reference](TOOLING.md#ordinary-emission-checks) describes
-  full-compiler audits, additional MemorySanitizer options and their limitations.
-- For an optimization or performance claim, run the relevant correctness
-  suites first, then compare the affected workload against a matched baseline
-  using the [benchmark protocols](../benchmarks/README.md). Keep machine-specific
-  reports under `.build/`; a passing benchmark is not a correctness test.
-- For Windows argument handling or native portability, run the affected tests
-  on Windows with MinGW GCC as well as other relevant hosts. In particular,
-  `io` exercises Unicode paths and argument boundaries; it passed natively on
-  Windows with MinGW-w64 GCC 16.2.0, as well as on Linux. Record which hosts
-  and toolchains were actually checked for subsequent changes.
-
-See [build, test and audit tooling](TOOLING.md) for compiler overrides, audit
-configuration, bootstrap options and benchmark commands. The full suite does
-not automatically run every opt-in audit, sanitizer or benchmark.
+- For compiler-process ARC changes, run `python tools/test_all.py --audit-compiler` and `python tools/generate_bootstrap.py --audit-compiler --check`. Fixture ARC tests exercise emitted programs separately. [Auditing](TOOLING.md#arc-checkpoints)
+- For borrowing, slot reuse or sparse initialization, select the relevant loan and occupancy suites and explicitly enable `sparse_init` on Linux x86-64 with Clang and MemorySanitizer. [Opt-in commands and limits](TOOLING.md#ordinary-emission-checks)
+- For performance changes, check correctness first and compare against a matched baseline. Keep reports in `.build/`. [Benchmark protocols](../benchmarks/README.md)
+- For native portability and argument handling, test applicable hosts, including Windows with MinGW GCC. The `io` suite covers Unicode paths and argument boundaries. Record the toolchains used.

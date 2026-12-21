@@ -1,37 +1,14 @@
 # Ownership accumulation
 
-This measures the **emitted native program**, not compiler execution or self-compilation. The fixtures are Sirius functions;
-the runner appends a `main` that supplies the requested size and prints the
-checksum. No MIR ownership policy or runtime layout is changed by profiling.
-
-From the repository root:
+Run the emitted native accumulation workloads from the root.
 
 ```sh
-python tools/benchmark_rewrite_ownership.py --json .build/ownership-current.json
-# Linux, with separate whole-process peak RSS measurements:
-python tools/benchmark_rewrite_ownership.py --rss --json .build/ownership-current.json
-# A faster correctness/instrumentation check (also in the rewrite test suite):
+python tools/benchmark_rewrite_ownership.py --json .build/ownership.json
+python tools/benchmark_rewrite_ownership.py --rss --cases array_i64 array_shared --sizes 8192 16384 32768
 python tests/test_rewrite_ownership_profile.py
-# Larger scalar arrays, where native runtime dominates startup more clearly:
-python tools/benchmark_rewrite_ownership.py --cases array_i64 array_shared --sizes 8192 16384 32768
 ```
 
-Ownership modes: default (last-use drops and call transfers), `--ownership
-conservative` (verified elaboration only), and `--ownership scope-drops`
-(experimental lexical cleanup). Reports record the selected policy. Use `--help` for all supported policies.
-
-Defaults: sizes 512, 1024, 2048; C11 `-O2` with strict warnings; one untimed
-warmup and five timed native processes per case/size; two separate profiled
-runs; one separate ARC-audited run per case at size 16. Use `--sizes`, `--cases`,
-`--repeats`, `--optimization`, `--cc` and `--audit-size` to control these.
-`--compiler path/to/rewrite` uses an existing compiler; otherwise the
-runner builds the current compiler from the committed seed. Use the same
-C toolchain, optimization level, sizes, fixtures and machine when comparing
-changes. Compilation is outside the timing; each sample includes process
-startup, accumulation, content validation, output and final cleanup. Avoid
-running other CPU-intensive tasks during timing. `--rss` requires GNU time on
-Linux; its separate run records maximum process RSS in KiB, not heap-only
-memory or total allocated bytes. Small-program times and RSS are noisy.
+Match compilers, runtime, native flags, inputs and ownership mode. The runner separates warmed uninstrumented timing, repeatable ownership reports and ARC-audited fixtures. Timings include startup, verification and cleanup. `--rss` uses a separate Linux GNU time run. Use `--compiler`, `--ownership` and `--help` to select variants.
 
 ## Workloads
 
@@ -45,14 +22,7 @@ memory or total allocated bytes. Small-program times and RSS are noisy.
 | `dict_shared` | Distinct integer key/value inserts | Old dictionary used after every update |
 | `aggregate` | Append inline managed records to an array field of a record | No snapshot |
 
-Every fixture checks the final length and every ID/value; record cases also
-check the string field. Shared cases check the old length and previous last
-value after each append/insert. All print `n*(n-1)/2`, with negative checksums
-on failure. A common string is intentionally reused in managed-record cases so
-string retain/release costs are not obscured by per-item string construction.
-The runtime control test additionally checks shared indexed replacement, unique
-append/insert, unique dictionary overwrite and counter agreement with the
-existing `S_DICT_PROFILE` instrumentation.
+Fixtures check every value and saved snapshot, then print `n*(n-1)/2`. Managed records reuse one string to isolate retain/release. Runtime controls check shared replacement, unique append/insertion/overwrite and dictionary counter parity.
 
 ## Counter definitions
 
