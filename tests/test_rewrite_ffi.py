@@ -124,6 +124,36 @@ def main():
         result = compile_source('--compile-modules', root, 'Main')
         assert result.returncode == 1 and b'unknown or ambiguous function' in result.stderr, result
 
+        # Native effects remain sequenced even when their result is unused and
+        # when calls pass through wrappers or imported module declarations.
+        effects = '''inline C """
+static int64_t trace = 0;
+static int64_t record_value(int64_t x) { trace = trace * 10 + x; return trace; }
+static int64_t read_trace(void) { return trace; }
+"""
+export extern C impure def record_value(x: i64) -> i64
+export extern C impure def read_trace() -> i64
+export def forward(x: i64) -> i64
+\treturn record_value(x)
+'''
+        (root/'Effects.sirius').write_text(effects)
+        (root/'Main.sirius').write_text('import Effects alias E\ndef main() -> i64\n\tlet first = E.record_value(1)\n\tlet ignored = E.forward(2)\n\tprint(E.record_value(3))\n\tprint(E.read_trace())\n\treturn 0\n')
+        for policy in policies:
+            mode = '--compile-modules' + (policy[0][1:] if policy else '')
+            result = compile_source(mode, root, 'Main')
+            assert result.returncode == 0, (policy, result)
+            compile_c(cc, generated, binary, runtime, extra_flags=flags + ('-O2', '-ffp-contract=off'))
+            result = run_command([binary], capture_output=True, timeout=30)
+            assert result.returncode == 0 and normalize_newlines(result.stdout) == b'123\n123\n' and not result.stderr, result
+
+        for statement in ('let f: Fn[i64, i64] = E.record_value',
+                          'let f: Fn[i64, i64] = E.forward',
+                          'let a = map_intrinsic(E.record_value, [1])',
+                          'let a = map_intrinsic(E.forward, Array[i64]())'):
+            (root/'Main.sirius').write_text('import Effects alias E\ndef main() -> i64\n\t' + statement + '\n\treturn 0\n')
+            result = compile_source('--compile-modules', root, 'Main')
+            assert result.returncode == 1 and b'map callback must be pure' in result.stderr and b'record_value' in result.stderr and not generated.exists(), (statement, result)
+
         main_src = 'def main() -> i64\n\treturn 0\n'
         invalid = [
             ('inline C """\n    int x;\n', 'UNCLOSED_STRING'),

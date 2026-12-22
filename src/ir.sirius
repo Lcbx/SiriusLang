@@ -44,7 +44,7 @@ export rec ElementwiseCall(dst: i64, function: i64, arguments: Array[i64])
 export rec FunctionRef(dst: i64, function: i64)
 
 # Scalar native call in a typed Sirius adapter; operands are values, not loans.
-export rec ForeignCall(dst: i64, symbol: string, arguments: Array[i64])
+export rec ForeignCall(dst: i64, symbol: string, arguments: Array[i64], impure: bool)
 
 export def foreign_scalar(type: i64) -> bool
 	return type == Types.TYPE_I64 or type == Types.TYPE_F64 or type == Types.TYPE_BOOL
@@ -291,6 +291,17 @@ export rec OptionalDefaultTake(dst: i64, input: i64, target: i64)
 # Other consuming inline aggregate operations identify owned source slots,
 # never an address within a shared buffer.
 export let Instruction = EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Output | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | Arguments | ReadText | WriteText | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | FieldArrayRead | NumericConvert | ElementwiseIntrinsic | ForeignCall | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity
+
+# Direct observable effects; callers follow Call edges when inferring function purity.
+export def is_effectful(instruction: Instruction) -> bool
+	match instruction
+		ForeignCall(dst, symbol, arguments, impure)
+			return impure
+		Output | Arguments | ReadText | WriteText
+			return true
+		EnumConstant | EnumIndex | MakeUnion | CopyUnion | RewrapValue | UnionIndex | TagTest | TagAny | UnionField | UnionFields | Trap | MakeDict | CopyDict | DictLength | DictInsert | DictRead | DictGet | DictNext | DictKey | MakeArray | CopyArray | ArrayLength | ArrayRead | ArrayGet | ArrayAppend | ArraySet | MakeRecord | CopyRecord | ReadField | BorrowCopy | BorrowField | BorrowPath | SetField | Constant | Negate | Not | Add | Subtract | Multiply | Divide | Remainder | BitAnd | BitOr | ShiftLeft | ShiftRight | Copy | Return | Call | Compare | ValueCompare | Branch | ShortCircuit | Jump | Nop | StringConstant | StringCopy | StringConcat | StringLength | StringCompare | StringSlice | StringStarts | StringEnds | StringFormat | StringByteAt | StringFind | StringJoin | MakeOptional | OptionalCopy | OptionalDefault | OptionalUnwrap | Dup | Move | Drop | Clear | DupInit | MoveInit | ArrayAppendTake | DictInsertTake | FieldUpdate | ReturnTake | OptionalDefaultTake | StringConcatMany | FieldArrayRead | NumericConvert | ElementwiseIntrinsic | ElementwiseCall | FunctionRef | Invoke | MakeArrayCapacity
+			return false
+
 
 # Stable source-relative arena coordinates, not physical PCs. Each slot has a
 # half-open lexical lifetime; each instruction records its originating point.

@@ -2255,7 +2255,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				lines .= append(f"${names[!dst]} = UINT64_C(${tag});\n")
 			IR.EnumIndex(dst, input)
 				lines .= append(f"${names[!dst]} = ${names[!input]};\n")
-			IR.ForeignCall(dst, symbol, inputs)
+			IR.ForeignCall(dst, symbol, inputs, impure)
 				var arguments = Array[string]()
 				var parameters = Array[string]()
 				var bridge_parameters = Array[string]()

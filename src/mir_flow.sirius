@@ -916,7 +916,7 @@ export def decode_body(program: IR.Program, types: Array[i64], parameters: Array
 				position_takes = takes
 				position_start = 1
 				invoke_type = types[!receiver]
-			IR.ForeignCall(target, symbol, arguments)
+			IR.ForeignCall(target, symbol, arguments, impure)
 				if not typed or not Types.in_bounds(target, program.slots) or not IR.foreign_symbol(symbol)
 					return invalid_flow("invalid external call")
 				output_type = types[!target]

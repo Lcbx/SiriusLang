@@ -1410,7 +1410,7 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 			arguments .= append(i)
 		let dst = len(arguments)
 		let types = signature.parameters.append(signature.result)
-		let body = IR.plain_program([IR.ForeignCall(dst, signature.name, arguments), IR.Return(dst)], len(types), "", checked.parsed.tokens[!parsed.token].line)
+		let body = IR.plain_program([IR.ForeignCall(dst, signature.name, arguments, parsed.impure), IR.Return(dst)], len(types), "", checked.parsed.tokens[!parsed.token].line)
 		return IR.owned_function(signature.name, body, signature.parameters, signature.result, types)
 	# Arena coordinates are useful during lowering but not MIR slot IDs.
 	# Preserve parameter indices, then number typed nodes and conversions in

@@ -110,7 +110,7 @@ export enum NodeKind
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
 export rec Scope(parent: i64, end: i64)
-export rec Function(token: i64, parameters: Array[i64], result: i64, start: i64, end: i64, foreign: bool)
+export rec Function(token: i64, parameters: Array[i64], result: i64, start: i64, end: i64, foreign: bool, impure: bool)
 export rec Field(token: i64, annotation: i64)
 export rec Record(token: i64, fields: Array[Field])
 export rec Enum(token: i64, labels: Array[i64])
@@ -1508,9 +1508,13 @@ export def parse(source: string) -> State
 					p.exports .= insert(name_text(p, record_name), true)
 			continue
 		let foreign = matches(p, "extern")
+		var impure = false
 		if foreign
 			p.index += 1
 			p = expect(p, "C")
+			if matches(p, "impure")
+				impure = true
+				p.index += 1
 		p = expect(p, "def")
 		let name = p.index
 		p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "function name")
@@ -1552,7 +1556,7 @@ export def parse(source: string) -> State
 		else
 			p = leave_scope(block(p, -1))
 		if p.error == ""
-			p.functions .= append(Function(name, parameters, result, start, len(p.nodes), foreign))
+			p.functions .= append(Function(name, parameters, result, start, len(p.nodes), foreign, impure))
 			if exported
 				p.exports .= insert(name_text(p, name), true)
 	p.receiver_bindings = Array[i64]()

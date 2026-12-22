@@ -519,8 +519,8 @@ The same array traversal generator handles mixed scalar signatures, with
 one helper per callback, direct scalar calls, shape validation before
 allocation and fresh output. The partial result is registered as an owned
 root during callback execution for exact ARC reconciliation. A transitive
-MIR graph walk rejects Sirius I/O in callbacks (including recursive and
-nested calls), trusting foreign purity under D33. Arbitrary callbacks remain
+MIR graph walk rejects Sirius I/O and declared impure external calls in callbacks
+(including recursive and nested calls), trusting other foreign calls under D33. Arbitrary callbacks remain
 fusion boundaries because they may trap or diverge.
 The compiler and runtime both reject fast-math. Strict floating-point DAG fusion
 can reuse a uniquely owned generic buffer under the same guards as integer kernels.
@@ -801,7 +801,7 @@ The middle IR is the key structural decision. Parsing is a small fraction of the
 
 ##### Partial MIR interpreter
 
-`mir_interpret.sirius` executes the default prepared MIR for both single-file and linked commands. A preflight pass rejects foreign declarations, C blocks and unsupported slot types or instructions across the entire module, including unused functions.
+`mir_interpret.sirius` executes the default prepared MIR for both single-file and linked commands. A preflight pass rejects unsupported slot types or instructions across the entire module, including unused functions. It ignores C blocks and reports a capability error when execution reaches a foreign call, including through an indirect or elementwise call; earlier effects remain observable.
 
 Values use preorder nodes with subtree sizes, lengths and active tags. Canonical descriptors supply types and field order. Projection shares a subtree view, which can retain the enclosing buffer. Updates operate on Sirius values and preserve snapshots. Dictionaries use linear lookup of key/value subtrees, with unspecified iteration order. Named function handles store verified module-local IDs. SoA uses the same prepared record of columns as native MIR.
 
@@ -824,7 +824,12 @@ adapter; the foreign instruction accepts only valid scalar slots and a C
 identifier. The backend emits file-scope C prototypes and direct-call bridges
 before generated Sirius functions, converts word-storage `i64` to signed
 `int64_t` at the C boundary, and lets the C compiler/linker check the native ABI.
-No runtime callback dispatch or effect inference is added. Named scalar foreign functions can be lifted by `map_intrinsic` or ordinary library `map`; mapped callbacks remain
+`extern C impure def` carries an effect flag on `ForeignCall`. The MIR purity
+check walks direct and mapped calls transitively and rejects such calls in `Fn`
+and `map_intrinsic` targets; ordinary externals remain trusted pure. Calls are
+retained in program order. A unified function-effect summary and the remaining
+optimization audit are tracked in M1. Pure named scalar foreign functions can
+be lifted by `map_intrinsic` or ordinary library `map`; mapped callbacks remain
 fusion boundaries pending trap-preserving optimization. The trusted purity
 contract is in the [design](LANGUAGE_DESIGN.md#131-c-interop-d33).
 

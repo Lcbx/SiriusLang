@@ -792,17 +792,40 @@ TRAPS = {
     'missing_optional': ('def main() -> i64\n\treturn i64?()!\n', 'missing optional value'),
 }
 
-UNSUPPORTED = {
-    'native_block': ('''inline C """
-int native_value(void) { return 7; }
+CASES['unused_native'] = '''inline C """
+int64_t native_value(int64_t x) { return x + 1; }
 """
-extern C def native_value() -> i64
-def main() -> i64
-\treturn native_value()
-''', 'native C blocks'),
+extern C def native_value(x: i64) -> i64
+def main(args: Array[string]) -> i64
+\tif len(args) == 0
+\t\treturn native_value(1)
+\tlet callback: Fn[i64, i64] = native_value
+\tprint(len(map_intrinsic(native_value, Array[i64]())))
+\tprint(7)
+\treturn 0
+'''
+
+FOREIGN_CALLS = {
+    'direct': 'return native_value(7)',
+    'indirect': 'let f: Fn[i64, i64] = native_value\n\treturn f(7)',
+    'elementwise': 'return map_intrinsic(native_value, [7])[!0]',
 }
 
 MODULE_CASES = {
+    'unused_native_library': {
+        'Lib': '''inline C """
+int64_t native_value(int64_t x) { return x + 1; }
+"""
+export extern C def native_value(x: i64) -> i64
+export def pure_value() -> i64
+\treturn 19
+''',
+        'Main': '''import Lib alias L
+def main() -> i64
+\tprint(L.pure_value())
+\treturn 0
+''',
+    },
     'linked_values_and_generics': {
         'Lib': '''export rec Box(items: Array[string])
 export def wrap(x)
@@ -974,11 +997,12 @@ def main():
             assert native.returncode != 0 and diagnostic.encode() in native.stderr, (name, native)
             assert interpreted.returncode == 1 and interpreted.stderr.startswith(b'ERROR ') and diagnostic.encode() in interpreted.stderr, (name, interpreted)
             assert normalize_newlines(interpreted.stdout) == normalize_newlines(native.stdout), (name, interpreted, native)
-        for name, (program, diagnostic) in UNSUPPORTED.items():
-            source.write_text(program, encoding='utf-8')
+        for name, expression in FOREIGN_CALLS.items():
+            source.write_text('extern C def native_value(x: i64) -> i64\n'
+                              'def main() -> i64\n\tprint(17)\n\t' + expression + '\n', encoding='utf-8')
             interpreted = run([compiler, '--interpret', source])
-            assert interpreted.returncode == 1 and diagnostic.encode() in interpreted.stderr, (name, interpreted)
-            assert not interpreted.stdout, (name, interpreted.stdout)
+            assert interpreted.returncode == 1 and b'foreign C call cannot be interpreted: native_value' in interpreted.stderr, (name, interpreted)
+            assert normalize_newlines(interpreted.stdout) == b'17\n', (name, interpreted.stdout)
         # Program arguments propagate through calls, and I/O results and bytes
         # agree with native execution, including missing files and empty text.
         source.write_text('''def execute_io(args: Array[string]) -> i64
@@ -1064,7 +1088,7 @@ def main(cli_args) -> i64
         warning = run([compiler, '--warnings-as-errors', '--interpret-modules', modules, 'Main'])
         assert warning.returncode == 1 and b'unescaped interpolation marker' in warning.stderr and not warning.stdout, warning
     print(f'PASS MIR interpreter: {len(CASES)} native differentials, '
-          f'{len(TRAPS)} checked traps, {len(UNSUPPORTED)} capability rejections, invalid source, linked modules')
+          f'{len(TRAPS)} checked traps, {len(FOREIGN_CALLS)} foreign call rejections, invalid source, linked modules')
 
 
 if __name__ == '__main__':

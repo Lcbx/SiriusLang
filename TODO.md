@@ -23,7 +23,38 @@ See the [design](docs/LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBS
 - [ ] Add integer widths, `f32`, contextual numeric literals, floating module constants (C2), reduction-order semantics and float-key equivalence/hashing. Preserve wrapping, traps and strict FP.
 - [ ] Extend rank-one kernels and bounded DAGs with evidence. Assess ranked shapes separately. Prefer ordinary library loops. Check N-ary broadcasting and fusion before retiring `map_intrinsic` or migrating `fma`. Keep callback transfer and guard extensions evidence-driven.
 - [ ] Strengthen interpreter validation and differential tests for CoW and ARC-sensitive programs. Keep compiled-library artifacts and native/interpreter adapters deferred (D29–D32).
-- [ ] Extend C interop with explicit lifetime, NUL, handle, aggregate, buffer and build/link contracts (D33). Impure calls and callbacks follow M1 and side track F below.
+- [ ] Extend C interop with explicit lifetime, NUL, handle, aggregate, buffer and build/link contracts (D33). Complete effect plumbing under M1 and callbacks in side track F below.
+
+## Standard library I/O migration (D33)
+
+> **First target after M1: whole-file I/O in `Std.Filesystem`.** Keep open,
+> read or write, and close inside one native call. This lets the library
+> own platform code before Sirius needs a public file handle.
+
+- [ ] **Define the string ABI.** Build on M1's ordered `extern C impure def`
+  calls. Specify borrowed bytes and length for inputs, an owned optional
+  string result, and cleanup on failure. Use runtime allocation and ARC
+  helpers so library C stays independent of private string layouts.
+- [ ] **Port whole-file operations.** Use module-level `inline C` for POSIX
+  and Windows adapters. Preserve `read_text` returning `Optional[string]`
+  and `write_text` returning `bool`. Test present empty files, arbitrary
+  bytes including NUL, invalid paths, wide Windows paths, replacement,
+  short transfers and close failures.
+- [ ] **Preserve interpretation and self-hosting.** Decide how interpreted
+  library calls reach host I/O. The interpreter ignores inline C and rejects
+  foreign calls when reached. Keep dedicated MIR operations until
+  native and interpreted tests agree on bytes, errors and effect order.
+  Migrate the CLI, module loader and interpreter host calls. Verify library
+  resolution from a clean bootstrap, ARC audits and compiler fixed points
+  before retiring builtin names, lowering and redundant runtime code.
+- [ ] **Extend the library.** Port [directory traversal](stdlib/Std/Filesystem.sirius)
+  once directory entries can cross the ABI safely. The directory and error
+  helpers exist only in C. Preserve sorted names and avoid following directory
+  symlinks. Capture native errors per operation. Evaluate `Std.IO` for
+  `print` and `eprint`, preserving formatting, streams and newlines.
+- [ ] **Design streaming separately.** Use side track F for opaque handles.
+  Define aliasing, explicit close, use after close, partial reads and writes,
+  and buffer lifetimes before exposing open, read, write and close.
 
 ## Concurrency implementation plan (D5, D34, D35)
 
@@ -39,17 +70,17 @@ M0 through M5 are the critical path. Use shared MIR primitives and generated tas
   instruction set: scope open and close, spawn, join, and channel new, send,
   recv, try_send, try_recv and close. Exit: D34 and D35 are Accepted and
   the design matches.
-- [ ] M1, `impure` externals and effect plumbing: parse `extern C impure def`
-  and add an effect bit to function and foreign-call MIR instructions.
-  Inference is transitive; conversion to `Fn`, `map_intrinsic` and
-  compile-time evaluation reject it, naming the first impure call. Add one
-  `is_effectful(instr)` predicate and audit every MIR pass (callback
-  specialization, buffer reuse, anything that drops, hoists, merges or
-  reorders calls) to treat effectful instructions as barriers. Extend
-  `tests/test_rewrite_ffi.py`: call order kept, unused call kept, rejection
-  cases, a `clock_ms` example. Exit: that predicate is the only place purity
-  is decided; channel operations reuse it in M2. Update the C interop bullet
-  above once externals are no longer all assumed pure.
+- [ ] M1, `impure` externals and effect plumbing: `extern C impure def`
+  carries a `ForeignCall` effect bit, and the MIR purity graph rejects direct
+  and transitive use in `Fn` and `map_intrinsic`. Complete function effect
+  summaries and compile-time restrictions (when compile-time evaluation is
+  implemented), with diagnostics naming the first impure call. Use the direct
+  `is_effectful(instr)` predicate for purity decisions and audit every MIR
+  pass (callback specialization, buffer reuse, anything that drops, hoists,
+  merges or reorders calls) to treat effectful instructions as barriers.
+  `tests/test_rewrite_ffi.py` covers call order, unused calls and rejection;
+  add a `clock_ms` example. Exit: the shared predicate and function summaries
+  decide purity consistently; channel operations reuse them in M2.
 - [ ] M2, runtime and MIR primitives with one running task: add the M0
   instructions (all effectful for now), verifier and C emitter support, and
   a per-site entry adapter specialized on function, context type and result
@@ -106,7 +137,8 @@ M0 through M5 are the critical path. Use shared MIR primitives and generated tas
 - [ ] Side track F, FFI extensions (any time after M1; not required by
   M2 to M5): opaque handle types (no equality, hashing or formatting), a
   callback ABI through generated `s_ffi_` adapters, and a way to declare
-  blocking externals for the scheduler (D34). Completes D33.
+  blocking externals for the scheduler (D34). Coordinate handle lifetimes
+  with the standard library I/O migration.
 
 Risks: optimizer passes that assume pure calls (the M1 audit is the defence);
 differential tests share MIR transformations, so a bad concurrency lowering
@@ -133,9 +165,8 @@ Replace bootstrap integer initializers with the shared MIR interpreter. Keep con
 - [ ] C1, embeddable interpreter: make the interpreter callable from the
   checker as a library, not only as a CLI. It must run from synthetic roots
   (a module-body fragment or a function) in a partial program and return
-  results in a form the compiler can read. Reject `inline C` and `extern C`
-  at call time, not at load, and skip `inline C` blocks, so modules that
-  merely contain native code stay evaluable. Replace the fixed 128-call and
+  results in a form the compiler can read. Inline C blocks are skipped and
+  foreign calls are rejected when reached. Replace the fixed 128-call and
   1,000,000-step guards with configurable fuel, depth and memory budgets. A
   trap becomes a structured error with a Sirius call stack, which needs
   source locations on MIR instructions; check what exists and add what is

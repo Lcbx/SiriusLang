@@ -549,13 +549,11 @@ def supported(instruction: IR.Instruction) -> bool
 		IR.Arguments | IR.ReadText | IR.WriteText | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.Invoke | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.FieldUpdate | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.DictInsertTake | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalDefaultTake | IR.OptionalUnwrap | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringConcatMany | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.FieldArrayRead | IR.ArrayLength | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.ArrayAppendTake | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.Call | IR.Return | IR.ReturnTake | IR.Output | IR.Trap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit
 			return true
 		IR.ForeignCall
-			return false
+			return true
 
-# Preflight the entire module, before any Output side effects. An unsupported
-# operation is an interpreter capability error, not a native compiler error.
+# Preflight types and recognized instructions across the entire module. Native
+# blocks are ignored; a foreign call is rejected only if execution reaches it.
 def check_supported(module: IR.Module) -> string
-	if len(module.native_blocks) != 0
-		return "native C blocks cannot be interpreted"
 	for function in module.functions
 		if not interpreted_type(module.type_table, function.result)
 			return function.name + ": result type is not interpreted"
@@ -1057,8 +1055,8 @@ def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], prog
 				value = slots[!input]
 			IR.Drop | IR.Clear
 				dst = -1
-			IR.ForeignCall
-				return ValueResult(zero_value(), "unsupported MIR instruction")
+			IR.ForeignCall(target, symbol, inputs, impure)
+				return ValueResult(zero_value(), function.name + ": foreign C call cannot be interpreted: " + symbol)
 		if dst >= 0
 			slots[!dst] = value
 		pc += 1

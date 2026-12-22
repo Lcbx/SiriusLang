@@ -108,7 +108,7 @@ An omitted result is inferred from the first checked return. Later returns must 
 
 ## Noncapturing function values
 
-`Fn[parameters..., result]` is a concrete structural signature. `Fn[i64]` takes no arguments and returns `i64`. A named Sirius function or scalar C external can be passed, returned or stored as a value, including in managed aggregates. Invoke through a local name. Equality, formatting, lambdas and direct invocation of arbitrary expressions are unsupported.
+`Fn[parameters..., result]` is a concrete structural signature. `Fn[i64]` takes no arguments and returns `i64`. A pure named Sirius function or pure scalar C external can be passed, returned or stored as a value, including in managed aggregates. Invoke through a local name. Equality, formatting, lambdas and direct invocation of arbitrary expressions are unsupported.
 
 A bare generic reference needs a concrete `Fn` context, or a direct call with a named `Fn` parameter pattern whose inputs can be inferred from other arguments or earlier resolved callback results. The compiler specializes it without running it. Arbitrary indirect calls do not infer generic references. Sirius callbacks must be pure transitively. See [sequential library transforms](../stdlib/README.md).
 
@@ -126,12 +126,12 @@ In native programs, an entry parameter receives the executable name at index zer
 
 Module-level `inline C """..."""` inserts raw text once per loaded module, in dependency/source order. `extern C def sqrt(x: f64) -> f64` declares a native symbol, optionally with `export`. Allowed parameter and result types are `i64`, `f64`, `bool` (`int64_t`, `double`, `bool` in C). Provide headers and link flags as needed. The `s_ffi_` prefix is reserved.
 
-C shares the generated translation unit. Sirius checks signatures and trusts all externals to be pure, including through callbacks. Effects, aggregate ABIs, opaque handles and C strings are pending. [Design contract](LANGUAGE_DESIGN.md#131-c-interop-d33)
+C shares the generated translation unit. Sirius checks signatures and trusts ordinary externals to be pure. Declare an effectful external with `extern C impure def`; it may be called in sequential code, but cannot be used directly or transitively as a `Fn` or `map_intrinsic` callback. Aggregate ABIs, opaque handles and C strings are pending. [Design contract](LANGUAGE_DESIGN.md#131-c-interop-d33)
 
 ## Reference MIR interpretation
 
 `--interpret file.sirius [-- args...]` and `--interpret-modules source-root Entry [-- args...]` run verified MIR. Index zero of the entry arguments is the source path or module name. Supported operations include native Sirius calls and callbacks, recursive aggregates and collections, SoA lowered to columns, numeric arrays, strings, matching, text I/O and traps.
 
-Foreign declarations, inline C and unsupported MIR instructions or slot types are rejected before execution. Limits are 128 call frames and 1,000,000 steps per call. Capacity checks model the host ABI without reserving native storage. This mode does not execute module bodies at compile time. Native differential tests share MIR transformations and do not independently verify them. [Interpreter tests](../tests/test_rewrite_mir_interpreter.py)
+Inline C blocks are ignored, and foreign calls fail if execution reaches them; prior program output remains observable. Unsupported MIR instructions or slot types are rejected before execution. Limits are 128 call frames and 1,000,000 steps per call. Capacity checks model the host ABI without reserving native storage. This mode does not execute module bodies at compile time. Native differential tests share MIR transformations and do not independently verify them. [Interpreter tests](../tests/test_rewrite_mir_interpreter.py)
 
 Multidimensional arrays, general compile-time execution, concurrency and Unicode string APIs remain design work. [Development priorities](../TODO.md)
