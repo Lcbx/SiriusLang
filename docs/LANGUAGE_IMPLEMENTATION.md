@@ -824,12 +824,16 @@ adapter; the foreign instruction accepts only valid scalar slots and a C
 identifier. The backend emits file-scope C prototypes and direct-call bridges
 before generated Sirius functions, converts word-storage `i64` to signed
 `int64_t` at the C boundary, and lets the C compiler/linker check the native ABI.
-`extern C impure def` carries an effect flag on `ForeignCall`. The MIR purity
-check walks direct and mapped calls transitively and rejects such calls in `Fn`
-and `map_intrinsic` targets; ordinary externals remain trusted pure. Calls are
-retained in program order. A unified function-effect summary and the remaining
-optimization audit are tracked in M1. Pure named scalar foreign functions can
-be lifted by `map_intrinsic` or ordinary library `map`; mapped callbacks remain
+`extern C impure def` carries an effect flag on `ForeignCall`. On verified MIR,
+the purity check builds reverse direct and mapped call edges and propagates
+direct effects through a worklist, including recursive cycles. Each function's
+summary identifies a reachable directly effectful function, or records that no
+effect is reachable. `Fn` and `map_intrinsic` targets must have pure summaries;
+indirect `Fn` calls rely on that verified target contract. Summaries are derived
+from the current module and must be recomputed after changing calls or bodies.
+Ordinary externals remain trusted pure. Calls are retained in program order;
+the remaining optimization audit is tracked in M1. Pure named scalar foreign
+functions can be lifted by `map_intrinsic` or ordinary library `map`; mapped callbacks remain
 fusion boundaries pending trap-preserving optimization. The trusted purity
 contract is in the [design](LANGUAGE_DESIGN.md#131-c-interop-d33).
 

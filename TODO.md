@@ -72,12 +72,15 @@ M0 through M5 are the critical path. Use shared MIR primitives and generated tas
   the design matches.
 - [ ] M1, `impure` externals and effect plumbing: `extern C impure def`
   carries a `ForeignCall` effect bit, and the MIR purity graph rejects direct
-  and transitive use in `Fn` and `map_intrinsic`. Complete function effect
-  summaries and compile-time restrictions (when compile-time evaluation is
-  implemented), with diagnostics naming the first impure call. Use the direct
+  and transitive use in `Fn` and `map_intrinsic`. MIR function summaries now
+  propagate direct effects through calls and recursive cycles. Complete
+  compile-time restrictions (when compile-time evaluation is implemented),
+  with diagnostics naming the first impure call. Use the direct
   `is_effectful(instr)` predicate for purity decisions and audit every MIR
   pass (callback specialization, buffer reuse, anything that drops, hoists,
   merges or reorders calls) to treat effectful instructions as barriers.
+  Callback specialization follows purity verification; numeric region
+  outlining, unique-array loops and cell restoration exclude calls.
   `tests/test_rewrite_ffi.py` covers call order, unused calls and rejection;
   add a `clock_ms` example. Exit: the shared predicate and function summaries
   decide purity consistently; channel operations reuse them in M2.

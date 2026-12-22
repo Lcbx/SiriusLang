@@ -1,5 +1,6 @@
 import ir alias IR
 import mir_layout alias Layout
+import mir_verify alias Verify
 import types alias Types
 import emit_c alias Emit
 
@@ -17,4 +18,23 @@ def main() -> i64
 	for module in invalid
 		if Layout.verify_module(module) == ""
 			return 2
+	# Summary propagation works across cycles and mapped calls, without
+	# confusing an unused function reference or a trusted pure external with
+	# an executed impure call. These are graph fixtures, not executable MIR.
+	let graph = IR.plain_module([
+		IR.owned_function("cycle_a", IR.plain_program([IR.Call(0, 1, [], IR.NoTransfer())], 1, "", 0), [], i, [i]),
+		IR.owned_function("cycle_b", IR.plain_program([IR.Call(0, 0, [], IR.NoTransfer()), IR.ElementwiseCall(0, 2, [])], 1, "", 0), [], i, [i]),
+		IR.owned_function("effect", IR.plain_program([IR.ForeignCall(0, "effect", [], true)], 1, "", 0), [], i, [i]),
+		IR.owned_function("pure", IR.plain_program([IR.ForeignCall(0, "pure", [], false)], 1, "", 0), [], i, [i]),
+		IR.owned_function("reference", IR.plain_program([IR.FunctionRef(0, 2)], 1, "", 0), [], i, [i]),
+		IR.owned_function("io", IR.plain_program([IR.Output(0, IR.Integer(), false)], 1, "", 0), [], i, [i]),
+		IR.owned_function("pure_cycle", IR.plain_program([IR.Call(0, 6, [], IR.NoTransfer())], 1, "", 0), [], i, [i])], 0, Types.runtime_types(), "", 0)
+	let effects = Verify.function_effect_origins(graph)
+	if effects[!0] != 2 or effects[!1] != 2 or effects[!2] != 2 or effects[!3] != -1 or effects[!4] != -1 or effects[!5] != 5 or effects[!6] != -1
+		return 3
+	var changed = graph
+	changed.functions[!2].body.instructions[!0] = IR.ForeignCall(0, "effect", [], false)
+	let after = Verify.function_effect_origins(changed)
+	if after[!0] != -1 or after[!1] != -1 or after[!2] != -1 or after[!5] != 5
+		return 4
 	return 0

@@ -381,48 +381,69 @@ export def verify_module_signatures(module: IR.Module, check_types: bool) -> str
 				return "invalid slot type"
 	return ""
 
-# Map targets and all first-class function references require purity.
-# Traverse their transitive call graph once;
-# cycles do not require a fixed-point iteration. Pure foreign calls are trusted (D33).
-# This check runs after ABI/slot verification so all target IDs are valid.
-export def verify_map_purity(module: IR.Module) -> string
+# Infer effects on verified MIR. Each entry is -1 for a pure function or the
+# ID of a directly effectful function reachable by Call/ElementwiseCall.
+# Reverse edges and a worklist propagate effects through recursive cycles.
+# Invoke is pure by the separately enforced Fn target contract. Recompute after
+# changing function bodies or call targets; IDs refer to this module only.
+export def function_effect_origins(module: IR.Module) -> Array[i64]
+	var origins = Array[i64]()
+	var callers = Array[Array[i64]]()
 	var pending = Array[i64]()
+	for function in module.functions
+		origins .= append(-1)
+		callers .= append([])
+	for id in 0..len(module.functions)
+		for instruction in module.functions[!id].body.instructions
+			if IR.is_effectful(instruction) and origins[!id] < 0
+				origins[!id] = id
+				pending .= append(id)
+			match instruction
+				IR.Call(dst, callee, arguments, takes)
+					callers[!callee] = callers[!callee].append(id)
+				IR.ElementwiseCall(dst, callee, arguments)
+					callers[!callee] = callers[!callee].append(id)
+				IR.Output | IR.Arguments | IR.ReadText | IR.WriteText | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
+					continue
+	var cursor = 0
+	while cursor < len(pending)
+		let callee = pending[!cursor]
+		cursor += 1
+		for caller in callers[!callee]
+			if origins[!caller] < 0
+				origins[!caller] = origins[!callee]
+				pending .= append(caller)
+	return origins
+
+def purity_error(module: IR.Module, target: i64, origin: i64) -> string
+	let callback = module.functions[!target]
+	let function = module.functions[!origin]
+	for instruction in function.body.instructions
+		if IR.is_effectful(instruction)
+			match instruction
+				IR.ForeignCall(dst, symbol, arguments, impure)
+					return f"map callback must be pure: ${function.name} calls impure external ${symbol} (reached from ${callback.name}; purity also required for Fn values)"
+				IR.Output | IR.Arguments | IR.ReadText | IR.WriteText
+					return f"map callback must be pure: ${function.name} performs I/O or reads process arguments (reached from ${callback.name}; purity also required for Fn values)"
+				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.Invoke
+					continue
+	return "map callback must be pure"
+
+# Signatures and bodies have already been verified, including all target IDs.
+# Reject impure targets before callback specialization can rewrite their calls.
+export def verify_map_purity(module: IR.Module) -> string
+	let origins = function_effect_origins(module)
 	for function in module.functions
 		for instruction in function.body.instructions
 			if IR.Instruction.index(instruction) != IR.Instruction.index(IR.ElementwiseCall) and IR.Instruction.index(instruction) != IR.Instruction.index(IR.FunctionRef)
 				continue
 			match instruction
 				IR.ElementwiseCall(dst, target, arguments)
-					pending .= append(target)
+					if origins[!target] >= 0
+						return purity_error(module, target, origins[!target])
 				IR.FunctionRef(dst, target)
-					pending .= append(target)
+					if origins[!target] >= 0
+						return purity_error(module, target, origins[!target])
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.Invoke
-					continue
-	if len(pending) == 0
-		return ""
-	var checked = Dict[i64, bool]()
-	var cursor = 0
-	while cursor < len(pending)
-		let target = pending[!cursor]
-		cursor += 1
-		if checked.get(target) or false
-			continue
-		checked .= insert(target, true)
-		let function = module.functions[!target]
-		for instruction in function.body.instructions
-			if IR.is_effectful(instruction)
-				match instruction
-					IR.ForeignCall(dst, symbol, arguments, impure)
-						return f"map callback must be pure: ${function.name} calls impure external ${symbol} (purity also required for Fn values)"
-					IR.Output | IR.Arguments | IR.ReadText | IR.WriteText
-						return f"map callback must be pure: ${function.name} performs I/O or reads process arguments (purity also required for Fn values)"
-					IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.FunctionRef | IR.Invoke
-						continue
-			match instruction
-				IR.Call(dst, callee, arguments, takes)
-					pending .= append(callee)
-				IR.ElementwiseCall(dst, callee, arguments)
-					pending .= append(callee)
-				IR.Output | IR.Arguments | IR.ReadText | IR.WriteText | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
 					continue
 	return ""
