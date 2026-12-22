@@ -171,7 +171,7 @@ def expect_kind(p: State, kind: i64, expected: string) -> State
 	if p.error != ""
 		return p
 	if current(p).kind != kind
-		return fail(p, "expected " + expected)
+		return fail(p, f"expected ${expected}")
 	var result = p
 	result.index += 1
 	return result
@@ -1393,7 +1393,7 @@ export def parse(source: string) -> State
 				let alias = name_text(p, alias_token)
 				for previous in p.imports
 					if previous.alias == alias
-						p = fail(p, "duplicate import alias: " + alias)
+						p = fail(p, f"duplicate import alias: ${alias}")
 				p.imports .= append(Import(path, alias, declaration))
 			continue
 		if matches(p, "inline")

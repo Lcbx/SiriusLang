@@ -18,14 +18,14 @@ export def prepare_emission_with_kernels(raw: IR.Module, early_drops: bool, scop
 	if Types.has_function_types(raw.type_table)
 		let callback_error = Layout.verify_module(input)
 		if callback_error != ""
-			return Layout.PreparedEmission(input, Layout.VerifiedLayout([], [], [], "callback specialization: " + callback_error))
+			return Layout.PreparedEmission(input, Layout.VerifiedLayout([], [], [], f"callback specialization: ${callback_error}"))
 	let original_count = len(input.functions)
 	if kernels
 		input = Regions.outline_array_regions(input)
 		if len(input.functions) != original_count
 			let region_error = Layout.verify_module(input)
 			if region_error != ""
-				return Layout.PreparedEmission(input, Layout.VerifiedLayout([], [], [], "kernel outlining: " + region_error))
+				return Layout.PreparedEmission(input, Layout.VerifiedLayout([], [], [], f"kernel outlining: ${region_error}"))
 	var module = Ownership.elaborate_ownership(Columns.elaborate_column_checks(input))
 	if scope_drops
 		module = Ownership.drop_lexical_values_checked(module, false)
@@ -34,7 +34,7 @@ export def prepare_emission_with_kernels(raw: IR.Module, early_drops: bool, scop
 		if module.error == ""
 			module = Ownership.drop_dead_values_checked(module, false)
 	if module.error != ""
-		return Layout.PreparedEmission(module, Layout.VerifiedLayout([], [], [], "ownership elaboration: " + module.error))
+		return Layout.PreparedEmission(module, Layout.VerifiedLayout([], [], [], f"ownership elaboration: ${module.error}"))
 	let prepared = Layout.check_emission_layout(module, reuse, early_drops, false, early_drops and scope_drops, kernels)
 	let verified = prepared.layout
 	if verified.error != ""

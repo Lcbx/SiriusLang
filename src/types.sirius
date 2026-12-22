@@ -378,7 +378,7 @@ export def is_record_storage(table: TypeTable, id: i64) -> bool
 def record_key(fields: Array[RecordField]) -> string
 	var key = ""
 	for field in fields
-		key += str(len(field.name)) + ":" + field.name + ":" + str(field.type) + ";"
+		key += str(len(field.name)) + f":${field.name}:" + str(field.type) + ";"
 	return key
 
 export def intern_record(table: TypeTable, fields: Array[RecordField]) -> InternedType

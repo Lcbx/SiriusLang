@@ -75,19 +75,19 @@ def main(cli_args: Array[string]) -> i64
 			return EXIT_COMPILE_ERROR
 		let executed = Interpret.execute(Lower.lower_parsed(parsed), interpreted_arguments(args, 2))
 		if executed.error != ""
-			eprint("ERROR " + executed.error)
+			eprint(f"ERROR ${executed.error}")
 			return EXIT_COMPILE_ERROR
 		return executed.value
 	if (len(args) == 4 or (len(args) > 4 and args[!4] == "--")) and args[!1] == "--interpret-modules" and not static_literals and not loan_audit and not slot_audit and not escape_report
 		let graph = Modules.load(args[!2], args[!3])
 		if graph.error != ""
-			eprint("ERROR " + graph.error)
+			eprint(f"ERROR ${graph.error}")
 			return EXIT_COMPILE_ERROR
 		if not report_module_warnings(graph, strict_warnings)
 			return EXIT_COMPILE_ERROR
 		let executed = Interpret.execute(Lower.lower_units(graph.units), interpreted_arguments(args, 3))
 		if executed.error != ""
-			eprint("ERROR " + executed.error)
+			eprint(f"ERROR ${executed.error}")
 			return EXIT_COMPILE_ERROR
 		return executed.value
 	if len(args) > 1 and (args[!1] == "--interpret" or args[!1] == "--interpret-modules")
@@ -96,7 +96,7 @@ def main(cli_args: Array[string]) -> i64
 	if not static_literals and not loan_audit and not slot_audit and not escape_report and len(args) == 4 and args[!1] == "--check-modules"
 		let graph = Modules.load(args[!2], args[!3])
 		if graph.error != ""
-			eprint("ERROR " + graph.error)
+			eprint(f"ERROR ${graph.error}")
 			return EXIT_COMPILE_ERROR
 		if not report_module_warnings(graph, strict_warnings)
 			return EXIT_COMPILE_ERROR
@@ -106,7 +106,7 @@ def main(cli_args: Array[string]) -> i64
 	if len(args) == 5 and (args[!1] == "--compile-modules" or args[!1] == "--compile-modules-reuse-slots" or args[!1] == "--compile-modules-early-drops" or args[!1] == "--compile-modules-scope-drops" or args[!1] == "--compile-modules-conservative-ownership" or args[!1] == "--compile-modules-combined-drops" or args[!1] == "--compile-modules-combined-reuse")
 		let graph = Modules.load(args[!2], args[!3])
 		if graph.error != ""
-			eprint("ERROR " + graph.error)
+			eprint(f"ERROR ${graph.error}")
 			return EXIT_COMPILE_ERROR
 		if not report_module_warnings(graph, strict_warnings)
 			return EXIT_COMPILE_ERROR

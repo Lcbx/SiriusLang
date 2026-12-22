@@ -75,19 +75,19 @@ def managed_array(table: Types.TypeTable, type: i64) -> bool
 def ownership_helper(table: Types.TypeTable, type: i64, operation: string) -> string
 	match c_storage(table, type)
 		CString
-			return "s_string_" + operation
+			return f"s_string_${operation}"
 		COptional
 			return f"${operation}_O${type}"
 		CDictionary
-			return "s_dict_" + operation
+			return f"s_dict_${operation}"
 		CRecord
 			return f"${operation}_R${type}"
 		CUnion
 			return f"${operation}_U${type}"
 		CGenericArray
-			return "s_array_" + operation
+			return f"s_array_${operation}"
 		CIntegerArray
-			return "s_array_i64_" + operation
+			return f"s_array_i64_${operation}"
 		CWord | CBoolean | CFloat
 			return ""
 
@@ -100,7 +100,7 @@ def retain_value(table: Types.TypeTable, type: i64, value: string) -> string
 def release_value(table: Types.TypeTable, type: i64, value: string) -> string
 	let helper = ownership_helper(table, type, "release")
 	if helper == ""
-		return "(void)" + value
+		return f"(void)${value}"
 	return f"${helper}(${value})"
 
 def output(value: string, type: IR.OutputType, stderr: bool) -> string
@@ -226,10 +226,10 @@ def storage_prefix(table: Types.TypeTable, group: i64) -> string
 		return "s"
 	let type = group - SLOT_AGGREGATE_BASE
 	if Types.is_record_storage(table, type)
-		return "r" + str(type)
+		return f"r${type}"
 	if Types.is_union(table, type)
-		return "u" + str(type)
-	return "o" + str(type)
+		return f"u${type}"
+	return f"o${type}"
 
 # First-fit interval coloring within each compatible C storage class.
 # Buckets order logical IDs by their first point (ties retain logical order).
@@ -304,9 +304,9 @@ def slot_layout(function: IR.Function, table: Types.TypeTable, intervals: Array[
 		if not materialized_slot(function, slot, intervals, sparse and reuse)
 			continue
 		if not reuse and IR.borrow_owner(function.borrows, slot) >= 0
-			let name = "borrowed" + str(slot)
+			let name = f"borrowed${slot}"
 			names[!slot] = name
-			declarations .= append(c_type(type, table) + name + "; (void)&" + name + ";\n")
+			declarations .= append(c_type(type, table) + name + f"; (void)&${name};\n")
 			continue
 		let group = slot_group(function, table, slot, owning_groups)
 		var index = counts[!group]
@@ -335,12 +335,12 @@ def slot_layout(function: IR.Function, table: Types.TypeTable, intervals: Array[
 				group_tails[!group] = found
 			assignments[!slot] = found
 			if group >= owning_groups
-				let name = "borrowed" + str(found)
+				let name = f"borrowed${found}"
 				names[!slot] = name
 				if index == counts[!group]
-					declarations .= append(c_type(type, table) + name + "; (void)&" + name + ";\n")
+					declarations .= append(c_type(type, table) + name + f"; (void)&${name};\n")
 		if group < owning_groups
-			names[!slot] = storage_prefix(table, group) + "[" + str(index) + "]"
+			names[!slot] = storage_prefix(table, group) + f"[${index}]"
 		if index == counts[!group]
 			counts[!group] += 1
 	# Check the mapping independently of the color search. Replaying ordered
@@ -421,13 +421,13 @@ def exit_cleanup(table: Types.TypeTable, counts: Array[i64]) -> string
 		let item = storage_prefix(table, group) + "[i]"
 		var drop = ""
 		if group == SLOT_DICT
-			drop = "s_dict_release(" + item + ")"
+			drop = f"s_dict_release(${item})"
 		elif group == SLOT_MANAGED_ARRAY
-			drop = "s_array_release(" + item + ")"
+			drop = f"s_array_release(${item})"
 		elif group == SLOT_ARRAY
-			drop = "s_array_i64_release(" + item + ")"
+			drop = f"s_array_i64_release(${item})"
 		elif group == SLOT_STRING
-			drop = "s_string_release(" + item + ")"
+			drop = f"s_string_release(${item})"
 		else
 			drop = release_value(table, group - SLOT_AGGREGATE_BASE, item)
 		cleanup .= append(f"for (size_t i = 0; i < ${count}; ++i) ${drop};\n")
@@ -437,16 +437,16 @@ def exit_cleanup(table: Types.TypeTable, counts: Array[i64]) -> string
 # across copies, calls and default/unwrap reads. Absent values own nothing.
 def optional_definition(table: Types.TypeTable, type: i64) -> string
 	let payload = Types.optional_payload(table, type)
-	let name = "O" + str(type)
+	let name = f"O${type}"
 	var lines = Array[string]()
 	if payload == Types.TYPE_I64
 		lines .= append(f"typedef S_Optional_i64 ${name};\n")
 	elif payload == Types.TYPE_STRING
 		lines .= append(f"typedef S_Optional_string ${name};\n")
 	else
-		lines .= append("typedef struct { bool has_value; " + c_type(payload, table) + "value; } " + name + ";\n")
-	lines .= append("static inline " + name + " retain_" + name + "(" + name + " value) { if (value.has_value) value.value = " + retain_value(table, payload, "value.value") + "; return value; }\n")
-	lines .= append("static inline void release_" + name + "(" + name + " value) { if (value.has_value) { " + release_value(table, payload, "value.value") + "; } }\n")
+		lines .= append("typedef struct { bool has_value; " + c_type(payload, table) + f"value; } ${name};\n")
+	lines .= append(f"static inline ${name} retain_${name}(${name} value) { if (value.has_value) value.value = " + retain_value(table, payload, "value.value") + "; return value; }\n")
+	lines .= append(f"static inline void release_${name}(${name} value) { if (value.has_value) { " + release_value(table, payload, "value.value") + "; } }\n")
 	lines .= append(f"static inline void store_${name}(${name} *dst, ${name} value) { release_${name}(*dst); *dst = value; }\n")
 	return "".join(lines)
 
@@ -489,13 +489,13 @@ def record_field_ownership(table: Types.TypeTable, fields: Array[Types.RecordFie
 
 def record_definition(table: Types.TypeTable, type: i64) -> string
 	var parts = Array[string]()
-	let name = "R" + str(type)
+	let name = f"R${type}"
 	let fields = Types.storage_fields(table, type)
 	parts .= append("typedef struct {\n")
 	if len(fields) == 0
 		parts .= append("unsigned char unused;\n")
 	for i in 0..len(fields)
-		parts .= append(c_type(fields[!i].type, table) + "f" + str(i) + ";\n")
+		parts .= append(c_type(fields[!i].type, table) + f"f${i};\n")
 	parts .= append(f"} ${name};\n")
 	parts .= append(f"static inline ${name} retain_${name}(${name} value) {\n")
 	parts .= append(record_field_ownership(table, fields, "retain"))
@@ -513,7 +513,7 @@ def ordinary_cell_read_body(table: Types.TypeTable, layout: CArrayLayout, target
 	let c = c_type(layout.element, table)
 	if not layout.managed_elements
 		return f"return *(${c}const *)s_array_trivial_at(${target}, ${index}, sizeof(${c}));"
-	return c + "const *ptr = s_array_at(" + target + ", managed_array_index(" + target + ", " + index + ")); if (!ptr) s_panic(\"index out of bounds\"); return " + retain_value(table, layout.element, "*ptr") + ";"
+	return c + f"const *ptr = s_array_at(${target}, managed_array_index(${target}, ${index})); if (!ptr) s_panic(\"index out of bounds\"); return " + retain_value(table, layout.element, "*ptr") + ";"
 
 def ordinary_cell_write(table: Types.TypeTable, layout: CArrayLayout, target: string, index: string, item: string, take_item: bool) -> string
 	if take_item
@@ -522,7 +522,7 @@ def ordinary_cell_write(table: Types.TypeTable, layout: CArrayLayout, target: st
 		if layout.element == Types.TYPE_BOOL
 			return f"{ bool array_item = ${item} != 0; s_array_trivial_set(&${target}, ${index}, &array_item, sizeof array_item); }\n"
 		if not layout.managed_elements
-			return "s_array_trivial_set(&" + target + ", " + index + ", &" + item + ", sizeof(" + c_type(layout.element, table) + "));\n"
+			return f"s_array_trivial_set(&${target}, ${index}, &${item}, sizeof(" + c_type(layout.element, table) + "));\n"
 		return f"s_array_set(&${target}, managed_array_index(${target}, ${index}), &${item});\n"
 	return f"s_array_i64_write_cell(&${target}, ${index}, signed_value(${item}));\n"
 
@@ -530,21 +530,21 @@ def ordinary_cell_write(table: Types.TypeTable, layout: CArrayLayout, target: st
 # managed fields. Tag 0 is also the zero-initialized slot representation;
 # zero-initialized records contain no managed references to release.
 def union_definition(table: Types.TypeTable, type: i64) -> string
-	let name = "U" + str(type)
+	let name = f"U${type}"
 	let fields = table.entries[!type].fields
 	var lines = ["typedef struct { uint64_t tag; union {\n"]
 	for i in 0..len(fields)
-		lines .= append(c_type(fields[!i].type, table) + "p" + str(i) + ";\n")
+		lines .= append(c_type(fields[!i].type, table) + f"p${i};\n")
 	lines .= append(f"} data; } ${name};\n")
 	lines .= append(f"static inline ${name} retain_${name}(${name} value) {\nswitch (value.tag) {\n")
 	for i in 0..len(fields)
 		let payload = fields[!i].type
-		lines .= append("case " + str(i) + ": " + retain_value(table, payload, "value.data.p" + str(i)) + "; break;\n")
+		lines .= append(f"case ${i}: " + retain_value(table, payload, f"value.data.p${i}") + "; break;\n")
 	lines .= append("default: s_panic(\"invalid union tag\"); }\nreturn value; }\n")
 	lines .= append(f"static inline void release_${name}(${name} value) {\nswitch (value.tag) {\n")
 	for i in 0..len(fields)
 		let payload = fields[!i].type
-		lines .= append("case " + str(i) + ": " + release_value(table, payload, "value.data.p" + str(i)) + "; break;\n")
+		lines .= append(f"case ${i}: " + release_value(table, payload, f"value.data.p${i}") + "; break;\n")
 	lines .= append("default: s_panic(\"invalid union tag\"); } }\n")
 	lines .= append(f"static inline void store_${name}(${name} *dst, ${name} value) { release_${name}(*dst); *dst = value; }\n")
 	return "".join(lines)
@@ -568,46 +568,46 @@ def equal_value(table: Types.TypeTable, type: i64, left: string, right: string) 
 
 def equality_definition(table: Types.TypeTable, type: i64, floating_types: Array[bool]) -> string
 	if Types.is_record_storage(table, type)
-		let name = "R" + str(type)
-		var lines = ["static inline bool equal_" + name + "(" + name + " a, " + name + " b) {\n"]
+		let name = f"R${type}"
+		var lines = [f"static inline bool equal_${name}(${name} a, ${name} b) {\n"]
 		let fields = Types.storage_fields(table, type)
 		if len(fields) == 0
 			lines .= append("(void)a; (void)b;\n")
 		for i in 0..len(fields)
-			lines .= append("if (!" + equal_value(table, fields[!i].type, "a.f" + str(i), "b.f" + str(i)) + ") return false;\n")
+			lines .= append("if (!" + equal_value(table, fields[!i].type, f"a.f${i}", f"b.f${i}") + ") return false;\n")
 		return "".join(lines) + "return true; }\n"
 	if Types.is_optional(table, type)
-		let name = "O" + str(type)
-		return "static inline bool equal_" + name + "(" + name + " a, " + name + " b) { if (a.has_value != b.has_value) return false; if (!a.has_value) return true; return " + equal_value(table, Types.optional_payload(table, type), "a.value", "b.value") + "; }\n"
+		let name = f"O${type}"
+		return f"static inline bool equal_${name}(${name} a, ${name} b) { if (a.has_value != b.has_value) return false; if (!a.has_value) return true; return " + equal_value(table, Types.optional_payload(table, type), "a.value", "b.value") + "; }\n"
 	if Types.is_union(table, type)
-		let name = "U" + str(type)
-		var lines = ["static inline bool equal_" + name + "(" + name + " a, " + name + " b) { if (a.tag != b.tag) return false; switch (a.tag) {\n"]
+		let name = f"U${type}"
+		var lines = [f"static inline bool equal_${name}(${name} a, ${name} b) { if (a.tag != b.tag) return false; switch (a.tag) {\n"]
 		let alternatives = table.entries[!type].fields
 		for i in 0..len(alternatives)
-			lines .= append("case " + str(i) + ": return " + equal_value(table, alternatives[!i].type, "a.data.p" + str(i), "b.data.p" + str(i)) + ";\n")
+			lines .= append(f"case ${i}: return " + equal_value(table, alternatives[!i].type, f"a.data.p${i}", f"b.data.p${i}") + ";\n")
 		return "".join(lines) + "default: s_panic(\"invalid union tag\"); } }\n"
 	if Types.is_array(table, type)
 		let layout = array_layout(table, type)
 		let element = layout.element
-		let name = "equal_A" + str(type)
+		let name = f"equal_A${type}"
 		if layout.storage == CIntegerArray()
 			return f"static inline bool ${name}(const S_Array_i64 *a, const S_Array_i64 *b) { if (a == b) return true; if (!a || !b || a->length != b->length) return false; for (size_t i = 0; i < a->length; ++i) if (a->data[i] != b->data[i]) return false; return true; }\n"
 		let c = c_type(element, table)
 		var identity = ""
 		if not floating_types[!element]
 			identity = "if (a == b) return true; "
-		let left = "*(" + c + "const *)s_array_at(a, (int64_t)i)"
-		let right = "*(" + c + "const *)s_array_at(b, (int64_t)i)"
-		return "static inline bool " + name + "(const S_Array *a, const S_Array *b) { " + identity + "if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) if (!" + equal_value(table, element, left, right) + ") return false; return true; }\n"
+		let left = f"*(${c}const *)s_array_at(a, (int64_t)i)"
+		let right = f"*(${c}const *)s_array_at(b, (int64_t)i)"
+		return f"static inline bool ${name}(const S_Array *a, const S_Array *b) { ${identity}if (!a || !b || s_array_length(a) != s_array_length(b)) return false; for (size_t i = 0; i < s_array_length(a); ++i) if (!" + equal_value(table, element, left, right) + ") return false; return true; }\n"
 	if Types.is_dict(table, type)
 		let value = Types.dict_value(table, type)
 		let c = c_type(value, table)
-		let left = "*(" + c + "const *)s_dict_value_slot(a, cursor)"
-		let right = "*(" + c + "const *)found"
+		let left = f"*(${c}const *)s_dict_value_slot(a, cursor)"
+		let right = f"*(${c}const *)found"
 		var identity = ""
 		if not floating_types[!value]
 			identity = "if (a == b) return true; "
-		return "static inline bool equal_D" + str(type) + "(const S_Dict *a, const S_Dict *b) { " + identity + "if (!a || !b || s_dict_length(a) != s_dict_length(b)) return false; int64_t cursor = -1; while ((cursor = s_dict_next_slot(a, cursor)) >= 0) { const void *found = s_dict_get(b, s_dict_key_slot(a, cursor)); if (!found || !" + equal_value(table, value, left, right) + ") return false; } return true; }\n"
+		return f"static inline bool equal_D${type}(const S_Dict *a, const S_Dict *b) { ${identity}if (!a || !b || s_dict_length(a) != s_dict_length(b)) return false; int64_t cursor = -1; while ((cursor = s_dict_next_slot(a, cursor)) >= 0) { const void *found = s_dict_get(b, s_dict_key_slot(a, cursor)); if (!found || !" + equal_value(table, value, left, right) + ") return false; } return true; }\n"
 	return ""
 
 # Enumerate owned buffer references in an actual inline cell.
@@ -615,7 +615,7 @@ def equality_definition(table: Types.TypeTable, type: i64, floating_types: Array
 def audit_scanner(table: Types.TypeTable, type: i64) -> string
 	if not Types.has_managed_children(table, type)
 		return "NULL"
-	return "scan_item_" + str(type)
+	return f"scan_item_${type}"
 
 # Root ranges describe physical owning storage, never logical aliases. The
 # pointer groups share a C type even when their logical descriptors differ.
@@ -638,21 +638,21 @@ def audit_frame_setup(function: IR.Function, table: Types.TypeTable, layout: Slo
 			continue
 		let prefix = storage_prefix(table, group)
 		let size = str(count)
-		ranges .= append("{&" + prefix + ", " + size + ", sizeof(" + prefix + "[0]), " + audit_scanner(table, type) + "}")
+		ranges .= append(f"{&${prefix}, ${size}, sizeof(${prefix}[0]), " + audit_scanner(table, type) + "}")
 		if sparse
-			zeros .= append("for (size_t i = 0; i < " + size + "; ++i) " + prefix + "[i] = (" + c_type(type, table) + "){0};\n")
+			zeros .= append(f"for (size_t i = 0; i < ${size}; ++i) ${prefix}[i] = (" + c_type(type, table) + "){0};\n")
 	var lines = ["#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame audit_frame;\n"]
 	var data = "NULL"
 	if len(ranges) > 0
 		lines .= append("const S_ArcAuditRootRange audit_ranges[] = {" + ", ".join(ranges) + "};\n")
 		data = "audit_ranges"
-	lines .= append("if (s_arc_audit_roots_enabled()) {\n" + "".join(zeros) + "s_arc_audit_frame_enter(&audit_frame, " + data + ", " + str(len(ranges)) + ");\n}\n#endif\n")
+	lines .= append("if (s_arc_audit_roots_enabled()) {\n" + "".join(zeros) + f"s_arc_audit_frame_enter(&audit_frame, ${data}, " + str(len(ranges)) + ");\n}\n#endif\n")
 	return "".join(lines)
 
 def audit_scan_child(table: Types.TypeTable, type: i64, cell: string) -> string
 	if not Types.has_managed_children(table, type)
 		return ""
-	return audit_scanner(table, type) + "(&" + cell + ", visit, context);\n"
+	return audit_scanner(table, type) + f"(&${cell}, visit, context);\n"
 
 def audit_scan_definition(table: Types.TypeTable, type: i64) -> string
 	let header = "static inline void " + audit_scanner(table, type) + "(const void *cell, S_ArcAuditVisit visit, void *context) {\n"
@@ -661,7 +661,7 @@ def audit_scan_definition(table: Types.TypeTable, type: i64) -> string
 		lines .= append("const " + c_type(type, table) + "*value = cell;\n")
 		let fields = Types.storage_fields(table, type)
 		for i in 0..len(fields)
-			lines .= append(audit_scan_child(table, fields[!i].type, "value->f" + str(i)))
+			lines .= append(audit_scan_child(table, fields[!i].type, f"value->f${i}"))
 	elif Types.is_optional(table, type)
 		lines .= append("const " + c_type(type, table) + "*value = cell;\nif (value->has_value) {\n")
 		lines .= append(audit_scan_child(table, Types.optional_payload(table, type), "value->value") + "}\n")
@@ -669,7 +669,7 @@ def audit_scan_definition(table: Types.TypeTable, type: i64) -> string
 		lines .= append("const " + c_type(type, table) + "*value = cell;\nswitch (value->tag) {\n")
 		let fields = table.entries[!type].fields
 		for i in 0..len(fields)
-			lines .= append("case " + str(i) + ":\n" + audit_scan_child(table, fields[!i].type, "value->data.p" + str(i)) + "break;\n")
+			lines .= append(f"case ${i}:\n" + audit_scan_child(table, fields[!i].type, f"value->data.p${i}") + "break;\n")
 		lines .= append("default: s_panic(\"invalid union tag in ARC scanner\"); }\n")
 	else
 		lines .= append("visit(*(" + c_type(type, table) + "const *)cell, context);\n")
@@ -681,7 +681,7 @@ def audit_array_registration(layout: CArrayLayout, array: string) -> string
 	return f"s_array_arc_audit_elements(${array}, scan_item_${layout.element});\n"
 
 def audit_dict_registration(table: Types.TypeTable, key: i64, value: i64, dict: string) -> string
-	return "s_dict_arc_audit_entries(" + dict + ", " + audit_scanner(table, key) + ", " + audit_scanner(table, value) + ");\n"
+	return f"s_dict_arc_audit_entries(${dict}, " + audit_scanner(table, key) + ", " + audit_scanner(table, value) + ");\n"
 
 # Composite layout definitions are emitted in descriptor order: a record may
 # contain an optional and an optional may contain an earlier record.
@@ -724,9 +724,9 @@ def array_item_helpers(table: Types.TypeTable) -> string
 		let c = c_type(element, table)
 		let name = str(element)
 		if layout.managed_elements
-			parts .= append("static inline void copy_item_" + name + "(void *dst, const void *src) { *(" + c + "*)dst = " + retain_value(table, element, "*(" + c + "const *)src") + "; }\n")
-			parts .= append("static inline void drop_item_" + name + "(void *item) { " + release_value(table, element, "*(" + c + "const *)item") + "; }\n")
-		parts .= append("static inline " + c + " array_get_" + name + "(const S_Array *a, int64_t i) { " + ordinary_cell_read_body(table, layout, "a", "i") + " }\n")
+			parts .= append(f"static inline void copy_item_${name}(void *dst, const void *src) { *(${c}*)dst = " + retain_value(table, element, f"*(${c}const *)src") + "; }\n")
+			parts .= append(f"static inline void drop_item_${name}(void *item) { " + release_value(table, element, f"*(${c}const *)item") + "; }\n")
+		parts .= append(f"static inline ${c} array_get_${name}(const S_Array *a, int64_t i) { " + ordinary_cell_read_body(table, layout, "a", "i") + " }\n")
 	return "".join(parts)
 
 def dict_item_helpers(table: Types.TypeTable) -> string
@@ -741,8 +741,8 @@ def dict_item_helpers(table: Types.TypeTable) -> string
 			parts .= append(f"static inline void dict_drop_key_${type}(void *src) { s_string_release(*(S_String **)src); }\n")
 		if value != Types.TYPE_I64 and value != Types.TYPE_BOOL
 			let c = c_type(value, table)
-			parts .= append("static inline void dict_copy_value_" + str(type) + "(void *dst, const void *src) { *(" + c + "*)dst = " + retain_value(table, value, "*(" + c + "const *)src") + "; }\n")
-			parts .= append("static inline void dict_drop_value_" + str(type) + "(void *src) { " + release_value(table, value, "*(" + c + "const *)src") + "; }\n")
+			parts .= append(f"static inline void dict_copy_value_${type}(void *dst, const void *src) { *(${c}*)dst = " + retain_value(table, value, f"*(${c}const *)src") + "; }\n")
+			parts .= append(f"static inline void dict_drop_value_${type}(void *src) { " + release_value(table, value, f"*(${c}const *)src") + "; }\n")
 	return "".join(parts)
 
 # Rewrapping an existing aggregate changes its element representation. Each
@@ -755,8 +755,8 @@ def rewrap_name(source: i64, target: i64) -> string
 
 def rewrap_expr(table: Types.TypeTable, source: i64, target: i64, value: string, take: string) -> string
 	if Types.compatible(table, source, target)
-		return "(" + take + " ? " + value + " : " + retain_value(table, target, value) + ")"
-	return rewrap_name(source, target) + "(" + value + ", " + take + ")"
+		return f"(${take} ? ${value} : " + retain_value(table, target, value) + ")"
+	return rewrap_name(source, target) + f"(${value}, ${take})"
 
 def add_rewrap_pair(table: Types.TypeTable, source: i64, target: i64, pairs: Array[RewrapPair]) -> Array[RewrapPair]
 	if Types.compatible(table, source, target)
@@ -778,7 +778,7 @@ def rewrap_definition(table: Types.TypeTable, source: i64, target: i64) -> strin
 	let argument = c_type(source, table) + "value, bool take"
 	if Types.is_record(table, source) and Types.is_union(table, target)
 		let tag = Types.unique_union_tag(table, source, target)
-		return "static inline U" + str(target) + " " + name + "(" + argument + ") { U" + str(target) + " result = {0}; result.tag = " + str(tag) + "; result.data.p" + str(tag) + " = " + rewrap_expr(table, source, source, "value", "take") + "; return result; }\n"
+		return f"static inline U${target} ${name}(${argument}) { U${target} result = {0}; result.tag = ${tag}; result.data.p${tag} = " + rewrap_expr(table, source, source, "value", "take") + "; return result; }\n"
 	if Types.is_optional(table, source) and Types.is_optional(table, target)
 		let item = rewrap_expr(table, Types.optional_payload(table, source), Types.optional_payload(table, target), "value.value", "take")
 		return f"static inline O${target} ${name}(${argument}) { O${target} result = {0}; if (value.has_value) { result.has_value = true; result.value = ${item}; } return result; }\n"
@@ -790,12 +790,12 @@ def rewrap_definition(table: Types.TypeTable, source: i64, target: i64) -> strin
 		let to_element = to_layout.element
 		let c = c_type(from_element, table)
 		let converted = rewrap_expr(table, from_element, to_element, "*item", "move")
-		var lines = ["static inline S_Array *" + name + "(" + argument + ") {\n"]
+		var lines = [f"static inline S_Array *${name}(${argument}) {\n"]
 		lines .= append("S_Array *result = s_array_new(" + array_item_abi(table, to_layout) + ");\n")
 		lines .= append(audit_array_registration(to_layout, "result"))
 		lines .= append("bool move = take && s_array_is_unique(value);\nfor (size_t i = 0; i < s_array_length(value); ++i) {\n")
 		lines .= append(c + "const *item = s_array_at(value, (int64_t)i);\n")
-		lines .= append(c_type(to_element, table) + "converted = " + converted + ";\n")
+		lines .= append(c_type(to_element, table) + f"converted = ${converted};\n")
 		lines .= append("result = s_array_append_item_take(result, &converted);\n")
 		return "".join(lines) + "} if (move) s_array_release_moved(value); else if (take) s_array_release(value); return result; }\n"
 	if Types.is_dict(table, source) and Types.is_dict(table, target)
@@ -807,17 +807,17 @@ def rewrap_definition(table: Types.TypeTable, source: i64, target: i64) -> strin
 		var hash = "s_hash_i64_key"
 		var equal = "s_eq_i64_key"
 		if key == Types.TYPE_STRING
-			key_copy = "dict_copy_key_" + str(target)
-			key_drop = "dict_drop_key_" + str(target)
+			key_copy = f"dict_copy_key_${target}"
+			key_drop = f"dict_drop_key_${target}"
 			hash = "s_hash_string_key"
 			equal = "s_eq_string_key"
 		var value_copy = "NULL"
 		var value_drop = "NULL"
 		if to_value != Types.TYPE_I64 and to_value != Types.TYPE_BOOL
-			value_copy = "dict_copy_value_" + str(target)
-			value_drop = "dict_drop_value_" + str(target)
-		var lines = ["static inline S_Dict *" + name + "(" + argument + ") {\n"]
-		lines .= append("S_Dict *result = s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(to_value, table) + "), " + key_copy + ", " + key_drop + ", " + value_copy + ", " + value_drop + ", " + hash + ", " + equal + ");\n")
+			value_copy = f"dict_copy_value_${target}"
+			value_drop = f"dict_drop_value_${target}"
+		var lines = [f"static inline S_Dict *${name}(${argument}) {\n"]
+		lines .= append("S_Dict *result = s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(to_value, table) + f"), ${key_copy}, ${key_drop}, ${value_copy}, ${value_drop}, ${hash}, ${equal});\n")
 		lines .= append(audit_dict_registration(table, key, to_value, "result"))
 		lines .= append("bool move = take && s_dict_is_unique(value);\nint64_t cursor = -1; while ((cursor = s_dict_next_slot(value, cursor)) >= 0) {\n")
 		lines .= append(c_type(from_value, table) + "const *item = s_dict_value_slot(value, cursor);\n")
@@ -847,27 +847,27 @@ def record_literal(type: i64, values: Array[string]) -> string
 	var fields = Array[string]()
 	for i in 0..len(values)
 		fields .= append(f".f${i} = ${values[!i]}")
-	return "(R" + str(type) + "){" + ", ".join(fields) + "}"
+	return f"(R${type}){" + ", ".join(fields) + "}"
 
 def declaration(function: IR.Function, id: i64, table: Types.TypeTable) -> string
 	var parameters = Array[string]()
 	for i in 0..len(function.parameters)
-		parameters .= append(c_type(function.parameters[!i], table) + "p" + str(i))
+		parameters .= append(c_type(function.parameters[!i], table) + f"p${i}")
 	var arguments = ", ".join(parameters)
 	if len(parameters) == 0
 		arguments = "void"
-	return "static inline " + c_type(function.result, table) + "f" + str(id) + "(" + arguments + ")"
+	return "static inline " + c_type(function.result, table) + f"f${id}(${arguments})"
 
 # Take one record field while destroying its enclosing owned value. Release
 # siblings individually, then clear the root (record or active union payload).
 def extract_field_take(table: Types.TypeTable, root_type: i64, root: string, record_type: i64, record: string, field: i64, target: string, initialize: bool, moved: Array[i64]) -> string
 	let fields = Types.storage_fields(table, record_type)
 	let type = Types.storage_field_type(table, record_type, field)
-	var lines = ["{ " + c_type(type, table) + "taken = " + record + ".f" + str(field) + ";\n"]
+	var lines = ["{ " + c_type(type, table) + f"taken = ${record}.f${field};\n"]
 	for i in 0..len(fields)
 		let sibling = Types.storage_field_type(table, record_type, i)
 		if i != field and not IR.contains_slot(moved, i) and Types.has_managed_children(table, sibling)
-			lines .= append(release_value(table, sibling, record + ".f" + str(i)) + ";\n")
+			lines .= append(release_value(table, sibling, record + f".f${i}") + ";\n")
 	lines .= append(root + " = (" + c_type(root_type, table) + "){0};\n")
 	lines .= append(store_value(table, type, target, "taken", initialize) + "}\n")
 	return "".join(lines)
@@ -905,14 +905,14 @@ def dict_insert_call(types: Array[i64], names: Array[string], key: i64, value: i
 # an owned container cell. Runtime set helpers already handle unique/shared
 # buffers and checked indices, without detaching or retaining the receiver.
 def array_set_statement(table: Types.TypeTable, type: i64, target: string, index: string, item: string, take_item: bool) -> string
-	return ordinary_cell_write(table, array_layout(table, type), target, "signed_value(" + index + ")", item, take_item)
+	return ordinary_cell_write(table, array_layout(table, type), target, f"signed_value(${index})", item, take_item)
 
 def emit_field_update(table: Types.TypeTable, function: IR.Function, names: Array[string], record: i64, path: Array[i64], kind: IR.FieldUpdateKind, key: i64, value: i64, takes: Array[i64]) -> string
 	var lines = Array[string]()
 	let type = IR.field_update_type(table, function.types[!record], path, kind)
 	var target = names[!record]
 	for field in path
-		target += ".f" + str(field)
+		target += f".f${field}"
 	if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldReplace)
 		let take = len(takes) != 0
 		let statement = array_set_statement(table, type, target, names[!key], names[!value], take)
@@ -921,7 +921,7 @@ def emit_field_update(table: Types.TypeTable, function: IR.Function, names: Arra
 		return statement
 	# The field owns exactly one credit. Move it out and restore
 	# the result in the same MIR instruction, without retaining.
-	lines .= append("{ " + c_type(type, table) + "receiver = " + target + "; " + target + " = NULL;\n")
+	lines .= append("{ " + c_type(type, table) + f"receiver = ${target}; ${target} = NULL;\n")
 	if IR.FieldUpdateKind.index(kind) == IR.FieldUpdateKind.index(IR.FieldInsert)
 		lines .= append(target + " = " + dict_insert_call(function.types, names, key, value, takes) + ";\n")
 	else
@@ -951,17 +951,17 @@ def indexed_take_statement(table: Types.TypeTable, types: Array[i64], names: Arr
 	var target = "&value"
 	if optional
 		target = "&value.value"
-	var call = "s_dict_get_take(" + names[!input] + ", &" + names[!arg] + ", " + target + ")"
+	var call = "s_dict_get_take(" + names[!input] + ", &" + names[!arg] + f", ${target})"
 	var error = "missing dictionary key"
 	if Types.is_array(table, types[!input])
-		call = "s_array_get_take(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!arg] + ")), " + target + ")"
+		call = "s_array_get_take(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!arg] + f")), ${target})"
 		error = "index out of bounds"
 	let opening = "{ " + c_type(type, table) + "value = {0};\n"
 	var lookup = ""
 	if optional
-		lookup = "value.has_value = " + call + ";\n"
+		lookup = f"value.has_value = ${call};\n"
 	else
-		lookup = "if (!" + call + ") s_panic(\"" + error + "\");\n"
+		lookup = f"if (!${call}) s_panic(\"${error}\");\n"
 	var clear = names[!input] + " = NULL;\n"
 	return opening + lookup + clear + store_value(table, type, names[!dst], "value", initialize) + "}\n"
 
@@ -978,8 +978,8 @@ def tag_membership(value: string, tags: Array[i64]) -> string
 			if tag > high
 				high = tag
 		let span = high - low
-		let offset = "(" + value + " - UINT64_C(" + str(low) + "))"
-		let bounds = offset + " <= UINT64_C(" + str(span) + ")"
+		let offset = f"(${value} - UINT64_C(${low}))"
+		let bounds = offset + f" <= UINT64_C(${span})"
 		if span + 1 == len(tags)
 			return bounds
 		if span < 63
@@ -1010,18 +1010,18 @@ def tag_membership(value: string, tags: Array[i64]) -> string
 rec LoanLayout(epochs: Array[i64], declarations: string, error: string)
 
 def loan_scope(slot: i64) -> string
-	return "&loan_scope_" + str(slot)
+	return f"&loan_scope_${slot}"
 
 def loan_cell(layout: LoanLayout, slot: i64) -> string
 	let epoch = layout.epochs[!slot]
 	if epoch < 0
 		return "NULL"
-	return "&loan_cell_" + str(epoch)
+	return f"&loan_cell_${epoch}"
 
 def loan_probe(function: IR.Function, slot: i64) -> string
 	if IR.borrow_owner(function.borrows, slot) < 0
 		return "NULL"
-	return "&loan_" + str(slot)
+	return f"&loan_${slot}"
 
 def loan_layout(function: IR.Function, names: Array[string], plan: Audit.LoanAuditPlan) -> LoanLayout
 	if len(plan.tracked) == 0
@@ -1055,21 +1055,21 @@ def loan_capture_definition(function: IR.Function, table: Types.TypeTable, names
 	var owner = "NULL"
 	if IR.borrow_owner(function.borrows, source) < 0
 		owner = loan_cell(layout, source)
-	return "loan_capture_logical(" + loan_probe(function, dst) + ", &" + names[!dst] + ", &" + projection + ", " + audit_scanner(table, function.types[!dst]) + ", " + loan_probe(function, source) + ", " + owner + ", " + loan_cell(layout, dst) + ", " + loan_scope(dst) + ", " + loan_scope(source) + ");\n"
+	return "loan_capture_logical(" + loan_probe(function, dst) + ", &" + names[!dst] + f", &${projection}, " + audit_scanner(table, function.types[!dst]) + ", " + loan_probe(function, source) + f", ${owner}, " + loan_cell(layout, dst) + ", " + loan_scope(dst) + ", " + loan_scope(source) + ");\n"
 
 def loan_definition(function: IR.Function, table: Types.TypeTable, names: Array[string], layout: LoanLayout, site: Audit.LoanSite) -> string
 	let source = names[!site.source]
 	if len(site.tags) == 0
 		var projection = source
 		for field in site.path
-			projection += ".f" + str(field)
+			projection += f".f${field}"
 		return loan_capture_definition(function, table, names, layout, site, projection)
 	# The audited address is selected from the MIR's own tag/field mapping.
 	# Recheck the tag before touching an inactive C union member.
 	var lines = [f"switch (${source}.tag) {\n"]
 	for j in 0..len(site.tags)
 		let tag = site.tags[!j]
-		let projection = source + ".data.p" + str(tag) + ".f" + str(site.path[!j])
+		let projection = source + f".data.p${tag}.f" + str(site.path[!j])
 		lines .= append(f"case ${tag}:\n")
 		lines .= append(loan_capture_definition(function, table, names, layout, site, projection))
 		lines .= append("break;\n")
@@ -1083,20 +1083,20 @@ def loan_parameters(function: IR.Function, id: i64, table: Types.TypeTable, name
 			slots .= append(slot)
 	if len(slots) == 0
 		return ""
-	var lines = [loan_location(id, "entry"), "LoanCall *loan_incoming = loan_call_accept(" + str(id) + ", " + str(len(slots)) + ");\n"]
+	var lines = [loan_location(id, "entry"), f"LoanCall *loan_incoming = loan_call_accept(${id}, " + str(len(slots)) + ");\n"]
 	for index in 0..len(slots)
 		let slot = slots[!index]
-		lines .= append(loan_location(id, "parameter " + str(slot)))
-		lines .= append("loan_call_parameter(" + loan_probe(function, slot) + ", &loan_incoming->tokens[" + str(index) + "], &" + names[!slot] + ", &p" + str(slot) + ", " + audit_scanner(table, function.types[!slot]) + ", " + loan_cell(layout, slot) + ", " + loan_scope(slot) + ");\n")
+		lines .= append(loan_location(id, f"parameter ${slot}"))
+		lines .= append("loan_call_parameter(" + loan_probe(function, slot) + f", &loan_incoming->tokens[${index}], &" + names[!slot] + f", &p${slot}, " + audit_scanner(table, function.types[!slot]) + ", " + loan_cell(layout, slot) + ", " + loan_scope(slot) + ");\n")
 	return "".join(lines)
 
 def loan_before(function: IR.Function, id: i64, table: Types.TypeTable, names: Array[string], layout: LoanLayout, step: Audit.LoanStep, pc: i64) -> string
-	let label = "L" + str(pc)
-	var lines = [loan_location(id, label), "loan_previous = loan_flow_step(&loan_flow, " + str(pc) + ", " + str(step.next) + ", " + str(step.other) + ");\n"]
+	let label = f"L${pc}"
+	var lines = [loan_location(id, label), f"loan_previous = loan_flow_step(&loan_flow, ${pc}, " + str(step.next) + ", " + str(step.other) + ");\n"]
 	for edge in step.exits
 		lines .= append("if (loan_previous == " + str(edge.source) + ") loan_write(" + loan_scope(edge.slot) + ");\n")
 	for slot in step.reads
-		lines .= append(loan_location(id, label + " logical read " + str(slot)))
+		lines .= append(loan_location(id, label + f" logical read ${slot}"))
 		lines .= append("loan_check(" + loan_probe(function, slot) + ");\n")
 	var written = Array[i64]()
 	for slot in step.writes
@@ -1109,27 +1109,27 @@ def loan_before(function: IR.Function, id: i64, table: Types.TypeTable, names: A
 		lines .= append("{ LoanProbe loan_tokens[" + str(len(args)) + "] = {0};\n")
 		for index in 0..len(args)
 			let slot = args[!index].slot
-			lines .= append(loan_location(id, label + " argument " + str(args[!index].position) + " from slot " + str(slot)))
+			lines .= append(loan_location(id, label + " argument " + str(args[!index].position) + f" from slot ${slot}"))
 			let cell = "&" + names[!slot]
 			var owner = "NULL"
 			if IR.borrow_owner(function.borrows, slot) < 0
 				owner = loan_cell(layout, slot)
-			lines .= append("loan_capture_logical(&loan_tokens[" + str(index) + "], " + cell + ", " + cell + ", " + audit_scanner(table, function.types[!slot]) + ", " + loan_probe(function, slot) + ", " + owner + ", NULL, NULL, " + loan_scope(slot) + ");\n")
+			lines .= append(f"loan_capture_logical(&loan_tokens[${index}], ${cell}, ${cell}, " + audit_scanner(table, function.types[!slot]) + ", " + loan_probe(function, slot) + f", ${owner}, NULL, NULL, " + loan_scope(slot) + ");\n")
 		var target = step.site.target
 		if target < 0
 			target = 0
-		lines .= append("LoanCall loan_outgoing = {" + str(target) + ", " + str(len(args)) + ", loan_tokens};\n")
+		lines .= append(f"LoanCall loan_outgoing = {${target}, " + str(len(args)) + ", loan_tokens};\n")
 		if step.site.target >= 0
 			lines .= append("loan_call_begin(&loan_outgoing);\n")
 	return "".join(lines)
 
 def loan_after(function: IR.Function, id: i64, table: Types.TypeTable, names: Array[string], layout: LoanLayout, step: Audit.LoanStep, pc: i64) -> string
 	if step.site.dst >= 0
-		return loan_location(id, "L" + str(pc) + " logical definition " + str(step.site.dst) + " from slot " + str(step.site.source)) + loan_definition(function, table, names, layout, step.site)
+		return loan_location(id, f"L${pc} logical definition " + str(step.site.dst) + " from slot " + str(step.site.source)) + loan_definition(function, table, names, layout, step.site)
 	if len(step.site.arguments) != 0
 		if step.site.target < 0
 			return "}\n"
-		return loan_location(id, "L" + str(pc) + " return from call") + "loan_call_end(&loan_outgoing); }\n"
+		return loan_location(id, f"L${pc} return from call") + "loan_call_end(&loan_outgoing); }\n"
 	return ""
 
 def loan_cleanup(function: IR.Function) -> string
@@ -1156,7 +1156,7 @@ def slot_audit_entry(function: IR.Function, names: Array[string]) -> string
 
 def slot_audit_step(step: Audit.SlotAuditStep, initialize: bool, elided: bool, cleanup: Array[i64]) -> string
 	let init = str(initialize or step.requires_empty)
-	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + ";" + init + ";" + str(elided) + ";" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
+	return "/* S_SLOT_STEP " + str(step.dst) + ";" + str(step.next) + ";" + str(step.other) + f";${init};${elided};" + slot_audit_ids(step.reads) + ";" + slot_audit_ids(step.consumes) + ";" + slot_audit_ids(cleanup) + " */\n"
 
 # Unfused array kernels borrow their inputs and produce a fresh owned result. The
 # ordinary store helper evaluates the call before releasing an overwritten slot.
@@ -1164,7 +1164,7 @@ def arithmetic_operand(type: i64, name: string) -> string
 	if type == Types.TYPE_I64
 		return f"NULL, signed_value(${name})"
 	if type == Types.TYPE_F64
-		return "NULL, " + name
+		return f"NULL, ${name}"
 	return name + ", 0"
 
 def array_arithmetic(table: Types.TypeTable, op: string, dst: i64, left: i64, right: i64, types: Array[i64], names: Array[string], initialize: bool) -> string
@@ -1177,22 +1177,22 @@ def array_arithmetic(table: Types.TypeTable, op: string, dst: i64, left: i64, ri
 		lhs = arithmetic_operand(types[!left], names[!left])
 	let rhs = arithmetic_operand(types[!right], names[!right])
 	if floating
-		return store_named("store_managed_array", names[!dst], "s_array_f64_" + op + "(" + lhs + ", " + rhs + ")", initialize)
-	return store_named("store_array", names[!dst], "s_array_i64_" + op + "(" + lhs + ", " + rhs + ")", initialize)
+		return store_named("store_managed_array", names[!dst], f"s_array_f64_${op}(${lhs}, ${rhs})", initialize)
+	return store_named("store_array", names[!dst], f"s_array_i64_${op}(${lhs}, ${rhs})", initialize)
 
 # A bounded straight-line expression DAG, built from verified logical MIR.
 # Slots map to value versions, not physical C cells. Array nodes carry a
 # separately computed shape; their cells are evaluated only in the final loop.
 def kernel_length(nodes: Array[Kernel.KernelNode], id: i64) -> string
 	if nodes[!id].array
-		return "n" + str(id)
+		return f"n${id}"
 	return "1"
 
 # Scalar and array intrinsic calls share the same operation metadata.
 def intrinsic_call(kind: Types.IntrinsicKind, arguments: Array[string], array: bool) -> string
 	var name = Types.intrinsic_spec(kind).name
 	if array
-		name = "s_array_f64_" + name
+		name = f"s_array_f64_${name}"
 	return name + "(" + ", ".join(arguments) + ")"
 
 # Generate one direct-call fresh-result helper per used intrinsic. The runtime
@@ -1201,7 +1201,7 @@ def intrinsic_call(kind: Types.IntrinsicKind, arguments: Array[string], array: b
 # Borrow array inputs and pass scalar inputs as an empty pointer/scalar pair.
 def map_operand(type: i64, name: string) -> string
 	if IR.foreign_scalar(type)
-		return "NULL, " + name
+		return f"NULL, ${name}"
 	return name + ", 0"
 
 # Generate one direct-call traversal per scalar signature/target, not per
@@ -1213,39 +1213,39 @@ def elementwise_array_helper(name: string, scalar_name: string, cells_types: Arr
 	for position in 0..len(cells_types)
 		let cell = cells_types[!position]
 		let suffix = str(position)
-		let array = "a" + suffix
-		let scalar = "v" + suffix
-		let length = "n" + suffix
-		let data = "d" + suffix
+		let array = f"a${suffix}"
+		let scalar = f"v${suffix}"
+		let length = f"n${suffix}"
+		let data = f"d${suffix}"
 		var handle = "const S_Array *"
 		if cell == Types.TYPE_I64
 			handle = "const S_Array_i64 *"
 		parameters .= append(handle + array + ", " + c_type(cell, table) + scalar)
-		var extent = "s_array_length(" + array + ")"
+		var extent = f"s_array_length(${array})"
 		if cell == Types.TYPE_I64
 			extent = array + "->length"
 		lines .= append(f"size_t ${length} = ${array} ? ${extent} : 1;\n")
 		lines .= append(f"if (${array}) { has_array = true; n = s_array_i64_broadcast_length(n, ${length}); }\n")
-		var load = data + "[i * (" + length + " != 1)]"
+		var load = data + f"[i * (${length} != 1)]"
 		if cell == Types.TYPE_I64
-			load = "(uint64_t)" + load
+			load = f"(uint64_t)${load}"
 		arguments .= append(f"${array} ? ${load} : ${scalar}")
 	lines .= append("if (!has_array) s_panic(\"array intrinsic requires an array\");\n")
 	for position in 0..len(cells_types)
 		let cell = cells_types[!position]
 		let suffix = str(position)
-		let array = "a" + suffix
-		var span = "s_array_f64_data(" + array + ")"
+		let array = f"a${suffix}"
+		var span = f"s_array_f64_data(${array})"
 		if cell == Types.TYPE_I64
-			span = array + " ? " + array + "->data : NULL"
+			span = array + f" ? ${array}->data : NULL"
 		elif cell == Types.TYPE_BOOL
-			span = "s_array_trivial_data(" + array + ", sizeof(bool))"
-		lines .= append("const " + foreign_c_type(cell) + " *d" + suffix + " = " + span + ";\n")
+			span = f"s_array_trivial_data(${array}, sizeof(bool))"
+		lines .= append("const " + foreign_c_type(cell) + f" *d${suffix} = ${span};\n")
 	let output = Types.find_array(table, result)
-	var assignment = "cells[i] = " + scalar_name + "(" + ", ".join(arguments) + ")"
+	var assignment = f"cells[i] = ${scalar_name}(" + ", ".join(arguments) + ")"
 	if result == Types.TYPE_I64
 		lines .= append("S_Array_i64 *out = s_array_i64_make(n, NULL);\n")
-		assignment = "out->data[i] = signed_value(" + scalar_name + "(" + ", ".join(arguments) + "))"
+		assignment = f"out->data[i] = signed_value(${scalar_name}(" + ", ".join(arguments) + "))"
 	elif result == Types.TYPE_BOOL
 		lines .= append("void *raw; S_Array *out = s_array_trivial_make(n, sizeof(bool), &raw); bool *cells = raw;\n")
 	else
@@ -1265,7 +1265,7 @@ def intrinsic_array_helper(kind: Types.IntrinsicKind, table: Types.TypeTable) ->
 	var parameters = Array[i64]()
 	for i in 0..spec.arity
 		parameters .= append(spec.cell)
-	return elementwise_array_helper("s_array_f64_" + spec.name, spec.name, parameters, spec.cell, table, false)
+	return elementwise_array_helper(f"s_array_f64_${spec.name}", spec.name, parameters, spec.cell, table, false)
 
 def intrinsic_array_helpers(module: IR.Module) -> string
 	var emitted = Array[Types.IntrinsicKind]()
@@ -1284,9 +1284,9 @@ def intrinsic_array_helpers(module: IR.Module) -> string
 # A transferred call uses a separate typed helper. Positions include the
 # function handle at zero; a zero-transfer helper retains its historical ABI.
 def invoke_name(type: i64, positions: Array[i64]) -> string
-	var name = "s_invoke_" + str(type)
+	var name = f"s_invoke_${type}"
 	for position in positions
-		name += "_take" + str(position)
+		name += f"_take${position}"
 	return name
 
 # Word handles never encode C pointers. Generate typed dispatch only for
@@ -1329,7 +1329,7 @@ def function_dispatch(module: IR.Module, loan_audit: bool) -> string
 			var arguments = Array[string]()
 			var owning = false
 			for position in 0..len(descriptor.fields)
-				let name = "a" + str(position)
+				let name = f"a${position}"
 				let parameter = descriptor.fields[!position].type
 				parameters .= append(c_type(parameter, table) + name)
 				arguments .= append(name)
@@ -1354,11 +1354,11 @@ def function_dispatch(module: IR.Module, loan_audit: bool) -> string
 					if IR.contains_slot(positions, position + 1)
 						if IR.borrow_owner(callee.borrows, position) >= 0
 							# The dispatcher keeps the credit alive across the borrowed call.
-							roots .= append("{&" + value + ", 1, sizeof(" + value + "), " + audit_scanner(table, parameter) + "}")
+							roots .= append(f"{&${value}, 1, sizeof(${value}), " + audit_scanner(table, parameter) + "}")
 							releases .= append(release_value(table, parameter, value) + "; ")
 							if loan_audit
-								let name = "owned" + str(position)
-								captures .= append("LoanProbe " + name + " = {0}; loan_capture(&" + name + ", &" + value + ", &" + value + ", " + audit_scanner(table, parameter) + ", NULL, NULL); ")
+								let name = f"owned${position}"
+								captures .= append(f"LoanProbe ${name} = {0}; loan_capture(&${name}, &${value}, &${value}, " + audit_scanner(table, parameter) + ", NULL, NULL); ")
 								borrowed .= append(name)
 								local_tokens .= append(name)
 					elif IR.borrow_owner(callee.borrows, position) < 0
@@ -1368,7 +1368,7 @@ def function_dispatch(module: IR.Module, loan_audit: bool) -> string
 					actual .= append(value)
 					if Types.ownership_type(table, parameter) and not IR.contains_slot(positions, position + 1)
 						token += 1
-				let call = "f" + str(target) + "(" + ", ".join(actual) + ")"
+				let call = f"f${target}(" + ", ".join(actual) + ")"
 				if len(roots) != 0 or (loan_audit and owning)
 					lines .= append(f"case ${target}: { ")
 					if len(roots) != 0
@@ -1377,8 +1377,8 @@ def function_dispatch(module: IR.Module, loan_audit: bool) -> string
 						lines .= append("".join(captures))
 						if len(borrowed) != 0
 							# Forward read-only token views in the selected target's order.
-							lines .= append("LoanProbe forwarded[] = {" + ", ".join(borrowed) + "}; LoanCall frame = {" + str(target) + ", " + str(len(borrowed)) + ", forwarded}; loan_call_begin(&frame); ")
-					lines .= append(c_type(descriptor.payload, table) + "result = " + call + "; ")
+							lines .= append("LoanProbe forwarded[] = {" + ", ".join(borrowed) + f"}; LoanCall frame = {${target}, " + str(len(borrowed)) + ", forwarded}; loan_call_begin(&frame); ")
+					lines .= append(c_type(descriptor.payload, table) + f"result = ${call}; ")
 					if loan_audit
 						if owning
 							lines .= append("loan_call_end(caller); ")
@@ -1414,7 +1414,7 @@ def map_array_helpers(module: IR.Module) -> string
 					if not IR.contains_slot(emitted, target)
 						emitted .= append(target)
 						let callee = module.functions[!target]
-						lines .= append(elementwise_array_helper("s_map_" + str(target), "f" + str(target), callee.parameters, callee.result, module.type_table, true))
+						lines .= append(elementwise_array_helper(f"s_map_${target}", f"f${target}", callee.parameters, callee.result, module.type_table, true))
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
 					continue
 	return "".join(lines)
@@ -1429,7 +1429,7 @@ def kernel_cell(node: Kernel.KernelNode, floating: bool) -> string
 	if node.op == Kernel.KElementwiseIntrinsic()
 		var arguments = Array[string]()
 		for input in node.inputs
-			arguments .= append("k" + str(input))
+			arguments .= append(f"k${input}")
 		return intrinsic_call(node.intrinsic, arguments, false)
 	if node.op == Kernel.KNegate()
 		if floating
@@ -1440,13 +1440,13 @@ def kernel_cell(node: Kernel.KernelNode, floating: bool) -> string
 		symbol = "-"
 	elif node.op == Kernel.KMultiply()
 		symbol = "*"
-	return "k" + str(node.inputs[!0]) + " " + symbol + " k" + str(node.inputs[!1])
+	return "k" + str(node.inputs[!0]) + f" ${symbol} k" + str(node.inputs[!1])
 
 def kernel_loop(nodes: Array[Kernel.KernelNode], needed: Array[i64], result: i64, broadcast: bool, floating: bool) -> string
 	var scalar = "uint64_t"
 	if floating
 		scalar = "double"
-	var lines = ["for (size_t i = 0; i < n" + str(result) + "; ++i) {\n"]
+	var lines = [f"for (size_t i = 0; i < n${result}; ++i) {\n"]
 	for id in 0..len(nodes)
 		let node = nodes[!id]
 		if needed[!id] == 0 or not node.array
@@ -1455,11 +1455,11 @@ def kernel_loop(nodes: Array[Kernel.KernelNode], needed: Array[i64], result: i64
 		if node.op == Kernel.KParameter()
 			var index = "i"
 			if broadcast
-				index = "n" + str(id) + " == 1 ? 0 : i"
+				index = f"n${id} == 1 ? 0 : i"
 			if floating
-				value = "in" + str(node.value) + "[" + index + "]"
+				value = "in" + str(node.value) + f"[${index}]"
 			else
-				value = "(uint64_t)in" + str(node.value) + "->data[" + index + "]"
+				value = "(uint64_t)in" + str(node.value) + f"->data[${index}]"
 		else
 			value = kernel_cell(node, floating)
 		lines .= append(f"${scalar} k${id} = ${value};\n")
@@ -1487,14 +1487,14 @@ export def array_fusion_kernel(function: IR.Function, table: Types.TypeTable) ->
 	if floating
 		scalar = "double"
 		handle = "S_Array"
-	var lines = ["#if !defined(SIRIUS_ARRAY_UNFUSED_REFERENCE)\n/* S_ARRAY_FUSION_KERNEL */\n" + handle + " *out = NULL;\n"]
+	var lines = [f"#if !defined(SIRIUS_ARRAY_UNFUSED_REFERENCE)\n/* S_ARRAY_FUSION_KERNEL */\n${handle} *out = NULL;\n"]
 	# The fused branch has no intermediate owned arrays. Register the actual
 	# output cell and original owned parameter credits, not borrowed aliases.
 	let scanner = audit_scanner(table, array)
-	var roots = ["{&out, 1, sizeof(out), " + scanner + "}"]
+	var roots = [f"{&out, 1, sizeof(out), ${scanner}}"]
 	for slot in 0..len(function.parameters)
 		if function.parameters[!slot] == array and IR.borrow_owner(function.borrows, slot) < 0
-			let name = "p" + str(slot)
+			let name = f"p${slot}"
 			roots .= append(f"{&${name}, 1, sizeof(${name}), ${scanner}}")
 	lines .= append("#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame kernel_frame;\nconst S_ArcAuditRootRange kernel_roots[] = {" + ", ".join(roots) + "};\nif (s_arc_audit_roots_enabled()) { s_arc_audit_frame_enter(&kernel_frame, kernel_roots, " + str(len(roots)) + "); s_arc_audit_check_frames(); }\n#endif\n")
 	var lengths = Array[string]()
@@ -1521,7 +1521,7 @@ export def array_fusion_kernel(function: IR.Function, table: Types.TypeTable) ->
 					if length == ""
 						length = operand
 					else
-						length = "s_array_i64_broadcast_length(" + length + ", " + operand + ")"
+						length = f"s_array_i64_broadcast_length(${length}, ${operand})"
 			lines .= append(f"size_t n${id} = ${length};\n")
 		else
 			var value = ""
@@ -1533,7 +1533,7 @@ export def array_fusion_kernel(function: IR.Function, table: Types.TypeTable) ->
 					let digits = str(node.value)
 					value = "UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ")"
 				if floating
-					value = "s_f64_from_bits(" + value + ")"
+					value = f"s_f64_from_bits(${value})"
 			else
 				value = kernel_cell(node, floating)
 			lines .= append(f"${scalar} k${id} = ${value};\n")
@@ -1544,7 +1544,7 @@ export def array_fusion_kernel(function: IR.Function, table: Types.TypeTable) ->
 	for slot in 0..len(function.parameters)
 		if function.parameters[!slot] != array or needed[!slot] == 0
 			continue
-		let name = "p" + str(slot)
+		let name = f"p${slot}"
 		if floating
 			lines .= append(f"const double *in${slot} = s_array_f64_data(${name});\n")
 		else
@@ -1554,14 +1554,14 @@ export def array_fusion_kernel(function: IR.Function, table: Types.TypeTable) ->
 	if len(candidates) != 0
 		lines .= append("#ifndef SIRIUS_ARRAY_FRESH_RESULT\n")
 		for slot in candidates
-			let name = "p" + str(slot)
+			let name = f"p${slot}"
 			var unique = name + "->refcount == 1"
 			if floating
-				unique = "s_array_is_unique(" + name + ")"
-			var condition = "!out && n" + str(slot) + " == n" + str(result) + " && " + unique
+				unique = f"s_array_is_unique(${name})"
+			var condition = f"!out && n${slot} == n${result} && ${unique}"
 			for other in 0..len(function.parameters)
 				if other != slot and function.parameters[!other] == array
-					condition += " && " + name + " != p" + str(other)
+					condition += f" && ${name} != p${other}"
 			lines .= append(f"if (${condition}) { out = ${name}; ${name} = NULL; }\n")
 		lines .= append("#endif\n")
 	if floating
@@ -1582,7 +1582,7 @@ export def array_fusion_kernel(function: IR.Function, table: Types.TypeTable) ->
 		lines .= append(kernel_loop(nodes, needed, result, false, floating))
 	for slot in 0..len(function.parameters)
 		if function.parameters[!slot] == array and IR.borrow_owner(function.borrows, slot) < 0
-			lines .= append(release_value(table, array, "p" + str(slot)) + ";\np" + str(slot) + " = NULL;\n")
+			lines .= append(release_value(table, array, f"p${slot}") + f";\np${slot} = NULL;\n")
 		# Unused scalar/borrowed parameters must still compile with -Werror.
 		if needed[!slot] == 0
 			lines .= append(f"(void)p${slot};\n")
@@ -1595,7 +1595,7 @@ rec EmittedFunction(code: string, native: string)
 def indexed_location(receiver: string, path: Array[i64]) -> string
 	var location = receiver
 	for field in path
-		location += ".f" + str(field)
+		location += f".f${field}"
 	return location
 
 # Array and explicit SoA column locations use the same scalar cell ABI.
@@ -1606,27 +1606,27 @@ def proven_read(cell: i64, dst: string, array: string, index: string) -> string
 
 # Signed conditional proofs still require negative index normalization.
 def signed_proven_index(array: CArrayLayout, target: string, index: string) -> string
-	var length = "s_array_length(" + target + ")"
+	var length = f"s_array_length(${target})"
 	if array.storage == CIntegerArray()
-		length = "(" + target + " ? " + target + "->length : 0)"
+		length = f"(${target} ? ${target}->length : 0)"
 	return f"s_array_signed_index_proven(${length}, signed_value(${index}))"
 
 def signed_proven_read(table: Types.TypeTable, array: CArrayLayout, target: string, dst: string, index: string, initialize: bool) -> string
 	let normalized = signed_proven_index(array, target, index)
 	if array.storage == CIntegerArray()
 		return f"${dst} = (uint64_t)s_array_i64_read_proven(${target}, ${normalized});\n"
-	let cell = "*(" + c_type(array.element, table) + "const *)s_array_at_proven(" + target + ", " + normalized + ")"
+	let cell = "*(" + c_type(array.element, table) + f"const *)s_array_at_proven(${target}, ${normalized})"
 	return store_value(table, array.element, dst, retain_value(table, array.element, cell), initialize)
 
 def loop_guard_name(guard: Ranges.UniqueArrayLoop) -> string
 	var name = "unique_loop_" + str(guard.guard_pc)
 	for field in guard.path
-		name += "_" + str(field)
+		name += f"_${field}"
 	return name
 
 def proven_write(cell: i64, array: string, index: string, item: string, guards: Array[Ranges.UniqueArrayLoop], guard: i64) -> string
 	var helper = "s_array_i64_write_"
-	var value = "signed_value(" + item + ")"
+	var value = f"signed_value(${item})"
 	if cell == Types.TYPE_F64
 		helper = "s_array_f64_write_"
 		value = item
@@ -1635,10 +1635,10 @@ def proven_write(cell: i64, array: string, index: string, item: string, guards: 
 	if guard >= 0
 		let name = loop_guard_name(guards[!guard])
 		suffix = "guarded"
-		extra = ", " + name
+		extra = f", ${name}"
 		if cell == Types.TYPE_I64
 			suffix = "guarded_update"
-			extra = ", &" + name
+			extra = f", &${name}"
 	return f"${helper}${suffix}(&${array}, signed_value(${index}), ${value}${extra});\n"
 
 def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, i64], escapes: string, fuse: bool, ranges: Ranges.RangeFacts) -> EmittedFunction
@@ -1648,7 +1648,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 	var kernel = ""
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(function, table)
-	var lines = [declaration(function, id, table) + " {\n" + kernel + "S_MIR_FUNCTION(" + str(id) + ")\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
+	var lines = [declaration(function, id, table) + f" {\n${kernel}S_MIR_FUNCTION(${id})\n", layout.declarations, audit_frame_setup(function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
 	if auditing
 		lines .= append(loan.declarations)
@@ -1734,16 +1734,16 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				var hash = "s_hash_i64_key"
 				var equal = "s_eq_i64_key"
 				if key == Types.TYPE_STRING
-					key_copy = "dict_copy_key_" + str(type)
-					key_drop = "dict_drop_key_" + str(type)
+					key_copy = f"dict_copy_key_${type}"
+					key_drop = f"dict_drop_key_${type}"
 					hash = "s_hash_string_key"
 					equal = "s_eq_string_key"
 				var value_copy = "NULL"
 				var value_drop = "NULL"
 				if value != Types.TYPE_I64 and value != Types.TYPE_BOOL
-					value_copy = "dict_copy_value_" + str(type)
-					value_drop = "dict_drop_value_" + str(type)
-				lines .= append(store_named("store_dict", names[!dst], "s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(value, table) + "), " + key_copy + ", " + key_drop + ", " + value_copy + ", " + value_drop + ", " + hash + ", " + equal + ")", initialize))
+					value_copy = f"dict_copy_value_${type}"
+					value_drop = f"dict_drop_value_${type}"
+				lines .= append(store_named("store_dict", names[!dst], "s_dict_new(sizeof(" + c_type(key, table) + "), sizeof(" + c_type(value, table) + f"), ${key_copy}, ${key_drop}, ${value_copy}, ${value_drop}, ${hash}, ${equal})", initialize))
 				lines .= append(audit_dict_registration(table, key, value, names[!dst]))
 			IR.DictNext(dst, input, cursor)
 				lines .= append(f"${names[!cursor]} = (uint64_t)s_dict_next_slot(${names[!input]}, signed_value(${names[!cursor]}));\n")
@@ -1761,7 +1761,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					let c = c_type(payload, table)
 					let result = names[!dst]
 					let lookup = "s_dict_get(" + names[!input] + ", &" + names[!key] + ")"
-					lines .= append("{ const void *item = " + lookup + "; O" + str(type) + " value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, payload, "*(" + c + "const *)item") + "; }\n")
+					lines .= append(f"{ const void *item = ${lookup}; O${type} value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, payload, f"*(${c}const *)item") + "; }\n")
 					lines .= append(store_value(table, type, result, "value", initialize))
 					lines .= append("}\n")
 			IR.Dup(dst, input)
@@ -1808,7 +1808,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				else
 					let value_type = function.types[!dst]
 					let c = c_type(value_type, table)
-					let expr = "* (" + c + "const *)dict_value"
+					let expr = f"* (${c}const *)dict_value"
 					let target = names[!dst]
 					lines .= append(f"{ const void *dict_value = s_dict_get(${names[!input]}, &${names[!key]}); if (!dict_value) s_panic(\"missing dictionary key\");\n")
 					lines .= append(store_value(table, value_type, target, retain_value(table, value_type, expr), initialize))
@@ -1817,11 +1817,11 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				let array = array_layout(table, function.types[!dst])
 				let count = "signed_value(" + names[!capacity] + ")"
 				if array.storage == CGenericArray()
-					var value = "s_array_with_capacity(" + count + ", " + array_item_abi(table, array) + ")"
+					var value = f"s_array_with_capacity(${count}, " + array_item_abi(table, array) + ")"
 					lines .= append(store_named("store_managed_array", names[!dst], value, initialize))
 					lines .= append(audit_array_registration(array, names[!dst]))
 				else
-					lines .= append(store_named("store_array", names[!dst], "s_array_i64_with_capacity(" + count + ")", initialize))
+					lines .= append(store_named("store_array", names[!dst], f"s_array_i64_with_capacity(${count})", initialize))
 			IR.MakeArray(dst, inputs, takes)
 				let array = array_layout(table, function.types[!dst])
 				let element = array.element
@@ -1839,15 +1839,15 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 						else
 							data = "(int64_t[]){" + ", ".join(items) + "}"
 					if array.storage == CGenericArray()
-						lines .= append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + ", " + data + ", " + array_item_abi(table, array) + ")", initialize))
+						lines .= append(store_named("store_managed_array", names[!dst], "s_array_make(" + str(len(items)) + f", ${data}, " + array_item_abi(table, array) + ")", initialize))
 						lines .= append(audit_array_registration(array, names[!dst]))
 					else
-						lines .= append(store_named("store_array", names[!dst], "s_array_i64_make(" + str(len(items)) + ", " + data + ")", initialize))
+						lines .= append(store_named("store_array", names[!dst], "s_array_i64_make(" + str(len(items)) + f", ${data})", initialize))
 				else
 					let positions = IR.taken_positions(takes)
 					let items = construction_values(table, function.types, names, inputs, positions)
 					let data = "(" + c_type(element, table) + "[]){" + ", ".join(items) + "}"
-					lines .= append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + ", " + data + ", " + array_item_abi(table, array) + ");\n")
+					lines .= append("{ S_Array *constructed = s_array_make_take(" + str(len(items)) + f", ${data}, " + array_item_abi(table, array) + ");\n")
 					lines .= append(audit_array_registration(array, "constructed"))
 					for position in positions
 						let take = inputs[!position]
@@ -1871,7 +1871,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					let target = names[!dst]
 					if array.storage == CGenericArray()
 						let ptr = "s_array_at(" + names[!input] + ", managed_array_index(" + names[!input] + ", signed_value(" + names[!index] + ")))"
-						lines .= append("{ " + c_type(element, table) + "const *item = " + ptr + "; O" + str(type) + " value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, element, "*item") + "; }\n")
+						lines .= append("{ " + c_type(element, table) + f"const *item = ${ptr}; O${type} value = {0}; if (item) { value.has_value = true; value.value = " + retain_value(table, element, "*item") + "; }\n")
 						lines .= append(store_value(table, type, target, "value", initialize))
 						lines .= append("}\n")
 					else
@@ -1881,29 +1881,29 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				let element = Types.array_element(table, type)
 				var target = names[!input]
 				for field in path
-					target += ".f" + str(field)
+					target += f".f${field}"
 				if grouped_read
 					let array = array_layout(table, type)
 					if index == read_groups[!read_group].first
 						var normalized = "signed_value(" + names[!subscript] + ")"
 						if not proven_access
-							var length = "s_array_length(" + target + ")"
+							var length = f"s_array_length(${target})"
 							if array.storage == CIntegerArray()
-								length = "(" + target + " ? " + target + "->length : 0)"
-							normalized = "s_array_cell_index(" + length + ", " + normalized + ")"
+								length = f"(${target} ? ${target}->length : 0)"
+							normalized = f"s_array_cell_index(${length}, ${normalized})"
 						lines .= append(f"checked_read_index = ${normalized};\n")
 					if array.storage == CIntegerArray()
 						lines .= append(f"${names[!dst]} = (uint64_t)s_array_i64_read_proven(${target}, checked_read_index);\n")
 					else
-						let cell = "*(" + c_type(element, table) + "const *)s_array_at_proven(" + target + ", checked_read_index)"
+						let cell = "*(" + c_type(element, table) + f"const *)s_array_at_proven(${target}, checked_read_index)"
 						lines .= append(store_value(table, element, names[!dst], retain_value(table, element, cell), initialize))
 				elif proven_access
 					lines .= append(proven_read(element, names[!dst], target, names[!subscript]))
 				elif conditional_read
 					lines .= append(signed_proven_read(table, array_layout(table, type), target, names[!dst], names[!subscript], initialize))
 				elif array_layout(table, type).storage == CGenericArray()
-					let helper = "array_get_" + str(element)
-					let read = helper + "(" + target + ", signed_value(" + names[!subscript] + "))"
+					let helper = f"array_get_${element}"
+					let read = helper + f"(${target}, signed_value(" + names[!subscript] + "))"
 					lines .= append(store_value(table, element, names[!dst], read, initialize))
 				else
 					lines .= append(f"${names[!dst]} = (uint64_t)s_array_i64_read_cell(${target}, signed_value(${names[!subscript]}));\n")
@@ -1913,8 +1913,8 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					let array = names[!input]
 					let arg = "signed_value(" + names[!subscript] + ")"
 					let c = c_type(type, table)
-					lines .= append("#ifndef SIRIUS_CELL_RESTORE_REFERENCE\n{ " + c + "extracted; s_array_extract_for_update(" + array + ", managed_array_index(" + array + ", " + arg + "), &extracted, &(" + c + "){0});\n" + store_value(table, type, names[!dst], "extracted", initialize) + "}\n#else\n")
-					lines .= append(store_value(table, type, names[!dst], "array_get_" + str(type) + "(" + array + ", " + arg + ")", initialize) + "#endif\n")
+					lines .= append(f"#ifndef SIRIUS_CELL_RESTORE_REFERENCE\n{ ${c}extracted; s_array_extract_for_update(${array}, managed_array_index(${array}, ${arg}), &extracted, &(${c}){0});\n" + store_value(table, type, names[!dst], "extracted", initialize) + "}\n#else\n")
+					lines .= append(store_value(table, type, names[!dst], f"array_get_${type}(${array}, ${arg})", initialize) + "#endif\n")
 				elif take_input
 					lines .= append(indexed_take_statement(table, function.types, names, dst, input, subscript, false, initialize))
 				else
@@ -1925,7 +1925,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					elif conditional_read
 						lines .= append(signed_proven_read(table, array, names[!input], names[!dst], names[!subscript], initialize))
 					elif array.storage == CGenericArray()
-						var helper = "array_get_" + str(element)
+						var helper = f"array_get_${element}"
 						let read = helper + "(" + names[!input] + ", signed_value(" + names[!subscript] + "))"
 						lines .= append(store_value(table, element, names[!dst], read, initialize))
 					else
@@ -1967,7 +1967,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					var fields = Array[string]()
 					for input in inputs
 						fields .= append(names[!input])
-					lines .= append(store_named("store_R" + str(type), names[!dst], retain_value(table, type, record_literal(type, fields)), initialize))
+					lines .= append(store_named(f"store_R${type}", names[!dst], retain_value(table, type, record_literal(type, fields)), initialize))
 				else
 					let positions = IR.taken_positions(takes)
 					let fields = construction_values(table, function.types, names, inputs, positions)
@@ -1983,7 +1983,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 			IR.BorrowPath(dst, input, path)
 				var value = names[!input]
 				for field in path
-					value += ".f" + str(field)
+					value += f".f${field}"
 				lines .= append(f"${names[!dst]} = ${value};\n")
 			IR.ReadField(dst, input, field, take_input)
 				var moved = Array[i64]()
@@ -1997,12 +1997,12 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					if len(moved) != 0
 						lines .= append("#endif\n")
 				else
-					let value = names[!input] + ".f" + str(field)
+					let value = names[!input] + f".f${field}"
 					let type = function.types[!dst]
 					let move = IR.contains_slot(moved, field)
 					if move
 						let c = c_type(type, table)
-						lines .= append("#ifndef SIRIUS_FIELD_RETAIN_REFERENCE\n{ " + c + "taken = " + value + ";\n" + value + " = (" + c + "){0};\n" + store_value(table, type, names[!dst], "taken", initialize) + "}\n#else\n")
+						lines .= append(f"#ifndef SIRIUS_FIELD_RETAIN_REFERENCE\n{ ${c}taken = ${value};\n${value} = (${c}){0};\n" + store_value(table, type, names[!dst], "taken", initialize) + "}\n#else\n")
 					lines .= append(store_value(table, type, names[!dst], retain_value(table, type, value), initialize))
 					if move
 						lines .= append("#endif\n")
@@ -2015,12 +2015,12 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				let record_type = function.types[!record]
 				if take_input
 					let type = function.types[!input]
-					let target = names[!record] + ".f" + str(field)
+					let target = names[!record] + f".f${field}"
 					lines .= append(store_value(table, type, target, names[!input], false))
 					lines .= append(names[!input] + " = (" + c_type(type, table) + "){0};\n")
 				else
 					let field_type = Types.storage_field_type(table, record_type, field)
-					let target = names[!record] + ".f" + str(field)
+					let target = names[!record] + f".f${field}"
 					let value = names[!input]
 					lines .= append(store_value(table, field_type, target, retain_value(table, field_type, value), false))
 			IR.Call(dst, target, arguments, takes)
@@ -2035,13 +2035,13 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					for position in positions
 						let take = arguments[!position]
 						let type = function.types[!take]
-						lines .= append(c_type(type, table) + "taken" + str(take) + " = " + names[!take] + "; " + names[!take] + " = (" + c_type(type, table) + "){0};\n")
+						lines .= append(c_type(type, table) + f"taken${take} = " + names[!take] + "; " + names[!take] + " = (" + c_type(type, table) + "){0};\n")
 						taken_slots .= append(take)
 					for arg in 0..len(arguments)
 						let input = arguments[!arg]
 						var value = names[!input]
 						if IR.contains_slot(taken_slots, input)
-							value = "taken" + str(input)
+							value = f"taken${input}"
 						if not IR.contains_slot(positions, arg) and IR.borrow_owner(functions[!target].borrows, arg) < 0
 							value = retain_value(table, function.types[!input], value)
 						inputs .= append(value)
@@ -2052,7 +2052,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 						if IR.borrow_owner(functions[!target].borrows, arg) < 0
 							value = retain_value(table, function.types[!input], value)
 						inputs .= append(value)
-				let call = "f" + str(target) + "(" + ", ".join(inputs) + ")"
+				let call = f"f${target}(" + ", ".join(inputs) + ")"
 				lines .= append(store_value(table, function.types[!dst], names[!dst], call, initialize))
 				if taking
 					lines .= append("}\n")
@@ -2065,7 +2065,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				else
 					let target = names[!dst]
 					if input < 0
-						lines .= append(store_value(table, type, target, "(O" + str(type) + "){0}", initialize))
+						lines .= append(store_value(table, type, target, f"(O${type}){0}", initialize))
 					else
 						let payload = Types.optional_payload(table, type)
 						let value = retain_value(table, payload, names[!input])
@@ -2077,7 +2077,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					let source = names[!input]
 					let type = function.types[!dst]
 					lines .= append(f"{ if (!${source}.has_value) s_panic(\"missing optional value\");\n")
-					lines .= append(c_type(type, table) + "taken = " + source + ".value; " + source + " = (" + c_type(function.types[!input], table) + "){0};\n")
+					lines .= append(c_type(type, table) + f"taken = ${source}.value; ${source} = (" + c_type(function.types[!input], table) + "){0};\n")
 					lines .= append(store_value(table, type, names[!dst], "taken", initialize) + "}\n")
 				else
 					let value = names[!input]
@@ -2105,7 +2105,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				let type = function.types[!dst]
 				let zero = source + " = (" + c_type(function.types[!input], table) + "){0};\n"
 				lines .= append(f"if (${source}.has_value) {\n")
-				lines .= append(c_type(type, table) + " taken = " + source + ".value; " + zero)
+				lines .= append(c_type(type, table) + f" taken = ${source}.value; ${zero}")
 				lines .= append(store_value(table, type, names[!dst], "taken", initialize))
 				lines .= append(f"goto L${target}; } else {\n${zero}")
 				lines .= append(store_value(table, type, names[!dst], "(" + c_type(type, table) + "){0}", initialize))
@@ -2143,7 +2143,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				if len(literals) != 0
 					literal = literals.get(value) or -1
 				if literal >= 0
-					expression = "&s_literal_pool[" + str(literal) + "]"
+					expression = f"&s_literal_pool[${literal}]"
 				else
 					expression = "s_string_from_bytes(" + c_bytes(value, escapes) + ", " + str(len(value)) + ")"
 				lines .= append(store_named("store_string", names[!dst], expression, initialize))
@@ -2154,7 +2154,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				for part in parts
 					items .= append(names[!part])
 				let data = "(const S_String *const[]){" + ", ".join(items) + "}"
-				lines .= append(store_named("store_string", names[!dst], "s_string_concat_many(" + str(len(parts)) + ", " + data + ")", initialize))
+				lines .= append(store_named("store_string", names[!dst], "s_string_concat_many(" + str(len(parts)) + f", ${data})", initialize))
 			IR.StringLength(dst, input)
 				lines .= append(f"${names[!dst]} = s_string_length(${names[!input]});\n")
 			IR.StringCompare(dst, left, right, op)
@@ -2192,7 +2192,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					lines .= append(store_value(table, type, names[!dst], "value", initialize) + "}\n")
 				else
 					let payload = Types.union_payload(table, type, tag)
-					lines .= append("{ U" + str(type) + " value = {0}; value.tag = " + str(tag) + "; value.data.p" + str(tag) + " = " + retain_value(table, payload, names[!input]) + ";\n")
+					lines .= append(f"{ U${type} value = {0}; value.tag = ${tag}; value.data.p${tag} = " + retain_value(table, payload, names[!input]) + ";\n")
 					lines .= append(store_value(table, type, names[!dst], "value", initialize))
 					lines .= append("}\n")
 			IR.RewrapValue(dst, input, take_input)
@@ -2223,12 +2223,12 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				lines .= append(f"if (${source}.tag != UINT64_C(${tag})) s_panic(\"union match tag mismatch\");\n")
 				match mode
 					IR.ProjectionTake
-						lines .= append(extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), field, names[!dst], initialize, []))
+						lines .= append(extract_field_take(table, type, source, payload, source + f".data.p${tag}", field, names[!dst], initialize, []))
 					IR.ProjectionBorrow
 						lines .= append(f"${names[!dst]} = ${source}.data.p${tag}.f${field};\n")
 					IR.ProjectionCopy
 						let field_type = table.entries[!payload].fields[!field].type
-						lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
+						lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + f".data.p${tag}.f${field}"), initialize))
 			IR.UnionFields(dst, input, tags, fields, mode)
 				let type = function.types[!input]
 				let source = names[!input]
@@ -2238,14 +2238,14 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					let payload = Types.union_payload(table, type, tag)
 					match mode
 						IR.ProjectionTake
-							lines .= append("case " + str(tag) + ":\n" + extract_field_take(table, type, source, payload, source + ".data.p" + str(tag), fields[!j], names[!dst], initialize, []) + "break;\n")
+							lines .= append(f"case ${tag}:\n" + extract_field_take(table, type, source, payload, source + f".data.p${tag}", fields[!j], names[!dst], initialize, []) + "break;\n")
 						IR.ProjectionBorrow
 							lines .= append(f"case ${tag}:\n${names[!dst]} = ${source}.data.p${tag}.f${fields[!j]};\nbreak;\n")
 						IR.ProjectionCopy
 							let field = fields[!j]
 							let field_type = table.entries[!payload].fields[!field].type
 							lines .= append(f"case ${tag}:\n")
-							lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + ".data.p" + str(tag) + ".f" + str(field)), initialize))
+							lines .= append(store_value(table, field_type, names[!dst], retain_value(table, field_type, source + f".data.p${tag}.f${field}"), initialize))
 							lines .= append("break;\n")
 				lines .= append("default: s_panic(\"union match tag mismatch\"); }\n")
 			IR.Trap(message)
@@ -2269,7 +2269,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					bridge_arguments .= append(arg)
 					var operand = names[!input]
 					if type == Types.TYPE_I64
-						operand = "signed_value(" + operand + ")"
+						operand = f"signed_value(${operand})"
 					arguments .= append(operand)
 				var parameter_list = ", ".join(parameters)
 				var bridge_list = ", ".join(bridge_parameters)
@@ -2280,11 +2280,11 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				# direct-call bridge avoids shadowing C symbols with MIR local names
 				# such as p0, v or f. Neither bridge uses an indirect call.
 				let result_type = foreign_c_type(function.types[!dst])
-				let bridge = "s_ffi_" + str(id) + "_" + str(index)
-				let prototype = "extern " + result_type + " (" + symbol + ")(" + parameter_list + ");\n"
-				let definition = "static inline " + result_type + " " + bridge + "(" + bridge_list + ") { return (" + symbol + ")(" + ", ".join(bridge_arguments) + "); }\n"
+				let bridge = f"s_ffi_${id}_${index}"
+				let prototype = f"extern ${result_type} (${symbol})(${parameter_list});\n"
+				let definition = f"static inline ${result_type} ${bridge}(${bridge_list}) { return (${symbol})(" + ", ".join(bridge_arguments) + "); }\n"
 				native += prototype + definition
-				lines .= append(names[!dst] + " = " + bridge + "(" + ", ".join(arguments) + ");\n")
+				lines .= append(names[!dst] + f" = ${bridge}(" + ", ".join(arguments) + ");\n")
 			IR.FunctionRef(dst, target)
 				lines .= append(f"${names[!dst]} = UINT64_C(${target});\n")
 			IR.Invoke(dst, inputs, takes)
@@ -2295,12 +2295,12 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					for position in positions
 						let slot = inputs[!position]
 						let type = function.types[!slot]
-						lines .= append(c_type(type, table) + "taken" + str(slot) + " = " + names[!slot] + "; " + names[!slot] + " = (" + c_type(type, table) + "){0};\n")
+						lines .= append(c_type(type, table) + f"taken${slot} = " + names[!slot] + "; " + names[!slot] + " = (" + c_type(type, table) + "){0};\n")
 				for position in 0..len(inputs)
 					let slot = inputs[!position]
 					var value = names[!slot]
 					if IR.contains_slot(positions, position)
-						value = "taken" + str(slot)
+						value = f"taken${slot}"
 					arguments .= append(value)
 				let type = function.types[!inputs[!0]]
 				if auditing and len(audit.steps[!index].site.arguments) != 0
@@ -2313,7 +2313,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 				var arguments = Array[string]()
 				for input in inputs
 					arguments .= append(map_operand(function.types[!input], names[!input]))
-				let call = "s_map_" + str(target) + "(" + ", ".join(arguments) + ")"
+				let call = f"s_map_${target}(" + ", ".join(arguments) + ")"
 				lines .= append(store_value(table, function.types[!dst], names[!dst], call, initialize))
 			IR.ElementwiseIntrinsic(dst, kind, inputs)
 				let array = Types.is_array(table, function.types[!dst])
@@ -2337,7 +2337,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					lines .= append(f"${names[!dst]} = (uint64_t)s_i64_from_f64(${names[!input]});\n")
 			IR.Constant(dst, value)
 				if function.types[!dst] == Types.TYPE_F64
-					var bits = "UINT64_C(" + str(value) + ")"
+					var bits = f"UINT64_C(${value})"
 					if value < 0
 						let digits = str(value)
 						bits = "UINT64_C(0) - UINT64_C(" + digits.slice(1, len(digits)) + ")"
@@ -2395,9 +2395,9 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 			(IR.ShiftLeft | IR.ShiftRight)(dst, left, right)
 				let count = names[!right]
 				lines .= append(f"if (${count} >= UINT64_C(${Types.INTEGER_BITS})) s_panic(\"shift count out of range\");\n")
-				var value = names[!left] + " << " + count
+				var value = names[!left] + f" << ${count}"
 				if IR.Instruction.index(instruction) == IR.Instruction.index(IR.ShiftRight)
-					value = names[!left] + " >> " + count
+					value = names[!left] + f" >> ${count}"
 				lines .= append(f"${names[!dst]} = ${value};\n")
 			IR.Copy(dst, input)
 				lines .= append(f"${names[!dst]} = ${names[!input]};\n")
@@ -2433,7 +2433,7 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 			let location = indexed_location(names[!guard.receiver], guard.path)
 			if cell == Types.TYPE_F64
 				helper = "s_array_f64_loop_unique"
-			lines .= append(loop_guard_name(guard) + " = " + helper + "(" + location + ");\n")
+			lines .= append(loop_guard_name(guard) + f" = ${helper}(${location});\n")
 			guard_index += 1
 		# Emit the next instruction label together with the preceding fallthrough.
 		# Keep audit-after statements before the edge, and the next audit-before
@@ -2555,19 +2555,19 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		if loan_audit
 			audit = Audit.loan_audit_plan(function, signatures, prepared.module.type_table)
 			if audit.error != ""
-				return Result("", function.name + ": " + audit.error, prepared.module.line)
+				return Result("", function.name + f": ${audit.error}", prepared.module.line)
 			loan = loan_layout(function, layout.names, audit)
 			if loan.error != ""
-				return Result("", function.name + ": " + loan.error, prepared.module.line)
+				return Result("", function.name + f": ${loan.error}", prepared.module.line)
 		var occupancy = Audit.SlotAuditPlan([], "")
 		if slot_audit
 			occupancy = Audit.slot_audit_plan(function, signatures, prepared.module.type_table)
 			if occupancy.error != ""
-				return Result("", function.name + ": " + occupancy.error, prepared.module.line)
+				return Result("", function.name + f": ${occupancy.error}", prepared.module.line)
 		if escape_report
 			let report = Escape.report_function(function, signatures, prepared.module.type_table, id)
 			if report.error != ""
-				return Result("", function.name + ": " + report.error, prepared.module.line)
+				return Result("", function.name + f": ${report.error}", prepared.module.line)
 			lines .= append(report.text)
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0

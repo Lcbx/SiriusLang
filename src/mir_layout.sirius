@@ -102,11 +102,11 @@ export def check_emission_layout(module: IR.Module, reuse: bool, sparse: bool, c
 		var boundaries = CFG.verification_boundaries(decoded, reuse)
 		var checked = Verify.verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse, reuse, boundaries)
 		if checked.error != ""
-			return PreparedEmission(module, VerifiedLayout([], [], [], function.name + ": " + checked.error))
+			return PreparedEmission(module, VerifiedLayout([], [], [], function.name + f": ${checked.error}"))
 		# Initialization, loans and physical layout share this CFG partition.
 		var loan_error = Loans.verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
 		if loan_error != ""
-			return PreparedEmission(module, VerifiedLayout([], [], [], function.name + ": " + loan_error))
+			return PreparedEmission(module, VerifiedLayout([], [], [], function.name + f": ${loan_error}"))
 		if compact and len(checked.cleanup.empty_clears) != 0
 			function = compact_clear_function(function, decoded.flows, checked.cleanup.empty_clears)
 			decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, module.type_table, function.borrows)
@@ -114,10 +114,10 @@ export def check_emission_layout(module: IR.Module, reuse: bool, sparse: bool, c
 			boundaries = CFG.verification_boundaries(decoded, reuse)
 			checked = Verify.verify_decoded_plan(function.body, function.parameters, module.type_table, decoded, slots, sparse, reuse, boundaries)
 			if checked.error != ""
-				return PreparedEmission(module, VerifiedLayout([], [], [], function.name + ": compact clears: " + checked.error))
+				return PreparedEmission(module, VerifiedLayout([], [], [], function.name + f": compact clears: ${checked.error}"))
 			loan_error = Loans.verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
 			if loan_error != ""
-				return PreparedEmission(module, VerifiedLayout([], [], [], function.name + ": compact clears: " + loan_error))
+				return PreparedEmission(module, VerifiedLayout([], [], [], function.name + f": compact clears: ${loan_error}"))
 			functions[!id] = function
 		if reuse
 			intervals .= append(decoded_slot_intervals(function, decoded.flows, boundaries, checked.owned))

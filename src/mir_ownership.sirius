@@ -240,7 +240,7 @@ export def infer_borrows_checked(module: IR.Module, check_types: bool, kernel_ow
 		let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, module.type_table, [])
 		let body_error = Verify.verify_decoded_body(function.body, function.parameters, module.type_table, decoded)
 		if body_error != ""
-			return IR.plain_module([], -1, module.type_table, function.name + ": " + body_error, module.line)
+			return IR.plain_module([], -1, module.type_table, function.name + f": ${body_error}", module.line)
 		flows .= append(decoded.flows)
 		var consumed = Array[bool]()
 		for parameter in function.parameters
@@ -661,7 +661,7 @@ export def drop_lexical_values_checked(module: IR.Module, check_types: bool) -> 
 		let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, result.type_table, function.borrows)
 		let error = Verify.verify_decoded_body(function.body, function.parameters, result.type_table, decoded)
 		if error != ""
-			return IR.plain_module([], -1, result.type_table, function.name + ": " + error, result.line)
+			return IR.plain_module([], -1, result.type_table, function.name + f": ${error}", result.line)
 		if len(function.borrows) != 0
 			return IR.plain_module([], -1, result.type_table, "scope drops require owned MIR", result.line)
 		result.functions[!id] = drop_scope_function(function, decoded.flows, result.type_table)
@@ -1122,13 +1122,13 @@ export def drop_dead_values_checked(module: IR.Module, check_types: bool) -> IR.
 		let boundaries = CFG.verification_boundaries(decoded, true)
 		let error = Verify.verify_decoded_plan(function.body, function.parameters, result.type_table, decoded, [], false, false, boundaries).error
 		if error != ""
-			return IR.plain_module([], -1, result.type_table, function.name + ": " + error, result.line)
+			return IR.plain_module([], -1, result.type_table, function.name + f": ${error}", result.line)
 		# Borrow canonicalization changes only operands and straight-line
 		# definitions, not PCs or edges. Reuse this partition for scheduling
 		# and last-use liveness, after independently verifying all loans.
 		let loan_error = Loans.verify_borrows(function.body, function.parameters, function.borrows, decoded.flows, boundaries.ids)
 		if loan_error != ""
-			return IR.plain_module([], -1, result.type_table, function.name + ": " + loan_error, result.line)
+			return IR.plain_module([], -1, result.type_table, function.name + f": ${loan_error}", result.line)
 		let canonical = canonicalize_borrow_function(function, decoded.flows)
 		let fields = canonicalize_field_function(canonical.function, canonical.flows)
 		let scheduled = schedule_scalar_fields(fields, result.type_table, boundaries.ids)

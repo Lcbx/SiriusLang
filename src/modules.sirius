@@ -83,11 +83,11 @@ def visit(graph: Graph, root: string, name: string) -> Graph
 	if state.error != ""
 		return state
 	if not valid_name(name)
-		state.error = "invalid module name: " + name
+		state.error = f"invalid module name: ${name}"
 		return state
 	let status = state.visits.get(name) or 0
 	if status == 1
-		state.error = "cyclic source import: " + name
+		state.error = f"cyclic source import: ${name}"
 		return state
 	if status == 2
 		return state
@@ -101,36 +101,36 @@ def visit(graph: Graph, root: string, name: string) -> Graph
 	for function in parsed.functions
 		let symbol = token_text(parsed, function.token)
 		if declarations.get(symbol) or false
-			state.error = name + ": duplicate declaration: " + symbol
+			state.error = name + f": duplicate declaration: ${symbol}"
 			return state
 		declarations .= insert(symbol, true)
 	for record in parsed.records
 		let symbol = token_text(parsed, record.token)
 		if declarations.get(symbol) or false
-			state.error = name + ": duplicate declaration: " + symbol
+			state.error = name + f": duplicate declaration: ${symbol}"
 			return state
 		declarations .= insert(symbol, true)
 	for enumeration in parsed.enums
 		let symbol = token_text(parsed, enumeration.token)
 		if declarations.get(symbol) or false
-			state.error = name + ": duplicate declaration: " + symbol
+			state.error = name + f": duplicate declaration: ${symbol}"
 			return state
 		declarations .= insert(symbol, true)
 	for alias in parsed.unions
 		let symbol = token_text(parsed, alias.token)
 		if declarations.get(symbol) or false
-			state.error = name + ": duplicate declaration: " + symbol
+			state.error = name + f": duplicate declaration: ${symbol}"
 			return state
 		declarations .= insert(symbol, true)
 	for constant in parsed.constants
 		let symbol = token_text(parsed, constant.token)
 		if declarations.get(symbol) or false
-			state.error = name + ": duplicate declaration: " + symbol
+			state.error = name + f": duplicate declaration: ${symbol}"
 			return state
 		declarations .= insert(symbol, true)
 	for imported in parsed.imports
 		if declarations.get(imported.alias) or false
-			state.error = name + ": import alias conflicts with declaration: " + imported.alias
+			state.error = name + f": import alias conflicts with declaration: ${imported.alias}"
 			return state
 	state.visits .= insert(name, 1)
 	for imported in parsed.imports
