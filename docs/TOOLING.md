@@ -47,7 +47,7 @@ Matching `*_REPORT=1` settings print checkpoint counts for direct runs. Keep the
 
 ## Alternate ownership modes
 
-Default emission infers borrowing and elaborates last-use transfers. `--early-drops` aliases the default. Single-file alternatives are `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` and `--combined-reuse`. Linked compilation uses the corresponding `--compile-modules-*` forms. Combined modes apply lexical cleanup before the default ownership passes. Combined reuse also colors physical slots. [Implementation](LANGUAGE_IMPLEMENTATION.md#default-ownership-optimization)
+Default emission infers borrowing and elaborates last-use transfers. Single-file alternatives are `--conservative-ownership`, `--scope-drops`, `--reuse-slots`, `--combined-drops` and `--combined-reuse`. Linked compilation uses the corresponding `--compile-modules-*` forms. Combined modes apply lexical cleanup before the default ownership passes. Combined reuse also colors physical slots. [Implementation](LANGUAGE_IMPLEMENTATION.md#default-ownership-optimization)
 
 ## MIR-driven borrowed-reference auditing
 

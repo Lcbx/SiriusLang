@@ -96,10 +96,13 @@ def main():
         source = root / 'source.sirius'
         output = root / 'output.c'
         source.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
-        # Also check the legacy spelling whenever default emission is selected.
-        for flag in modes + (('--early-drops',) if '' in modes else ()):
+        for flag in modes:
             result = run_list([compiler, *([flag] if flag else []), source, output])
             assert result.returncode == 0 and result.stderr == b'', result
+        for command in ([compiler, '--early-drops', source, output],
+                        [compiler, '--compile-modules-early-drops', root, 'Main', output]):
+            result = run_list(command)
+            assert result.returncode == 2 and b'usage:' in result.stderr, result
         source.write_text('def main() -> i64\n\treturn missing_name\n', encoding='utf-8')
         result = run_list([compiler, source, output])
         assert result.returncode == 1 and b'ERROR' in result.stderr and not output.exists(), result

@@ -154,7 +154,7 @@ def main() -> i64
         print('PASS direct edge MIR: entry drop, backedge to original zero, private taken-edge trampoline')
         # Invalid programs must fail before emission in every ownership mode.
         source.write_text('def main() -> i64\n\tlet a = [1]\n\treturn missing\n', encoding='utf-8')
-        for flags in ([], ['--early-drops'], ['--conservative-ownership'], ['--scope-drops']):
+        for flags in ([], ['--conservative-ownership'], ['--scope-drops']):
             result = run_command([str(compiler), *flags, str(source), str(root / 'bad.c')],
                                     capture_output=True, timeout=240)
             assert result.returncode == 1 and b'ERROR ' in result.stderr and not (root / 'bad.c').exists(), result

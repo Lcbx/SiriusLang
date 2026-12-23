@@ -89,8 +89,7 @@ propagation, canonical record-field paths, scalar projection scheduling,
 then backward liveness, last-use drops and transfers by default. The emitter verifies raw,
 elaborated and transformed MIR. The same pipeline runs for single-file and
 linked-module compilation, and in the `Emit.emit` and `Emit.compile` APIs.
-The old `--early-drops` and `--compile-modules-early-drops` flags remain aliases
-for the default. For differential testing and profiling, explicitly select
+For differential testing and profiling, explicitly select
 `--conservative-ownership input.sirius output.c` or
 `--compile-modules-conservative-ownership source-root Entry output.c`.
 This bypasses borrow inference and last-use optimization but retains verified ownership elaboration,
