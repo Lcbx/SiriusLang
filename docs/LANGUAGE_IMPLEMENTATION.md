@@ -62,14 +62,16 @@ long-lived token text cache or change to runtime string ownership.
 
 ## Structural record literals
 
-The parser represents explicit named fields using the ordinary reversed argument
-chain, with each argument carrying its field-name token. Semantic checking
-infers field types, propagates known record contexts and interns the schema
-through `Types.intern_record`. The existing constructor metadata preserves source
-field order; lowering maps those arguments into canonical lexicographic order
-and emits `MakeRecord`. Literals use the same fresh-container transfers,
-verification and typed ownership helpers as named constructors. They do not
-introduce a nominal type, constructor label or runtime type descriptor.
+The parser represents named fields, spreads and deletions in a reversed entry
+chain. Semantic checking walks them in source order, resolves the final source
+of each field and interns the resulting schema through `Types.intern_record`.
+Explicit expressions and spread operands execute in source order, including
+overridden and deleted values. Lowering reads the selected fields from the
+spread snapshots, converts contextual field types when needed, and supplies
+the values in canonical lexicographic order to `MakeRecord`. Owned projection
+temporaries transfer into the result. Literals use the ordinary verification
+and typed ownership helpers; they introduce no nominal type or constructor
+label.
 
 Named record patterns evaluate their source once, validate that it is a record,
 and expand into ordinary field reads and immutable bindings. Collection loop

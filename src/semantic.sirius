@@ -16,6 +16,8 @@ export rec TypePattern(kind: PatternKind, value: i64, end: i64)
 export rec Signature(name: string, parameters: Array[i64], result: i64, patterns: Array[TypePattern], type_count: i64, explicit_required: bool)
 export rec External(name: string, signature: Signature, function_id: i64)
 export rec Constructor(type: i64, parameters: Array[Types.RecordField])
+export rec RecordSource(name: string, type: i64, value: i64, field: i64)
+export rec RecordSources(fields: Array[RecordSource], error: string)
 export rec Conversion(type: i64, tag: i64)
 # Specialization argument keys contain effective runtime parameter types, followed
 # by all explicit type arguments only for templates with non-inferable variables.
@@ -591,6 +593,57 @@ def accept_assignment(parsed: Parser.State, table: Types.TypeTable, expression: 
 		return Accepted(conversions, "")
 	return accept_value(parsed, table, expression, actual, expected, conversions, mismatch)
 
+# Resolve entries in source order. A spread retains its original expression
+# slot and canonical source-field index, so lowering can read the snapshot.
+export def record_sources(parsed: Parser.State, table: Types.TypeTable, types: Array[i64], node_base: i64, parsed_base: i64, literal: i64) -> RecordSources
+	var entries = Array[i64]()
+	var argument = parsed.nodes[!literal - parsed_base].left
+	while argument >= 0
+		entries .= append(argument)
+		argument = parsed.nodes[!argument - parsed_base].right
+	var fields = Array[RecordSource]()
+	for position in 0..len(entries)
+		let item = parsed.nodes[!entries[!len(entries) - 1 - position] - parsed_base]
+		if Parser.kind_is(item.kind, Parser.RecordDelete())
+			let target = name(parsed, item.token)
+			var remaining = Array[RecordSource]()
+			var found = false
+			for field in fields
+				if field.name == target
+					found = true
+				else
+					remaining .= append(field)
+			if not found
+				return RecordSources([], f"unknown record field to delete: ${target}")
+			fields = remaining
+		else
+			var added = Array[RecordSource]()
+			if Parser.kind_is(item.kind, Parser.RecordSpread())
+				let source = types[!item.left - node_base]
+				if not Types.is_record(table, source)
+					return RecordSources([], "record spread requires a record")
+				for index in 0..len(table.entries[!source].fields)
+					let field = table.entries[!source].fields[!index]
+					added .= append(RecordSource(field.name, field.type, item.left, index))
+			elif Parser.kind_is(item.kind, Parser.Argument())
+				let target = name(parsed, item.token)
+				let type = types[!item.left - node_base]
+				if not Types.runtime_type(table, type)
+					return RecordSources([], f"invalid record field type: ${target}")
+				added .= append(RecordSource(target, type, item.left, -1))
+			else
+				return RecordSources([], "invalid record literal entry")
+			for addition in added
+				var selected = -1
+				for index in 0..len(fields)
+					if fields[!index].name == addition.name
+						selected = index
+				if selected < 0
+					fields .= append(addition)
+				else
+					fields[!selected] = addition
+	return RecordSources(fields, "")
+
 # Context is propagated before type checking: children of a typed array
 # literal must know the element type before the enclosing literal is checked.
 def context_for(parsed: Parser.State, expression: i64, expected: i64, table: Types.TypeTable, contexts: Dict[i64, i64]) -> Dict[i64, i64]
@@ -606,11 +659,19 @@ def context_for(parsed: Parser.State, expression: i64, expected: i64, table: Typ
 			argument = item.right
 	elif Parser.kind_is(node.kind, Parser.RecordLiteral()) and Types.is_record(table, expected)
 		var argument = node.left
+		var later_spread = false
+		var later_names = Dict[string, bool]()
 		while argument >= 0
 			let item = parsed.nodes[!argument]
-			let field = Types.field_index(table, expected, name(parsed, item.token))
-			if field >= 0
-				result = context_for(parsed, item.left, table.entries[!expected].fields[!field].type, table, result)
+			if Parser.kind_is(item.kind, Parser.RecordSpread())
+				later_spread = true
+			elif Parser.kind_is(item.kind, Parser.Argument()) or Parser.kind_is(item.kind, Parser.RecordDelete())
+				let target = name(parsed, item.token)
+				if Parser.kind_is(item.kind, Parser.Argument()) and not later_spread and not (later_names.get(target) or false)
+					let field = Types.field_index(table, expected, target)
+					if field >= 0
+						result = context_for(parsed, item.left, table.entries[!expected].fields[!field].type, table, result)
+				later_names .= insert(target, true)
 			argument = item.right
 	return result
 
@@ -1827,34 +1888,28 @@ def check_bodies(parsed: Parser.State, initial_table: Types.TypeTable, declarati
 						conversions = accepted.conversions
 						error = accepted.error
 			Parser.RecordLiteral
-				# The argument chain is reversed; publish fields in source order
-				# for the existing constructor-to-canonical-layout lowering.
-				var reversed = Array[Types.RecordField]()
-				var argument = node.left
+				let sources = record_sources(parsed, type_table, types, node_base, 0, i)
+				error = sources.error
+				var fields = Array[Types.RecordField]()
 				let expected = contexts.get(i) or Types.NO_TYPE
-				while argument >= 0
-					let item = parsed.nodes[!argument]
-					let field_name = name(parsed, item.token)
-					var field_type = types[!item.left - node_base]
+				for source in sources.fields
+					var field_type = source.type
 					if Types.is_record(type_table, expected)
-						let field = Types.field_index(type_table, expected, field_name)
+						let field = Types.field_index(type_table, expected, source.name)
 						if field >= 0
 							let target = type_table.entries[!expected].fields[!field].type
-							let accepted = accept_value(parsed, type_table, item.left, field_type, target, conversions, f"record field type mismatch: ${field_name}")
-							if accepted.error != ""
-								error = accepted.error
+							if source.field < 0
+								let accepted = accept_value(parsed, type_table, source.value, field_type, target, conversions, f"record field type mismatch: ${source.name}")
+								if accepted.error != ""
+									error = accepted.error
+									break
+								conversions = accepted.conversions
+							elif not Types.can_rewrap(type_table, field_type, target)
+								error = f"record field type mismatch: ${source.name}"
 								break
-							conversions = accepted.conversions
 							field_type = target
-					if not Types.runtime_type(type_table, field_type)
-						error = f"invalid record field type: ${field_name}"
-						break
-					reversed .= append(Types.RecordField(field_name, field_type))
-					argument = item.right
+					fields .= append(Types.RecordField(source.name, field_type))
 				if error == ""
-					var fields = Array[Types.RecordField]()
-					for position in 0..len(reversed)
-						fields .= append(reversed[!len(reversed) - 1 - position])
 					let interned = Types.intern_record(type_table, fields)
 					if interned.id == Types.NO_TYPE
 						error = "duplicate or invalid record literal field"
@@ -2069,6 +2124,10 @@ def check_bodies(parsed: Parser.State, initial_table: Types.TypeTable, declarati
 				bindings .= insert(target, Binding(i, false, depth))
 			Parser.Argument
 				type = types[!node.left - node_base]
+			Parser.RecordSpread
+				type = types[!node.left - node_base]
+			Parser.RecordDelete
+				type = Types.NO_TYPE
 			Parser.MapCall
 				let target = call_name(parsed, i)
 				reference = functions.get(target) or -1

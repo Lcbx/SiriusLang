@@ -41,6 +41,8 @@ def empty() -> Item
 def wrap() -> Wrapper
 	return {choice = {n = 9}}
 def main() -> i64
+	let repeated = {a = mark(3), a = mark(4)}
+	print(repeated.a)
 	let order = {z = mark(1), a = mark(2)}
 	print(order.z)
 	print(order.a)
@@ -78,11 +80,10 @@ def main() -> i64
 	print(message)
 	return 0
 '''
-EXPECTED = b'1\n2\n1\n2\ntrue\n3\n8\ntyped\n0\n0\n0\n7\nimported\n3\ntrue\n0\n1\n1\n99\nvalue=5\n'
+EXPECTED = b'3\n4\n4\n1\n2\n1\n2\ntrue\n3\n8\ntyped\n0\n0\n0\n7\nimported\n3\ntrue\n0\n1\n1\n99\nvalue=5\n'
 INVALID = [
-    ('let x = {a = 1, a = 2}', 'duplicate or invalid record literal field'),
     ('let x = {a}', 'expected'),
-    ('let x = {1 = 2}', 'expected record field name'),
+    ('let x = {1 = 2}', "expected '.'"),
     ('let x = {a = 1,}', 'expected record field after comma'),
     ('let x = {a = []}', 'empty array literal'),
     ('let x: Item = {z = "x"}', 'type mismatch'),

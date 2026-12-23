@@ -1094,7 +1094,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				if Parser.kind_is(parsed.nodes[!input - node_base].kind, Parser.FieldTarget())
 					input = checked.references[!input - node_base]
 				instructions .= append(IR.SetField(input, checked.references[!i - node_base], input_slot(node.right, redirects), false))
-			Parser.Parameter | Parser.Argument
+			Parser.Parameter | Parser.Argument | Parser.RecordSpread | Parser.RecordDelete
 				instructions .= append(IR.Nop())
 			Parser.FunctionReference
 				var target = checked.references[!i - node_base]
@@ -1103,7 +1103,39 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 				else
 					target = checked.external_targets[!target - len(parsed.functions)]
 				instructions .= append(IR.FunctionRef(i, target))
-			Parser.Call | Parser.IntrinsicCall | Parser.MapCall | Parser.FunctionInvoke | Parser.RecordLiteral
+			Parser.RecordLiteral
+				let sources = Semantic.record_sources(parsed, checked.type_table, checked.types, node_base, node_base, i)
+				let type = checked.types[!i - node_base]
+				let cells = expression_cells.get(i) or Array[i64]()
+				var cursor = 0
+				var fields = Array[i64]()
+				var takes = Array[i64]()
+				for target in checked.type_table.entries[!type].fields
+					for source in sources.fields
+						if source.name == target.name
+							var value = input_slot(source.value, redirects)
+							if source.field >= 0
+								let raw = cells[!cursor]
+								cursor += 1
+								instructions .= append(IR.ReadField(raw, value, source.field, false))
+								value = raw
+								if source.type != target.type
+									value = cells[!cursor]
+									cursor += 1
+									instructions .= append(IR.RewrapValue(value, raw, false))
+									if Types.has_managed_children(checked.type_table, source.type)
+										instructions .= append(IR.Drop(raw))
+								if Types.has_managed_children(checked.type_table, target.type)
+									takes .= append(len(fields))
+							fields .= append(value)
+				var ownership: IR.OperandOwnership = IR.NoTransfer()
+				if len(takes) != 0
+					ownership = IR.TransferPositions(takes)
+				instructions .= append(IR.MakeRecord(i, type, fields, ownership))
+				for source in sources.fields
+					if source.field < 0 and source.value < function.end and fresh_container_or_record(checked, source.value)
+						instructions .= append(IR.Drop(source.value))
+			Parser.Call | Parser.IntrinsicCall | Parser.MapCall | Parser.FunctionInvoke
 				if Types.is_enum(checked.type_table, checked.types[!i - node_base]) and checked.references[!i - node_base] < -1
 					instructions .= append(IR.EnumConstant(i, -checked.references[!i - node_base] - 2))
 					continue
@@ -1465,6 +1497,22 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 				slots .= append(len(types))
 				types .= append(element)
 			expression_cells .= insert(node, cells)
+		elif Parser.kind_is(expression.kind, Parser.RecordLiteral())
+			let sources = Semantic.record_sources(checked.parsed, checked.type_table, checked.types, node_base, node_base, node)
+			let type = checked.types[!node - node_base]
+			var cells = Array[i64]()
+			for target in checked.type_table.entries[!type].fields
+				for source in sources.fields
+					if source.name == target.name and source.field >= 0
+						cells .= append(parsed.start + len(slots))
+						slots .= append(len(types))
+						types .= append(source.type)
+						if source.type != target.type
+							cells .= append(parsed.start + len(slots))
+							slots .= append(len(types))
+							types .= append(target.type)
+			if len(cells) != 0
+				expression_cells .= insert(node, cells)
 		elif (Parser.kind_is(expression.kind, Parser.ArrayRead()) or Parser.kind_is(expression.kind, Parser.ArrayGet()) or Parser.kind_is(expression.kind, Parser.ArrayElement()) or Parser.kind_is(expression.kind, Parser.ArrayPatternElement())) and Types.is_soa(checked.type_table, checked.types[!expression.left - node_base])
 			let optional = Parser.kind_is(expression.kind, Parser.ArrayGet())
 			var row = checked.types[!node - node_base]
