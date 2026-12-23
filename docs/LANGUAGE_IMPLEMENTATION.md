@@ -238,7 +238,10 @@ reads and jumps. The source must be owned; existing loan-owner dependencies
 still constrain last-use transfer. The pass reuses decoded flows and block
 boundaries, moving only pure scalar reads (not calls or checks). Scalar lexical
 ranges can start earlier to cover the new instruction point; no managed
-lifetime is extended.
+lifetime is extended. A verified scalar field read of a stable owned record
+is total, so it may cross a call or other effect; their relative order and
+execution remain unchanged. This does not justify moving calls or potentially
+trapping operations, even when a call's effect summary is pure.
 Parser branch and scope fixups now use direct indexed `FieldReplace` updates
 instead of manually detaching and reinstalling their arrays. Interpolation
 reads the source through its current state, avoiding a long-lived loan of

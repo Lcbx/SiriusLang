@@ -130,9 +130,11 @@ def main():
 static int64_t trace = 0;
 static int64_t record_value(int64_t x) { trace = trace * 10 + x; return trace; }
 static int64_t read_trace(void) { return trace; }
+static int64_t event(int64_t x) { printf("%lld\\n", (long long)x); fflush(stdout); return x; }
 """
 export extern C impure def record_value(x: i64) -> i64
 export extern C impure def read_trace() -> i64
+export extern C impure def event(x: i64) -> i64
 export def forward(x: i64) -> i64
 \treturn record_value(x)
 export def pure(x: i64) -> i64
@@ -147,6 +149,53 @@ export def pure(x: i64) -> i64
             compile_c(cc, generated, binary, runtime, extra_flags=flags + ('-O2', '-ffp-contract=off'))
             result = run_command([binary], capture_output=True, timeout=30)
             assert result.returncode == 0 and normalize_newlines(result.stdout) == b'123\n123\n1\n' and not result.stderr, result
+
+        # Exercise outlined kernels and callback specialization on both sides
+        # of effects, with loop, short-circuit, trap and CoW boundaries. The
+        # C event flushes stdout so the pre-trap effect remains observable.
+        (root/'Main.sirius').write_text('''import Effects alias E
+def work(f: Fn[i64, i64], a: Array[i64]) -> i64
+\tlet ignored = E.event(1)
+\tlet first = a * 2 + 1
+\tlet ignored2 = E.event(2)
+\tlet second = first * 3 + 1
+\tvar rows = a
+\tfor i in 0..len(rows)
+\t\trows[!i] = rows[!i] + E.event(i + 3)
+\tlet flag = E.event(0) > 0
+\tif flag and E.event(9) > 0
+\t\tlet unreachable = E.event(9)
+\tif not flag or E.event(9) > 0
+\t\tlet ignored4 = E.event(5)
+\treturn f(second[!0] + rows[!0])
+def fail(a: Array[i64], b: Array[i64]) -> i64
+\tlet ignored = E.event(6)
+\tlet result = a * 2 + b
+\tlet unreachable = E.event(7)
+\treturn len(result)
+def main(args) -> i64
+\tif len(args) > 1
+\t\treturn fail([1, 2], [3, 4, 5])
+\tvar a = [2, 4]
+\tlet snapshot = a
+\tprint(work(E.pure, a))
+\ta[!0] = 8
+\tprint(snapshot[!0])
+\tprint(a[!0])
+\treturn 0
+''')
+        for policy in policies:
+            mode = '--compile-modules' + (policy[0][1:] if policy else '')
+            result = compile_source(mode, root, 'Main')
+            assert result.returncode == 0, (policy, result)
+            assert 'S_ARRAY_FUSION_KERNEL' in generated.read_text(), policy
+            for variant in ((), ('-DSIRIUS_ARRAY_UNFUSED_REFERENCE',), ('-DSIRIUS_ARRAY_FRESH_RESULT',)):
+                cflags = flags + variant + ('-O2', '-ffp-contract=off')
+                compile_c(cc, generated, binary, cache.runtime(cflags), extra_flags=cflags)
+                result = run_command([binary], capture_output=True, timeout=30)
+                assert result.returncode == 0 and normalize_newlines(result.stdout) == b'1\n2\n3\n4\n0\n5\n22\n2\n8\n' and not result.stderr, (policy, variant, result)
+                result = run_command([binary, 'trap'], capture_output=True, timeout=30)
+                assert result.returncode == 1 and normalize_newlines(result.stdout) == b'6\n' and b'array shape mismatch' in result.stderr, (policy, variant, result)
 
         for statement in ('let f: Fn[i64, i64] = E.record_value',
                           'let f: Fn[i64, i64] = E.forward',

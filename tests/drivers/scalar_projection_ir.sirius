@@ -80,6 +80,25 @@ def main() -> i64
 		return 2
 	if f.body.lexical.ranges[!4].start != 3 or f.body.lexical.ranges[!5].start != 3
 		return 3
+	# A total scalar projection may move across a direct effect, but the
+	# foreign call and following output must remain in their original order.
+	let effect_code = prefix.append(read).append(IR.ForeignCall(5, "event", [], true)).append(IR.Output(3, IR.Text(), false)).append(scalar).append(ret)
+	let effect = optimized(IR.plain_program(effect_code, len(types), "", 0), types, record.table)
+	if not valid(effect)
+		return 12
+	let effect_f = effect.functions[!0]
+	var foreign = -1
+	var output = -1
+	for pc in 0..len(effect_f.body.instructions)
+		let tag = IR.Instruction.index(effect_f.body.instructions[!pc])
+		if tag == IR.Instruction.index(IR.ForeignCall)
+			foreign = pc
+		elif tag == IR.Instruction.index(IR.Output)
+			output = pc
+	let effect_read = position(effect_f, 3, 2, 0, true)
+	let effect_scalar = position(effect_f, 4, 2, 1, false)
+	if effect_scalar < 0 or effect_read <= effect_scalar or foreign <= effect_read or output <= foreign
+		return 13
 	# A scalar read must not cross a mutation, a new owner definition, or
 	# a read of its own previous destination value.
 	if not blocked(prefix.append(read).append(IR.Constant(1, 99)).append(IR.SetField(2, 1, 1, false)).append(scalar).append(ret), types, record.table)

@@ -76,12 +76,16 @@ M0 through M5 are the critical path. Use shared MIR primitives and generated tas
   propagate direct effects through calls and recursive cycles. Complete
   compile-time restrictions (when compile-time evaluation is implemented),
   with diagnostics naming the first impure call. Use the direct
-  `is_effectful(instr)` predicate for purity decisions and audit every MIR
-  pass (callback specialization, buffer reuse, anything that drops, hoists,
-  merges or reorders calls) to treat effectful instructions as barriers.
+  `is_effectful(instr)` predicate for purity decisions and continue auditing
+  MIR passes that drop, hoist, merge or reorder instructions. Effectful
+  operations and calls must retain their execution and relative order;
+  verified total scalar field reads of stable owned records may cross them.
   Callback specialization follows purity verification; numeric region
-  outlining, unique-array loops and cell restoration exclude calls.
-  `tests/test_rewrite_ffi.py` covers call order, unused calls and rejection;
+  outlining, fusion, unique-array loops and cell restoration exclude calls.
+  Ownership and layout preserve calls; scalar projection scheduling moves
+  only total reads. FFI regressions cover call order across kernels, callback
+  specialization, loops, short-circuiting, traps and CoW under ownership
+  policies and fusion variants, plus unused calls and purity rejection;
   add a `clock_ms` example. Exit: the shared predicate and function summaries
   decide purity consistently; channel operations reuse them in M2.
 - [ ] M2, runtime and MIR primitives with one running task: add the M0
