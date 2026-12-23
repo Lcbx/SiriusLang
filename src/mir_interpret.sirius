@@ -921,7 +921,7 @@ def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], prog
 			(IR.Compare | IR.ValueCompare)(target, left, right, op)
 				dst = target
 				var same = false
-				if Types.is_record_storage(module.type_table, function.types[!left]) or Types.is_optional(module.type_table, function.types[!left]) or Types.is_union(module.type_table, function.types[!left]) or Types.is_dict(module.type_table, function.types[!left])
+				if Types.is_record_storage(module.type_table, function.types[!left]) or Types.is_optional(module.type_table, function.types[!left]) or Types.is_union(module.type_table, function.types[!left]) or Types.is_array(module.type_table, function.types[!left]) or Types.is_dict(module.type_table, function.types[!left])
 					same = equal_value(module.type_table, function.types[!left], slots[!left], slots[!right])
 					if op == "!="
 						same = not same

@@ -14,6 +14,37 @@ from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 
 
 VALID = [
+    ('direct arrays and snapshots', '''
+rec Item(text: string, values: Array[i64])
+def main() -> i64
+    let empty = Array[i64]()
+    print(empty == Array[i64]())
+    print(empty != [1])
+    print([1, 2] == [1, 2])
+    print([1, 2] != [1, 3])
+    print([1, 2] != [1, 2, 3])
+    var items = [Item("first", [1, 2]), Item("second", [3])]
+    let saved = items
+    let equal = [Item("first", [1, 2]), Item("second", [3])]
+    print(items == equal)
+    items[!0].values[!1] = 9
+    print(items != saved)
+    print(saved == equal)
+    return 0
+''', b'true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n'),
+    ('direct float arrays preserve NaN semantics', '''
+rec Box(value: f64)
+def main() -> i64
+    let nan = 0.0 / 0.0
+    let values = [nan]
+    let nested = [[Box(nan)]]
+    print(values == values)
+    print(values != values)
+    print(nested == nested)
+    print(nested != nested)
+    print([0.0] == [-0.0])
+    return 0
+''', b'false\ntrue\nfalse\ntrue\ntrue\n'),
     ('empty record fields compare equal', '''
 rec Empty()
 rec Count(x: i64)
@@ -196,8 +227,25 @@ def main() -> i64
     print(U.A(A(1)) == V.A(A(1)))
     return 0
 ''', b'invalid comparison operands'),
-    ('direct arrays are elementwise reserved', '''def main() -> i64
-    print([1] == [1])
+    ('ordered arrays', '''def main() -> i64
+    print([1] < [1])
+    return 0
+''', b'invalid comparison operands'),
+    ('array element type mismatch', '''def main() -> i64
+    print([1] == [true])
+    return 0
+''', b'invalid comparison operands'),
+    ('array of functions', '''def identity(x: i64) -> i64
+    return x
+def main() -> i64
+    let values = [identity]
+    print(values == values)
+    return 0
+''', b'invalid comparison operands'),
+    ('direct SoA equality', '''rec Item(x: i64)
+def main() -> i64
+    let values = SoA[Item]()
+    print(values == values)
     return 0
 ''', b'invalid comparison operands'),
     ('dictionary ordered comparison', '''def main() -> i64
@@ -239,7 +287,9 @@ def main():
             compile_rewrite_c(cache.cc, c_file, binary, runtime)
             result = run(binary)
             assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (name, 'native', result)
-        print(f'PASS equality native + ARC: {len(VALID)} cases', flush=True)
+            result = run(compiler, '--interpret', source)
+            assert result.returncode == 0 and normalize_newlines(result.stdout) == expected and not result.stderr, (name, 'interpreter', result)
+        print(f'PASS equality native + ARC and interpreter: {len(VALID)} cases', flush=True)
         for name, program, message in INVALID:
             source.write_text(sirius(program), encoding='utf-8')
             result = run(compiler, source, c_file)

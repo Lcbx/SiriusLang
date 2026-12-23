@@ -2568,7 +2568,7 @@ def check_bodies(parsed: Parser.State, initial_table: Types.TypeTable, declarati
 				type = boolean
 				let op = name(parsed, node.token)
 				let left = types[!node.left - node_base]
-				if (Types.has_function_types(type_table) and Types.contains_function(type_table, left)) or Types.is_row_collection(type_table, left) or left != types[!node.right - node_base] or ((left == boolean or Types.is_enum(type_table, left) or Types.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
+				if (Types.has_function_types(type_table) and Types.contains_function(type_table, left)) or Types.is_soa(type_table, left) or left != types[!node.right - node_base] or ((left == boolean or Types.is_enum(type_table, left) or Types.structural_comparison_type(type_table, left)) and op != "==" and op != "!=")
 					error = "invalid comparison operands"
 			Parser.Negate
 				type = Types.numeric_negation_type(type_table, types[!node.left - node_base])

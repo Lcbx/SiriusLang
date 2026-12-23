@@ -38,6 +38,9 @@ def main() -> i64
 		return 8
 	let array = Types.find_array(other.table, Types.TYPE_I64)
 	let direct_array = entry(other.table, [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "=="), IR.Return(0)], [Types.TYPE_I64, array, Types.TYPE_BOOL])
-	if Layout.verify_module(direct_array) != "main: invalid structural comparison"
+	if Layout.verify_module(direct_array) != "" or Emit.emit(direct_array).error != ""
 		return 9
+	let ordered_array = entry(other.table, [IR.Constant(0, 0), IR.MakeArray(1, [0], IR.NoTransfer()), IR.ValueCompare(2, 1, 1, "<"), IR.Return(0)], [Types.TYPE_I64, array, Types.TYPE_BOOL])
+	if Layout.verify_module(ordered_array) != "main: invalid structural comparison operator"
+		return 10
 	return 0

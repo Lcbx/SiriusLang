@@ -77,7 +77,7 @@ Generic tag-only subtraction (`S-T`, including repeated subtraction) and type-op
 
 ## Structural equality
 
-`==` and `!=` compare records by field, enums by tag, unions by tag and payload, optionals by presence and payload, and dictionaries by key/value content. Nested arrays compare elementwise. Direct array equality is an accepted design rule pending implementation (D15). Comparisons with composites containing a `Fn` are rejected, as are ordered comparisons of these aggregates.
+`==` and `!=` compare records by field, enums by tag, unions by tag and payload, optionals by presence and payload, arrays by length and element, and dictionaries by key/value content. Comparisons with composites containing a `Fn` are rejected, as are ordered comparisons of these aggregates. Direct `SoA` comparisons are unsupported.
 
 ## Arrays and dictionaries
 
