@@ -917,7 +917,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					instructions .= append(IR.Constant(i, -1))
 				else
 					instructions .= append(IR.Copy(i, node.left))
-			Parser.ArrayElement
+			Parser.ArrayElement | Parser.ArrayPatternElement
 				if Types.is_dict(checked.type_table, checked.types[!node.left - node_base])
 					instructions .= append(IR.DictKey(i, node.left, node.right))
 				elif len(expression_cells.get(i) or Array[i64]()) != 0
@@ -1074,6 +1074,8 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					else
 						instructions .= append(IR.ArraySet(input, index, item, false))
 			Parser.ColumnReceiver
+				instructions .= append(IR.Nop())
+			Parser.RecordDestructure
 				instructions .= append(IR.Nop())
 			Parser.FieldRead
 				var input = node.left
@@ -1327,7 +1329,7 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					instructions .= append(IR.Nop())
 				else
 					instructions .= append(copy(i, checked.references[!i - node_base], checked.types[!i - node_base], checked.type_table))
-			Parser.Binding | Parser.MutableBinding
+			Parser.Binding | Parser.MutableBinding | Parser.LoopPatternBinding
 				let input = input_slot(node.left, redirects)
 				# Move fresh container/record credits instead of keeping a dead alias.
 				if node.left == i - 1 and input == node.left and fresh_container_or_record(checked, node.left)
@@ -1461,7 +1463,7 @@ def lower_definition(checked: Semantic.Checked, id: i64, function_base: i64) -> 
 				slots .= append(len(types))
 				types .= append(element)
 			expression_cells .= insert(node, cells)
-		elif (Parser.kind_is(expression.kind, Parser.ArrayRead()) or Parser.kind_is(expression.kind, Parser.ArrayGet()) or Parser.kind_is(expression.kind, Parser.ArrayElement())) and Types.is_soa(checked.type_table, checked.types[!expression.left - node_base])
+		elif (Parser.kind_is(expression.kind, Parser.ArrayRead()) or Parser.kind_is(expression.kind, Parser.ArrayGet()) or Parser.kind_is(expression.kind, Parser.ArrayElement()) or Parser.kind_is(expression.kind, Parser.ArrayPatternElement())) and Types.is_soa(checked.type_table, checked.types[!expression.left - node_base])
 			let optional = Parser.kind_is(expression.kind, Parser.ArrayGet())
 			var row = checked.types[!node - node_base]
 			if optional

@@ -106,6 +106,9 @@ export enum NodeKind
 	ArrayCapacity
 	RecordLiteral
 	EnumValues # Resolved enum type member, lowered to an ordinary array.
+	LoopPatternBinding
+	RecordDestructure
+	ArrayPatternElement
 
 export rec Node(kind: NodeKind, left: i64, right: i64, token: i64, scope: i64)
 # Scope ends are exclusive arena positions. The parent is restored when parsing exits.
@@ -206,7 +209,7 @@ def node(p: State, kind: NodeKind, left: i64, right: i64, token: i64) -> Parsed
 	var result = p
 	let id = len(result.nodes)
 	result.nodes .= append(Node(kind, left, right, token, scope))
-	if scope >= 0 and (kind_is(kind, Binding()) or kind_is(kind, MutableBinding()) or kind_is(kind, Parameter()) or kind_is(kind, RangeBinding()) or kind_is(kind, ArrayElement()) or kind_is(kind, MatchBind()))
+	if scope >= 0 and (kind_is(kind, Binding()) or kind_is(kind, MutableBinding()) or kind_is(kind, LoopPatternBinding()) or kind_is(kind, Parameter()) or kind_is(kind, RangeBinding()) or kind_is(kind, ArrayElement()) or kind_is(kind, MatchBind()))
 		if result.receiver_count == len(result.receiver_bindings)
 			result.receiver_bindings .= append(id)
 		else
@@ -858,6 +861,40 @@ def annotation(p: State) -> State
 		result = expect_kind(result, Lex.TokenKind.index(Lex.Name), "qualified type member")
 	return result
 
+rec RecordPattern(state: State, binders: Array[i64], fields: Array[i64])
+
+def record_pattern(initial: State) -> RecordPattern
+	var p = expect(initial, "{")
+	var binders = Array[i64]()
+	var fields = Array[i64]()
+	while p.error == "" and not matches(p, "}")
+		let binder = p.index
+		p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "pattern binding")
+		var field = binder
+		if matches(p, "=")
+			p = expect(p, "=")
+			p = expect(p, ".")
+			field = p.index
+			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "pattern field")
+		binders .= append(binder)
+		fields .= append(field)
+		if not matches(p, ",")
+			break
+		p.index += 1
+	p = expect(p, "}")
+	return RecordPattern(p, binders, fields)
+
+def bind_record_pattern(initial: State, binders: Array[i64], fields: Array[i64], source: i64, token: i64, loop: bool) -> State
+	var p = node(initial, RecordDestructure(), source, -1, token).state
+	for i in 0..len(binders)
+		let read = node(p, FieldRead(), source, -1, fields[!i])
+		var kind: NodeKind = Binding()
+		if loop
+			let selected: NodeKind = LoopPatternBinding()
+			kind = selected
+		p = node(read.state, kind, read.node, -1, binders[!i]).state
+	return p
+
 def block(initial: State, loop_start: i64) -> State
 	var p = initial
 	p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
@@ -995,7 +1032,16 @@ def block(initial: State, loop_start: i64) -> State
 			p = enter_scope(p)
 			p.index += 1
 			let name = p.index
-			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "loop binding")
+			let destructure = matches(p, "{")
+			var binders = Array[i64]()
+			var fields = Array[i64]()
+			if destructure
+				let pattern = record_pattern(p)
+				p = pattern.state
+				binders = pattern.binders
+				fields = pattern.fields
+			else
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "loop binding")
 			p = expect(p, "in")
 			let lower = expression(p, PREC_OR)
 			let lower_id = lower.node
@@ -1004,6 +1050,8 @@ def block(initial: State, loop_start: i64) -> State
 			var upper_id = -1
 			var element_source = -1
 			if matches(p, "..")
+				if destructure
+					return fail(p, "record pattern requires a collection")
 				p = expect(p, "..")
 				let upper = expression(p, PREC_OR)
 				upper_id = upper.node
@@ -1027,7 +1075,11 @@ def block(initial: State, loop_start: i64) -> State
 			let branch_id = branch.node
 			var body = enter_scope(branch.state)
 			if element_source >= 0
-				body = node(body, ArrayElement(), element_source, binding_id, name).state
+				if destructure
+					let element = node(body, ArrayPatternElement(), element_source, binding_id, name)
+					body = bind_record_pattern(element.state, binders, fields, element.node, name, true)
+				else
+					body = node(body, ArrayElement(), element_source, binding_id, name).state
 			p = leave_scope(block(body, compare_id))
 			if p.error != ""
 				return p
@@ -1108,6 +1160,17 @@ def block(initial: State, loop_start: i64) -> State
 		elif matches(p, "let") or matches(p, "var")
 			let mutable = matches(p, "var")
 			p.index += 1
+			if matches(p, "{")
+				if mutable
+					return fail(p, "record destructuring requires let")
+				let pattern = record_pattern(p)
+				p = expect(pattern.state, "=")
+				let binders = pattern.binders
+				let fields = pattern.fields
+				let value = expression(p, PREC_OR)
+				p = bind_record_pattern(value.state, binders, fields, value.node, token, false)
+				p = expect_kind(p, Lex.TokenKind.index(Lex.Newline), "newline")
+				continue
 			let name = p.index
 			p = expect_kind(p, Lex.TokenKind.index(Lex.Name), "binding name")
 			var type_token = -1

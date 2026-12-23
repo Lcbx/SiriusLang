@@ -71,6 +71,12 @@ and emits `MakeRecord`. Literals use the same fresh-container transfers,
 verification and typed ownership helpers as named constructors. They do not
 introduce a nominal type, constructor label or runtime type descriptor.
 
+Named record patterns evaluate their source once, validate that it is a record,
+and expand into ordinary field reads and immutable bindings. Collection loop
+patterns read one element per iteration and bind its fields in the loop scope;
+the body may shadow those bindings. The ordinary MIR field and ownership rules
+therefore apply to selected managed values and snapshots.
+
 ## Typed C ownership helpers
 
 The C emitter uses `ownership_helper` as the common retain/release helper-name

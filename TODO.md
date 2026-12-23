@@ -11,7 +11,7 @@ See the [design](docs/LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBS
 
 - [ ] Extend `Dict` to structural hashable keys and eventually safe library buffers. Preserve content equality and snapshot iteration. Defer `OrderedDict` until concrete use cases and equality/API decisions (D23).
 - [ ] Enforce valid UTF-8 at input and construction boundaries and extend `str` to supported values (D22).
-- [ ] Implement record spreading/deletion, computed fields, destructuring, multiple assignment (D8), self-tail recursion, remaining union coercions and source re-exports. Extend dot calls to imported extensions and function-valued fields with ambiguity checks. Verify tab continuation and binder ordering with concrete failures.
+- [ ] Implement record spreading/deletion, computed fields, multiple assignment (D8), self-tail recursion, remaining union coercions and source re-exports. Extend dot calls to imported extensions and function-valued fields with ambiguity checks. Verify tab continuation and binder ordering with concrete failures.
 - [ ] Resolve remaining type-expression syntax (D26), refutable bindings, nested patterns, optional matching and newtypes (D4/D14). Keep the active v1 callback target noncapturing.
 - [ ] Port useful [examples](examples/README.md) and [library modules](stdlib/README.md).
 
