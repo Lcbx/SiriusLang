@@ -196,6 +196,12 @@ def main() -> i64
 		return 75
 	if optional_format_error(optional_float.table, optional_bool.id, optional_floating_format) != "main: slot type mismatch" or optional_format_error(optional_float.table, optional_float.id, optional_boolean_format) != "main: slot type mismatch"
 		return 76
+	let optional_string = Types.intern_optional(optional_float.table, Types.TYPE_STRING)
+	let optional_string_format = IR.OptionalTextFormat()
+	if optional_format_error(optional_string.table, optional_string.id, optional_string_format) != ""
+		return 104
+	if optional_format_error(optional_string.table, optional_bool.id, optional_string_format) != "main: slot type mismatch" or optional_format_error(optional_string.table, optional_string.id, optional_boolean_format) != "main: slot type mismatch"
+		return 105
 	# Variadic concat validates each operand, including repeated slots.
 	if not check([IR.StringConstant(0, "x"), IR.StringConcatMany(0, [0, 0, 0]), IR.StringLength(1, 0), IR.Return(1)], 2, "")
 		return 100

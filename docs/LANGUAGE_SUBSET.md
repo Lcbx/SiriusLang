@@ -26,7 +26,7 @@ Strings have byte length and retain embedded NULs. Single or double quotes suppo
 | `text.starts_with(prefix)`, `text.ends_with(suffix)` | Prefix or suffix test, including empty strings. |
 | `separator.join(strings)` | Join an `Array[string]`. Empty input produces an empty string. |
 
-`str` formats scalars and `Optional[i64]`, `Optional[bool]`, `Optional[f64]` as `Some(value)` or `None`. General aggregate formatting is pending. Both quote styles support interpolation such as `f"value = ${x}"`. Expressions evaluate once, left to right, using `str`. `\${` escapes the marker. Unescaped `${` in an ordinary string is literal and warns. Put `--warnings-as-errors` before other flags to reject it.
+`str` formats scalars and `Optional[i64]`, `Optional[bool]`, `Optional[f64]`, `Optional[string]` as `Some(value)` or `None`. An embedded string is enclosed in double quotes; `"` and `\` are backslash-escaped, and bytes below 0x20 or at or above 0x7f are written as lowercase `\xhh`. This byte-based representation also handles embedded NUL and invalid UTF-8. `str(string)` itself returns the string unchanged. General aggregate formatting is pending. Both quote styles support interpolation such as `f"value = ${x}"`. Expressions evaluate once, left to right, using `str`. `\${` escapes the marker. Unescaped `${` in an ordinary string is literal and warns. Put `--warnings-as-errors` before other flags to reject it.
 
 ## Scalar floating point
 

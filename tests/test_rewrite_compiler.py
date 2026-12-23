@@ -247,7 +247,7 @@ def main() -> None:
 			'print("x".slice(0, 1, 2))\n\treturn 0', 'print("x".ends_with())\n\treturn 0',
 			'print("x".starts_with("x", "y"))\n\treturn 0', 'print("x".unknown("x"))\n\treturn 0']
 		invalid += ['print(str())\n\treturn 0', 'print(str(1, 2))\n\treturn 0',
-			'print(str(string?("x")))\n\treturn 0', 'print(f"${Optional[i64]?(i64?(1))}")\n\treturn 0',
+			'print(f"${Optional[i64]?(i64?(1))}")\n\treturn 0',
 			'eprint()\n\treturn 0', 'eprint(1, 2)\n\treturn 0']
 		io_cases = [
 			('eprint(42)\n\teprint(-9223372036854775807 - 1)\n\teprint(true)\n\teprint(false)\n\teprint("é\\0x")\n\tprint("ok")\n\treturn 0', b'ok\n', '42\n-9223372036854775808\ntrue\nfalse\né\0x\n'.encode()),

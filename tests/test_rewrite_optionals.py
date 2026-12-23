@@ -14,6 +14,13 @@ MODULES = REWRITE_MODULES
 
 
 VALID = [
+    ('format dictionary optional strings', '''
+def main() -> i64
+    let d = Dict[string, string]().insert("x", "found")
+    print(str(d.get("x")))
+    print(str(d.get("missing")))
+    return 0
+''', b'Some("found")\nNone\n'),
     ('explicit scalar optional construction', '''
 def main() -> i64
     let a = i64?(0)
@@ -394,7 +401,6 @@ INVALID = [
     'def main() -> i64\n    let d = Dict[string, string]()\n    print(d.get("x") or 1)\n    return 0\n',
     'def main() -> i64\n    let d = Dict[string, string]()\n    let result = d.get("x")!\n    return result\n',
     'def main() -> i64\n    let d = Dict[string, string]()\n    let v: Optional[string] = d.get("x")\n    print(v)\n    return 0\n',
-    'def main() -> i64\n    let d = Dict[string, string]()\n    print(str(d.get("x")))\n    return 0\n',
     'def main() -> i64\n    let d = Dict[string, i64]()\n    let values: Array[Optional[bool]] = [d.get("x")]\n    return 0\n',
 ]
 TRAPS = [

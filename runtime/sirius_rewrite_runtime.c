@@ -1894,6 +1894,42 @@ bool s_string_ends_with(const S_String *s,const S_String *p) {
 }
 enum { S_SCALAR_FORMAT_CAPACITY = 64 };
 
+S_String *s_string_from_some_string(const S_String *value) {
+    static const char digits[] = "0123456789abcdef";
+    const size_t limit = SIZE_MAX - sizeof(S_String) - 1;
+    size_t length = 8; /* Some(\"\") */
+    for (size_t i = 0; i < value->length; ++i) {
+        unsigned char byte = (unsigned char)value->data[i];
+        size_t width = byte == '"' || byte == '\\' ? 2 :
+            byte < 32 || byte >= 127 ? 4 : 1;
+        if (width > limit - length) s_panic("string too long");
+        length += width;
+    }
+    OWN(s_ownership.string_new++);
+    S_String *result = s_alloc(1, sizeof(*result) + length + 1);
+    char *data = s_string_init(result, length);
+    memcpy(data, "Some(\"", 6);
+    size_t offset = 6;
+    for (size_t i = 0; i < value->length; ++i) {
+        unsigned char byte = (unsigned char)value->data[i];
+        if (byte == '"' || byte == '\\') {
+            data[offset++] = '\\';
+            data[offset++] = (char)byte;
+        } else if (byte < 32 || byte >= 127) {
+            data[offset++] = '\\';
+            data[offset++] = 'x';
+            data[offset++] = digits[byte >> 4];
+            data[offset++] = digits[byte & 15];
+        } else {
+            data[offset++] = (char)byte;
+        }
+    }
+    data[offset++] = '"';
+    data[offset++] = ')';
+    data[offset] = '\0';
+    return result;
+}
+
 static S_String *s_string_from_some(const char *text, size_t length) {
     char wrapped[S_SCALAR_FORMAT_CAPACITY + sizeof "Some()" - 1] = "Some(";
     const size_t prefix = sizeof "Some(" - 1;

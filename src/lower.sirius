@@ -1220,6 +1220,8 @@ def lower_function(checked: Semantic.Checked, function_id: i64, function_base: i
 					var format: IR.FormatType = IR.PlainFormat(scalar)
 					if payload != Types.NO_TYPE
 						format = IR.FormatType.OptionalFormat(IR.OptionalFormat(scalar))
+						if payload == Types.TYPE_STRING
+							format = IR.FormatType.OptionalTextFormat(IR.OptionalTextFormat())
 					instructions .= append(IR.StringFormat(i, node.left, format))
 			Parser.RangeBinding
 				instructions .= append(IR.Copy(i, node.left))

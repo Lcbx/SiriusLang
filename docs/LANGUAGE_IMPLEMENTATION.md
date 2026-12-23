@@ -815,6 +815,8 @@ Values use preorder nodes with subtree sizes, lengths and active tags. Canonical
 
 The interpreter decodes rounded binary64 MIR constants, uses the same checked arithmetic and validates broadcast shapes before computing cells. Capacity limits model the host C ABI. Allocation, physical layouts, native buffer uniqueness and ARC are outside this model. Native/interpreter differential tests share MIR transformations and verify execution and emission. [Command limits and supported operations](LANGUAGE_SUBSET.md#reference-mir-interpretation)
 
+Optional string formatting is a distinct typed `StringFormat` case: verification requires an `Optional[string]` input. It borrows that input and produces an owned string. Native emission calls the runtime's length-aware byte formatter; the interpreter implements the same escaping over byte values. Both handle absent values without reading the inactive payload.
+
 #### 13.3 MIR execution modes (design target)
 
 Typed MIR shares Sirius value semantics across native C11 output, unrestricted compile-time interpretation, saved-MIR runtime interpretation, and eventual mixed native and interpreted calls. Compile-time evaluation is pure by default; effects (I/O where the host supports it) require an explicit per-package opt-in (accepted, D28), because effectful compile-time code can make builds non-deterministic and its results unfingerprintable. Arbitrary native C is not an interpreter operation. The syntax and staging of explicit compile-time execution are unresolved.

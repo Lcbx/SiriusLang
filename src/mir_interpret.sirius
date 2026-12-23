@@ -83,6 +83,25 @@ def format_scalar(format: IR.ScalarFormat, scalar: Scalar) -> string
 		IR.Floating
 			return str(scalar.floating)
 
+# Escape bytes, including non-ASCII, so even text read from a file with
+# malformed UTF-8 has a deterministic and unambiguous representation.
+def format_optional_text(text: string) -> string
+	let digits = "0123456789abcdef"
+	let printable = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+	var parts = ["Some(\""]
+	for i in 0..len(text)
+		let byte = text.byte_at(i) or 0
+		if byte == 34 or byte == 92
+			parts .= append("\\" + printable.slice(byte - 32, byte - 31))
+		elif byte < 32 or byte >= 127
+			let high = byte / 16
+			let low = byte % 16
+			parts .= append("\\x" + digits.slice(high, high + 1) + digits.slice(low, low + 1))
+		else
+			parts .= append(printable.slice(byte - 32, byte - 31))
+	parts .= append("\")")
+	return "".join(parts)
+
 def node(value: Value, index: i64) -> Node
 	return value.nodes[!value.start + index]
 
@@ -862,6 +881,12 @@ def interpret_function(module: IR.Module, id: i64, arguments: Array[Value], prog
 						let item = slots[!input]
 						if optional_present(item)
 							text = "Some(" + format_scalar(payload, node(tagged_payload(item), 0).scalar) + ")"
+						else
+							text = "None"
+					IR.OptionalTextFormat
+						let item = slots[!input]
+						if optional_present(item)
+							text = format_optional_text(node(tagged_payload(item), 0).scalar.text)
 						else
 							text = "None"
 				value = scalar_value(Scalar(0, 0.0, text))

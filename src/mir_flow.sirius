@@ -629,6 +629,8 @@ export def decode_body(program: IR.Program, types: Array[i64], parameters: Array
 						expected_first = IR.scalar_format_type(scalar)
 					IR.OptionalFormat(payload)
 						expected_first = Types.find_optional(table, IR.scalar_format_type(payload))
+					IR.OptionalTextFormat
+						expected_first = Types.find_optional(table, Types.TYPE_STRING)
 			(IR.StringByteAt | IR.StringFind)(target, left, right)
 				if not Types.in_bounds(left, program.slots) or not Types.in_bounds(right, program.slots)
 					return invalid_flow("undefined input slot")

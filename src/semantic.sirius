@@ -2517,8 +2517,8 @@ def check_bodies(parsed: Parser.State, initial_table: Types.TypeTable, declarati
 					error = "str(aggregate) is not yet supported"
 				elif Types.is_optional(type_table, source)
 					let payload = Types.optional_payload(type_table, source)
-					if payload != Types.TYPE_I64 and payload != Types.TYPE_BOOL and payload != Types.TYPE_F64
-						error = "str(Optional[T]) is currently supported only for i64, bool and f64"
+					if payload != Types.TYPE_I64 and payload != Types.TYPE_BOOL and payload != Types.TYPE_F64 and payload != Types.TYPE_STRING
+						error = "str(Optional[T]) is currently supported only for i64, bool, f64 and string"
 			Parser.Add
 				let left = types[!node.left - node_base]
 				let right = types[!node.right - node_base]

@@ -2127,6 +2127,8 @@ def emit_function(function: IR.Function, id: i64, table: Types.TypeTable, functi
 					IR.OptionalFormat(payload)
 						let present = scalar_format_expression(payload, value + ".value", true)
 						expression = f"(${value}.has_value ? ${present} : s_string_from_utf8(\"None\"))"
+					IR.OptionalTextFormat
+						expression = f"(${value}.has_value ? s_string_from_some_string(${value}.value) : s_string_from_utf8(\"None\"))"
 				lines .= append(store_named("store_string", names[!dst], expression, initialize))
 			IR.Output(input, type, stderr)
 				lines .= append(output(names[!input], type, stderr))

@@ -98,7 +98,9 @@ export rec PlainFormat(scalar: ScalarFormat)
 
 export rec OptionalFormat(payload: ScalarFormat)
 
-export let FormatType = PlainFormat | OptionalFormat
+export rec OptionalTextFormat()
+
+export let FormatType = PlainFormat | OptionalFormat | OptionalTextFormat
 
 export def scalar_format_type(format: ScalarFormat) -> i64
 	match format
