@@ -24,6 +24,8 @@ python tools/generate_bootstrap.py --audit-compiler --check
 
 The runner requires assertions. `--compiler` or `SIRIUS_COMPILER` selects the executable for normal fixture and driver compilation. `SIRIUS_REWRITE_COMPILER` is a historical fallback. Override drivers are cached per test process. Bootstrap tests always build their own generations.
 
+Shared compiler, runtime and specialized test-driver artifacts are content-addressed, including their toolchain, sources and build flags. Concurrent requests for the same missing artifact coordinate with a per-key operating-system lock; different keys can build independently. A failed or terminated builder releases its lock, and only completed artifacts are published. Lock files remain in the cache so that waiters always lock the same file. Do not clear the cache with `--rebuild` while other test processes are using it. Changes to the shared build helper invalidate cached artifacts once.
+
 Compiler-process ARC auditing builds generations with `SIRIUS_ARC_AUDIT`. To test an existing audited binary, use `--audit-compiler --compiler PATH` or set `SIRIUS_COMPILER` and `SIRIUS_COMPILER_AUDIT=1` for a standalone suite. The harness requires a clean marker even on diagnostic and usage exits. Interpreted runs may return any platform process exit status. [Suite selection](TESTING.md)
 
 For an optimized audited host, build it first and pass it to the runner:

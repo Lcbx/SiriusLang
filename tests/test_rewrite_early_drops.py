@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Default backward liveness: native results, ARC, CoW and peak live buffers."""
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -10,7 +9,7 @@ from test_support import run_command, build_runtime
 from benchmark_rewrite_ownership import parse_profile
 from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
-from rewrite_paths import ENTRY, MODULES, DRIVERS, RUNTIME_C, compile_rewrite_c
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
 
 
 def run(command):
@@ -38,7 +37,8 @@ def compare(compiler, cc, root, source, expected, audited, profiled):
 
 def main():
     cc = require_cc()
-    compiler = BuildCache(cc).rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    cache = BuildCache(cc)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
     with tempfile.TemporaryDirectory(prefix='rewrite-early-drops-') as tmp:
         root = Path(tmp)
         audited, profiled = root / 'audit.o', root / 'profile.o'
@@ -72,13 +72,8 @@ def main():
         print(f'PASS independent allocation: peak buffers {peak_before} -> {peak_after}, all 27 counters unchanged')
         # Hand-built typed MIR: check exact insertion sites, repeated operand
         # deduplication, a loop-carried bit-63 slot, and a consumed input.
-        for path in MODULES:
-            shutil.copyfile(path, root / path.name)
-        shutil.copyfile(DRIVERS / 'early_drops_ir.sirius', root / 'Main.sirius')
-        driver_c = root / 'driver.c'
-        driver = executable_path(root / 'driver')
-        run([compiler, '--compile-modules', root, 'Main', driver_c])
-        compile_rewrite_c(cc, driver_c, driver, RUNTIME_C)
+        driver = cache.rewrite_driver('specialized-test', DRIVERS / 'early_drops_ir.sirius',
+                                      extra_modules=MODULES, translation_timeout=240)
         direct_c = root / 'direct.c'
         run([driver, direct_c])
         program = executable_path(root / 'direct')
@@ -89,9 +84,8 @@ def main():
         # A second typed MIR driver checks precise DupInit/MoveInit counts,
         # including a source live on one branch, a loop-carried source, and
         # explicit Drop. Audit both C variants, then compare their ARC counts.
-        shutil.copyfile(DRIVERS / 'last_use_transfers_ir.sirius', root / 'Main.sirius')
-        run([compiler, '--compile-modules', root, 'Main', driver_c])
-        compile_rewrite_c(cc, driver_c, driver, RUNTIME_C)
+        driver = cache.rewrite_driver('specialized-test', DRIVERS / 'last_use_transfers_ir.sirius',
+                                      extra_modules=MODULES, translation_timeout=240)
         normal_c, early_c = root / 'normal.c', root / 'early.c'
         run([driver, normal_c, early_c])
         expected = b'2\n1\n1\n2\n0\n2\nbranch\nbranch\nloop\nloop\nexplicit\naggregate\n'
@@ -144,9 +138,8 @@ def main() -> i64
         print('PASS short-circuit skip edge releases alias; both boolean paths preserved')
         # A backedge to original instruction zero must bypass the entry-only
         # parameter drop. Its taken loop-exit edge releases the live parameter.
-        shutil.copyfile(DRIVERS / 'edge_drops_ir.sirius', root / 'Main.sirius')
-        run([compiler, '--compile-modules', root, 'Main', driver_c])
-        compile_rewrite_c(cc, driver_c, driver, RUNTIME_C)
+        driver = cache.rewrite_driver('specialized-test', DRIVERS / 'edge_drops_ir.sirius',
+                                      extra_modules=MODULES, translation_timeout=240)
         run([driver, direct_c])
         compile_rewrite_c(cc, direct_c, program, audited)
         result = run([program])

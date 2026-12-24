@@ -6,6 +6,7 @@ import subprocess
 import struct
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
@@ -119,34 +120,156 @@ def test_selection(root, cc):
     # The override is chosen for every driver, not just the CLI program. Stub
     # C compilation to verify selection/staging without needing a second seed.
     calls = []
-    dummy_runtime = root / 'runtime.o'
+    links = []
+    dummy_runtime = root / 'plain' / 'runtime.o'
+    audit_runtime = root / 'audit' / 'runtime.o'
 
-    def translate(command):
-        calls.append(command)
+    def translate(command, *, timeout=None):
+        calls.append((command, timeout))
         Path(command[-1]).write_bytes(b'fresh generated C')
 
     def link(_cc, generated, output, _runtime, **kwargs):
         assert generated.read_bytes() == b'fresh generated C'
+        links.append(kwargs['extra_flags'])
         output.write_bytes(b'driver')
 
     with patch.dict(os.environ, {'SIRIUS_COMPILER': python,
                                  'SIRIUS_REWRITE_COMPILER': 'nonexistent-old-override'}), \
          patch.object(cache, 'rewrite_compiler', side_effect=AssertionError('built default compiler')), \
-         patch.object(cache, 'runtime', return_value=dummy_runtime), \
+         patch.object(cache, 'runtime', side_effect=lambda flags: audit_runtime if flags else dummy_runtime) as runtime, \
          patch('build_support.link_flags', return_value=()), \
          patch('build_support.execute', side_effect=translate), \
          patch('build_support.compile_c', side_effect=link):
         chosen = compiler_override()
         assert chosen == Path(python)
         assert cache.rewrite_driver('tooling-main', ENTRY, extra_modules=MODULES) == chosen
-        driver = cache.rewrite_driver('tooling-verifier', DRIVERS / 'ir_test_driver.sirius', extra_modules=MODULES)
+        driver = cache.rewrite_driver('tooling-verifier', DRIVERS / 'ir_test_driver.sirius',
+                                      extra_modules=MODULES, translation_timeout=90)
         assert driver.read_bytes() == b'driver'
-        assert len(calls) == 1 and Path(calls[0][0]) == chosen and calls[0][1] == '--compile-modules'
+        assert len(calls) == 1 and Path(calls[0][0][0]) == chosen and calls[0][0][1] == '--compile-modules'
+        assert calls[0][1] == 90
         assert '.build' not in driver.parts  # no persistent override driver cache
+        variant = cache.rewrite_driver('tooling-verifier', DRIVERS / 'ir_test_driver.sirius',
+                                       extra_modules=MODULES, extra_flags=('-DTEST_VARIANT',))
+        assert variant != driver and len(calls) == 2
+        assert cache.rewrite_driver('tooling-verifier', DRIVERS / 'ir_test_driver.sirius',
+                                    extra_modules=MODULES, extra_flags=('-DTEST_VARIANT',)) == variant
+        assert len(calls) == 2 and links == [(), ('-DTEST_VARIANT',)]
+        audited_driver = cache.rewrite_driver('tooling-verifier', DRIVERS / 'ir_test_driver.sirius',
+                                              extra_modules=MODULES, runtime_flags=('-DTEST_AUDIT',))
+        assert audited_driver not in (driver, variant) and len(calls) == 3
+        assert runtime.call_args.args == (('-DTEST_AUDIT',),)
         rejects(ValueError, lambda: cache.rewrite_driver('tooling-duplicate',
                 DRIVERS / 'ir_test_driver.sirius', extra_modules=(MODULES[0], MODULES[0])), 'Duplicate')
     with patch.dict(os.environ, {'SIRIUS_COMPILER': '', 'SIRIUS_REWRITE_COMPILER': python}):
         assert compiler_override() == Path(python)
+
+
+def test_cache_coordination(root):
+    worker = root / 'cache_worker.py'
+    worker.write_text('''
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import build_support
+build_support.link_flags = lambda cc: ()
+root, key, name = Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+cache = object.__new__(build_support.BuildCache)
+cache.cc, cache.toolchain = 'fake', 'test-toolchain'
+(root / (name + '.ready')).touch()
+def build(output, folder):
+    (root / (name + '.entered')).touch()
+    output.write_bytes(b'partial')
+    while not (root / 'release').exists():
+        time.sleep(0.02)
+    output.write_bytes(b'complete')
+artifact = cache._artifact('test', (key.encode(),), 'artifact', build, cache_dir=root / 'cache')
+assert artifact.read_bytes() == b'complete'
+''', encoding='utf-8')
+
+    def wait_for(predicate):
+        deadline = time.monotonic() + 30
+        while not predicate():
+            if time.monotonic() >= deadline:
+                raise AssertionError('Timed out waiting for cache workers')
+            time.sleep(0.02)
+
+    def start(key, name):
+        return subprocess.Popen([sys.executable, str(worker), str(ROOT / 'tools'), str(root), key, name],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    workers = []
+    try:
+        workers = [start('same', name) for name in ('one', 'two', 'three')]
+        workers.append(start('different', 'other'))
+        wait_for(lambda: all((root / (name + '.ready')).exists() for name in ('one', 'two', 'three', 'other')))
+        wait_for(lambda: (root / 'other.entered').exists() and
+                 any((root / (name + '.entered')).exists() for name in ('one', 'two', 'three')))
+        # Neither in-progress result is visible in the content-addressed folders.
+        assert not list((root / 'cache').rglob('artifact')) or all(
+            'building-' in str(path) for path in (root / 'cache').rglob('artifact'))
+        (root / 'release').touch()
+        for process in workers:
+            stdout, stderr = process.communicate(timeout=30)
+            assert process.returncode == 0, (stdout, stderr)
+        assert sum((root / (name + '.entered')).exists() for name in ('one', 'two', 'three')) == 1
+        (root / 'release').unlink()
+        crashed = start('crash', 'crashed')
+        workers.append(crashed)
+        wait_for(lambda: (root / 'crashed.entered').exists())
+        crashed.terminate()
+        crashed.communicate(timeout=30)
+        retry = start('crash', 'retry')
+        workers.append(retry)
+        wait_for(lambda: (root / 'retry.entered').exists())
+        (root / 'release').touch()
+        stdout, stderr = retry.communicate(timeout=30)
+        assert retry.returncode == 0, (stdout, stderr)
+    finally:
+        for process in workers:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    print('PASS cache coordination: one build per key, independent keys and recovery after termination')
+
+
+def test_driver_translation_timeout(root):
+    worker = root / 'timeout_worker.py'
+    source = root / 'timeout_driver.sirius'
+    source.write_text('driver', encoding='utf-8')
+    worker.write_text('''
+import subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import build_support
+root, mode = Path(sys.argv[2]), sys.argv[3]
+build_support.compiler_override = lambda: Path(sys.executable)
+build_support.override_cache_dir = lambda: root / 'timeout-cache'
+build_support.link_flags = lambda cc: ()
+def translate(command, **kwargs):
+    if mode == 'hang':
+        return subprocess.run([sys.executable, '-c', 'import time; time.sleep(20)'], **kwargs)
+    Path(command[-1]).write_bytes(b'generated')
+    return subprocess.CompletedProcess(command, 0, '', '')
+def link(cc, source, output, runtime, **kwargs):
+    output.write_bytes(b'complete')
+build_support.run_command = translate
+build_support.compile_c = link
+cache = object.__new__(build_support.BuildCache)
+cache.cc, cache.toolchain = 'fake', 'test-toolchain'
+cache.runtime = lambda flags: root / 'runtime' / 'runtime.o'
+try:
+    artifact = cache.rewrite_driver('timeout', root / 'timeout_driver.sirius', translation_timeout=0.2)
+except subprocess.TimeoutExpired:
+    assert mode == 'hang'
+else:
+    assert mode == 'retry' and artifact.read_bytes() == b'complete'
+''', encoding='utf-8')
+    for mode in ('hang', 'retry'):
+        result = subprocess.run([sys.executable, str(worker), str(ROOT / 'tools'), str(root), mode],
+                                capture_output=True, timeout=15)
+        assert result.returncode == 0, (mode, result.stdout, result.stderr)
+    print('PASS driver translation timeout: timed-out build releases lock and retry succeeds')
 
 
 
@@ -296,6 +419,8 @@ def main():
         test_windows_stack_probe(root)
         test_goldens(root)
         test_selection(root, cc)
+        test_cache_coordination(root)
+        test_driver_translation_timeout(root)
         cache = BuildCache(cc)
         optimized = BuildCache(cc, optimize=True)
         optimized_audit = BuildCache(cc, optimize=True, audit_compiler=True)

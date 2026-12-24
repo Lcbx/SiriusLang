@@ -6,6 +6,8 @@ The compiler seed, runtime object and compiled Sirius test drivers are stored in
 """
 import argparse
 import atexit
+from contextlib import contextmanager
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Callable
 
 from project_paths import ROOT, executable_path, normalize_newlines
@@ -162,8 +165,8 @@ def run_command(command, **kwargs):
 	return result
 
 
-def execute(command: list[str]) -> subprocess.CompletedProcess[str]:
-	result = run_command(command, capture_output=True, text=True, encoding='utf-8', errors='replace')
+def execute(command: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+	result = run_command(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
 	if result.returncode:
 		status = f'{result.returncode} (0x{result.returncode & 0xffffffff:08X})'
 		raise RuntimeError(f'Exit code {status}: {" ".join(map(str, command))}\n{result.stdout}{result.stderr}')
@@ -178,6 +181,35 @@ def override_cache_dir() -> Path:
 		_override_cache = tempfile.TemporaryDirectory(prefix='sirius-override-drivers-')
 		atexit.register(_override_cache.cleanup)
 	return Path(_override_cache.name)
+
+
+@contextmanager
+def artifact_lock(path: Path):
+	"""Hold an OS-released, per-key lock across processes, including on failure."""
+	with path.open('a+b') as handle:
+		if sys.platform == 'win32':
+			import msvcrt
+			while True:
+				try:
+					handle.seek(0)
+					msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+					break
+				except OSError as error:
+					if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+						raise
+					time.sleep(0.05)
+			try:
+				yield
+			finally:
+				handle.seek(0)
+				msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+		else:
+			import fcntl
+			fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+			try:
+				yield
+			finally:
+				fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class BuildCache:
@@ -204,18 +236,21 @@ class BuildCache:
 		if artifact.is_file():
 			return artifact
 		folder.parent.mkdir(parents=True, exist_ok=True)
-		with tempfile.TemporaryDirectory(prefix='building-', dir=folder.parent) as tmp:
-			staging = Path(tmp) / 'result'
-			staging.mkdir()
-			build(staging / filename, staging)
-			if not (staging / filename).is_file():
-				raise RuntimeError(f'Build produced no artifact: {filename}')
-			try:
-				staging.rename(folder)
-			except OSError:
-				# Another test runner may have published the same artifact first.
-				if not artifact.is_file():
-					raise
+		with artifact_lock(folder.parent / (folder.name + '.lock')):
+			if artifact.is_file():
+				return artifact
+			with tempfile.TemporaryDirectory(prefix='building-', dir=folder.parent) as tmp:
+				staging = Path(tmp) / 'result'
+				staging.mkdir()
+				build(staging / filename, staging)
+				if not (staging / filename).is_file():
+					raise RuntimeError(f'Build produced no artifact: {filename}')
+				try:
+					staging.rename(folder)
+				except OSError:
+					# An older runner without locks may have published first.
+					if not artifact.is_file():
+						raise
 		return artifact
 
 	def _headers(self, directory: Path = ROOT / 'runtime') -> tuple[bytes, ...]:
@@ -254,20 +289,22 @@ class BuildCache:
 			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime', extra_flags=self.compiler_flags)
 		return register_compiler(self._artifact('rewrite-compiler', inputs, executable_path(Path('program')).name, build), audited=self.audit_compiler)
 
-	def rewrite_driver(self, category: str, source: Path, *, extra_modules: tuple[Path, ...] = ()) -> Path:
+	def rewrite_driver(self, category: str, source: Path, *, extra_modules: tuple[Path, ...] = (),
+		runtime_flags: tuple[str, ...] = (), extra_flags: tuple[str, ...] = (),
+		translation_timeout: float | None = None) -> Path:
 		"""Build a rewrite test entry using current rewrite code and runtime only."""
 		override = compiler_override()
 		compiler = override or self.rewrite_compiler()
-		if source.resolve() == (ROOT / 'src/main.sirius').resolve():
+		if source.resolve() == (ROOT / 'src/main.sirius').resolve() and not runtime_flags and not extra_flags:
 			return compiler
 		names = ['main.sirius', *(path.name.casefold() for path in extra_modules)]
 		if len(names) != len(set(names)):
 			raise ValueError(f'Duplicate staged module names: {names}')
-		runtime = self.runtime()
+		runtime = self.runtime(runtime_flags)
 		compiler_key = (str(compiler).encode() + b'\0' + hashlib.sha256(compiler.read_bytes()).digest()
 			if override else compiler.parent.name.encode())
 		inputs = (source.name.encode(), source.read_bytes(), compiler_key,
-			runtime.parent.name.encode(),
+			runtime.parent.name.encode(), repr(extra_flags).encode(),
 			*(path.name.encode() + b'\0' + path.read_bytes() for path in extra_modules))
 		def build(output: Path, folder: Path) -> None:
 			root = folder / 'modules'
@@ -276,8 +313,8 @@ class BuildCache:
 				shutil.copyfile(module, root / module.name)
 			shutil.copyfile(source, root / 'Main.sirius')
 			generated = folder / 'generated.c'
-			execute([str(compiler), '--compile-modules', str(root), 'Main', str(generated)])
-			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime')
+			execute([str(compiler), '--compile-modules', str(root), 'Main', str(generated)], timeout=translation_timeout)
+			compile_c(self.cc, generated, output, runtime, runtime_dir=ROOT / 'runtime', extra_flags=extra_flags)
 		return self._artifact('rewrite-driver-' + category, inputs, executable_path(Path('program')).name, build,
 			cache_dir=override_cache_dir() if override else BUILD)
 
