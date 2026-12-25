@@ -2,46 +2,95 @@
 
 See the [design](docs/LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBSET.md) and [implementation](docs/LANGUAGE_IMPLEMENTATION.md) for semantics and current behavior.
 
+## Prioritized roadmap
+
+The order below guides task selection. Detailed plans and remaining work follow; correctness gates apply throughout. Verify current behavior before starting a task, and keep the design and supported subset aligned with accepted decisions and implementation.
+
+### Decide or fix now (1–6)
+
+- [ ] **1. Per-module C emission and caching.** Stabilize emitted names and cache one C file per module. Decide where `inline C` belongs, preserving its once-per-module semantics. Test incremental builds against clean builds (D29–D32).
+- [ ] **2. Source locations and diagnostics.** Carry file, line and column through AST and MIR; report both definition and use sites for generic errors. Reuse the locations for interpreter diagnostics (C1).
+- [ ] **3. Integer division.** Make `/` and `//` match D7 (float-only `/`, floor integer `//`, matching `%`), or explicitly revise the design. Cover negative operands, zero and overflow traps in native and interpreted execution.
+- [ ] **4. Impure calls.** Settle the proposed rules: bare statements only for impure functions returning `{}`, explicit `impure` on exports, and no impure `Fn` values. Specify the treatment of existing builtins and externals; complete effect plumbing (M1).
+- [ ] **5. Refutable bindings and file-write results.** Choose the binding syntax (D4/D14) and `bool` versus `Result` for file writes. Align the I/O migration with the decision.
+- [ ] **6. Incremental facts and interfaces.** Record that cross-function facts flow from callee to caller (including recursive cycles), and include purity in the interface hash alongside existing D31 interface facts. Bodies that dependents may specialize or inline (generics and operator overloads) are part of the interface too. Define invalidation before relying on cached resolutions.
+
+### Make it pleasant and safe (7–10)
+
+- [ ] **7. License.** Choose and add the project license.
+- [ ] **8. Standard library boundary.** Assess which compiler builtins and runtime operations can move to ordinary Sirius or library C without losing semantics, diagnostics or measured performance.
+- [ ] **9. Basic gaps.** Add math externals, printing of arrays and records, and a stack overflow error; preserve existing formatting and trap contracts. Math externals are native-only until item 11.
+- [ ] **10. Independent random testing.** Generate valid and invalid programs or operations and check them against an independent semantic model. Native/interpreter differential tests alone cannot detect shared MIR transformation errors.
+
+### Shrink the core and iterate faster (11–18)
+
+- [ ] **11. String ABI and native calls from the interpreter.** Define the string ABI. Enable calls from the interpreter to externals in compiled modules and libraries via explicit ABI adapters, with correct ownership and effect ordering. Raise or replace the current 128-frame and 1,000,000-step-per-call limits (see C1 for configurable budgets). Decide compile-time permissions separately in C0.
+- [ ] **12. Library file I/O.** Move file operations to the standard library, following the [I/O migration plan](#standard-library-io-migration-d33), after items 4, 5 and 11. Keep the built-in operations until interpreted programs can reach the library externals. Preserve self-hosting.
+- [ ] **13. Numeric types.** Add `f32` and `u8`, with explicit layout, conversion and arithmetic contracts, contextual numeric literals and native/interpreter parity. Then add `Array[u8]` file reads and writes for binary data.
+- [ ] **14. Incremental checking.** Skip re-checking unchanged modules when their dependency interfaces and other relevant build inputs are unchanged. Reuse only valid facts under the rules from items 1 and 6.
+- [ ] **15. Version-tagged library bundles.** Ship generated C, interface metadata, the AST of exported generics and reachable declarations, and any overload bodies that dependents may inline. Define compatibility, dependency tracking and registration (D29–D32). Precompiled concrete implementations may accelerate interpretation, but new generic instantiations (including library `Dict`) still need specialization and interpretation from AST or MIR.
+- [ ] **16. Specialization limits.** Raise or remove the current 128-instance limits for generic result resolution and reachable specialization; retain useful resource-exhaustion diagnostics. Measure on the compiler and library `Dict` workloads.
+- [ ] **17. Library `Dict` prerequisites.** Implement the accepted newtype and overload design (6.3–6.5, D14/D28), preserving content equality and snapshot iteration.
+  - [ ] Generic records and explicit generic `newtype` declarations with nominal identity, private fields and home-module field access; preserve structural identity of singleton unions.
+  - [ ] Implement pure, explicitly typed, type-bound overloads for the fixed operator set and `len`/`str`, with automatic type-home visibility, overlap checks, contextual literals and static resolution. Handle structural fallbacks, derived comparisons and recursive custom equality/formatting. Test invalid ownership, signatures, overlap and ambiguity, imports and re-exports, and native/interpreter parity.
+  - [ ] Implement checked indexing overloads and functional nested write-back, evaluating paths once and preserving snapshots and trap order: plain writes evaluate the right-hand side before the final checked write, while compound writes read the selected value before the right-hand side. Test missing keys and out-of-bounds indices with effectful or trapping right-hand sides. Plain indexing and optional writes remain outside the overload set.
+  - [ ] Move-based field and element write-back (`o.d = f(o.d)`, `rows[!i] = f(rows[!i])`) when uniquely owned. It copies today, so loops over it are quadratic. Exit: nested writes scale linearly.
+  - [ ] Design the snapshot iteration protocol and structural hashing/key-equivalence API and boundary. Enforce transitive key ineligibility for custom equality, with NaN and signed-zero normalization and consistent hashes.
+  - [ ] Dot calls to imported functions, `{k: v}` literals, `Dict[K,V]()` and prelude availability (D24).
+- [ ] **18. Migrate `Dict` to the library.** Support `d[!k] = v` with functional write-back. Start with key, value and index arrays; raw buffers are not required. Use a newtype with custom content equality independent of insertion order. Preserve existing key equivalence, CoW and iteration semantics. Benchmark compiler time and memory before and after the migration, because the compiler itself uses `Dict`, and keep nested writes linear.
+
+### Later (19–23)
+
+- [ ] **19. Copy diagnostics and string accumulation.** Add copy warnings (D19/D20) and fix quadratic string `+=`; measure copying, allocation and runtime before and after.
+- [ ] **20. Compile-time execution.** Follow the [compile-time execution plan](#compile-time-execution-plan-d28) after settling caching, library bundle and native external-call implications.
+- [ ] **21. Concurrency.** Follow the [concurrency implementation plan](#concurrency-implementation-plan-d5-d34-d35) after item 4; retain the sequential reference semantics and effect ordering.
+- [ ] **22. Library numeric performance.** Let fusion see through record and newtype field operands, and inline non-recursive operator overloads before fusion, preserving trap order; today neither field operands nor wrapper calls fuse. Verify a wrapped-array expression produces one kernel. Then define a borrowed array view ABI (D33) and measure library SIMD kernels against portable C11 auto-vectorization; assess SIMDe where useful.
+- [ ] **23. IntFlags.** Add a library implementation over `|` and `&` overloads after item 17.
+
+### Side track, any time (24)
+
+- [ ] **24. Tree-sitter.** Add grammar support and tests against representative Sirius syntax.
+
 ## Correctness and promotion gates
 
 - [ ] Extend independent borrowed-lifetime verification where concrete counterexamples identify uncovered owner overwrites, consumes, CFG joins or transitive loan chains.
 - [ ] Keep combined scope/last-use cleanup experimental pending independent correctness and performance checks. Verify remaining scope-edge resets before considering scratch allocation. Preserve sparse initialization and independent ARC, loan, occupancy and MSan checks.
 
-## Language conformance
+## Additional language conformance
 
-- [ ] Extend `Dict` to structural hashable keys and eventually safe library buffers. Preserve content equality and snapshot iteration. Defer `OrderedDict` until concrete use cases and equality/API decisions (D23).
-- [ ] Enforce valid UTF-8 at input and construction boundaries and extend `str` to supported values (D22).
-- [ ] Implement computed record fields, multiple assignment (D8), self-tail recursion, remaining union coercions and source re-exports. Improve contextual typing of record fields followed by spreads. Extend dot calls to imported extensions and function-valued fields with ambiguity checks. Verify tab continuation and binder ordering with concrete failures.
-- [ ] Resolve remaining type-expression syntax (D26), refutable bindings, nested patterns, optional matching and newtypes (D4/D14). Keep the active v1 callback target noncapturing.
+- [ ] Defer `OrderedDict` until concrete use cases and equality/API decisions (D23). Consider safe library buffers only after the array-based `Dict` migration (items 17–18).
+- [ ] Enforce valid UTF-8 at input and construction boundaries and extend `str` to supported values (D22). Binary file data moves to `Array[u8]` first (see the I/O migration plan).
+- [ ] Implement computed record fields, multiple assignment (D8), self-tail recursion, remaining union coercions and source re-exports. Improve contextual typing of record fields followed by spreads. Extend dot calls to imported extensions (needed by item 17) and function-valued fields with ambiguity checks. Verify tab continuation and binder ordering with concrete failures.
+- [ ] Resolve remaining type-expression syntax (D26), nested patterns and optional matching (D4/D14); coordinate refutable bindings and newtypes with items 5 and 17. Keep the active v1 callback target noncapturing.
 - [ ] Port useful [examples](examples/README.md) and [library modules](stdlib/README.md).
 
-## Numerics, collections and execution
+## Additional numerics, collections and execution
 
 - [ ] Extend layout descriptors and boxed recursion (D9, D12–D13). Preserve explicit row/column semantics, independent column CoW and length checks.
-- [ ] Extend measured array optimizations: cross-block extent facts and call summaries, scatter checks, index proofs, and balanced take/restore of inline field paths. Keep checked fallbacks and avoid eagerly detaching before effects, traps or empty loops.
-- [ ] Add integer widths, `f32`, contextual numeric literals, floating module constants (C2), reduction-order semantics and float-key equivalence/hashing. Preserve wrapping, traps and strict FP.
+- [ ] Extend measured array optimizations: cross-block extent facts and call summaries, scatter checks, index proofs, and balanced take/restore of inline field paths (the write-back case comes first, in item 17). Keep checked fallbacks and avoid eagerly detaching before effects, traps or empty loops.
+- [ ] Extend integer widths beyond `u8` as needed, floating module constants (C2), reduction-order semantics and float-key equivalence/hashing (coordinate with items 13 and 17). Preserve wrapping, traps and strict FP.
 - [ ] Extend rank-one kernels and bounded DAGs with evidence. Assess ranked shapes separately. Prefer ordinary library loops. Check N-ary broadcasting and fusion before retiring `map_intrinsic` or migrating `fma`. Keep callback transfer and guard extensions evidence-driven.
-- [ ] Strengthen interpreter validation and differential tests for CoW and ARC-sensitive programs. Keep compiled-library artifacts and native/interpreter adapters deferred (D29–D32).
+- [ ] Strengthen interpreter validation and differential tests for CoW and ARC-sensitive programs alongside items 10, 11 and 15.
 - [ ] Extend C interop with explicit lifetime, NUL, handle, aggregate, buffer and build/link contracts (D33). Complete effect plumbing under M1 and callbacks in side track F below.
 
 ## Standard library I/O migration (D33)
 
-> **First target after M1: whole-file I/O in `Std.Filesystem`.** Keep open,
+> **Item 12, after items 4, 5 and 11 and the relevant M1 effect plumbing: whole-file I/O in `Std.Filesystem`.** Keep open,
 > read or write, and close inside one native call. This lets the library
 > own platform code before Sirius needs a public file handle.
 
-- [ ] **Define the string ABI.** Build on M1's ordered `extern C impure def`
+- [ ] **Define the string ABI** (item 11). Build on M1's ordered `extern C impure def`
   calls. Specify borrowed bytes and length for inputs, an owned optional
   string result, and cleanup on failure. Use runtime allocation and ARC
   helpers so library C stays independent of private string layouts.
 - [ ] **Port whole-file operations.** Use module-level `inline C` for POSIX
   and Windows adapters. Preserve `read_text` returning `Optional[string]`
-  and `write_text` returning `bool`. Test present empty files, arbitrary
+  and use the `write_text` result decided in item 5 (currently `bool`). Test present empty files, arbitrary
   bytes including NUL, invalid paths, wide Windows paths, replacement,
-  short transfers and close failures.
+  short transfers and close failures. `read_text` accepts arbitrary bytes today: before enforcing UTF-8 (D22), move binary round-trip tests to `Array[u8]` operations and define the result of `read_text` on invalid UTF-8.
 - [ ] **Preserve interpretation and self-hosting.** Decide how interpreted
-  library calls reach host I/O. The interpreter ignores inline C and rejects
-  foreign calls when reached. Keep dedicated MIR operations until
+  library calls reach host I/O (item 11). Currently the interpreter ignores
+  inline C and rejects foreign calls when reached. Keep dedicated MIR operations until
   native and interpreted tests agree on bytes, errors and effect order.
   Migrate the CLI, module loader and interpreter host calls. Verify library
   resolution from a clean bootstrap, ARC audits and compiler fixed points
@@ -57,7 +106,7 @@ See the [design](docs/LANGUAGE_DESIGN.md), [supported subset](docs/LANGUAGE_SUBS
 
 ## Concurrency implementation plan (D5, D34, D35)
 
-M0 through M5 are the critical path. Use shared MIR primitives and generated task-entry adapters. M3 provides sequential semantics with one running task.
+Item 21 follows item 4; M1 effect plumbing is also needed earlier for library I/O. M0 through M5 are the concurrency critical path. Use shared MIR primitives and generated task-entry adapters. M3 provides sequential semantics with one running task.
 
 - [ ] M0, decisions (design only): close the D35 items the first release
   needs: the `with ... as` syntax; `spawn` takes a named function and a
@@ -72,7 +121,8 @@ M0 through M5 are the critical path. Use shared MIR primitives and generated tas
 - [ ] M1, `impure` externals and effect plumbing: `extern C impure def`
   carries a `ForeignCall` effect bit, and the MIR purity graph rejects direct
   and transitive use in `Fn` and `map_intrinsic`. MIR function summaries now
-  propagate direct effects through calls and recursive cycles. Complete
+  propagate direct effects through calls and recursive cycles. Settle the
+  surface rules in item 4 before completing this milestone. Complete
   compile-time restrictions (when compile-time evaluation is implemented),
   with diagnostics naming the first impure call. Use the direct
   `is_effectful(instr)` predicate for purity decisions and continue auditing
@@ -119,7 +169,7 @@ M0 through M5 are the critical path. Use shared MIR primitives and generated tas
   composites. Tests: the §8.6 examples, `both[A, B]` inside `map`, escape
   rejections, each exit path, a stale `Task` handle.
 - [ ] M4, interpreter parity and seeded scheduling: implement the M2
-  primitives in the MIR interpreter (inline C stays native-only). Use one
+  primitives in the MIR interpreter (native calls use item 11's adapters). Use one
   seeded scheduler policy shared by interpreter and runtime (for example
   `--sched-seed`) so equal seeds give equal interleavings and differential
   tests cover effectful programs. First check whether the interpreter
@@ -154,7 +204,7 @@ unresolved, both acceptable for the first release.
 
 ## Compile-time execution plan (D28)
 
-Replace bootstrap integer initializers with the shared MIR interpreter. Keep constant tests passing throughout. C0 through C6 are the critical path. C7 waits for package design (D32).
+Item 20 follows decisions about caching, library bundles and native externals (items 1, 6, 11, 14 and 15). Replace bootstrap integer initializers with the shared MIR interpreter. Keep constant tests passing throughout. C0 through C6 are the critical path. C7 waits for package design (D32).
 
 - [ ] C0, decisions (design only): move the 11.1 rules from Proposed to
   Accepted, in particular declaration placement and scoping (rules 6 to 9),
@@ -167,13 +217,16 @@ Replace bootstrap integer initializers with the shared MIR interpreter. Keep con
   points, or compiler-driven control flow with only expressions interpreted);
   this is the main architectural risk. Measure first whether static data
   matching runtime buffer layout or startup materialization is cheaper (C3).
+  Reconcile the current compile-time ban on native externals with item 11;
+  interpreter support at runtime does not by itself grant compile-time access.
   Exit: D28 items are Accepted and the design matches.
 - [ ] C1, embeddable interpreter: make the interpreter callable from the
   checker as a library, not only as a CLI. It must run from synthetic roots
   (a module-body fragment or a function) in a partial program and return
-  results in a form the compiler can read. Inline C blocks are skipped and
-  foreign calls are rejected when reached. Replace the fixed 128-call and
-  1,000,000-step guards with configurable fuel, depth and memory budgets. A
+  results in a form the compiler can read. For compile-time execution, apply
+  the native-call restrictions decided in C0, separately from runtime
+  interpreter adapters in item 11. Reuse item 11's resource-limit work to
+  provide configurable fuel, depth and memory budgets. A
   trap becomes a structured error with a Sirius call stack, which needs
   source locations on MIR instructions; check what exists and add what is
   missing. First check whether the interpreter recurses on the host stack per
@@ -231,9 +284,8 @@ Replace bootstrap integer initializers with the shared MIR interpreter. Keep con
   exported declarations plus exported constant values (rule 28) and include
   arguments, dependency interface hashes and effect inputs in the D31
   fingerprints and the cache key (rule 29). Add the divergent-signature lint
-  (rule 30). Generic AST bundles must carry the selected declarations and the
-  constant values they reference; keep this to design until separate
-  compilation (D29 to D32) starts. Add the differential test that every
+  (rule 30). Extend the generic AST bundles from item 15 to carry the selected
+  declarations and constant values they reference. Add the differential test that every
   compile-evaluable function agrees between interpreter and native (rule 32).
 - [ ] C7, effects and packages (after D32): manifest grants made by the
   consuming package per dependency, `read_text` rooted in the package

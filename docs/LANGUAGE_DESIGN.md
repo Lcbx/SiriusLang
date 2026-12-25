@@ -86,7 +86,7 @@ Values are independent. Parameter passing is semantically a copy. Physical copie
 
 ### 5.2 Records, destructuring, and updates
 
-Records have named fields. Spreads, deletion and explicit replacements run top to bottom, with later fields overriding earlier ones. For example, `{point.*, del y, x = 30}` copies the fields of `point`, removes `y` and sets `x`. Field and checked indexed updates evaluate indices once and write back from the leaf to a mutable root.
+Records have named fields. Spreads, deletion and explicit replacements run top to bottom, with later fields overriding earlier ones. For example, `{point.*, del y, x = 30}` copies the fields of `point`, removes `y` and sets `x`. Field and checked indexed updates evaluate indices once and write back from the leaf to a mutable root. Compound updates read the selected value before evaluating the right-hand side; see 6.5 for checked indexed writes.
 
 Named destructuring evaluates the source once. `let {first = .a, b} = value` selects `a` into `first` and `b` into `b`. The same patterns work in `for` headers. Named record results and destructuring replace tuples and positional unpacking (D6). Nested patterns are deferred.
 
@@ -247,7 +247,16 @@ implicit integer or positional enum conversion is defined.
 - `Length.Meters(data)` accepts any structurally compatible record and builds a new tagged value. It does not relabel an existing tagged union: destructure first.
 - Implicit record-to-union injections traverse records, homogeneous arrays, `Optional` payloads, and dictionary values (identical key types); this does not permit conversions between distinct tagged types. Dictionary-key conversion and unrelated record layouts are unsupported.
 
-**Newtypes (accepted, D14).** A union with a single alternative is a nominal wrapper: `let UserId = UserId(value: i64)` style declarations need no new syntax, and layout elides the tag. Its home module is the one that declares it. Conversion is explicit construction and destructuring. Nested patterns are deferred and would desugar to nested matches; the exact form of refutable bindings is open.
+**Newtypes (accepted, D14).** Explicit declarations introduce nominal wrappers, with no tag in their layout:
+
+```sirius
+newtype UserId(value: i64)
+newtype Vec[T](data: Array[T])
+```
+
+Their identity is the defining module, declaration name and concrete type arguments. Aliases and re-exports preserve that identity; distinct declarations remain distinct even with identical fields. A single-alternative union or singleton union subset is not a newtype. Conversion is explicit construction and destructuring. In the home module, fields can be read and updated like record fields. Outside it, only `pub` fields are visible; a newtype with any private field can be constructed or destructured only in its home module. Nested patterns are deferred; the exact form of refutable bindings is open.
+
+The current compiler does not yet implement newtypes, field privacy or the overloads in 6.5; its union identity remains structural across modules.
 
 **Generic records and unions (accepted, D14, D26).** Records and union aliases take type parameters and are specialized like generic functions:
 
@@ -272,28 +281,35 @@ Constraints such as `Eq`, `Hash`, `Ord`, `Num` and `Format` are structurally sat
 
 ### 6.5 Operators, equality, and hashing
 
-Operators resolve statically to functions, including generic implementations:
+**Declarations and ownership (accepted, D28).** Operators resolve statically to pure functions with explicit parameter and result types. Local updates and traps are allowed. Declare them with quoted names; quoted names are declaration-only, so callers use operator expressions or ordinary named helpers:
 
 ```sirius
-let Vector = Vector(x: f32, y: f32)
+newtype Vector(x: f32, y: f32)
 
-def __add__(a: Vector, b: Vector) -> Vector
-	match a
-		Vector(ax, ay)
-			match b
-				Vector(bx, by)
-					return Vector(ax + bx, ay + by)
+def "+"(a: Vector, b: Vector) -> Vector
+	return Vector(a.x + b.x, a.y + b.y)
 ```
 
-- Arithmetic, comparison, indexing, and iteration support overloading. Ambiguous matches are compile-time errors.
-- **Overload homes (accepted, D28).** A user overload of an operator or of `str` must take at least one operand of a nominal type (6.3) declared in the same module. The overload travels with that type, so generic code resolves it the same way wherever it is defined or instantiated. Structural types cannot be overload targets.
-- Compiler-recognized primitives support optimized numerical lowering.
+The fixed overloadable spellings are binary `+`, `-`, `*`, `/`, `%`, `//` (once D7 is implemented), unary `+` and `-`, binary `&`, `|`, `<<`, `>>`, comparisons `==` and `<`, and indexing `[?]`, `[!]`, `[!]=`. Arity distinguishes unary and binary signs; precedence and associativity do not change. Compound assignments are sugar, not separate overloads. User-defined spellings, `and`, `or`, `not`, `..`, postfix `!`, field access, invocation, general assignment, plain `[]` and optional `[?]=` are not overloadable. A general proof protocol for plain indexing and multidimensional overloads remain open.
+
+At least one operand must have an outermost newtype declared in the overload's module; for indexing and named collection operations the collection operand must be that locally owned type. Records, structural unions, enums, aliases and core types cannot independently own overloads; containing a local newtype is insufficient. Core operations cannot be replaced. Type-bound generics are allowed only when every type parameter is inferable from the locally owned newtype operand or operands. Thus `def "*"[T](a: Vec[T], b: T) -> Vec[T]` is allowed, but `def "+"[T](a: UserId, b: T) -> UserId` is not. Scalar-on-left operations need their own declarations. Unannotated parameters are forbidden.
+
+Overloads travel with their owning types, including through aliases, re-exports and indirect public interfaces; they are neither explicitly exported nor imported. Resolution considers the applicable built-in and the overloads in the relevant operand type homes, matches exact types after generic substitution and requires one candidate. There are no implicit promotions or newtype injections, operand reversal, result-type selection, specificity or declaration-order ranking. No candidate is an error unless a defined structural fallback applies; multiple candidates are ambiguous. A numeric literal gets its type from the corresponding parameter after the newtype fixes generic arguments, but never becomes a newtype or selects among candidates. A failing generic body is an error, not a reason to try another candidate.
+
+Reject overlapping operand signatures at declaration checking, even if unused, including overlaps across modules. Check against overloads in the homes of all nominal types named by the signature; with acyclic imports, a declaration that can overlap another module's overload must depend on and see that module. Generic and concrete patterns may coexist only if disjoint. The initial overlap check may be limited to simple first-order patterns; broader type expressions and constraints need separate rules. Resolution precedes MIR generation, and native and interpreted execution use the same resolved functions. Compiler-recognized primitives retain optimized lowering.
+
+**Comparisons.** User-defined `==` and `<` require two operands of the same type and return `bool`. A newtype declaring `<` must also declare `==`; their semantic compatibility and strict ordering are the author's responsibility. Custom equality replaces structural fallback. `!=` is `not (a == b)`, `a > b` is `b < a`, `a <= b` is `(a < b) or (a == b)`, and `a >= b` is `(b < a) or (a == b)`. Evaluate operands once. Existing primitive comparisons stay unchanged; in particular, unordered values must not acquire ordering through negation.
+
+**Checked indexing.** `d[?k]` calls `"[?]"`, returning an optional; `d[!k]` calls `"[!]"`, returning a value or trapping. `d[!k] = v` calls `"[!]="`, which returns the exact collection type and rebinds the mutable path; it cannot mutate the caller's binding or existing snapshots. For `Dict`, a write inserts or replaces; checked array writes still require an existing index. Evaluate the target path and its indices or keys once. For a plain indexed write, evaluate the right-hand side before the final checked write, so its effects or traps precede a final bounds failure. For a compound indexed write, read the selected value first, then evaluate the right-hand side, apply the operator and write back; a missing key or invalid index traps before the right-hand side runs. Traversing a nested path can itself require checked reads before reaching the final write. Nested writes take the inner collection, update it and restore it from leaf to root. Preserve this evaluation order and independent snapshots even when indices, keys or the right-hand side read the same collection. A unique path must permit taking its inner value uniquely so the write need not copy it.
+
+**Named operations and iteration.** The compiler-recognized operations `len` and `str` use the same ownership, generic and type-home resolution rules; this does not overload arbitrary ordinary names. `len` returns a nonnegative `i64`, and `str` returns a string. Structural formatting, including interpolation and `print`, recursively selects each component's `str`. Iteration uses a separate library protocol, not an operator overload; its signatures remain open and must preserve snapshots without capturing closures or hidden caller mutation.
+
 - **Equality:** `==` and `!=` compare values of the same static type. Scalars use their usual comparisons (`f64` follows IEEE-754: NaN is unequal to itself, and signed zeros are equal). Records compare fields recursively, optionals compare presence then payload, and tagged unions compare the active label then payload. Nested arrays in records or optionals compare by length and elements. Comparison has no ownership or identity effect.
 - **Array equality (accepted, D15):** `Array[T] == Array[T]` is whole-value equality returning a scalar `bool`: equal lengths, then elementwise equality with the element rules above (so `[NaN] == [NaN]` is `false`). Elementwise comparison uses named functions (`equal`, `greater`, and so on).
 - **Dictionary equality:** `Dict[K,V]` is an unordered mapping. Two dictionaries of the same type compare equal when they contain equivalent keys and equal corresponding values, regardless of insertion order or storage layout. Equal dictionaries can therefore iterate in different orders. Values compare recursively, as in records (including nested arrays). Key matching uses dictionary key equivalence, not ordinary `==`. Direct and nested dictionary comparison follow the same rule.
 - **Dictionary iteration (D23):** Iteration observes a snapshot in unspecified order. An insertion-ordered collection is deferred as a separate `OrderedDict`.
-- **No equality for functions.** A composite comparison requiring an unsupported equality (for example, a record containing a function) is a compile-time error.
-- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, and tagged unions whose payloads are recursively such keys. Arrays, dictionaries, and functions are not keys. Hashes depend on values and union tags, never identities, and are implementation details, not stable serialized values. Key equivalence differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. Hash algorithms and seed policy are implementation choices (D23). They cannot change lookup or equality. A fixed seed is not hash-flooding resistant; seeded hashing for untrusted keys remains an implementation/security decision.
+- **Structural equality** recursively selects component equality, including custom newtype equality within arrays, records and optionals. A comparison requiring unsupported equality (for example, a function field) is an error unless an outer custom equality handles it.
+- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, tagged unions and newtypes whose fields or payloads are recursively eligible keys. Arrays, dictionaries, and functions are not keys. A newtype with custom equality, or any type recursively containing one, is initially ineligible pending a key-equivalence protocol. Key equivalence is structural and differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. The library needs a consistent structural key hash and equivalence pair: equivalent keys have equal hashes. User-defined hash or key equivalence is excluded for now; API names, boundary and seed policy remain open. Hashes depend on values and union tags, never identities, and are not stable serialized values. A fixed seed is not hash-flooding resistant.
 
 ### 6.6 Layout and recursive types
 
@@ -309,7 +325,7 @@ Recursive types are accepted (D9): recursion is through named declarations, not 
 
 ### 6.8 Type identity
 
-Type identity is structural across modules and execution modes (subject to the labeled-union and recursive-type rules). Ordinary values have no user-facing runtime type ID, reflection or dynamic typing. Canonical compiler descriptors are described in [implementation](LANGUAGE_IMPLEMENTATION.md#68-type-descriptors-compiler-internal).
+Type identity is structural across modules and execution modes, subject to the labeled-union and recursive-type rules; explicit newtypes are nominal by defining module, declaration name and concrete type arguments (6.3). Ordinary values have no user-facing runtime type ID, reflection or dynamic typing. Canonical compiler descriptors are described in [implementation](LANGUAGE_IMPLEMENTATION.md#68-type-descriptors-compiler-internal).
 
 ## 7. Arrays and Numerics
 
@@ -343,7 +359,7 @@ let value = a[?i] else return false
 
 `or` on an `Optional` selects the fallback on absence, independent of truthiness. The fallback is checked against the expected type `T` and runs only when the optional is absent. Direct constructor calls keep their union label there, so `results.get(key) or Failure(404)` needs no explicit wrapper. Prefix `?` and `!` only modify indexing; postfix `!` unboxes any `Optional`.
 
-Multi-index `a[i, j]` and partial indexing remain possible library extensions through overloading.
+Multi-index `a[i, j]` and partial indexing are possible future extensions; their overload rules are not yet defined.
 
 **Slices (accepted, D1).** Slices reuse range syntax and the index modifiers: `a[!i..j]` is runtime-checked and panics, `a[?i..j]` returns `Optional`, and plain `a[i..j]` requires a static proof. In checked slices, negative bounds count backward as for element access. After adjustment, `0 <= i <= j <= len(a)` must hold; there is no clamping. A slice is an ordinary copy-on-write value that shares the parent buffer, so it can be stored and returned. It keeps that buffer alive; `.copy()` releases the dependency. Writing to either value while the buffer is shared copies, and the certain-copy diagnostic (8.4) names the slice as the cause. Mutable views and a uniqueness-aware `split` are not in v1. Strings keep `.slice` for now.
 
@@ -592,7 +608,7 @@ let literal = f"Braces: {x}; marker: \${name}"
 
 ## 10. Standard Library
 
-**Test for a small core:** `Dict` and `Set` must be writable in the language itself. That requires generics with monomorphization, constraints for `Hash` and `Eq`, a raw buffer intrinsic that the library wraps safely, and in-place mutation of unique values.
+**Test for a small core:** `Dict` and `Set` must be writable in the language itself. Library `Dict` requires generic newtypes and private fields, checked indexing and equality overloads, a structural key hash and equivalence pair, snapshot iteration, literal and constructor resolution to library functions, imported dot calls, prelude availability and efficient write-back of unique nested values. Arrays suffice for the initial implementation; raw buffers are not a prerequisite.
 
 **Planned contents**
 
@@ -652,7 +668,7 @@ Only one `dot` is defined by this module execution. The unselected definition is
 
 **Limits of declaration generation.** Conditional declarations select from definitions present in source. Constructing arbitrary new declaration names, syntax or type definitions programmatically is not implied by module-level execution; compile-time type values and generated declarations are future, separately designed extensions (D26, D28). 11.1 lists the full v1 exclusions.
 
-**Separate compilation (deferred).** Module interfaces preserve exported types, signatures, layouts and inferred conventions. Libraries carry exported generic definitions as packed AST bundles for downstream specialization, with the declaration context and dependencies needed to resolve them. Compiled libraries also provide registration hooks for their contents so the compiler and interpreter can use compiled implementations; the interpreter requires adapters between its values and the compiled Sirius ABI. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. The AST bundle format, registration mechanism and ABI details remain open; see [language implementation](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+**Separate compilation (deferred).** Module interfaces preserve exported types, signatures, layouts and inferred conventions, including nominal identities, applicable overload signatures, purity and generic operand patterns. Libraries carry exported generic definitions and overload bodies that dependents may specialize or inline, with the declaration context and dependencies needed to resolve them. Changes to these interface facts or bodies invalidate dependent resolutions; other body changes follow ordinary incremental rules. Non-recursive overloads must be inlinable before array fusion, preserving trap order. Compiled libraries also provide registration hooks for their contents so the compiler and interpreter can use compiled implementations; the interpreter requires adapters between its values and the compiled Sirius ABI. Proposed interface and implementation fingerprints (D31) distinguish changes that require dependent recompilation from private implementation changes. The bundle format, registration mechanism and ABI details remain open; see [language implementation](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
 
 ### 11.1 Compile-time execution rules (proposed, D28)
 
@@ -671,14 +687,14 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 6. A declaration may appear only at the top level or inside a module-level `if`/`elif`/`else` chain (nested chains included). A declaration inside a `for` or `while` body is a parse error, even if the loop would run once or never. This removes duplicate-name failures that depend on loop counts.
 7. A `let` or other declaration directly in a module-level `if` chain registers in module scope, private unless marked `export`. A `var` is local to its block, and a `let` in a loop body is block-local.
 8. Registration is monotonic: declarations are added, never replaced, removed or shadowed.
-9. Registering the same name twice on one executed path is an error, keyed on the name and its overload key. Overloads for different nominal types in one module (`__add__`, `str`) are distinct entries (6.5).
+9. Registering the same name twice on one executed path is an error, keyed on the name and its overload key. Overloads with disjoint operand patterns in one module (`"+"`, `str`) are distinct entries; overlapping signatures are rejected under 6.5.
 10. A module-level `var` exists only during evaluation. Functions cannot read it and it cannot be exported; the error names the variable.
 11. A top-level `let` is a constant visible to every function in the module, including functions defined earlier in the file.
 
 **Resolution consistency**
 
 12. A function called during evaluation needs every transitive callee already registered and every module constant it reads already evaluated. Otherwise the error says what is not yet defined at compile time.
-13. Each name, operator and `str` resolution made inside a function that runs at compile time is recorded. If a later registration would change any of them, the compiler reports an error naming that declaration, so final runtime checking never contradicts what was executed.
+13. Each name, operator and recognized named-operation resolution made inside a function that runs at compile time is recorded. If a later registration would change any of them, the compiler reports an error naming that declaration, so final runtime checking never contradicts what was executed.
 14. A resolution or inference result is valid only for the environment in which it was made. An implementation must not reuse one across a registration that could change it.
 
 **Constant values**
@@ -705,7 +721,7 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 
 **Interfaces and tooling**
 
-28. A module's interface is its evaluation result: the exported declarations with their signatures, and the values of exported constants. Interface fingerprints (D31) include these together with the arguments and effect inputs that produced them.
+28. A module's interface is its evaluation result: exported declarations and constant values, plus associated overload facts and bodies available for downstream specialization or inlining (6.5, 11). Interface fingerprints (D31) include these together with the arguments and effect inputs that produced them.
 29. Checking takes an argument set. Results are cached by source hash, arguments, dependency interface hashes and effect inputs.
 30. If branches export the same name with different signatures, a lint reports it (default warning).
 31. Optimizers may prune function-level `if` conditions on constants, but both branches are always type-checked, so no semantics depend on pruning.
@@ -755,7 +771,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 - **D11 Static array shapes.** *Accepted:* sizes are not part of the type in v1; small fixed shapes are records. Rank as a value parameter (`Array[T, N]`) waits for value-parameter support.
 - **D12 Sum types in SoA.** *Deferred:* keep the implemented representation (7.2).
 - **D13 Nested arrays in records.** *Deferred:* keep the implemented representation (7.2).
-- **D14 Unions and patterns.** *Accepted (6.3):* newtypes, `Some`/`None`, `else` arms, and generic records and unions. `Optional[T]` stays distinct. Deferred: nested patterns. Open: recursive unions beyond D9 and the refutable-binding syntax.
+- **D14 Unions and patterns.** *Accepted (6.3):* explicit nominal `newtype` declarations with private-field access rules, `Some`/`None`, `else` arms, and generic records and unions. Single-alternative unions remain structural; `Optional[T]` stays distinct. Deferred: nested patterns. Open: recursive unions beyond D9 and the refutable-binding syntax.
 - **D15 Array equality.** *Accepted (6.5).*
 
 **Numerics**
@@ -781,7 +797,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 - **D25 Multi-line lambda bodies.** *Accepted:* not supported. Use a nested `def`.
 - **D26 Generic syntax.** *Accepted (6.3, 6.4):* generic functions, records and unions; `Name[a, b]` parses as a subscript with a comma list, and name resolution chooses between type application and indexing. Open: partial type argument lists, result-context inference, value parameters and broader compile-time type expressions.
 - **D27 Tab handling.** *Accepted (4).*
-- **D28 Compile-time module execution and overloads.** *Accepted (6.5, 11, 13):* ordinary module-level code executes in the MIR interpreter; executed branches determine declarations and constants, while unselected function bodies are not checked; final runtime functions resolve against the completed module. `compiler_arguments() -> Array[string]` is a compile-time-only, package-scoped build input, distinct from runtime entry-function arguments. Pure execution is the default, with an explicit per-package opt-in for supported effects; overloads belong to nominal types. No special compile-time block or function syntax is required. *Proposed (11.1):* evaluation order, declaration placement and scoping, resolution freezing, constant value classes, lexical `compiler_arguments()`, limits and failure reporting, and interface contents. Open: arbitrary generated declarations, compile-time type values, conditional imports, and detailed effect dependency tracking.
+- **D28 Compile-time module execution and overloads.** *Accepted (6.5, 11, 13):* ordinary module-level code executes in the MIR interpreter; executed branches determine declarations and constants, while unselected function bodies are not checked; final runtime functions resolve against the completed module. `compiler_arguments() -> Array[string]` is a compile-time-only, package-scoped build input, distinct from runtime entry-function arguments. Pure execution is the default, with an explicit per-package opt-in for supported effects. Explicitly typed, pure overloads belong to newtype homes, travel with their types, and resolve statically without ranking; 6.5 specifies their syntax and families. No special compile-time block or function syntax is required. *Proposed (11.1):* evaluation order, declaration placement and scoping, resolution freezing, constant value classes, lexical `compiler_arguments()`, limits and failure reporting, and interface contents. Open: arbitrary generated declarations, compile-time type values, conditional imports, and detailed effect dependency tracking.
 
 **Concurrency**
 
