@@ -116,7 +116,7 @@ def main() -> i64
 	# A live local loan keeps the owner alive after the managed projection,
 	# even when the scalar read moves. No consuming extraction is permitted.
 	let loan_code = prefix.append(IR.BorrowField(7, 2, 0)).append(read).append(scalar).append(IR.Output(7, IR.Text(), false)).append(IR.ReturnTake(4, [0, 2, 3]))
-	let loan_f = IR.Function("main", IR.plain_program(loan_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, -1, 2])
+	let loan_f = IR.function_with_borrows("main", IR.plain_program(loan_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, -1, 2])
 	let loan = Ownership.drop_dead_values(IR.plain_module([loan_f], 0, record.table, "", 0))
 	if not valid(loan) or position(loan.functions[!0], 3, 2, 0, false) < 0 or position(loan.functions[!0], 3, 2, 0, true) >= 0
 		return 9

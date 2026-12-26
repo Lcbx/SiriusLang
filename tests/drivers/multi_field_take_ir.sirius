@@ -18,7 +18,7 @@ def group_count(code: Array[IR.Instruction], types: Array[i64], parameters: Arra
 # Use explicit loans to ensure the optimization relies on verified stability,
 # not on the absence of a loan anywhere in a function's slot map.
 def loan_group(code: Array[IR.Instruction], types: Array[i64], parameters: Array[i64], borrows: Array[i64], table: Types.TypeTable, wanted: i64) -> bool
-	let f = IR.Function("project", IR.plain_program(code, len(types), "", 0), parameters, Types.TYPE_I64, types, borrows)
+	let f = IR.function_with_borrows("project", IR.plain_program(code, len(types), "", 0), parameters, Types.TYPE_I64, types, borrows)
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], Types.TYPE_I64, [Types.TYPE_I64])
 	let raw = IR.plain_module([f, entry], 1, table, "", 0)
 	let prepared = Pipeline.prepare_emission_with_kernels(raw, false, false, false, true)

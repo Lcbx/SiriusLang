@@ -38,7 +38,7 @@ def main() -> i64
 	let bad_loans: Array[IR.Instruction] = [IR.ArrayAppendTake(3, 3, 1, true), IR.DictInsertTake(4, 4, 1, 0, IR.TransferPositions([2])), IR.DictInsertTake(4, 4, 1, 2, IR.TransferPositions([1]))]
 	for instruction in bad_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ReturnTake(5, [0, 2, 3, 4, 6, 7])), len(types), "", 0)
-		let f = IR.Function("main", body, [], i, types, borrows)
+		let f = IR.function_with_borrows("main", body, [], i, types, borrows)
 		if Layout.verify_module(IR.plain_module([f], 0, table, "", 0)) == ""
 			return 4
 	# A live repeated operand stays borrowed in the optimizer; independent

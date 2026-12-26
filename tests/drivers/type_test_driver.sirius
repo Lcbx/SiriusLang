@@ -4,6 +4,9 @@ import mir_ownership alias Ownership
 import mir_pipeline alias Pipeline
 import types alias Types
 import emit_c alias Emit
+import lower alias Lower
+import modules alias Modules
+import parser alias Parser
 
 def entry(table: Types.TypeTable) -> IR.Module
 	let body = IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0)
@@ -210,7 +213,119 @@ def soa_descriptors() -> bool
 			return false
 	return true
 
+def identity_fixture(reordered: bool) -> Array[string]
+	var table = Types.initial_types()
+	var optional = Types.NO_TYPE
+	var array = Types.NO_TYPE
+	if reordered
+		let noise = Types.intern_enum(table, ["Unused", "Other"])
+		let a = Types.intern_array(noise.table, Types.TYPE_STRING)
+		let o = Types.intern_optional(a.table, Types.TYPE_I64)
+		table = o.table
+		array = a.id
+		optional = o.id
+	else
+		let o = Types.intern_optional(table, Types.TYPE_I64)
+		let a = Types.intern_array(o.table, Types.TYPE_STRING)
+		table = a.table
+		array = a.id
+		optional = o.id
+	let row = Types.intern_record(table, [Types.RecordField("b:1", array), Types.RecordField("a", optional)])
+	let row_again = Types.intern_record(row.table, [Types.RecordField("a", optional), Types.RecordField("b:1", array)])
+	if row.id != row_again.id
+		return []
+	let other = Types.intern_record(row_again.table, [Types.RecordField("a", Types.TYPE_BOOL)])
+	let union = Types.intern_union(other.table, [Types.RecordField("One", row.id), Types.RecordField("Two", other.id)])
+	let reverse_union = Types.intern_union(union.table, [Types.RecordField("Two", other.id), Types.RecordField("One", row.id)])
+	let enumeration = Types.intern_enum(reverse_union.table, ["One", "Two"])
+	let reverse_enum = Types.intern_enum(enumeration.table, ["Two", "One"])
+	let soa = Types.intern_soa(reverse_enum.table, row.id)
+	let rows = Types.intern_array(soa.table, row.id)
+	let dict = Types.intern_dict(rows.table, Types.TYPE_STRING, union.id)
+	let other_dict = Types.intern_dict(dict.table, Types.TYPE_I64, union.id)
+	let function = Types.intern_function(other_dict.table, [row.id, dict.id], soa.id)
+	let reverse_function = Types.intern_function(function.table, [dict.id, row.id], soa.id)
+	let different_result = Types.intern_function(reverse_function.table, [row.id, dict.id], rows.id)
+	table = different_result.table
+	if Types.verify_types(table) != "" or Types.structural_identity(table, -1) != "" or Types.structural_identity(table, len(table.entries)) != ""
+		return []
+	let fingerprints = Types.structural_fingerprints(table)
+	if fingerprints.error != "" or len(fingerprints.values) != len(table.entries)
+		return []
+	if fingerprints.values[!Types.TYPE_I64] != "st1_1110373391_106143650_1024135660_262220983"
+		return []
+	var keys = Array[string]()
+	var exact_keys = Array[string]()
+	for type in [Types.TYPE_I64, Types.TYPE_BOOL, Types.TYPE_STRING, Types.TYPE_F64, optional, array, row.id, other.id, union.id, reverse_union.id, enumeration.id, reverse_enum.id, soa.id, rows.id, dict.id, other_dict.id, function.id, reverse_function.id, different_result.id]
+		let key = Types.structural_identity(table, type)
+		let fingerprint = fingerprints.values[!type]
+		if key == "" or fingerprint == "" or len(fingerprint) > 47
+			return []
+		for previous in exact_keys
+			if key == previous
+				return []
+		exact_keys .= append(key)
+		keys .= append(key + "#" + fingerprint)
+	# Provenance does not affect a structural descriptor's identity.
+	let noted = Types.note_sum_origin(table, union.id, union.id)
+	if Types.structural_identity(noted, union.id) != Types.structural_identity(table, union.id)
+		return []
+	if Types.structural_fingerprints(noted).values != fingerprints.values
+		return []
+	if Types.compare_structural_fingerprints(table, row.id, "forced", table, other.id, "forced") != Types.FingerprintCollision()
+		return []
+	if Types.compare_structural_fingerprints(table, row.id, "first", table, other.id, "second") != Types.DifferentFingerprint()
+		return []
+	if Types.compare_structural_fingerprints(table, -1, "forced", table, other.id, "forced") != Types.InvalidFingerprint()
+		return []
+	# A repeated-child DAG must not expand exponentially.
+	var nested = Types.TYPE_I64
+	for depth in 0..40
+		let next = Types.intern_record(table, [Types.RecordField("left", nested), Types.RecordField("right", nested)])
+		table = next.table
+		nested = next.id
+	let nested_key = Types.structural_identity(table, nested)
+	if len(nested_key) > 4000
+		return []
+	let nested_fingerprints = Types.structural_fingerprints(table)
+	if nested_fingerprints.error != "" or nested_fingerprints.values[!row.id] != fingerprints.values[!row.id] or len(nested_fingerprints.values[!nested]) > 47
+		return []
+	keys .= append(nested_key + "#" + nested_fingerprints.values[!nested])
+	return keys
+
+def linked_identities() -> bool
+	let library = "export rec Row(mass: Array[i64], label: string)\nexport def work(p: Row) -> Row\n\treturn p\n"
+	let noise = "export rec Other(value: Optional[bool])\n"
+	let main = "def main() -> i64\n\treturn 0\n"
+	let a = Modules.Unit("A", Parser.parse(library))
+	let b = Modules.Unit("B", Parser.parse(noise))
+	let entry = Modules.Unit("Main", Parser.parse(main))
+	let first = Lower.lower_units([a, b, entry])
+	let second = Lower.lower_units([b, a, entry])
+	if first.error != "" or second.error != ""
+		return false
+	var first_type = Types.NO_TYPE
+	var second_type = Types.NO_TYPE
+	for function in first.functions
+		if function.name == "A.work"
+			first_type = function.parameters[!0]
+	for function in second.functions
+		if function.name == "A.work"
+			second_type = function.parameters[!0]
+	if first_type == Types.NO_TYPE or second_type == Types.NO_TYPE or first_type == second_type
+		return false
+	let first_fingerprints = Types.structural_fingerprints(first.type_table)
+	let second_fingerprints = Types.structural_fingerprints(second.type_table)
+	if first_fingerprints.error != "" or second_fingerprints.error != ""
+		return false
+	return Types.compare_structural_fingerprints(first.type_table, first_type, first_fingerprints.values[!first_type], second.type_table, second_type, second_fingerprints.values[!second_type]) == Types.MatchingType()
+
 def main(cli_args: Array[string]) -> i64
+	if not linked_identities()
+		return 43
+	let identities = identity_fixture(false)
+	if len(identities) != 20 or identities != identity_fixture(true)
+		return 42
 	if not soa_descriptors()
 		return 41
 	if not preparation_boundary()

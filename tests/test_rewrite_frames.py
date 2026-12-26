@@ -116,7 +116,9 @@ def main():
         changed = CLEAN.sub(lambda m: m[0].replace('i < ' + m[2], 'i < 99999999'), code, count=1)
         duplicate = CLEAN.sub(lambda m: m[0] * 2, code, count=1)
         wrong_id = code.replace('S_MIR_FUNCTION(0)', 'S_MIR_FUNCTION(999)', 1)
-        for malformed in (changed, duplicate, wrong_id):
+        aggregate_cleanup = next(m for m in CLEAN.finditer(code) if m[3].startswith('release_R'))
+        wrong_helper = code[:aggregate_cleanup.start()] + aggregate_cleanup[0].replace('st1_', 'st1_0', 1) + code[aggregate_cleanup.end():]
+        for malformed in (changed, duplicate, wrong_id, wrong_helper):
             assert malformed != code
             try:
                 instrument(malformed, 2)

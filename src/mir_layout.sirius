@@ -72,7 +72,7 @@ def compact_clear_function(function: IR.Function, flows: Array[Effects.Flow], em
 				code .= append(instruction)
 		if len(body.lexical.points) != 0
 			points .= append(body.lexical.points[!pc])
-	return IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, IR.Lexical(body.lexical.ranges, points, body.lexical.end)), function.parameters, function.result, function.types, function.borrows)
+	return IR.Function(function.name, IR.Program(code, body.slots, body.error, body.line, IR.Lexical(body.lexical.ranges, points, body.lexical.end)), function.parameters, function.result, function.types, function.borrows, function.owner)
 
 # Verified entry for ownership-elaborated modules. Rebuild emission facts
 # in the compact instruction coordinates.

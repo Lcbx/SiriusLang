@@ -106,7 +106,7 @@ def main():
             result = run_list([binary])
         assert result.returncode == 86 and b'no edge checkpoints' in result.stderr, result
         code = generated.read_text(encoding='utf-8')
-        box = re.search(r's_array_arc_audit_elements\([^,]+, scan_item_(\d+)\);', code).group(1)
+        box = re.search(r's_array_arc_audit_elements\([^,]+, scan_item_(st1_\d+_\d+_\d+_\d+)\);', code).group(1)
         probe = root / 'probe.c'
         probe.write_text('#define main fixture_main\n' + code + PROBE.replace('BOX', box), encoding='utf-8')
         compile_c(cache.cc, probe, binary, runtime, extra_flags=ARC_FLAGS)

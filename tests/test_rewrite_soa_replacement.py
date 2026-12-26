@@ -151,7 +151,7 @@ def main():
             'def main() -> i64\n\tlet p = SoA[Row]().append(Row(true, 7))\n'
             '\treturn replace(p, [99]).mass[!0]\n', encoding='utf-8')
         text = emit('--conservative-ownership')
-        match = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, S_Array_i64 \*p1\) \{', text)
+        match = re.search(r'static inline (Rst1_\d+_\d+_\d+_\d+) (f\d+)\(\1 p0, S_Array_i64 \*p1\) \{', text)
         assert match, 'missing emitted replacement'
         soa, function = match.groups()
         probe = r'''

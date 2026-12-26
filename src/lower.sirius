@@ -1586,7 +1586,10 @@ def lower_checked(checked: Semantic.Checked, function_base: i64) -> IR.Module
 		functions .= append(function)
 		if signature.name == "main"
 			entry = function_base + id
-	return IR.Module(functions, entry, checked.type_table, "", 0, Parser.native_blocks(checked.parsed))
+	var native_blocks = Array[IR.NativeBlock]()
+	for block in Parser.native_blocks(checked.parsed)
+		native_blocks .= append(IR.NativeBlock("", block))
+	return IR.Module(functions, entry, checked.type_table, "", 0, native_blocks)
 
 export def lower(source: string) -> IR.Module
 	return lower_parsed(Parser.parse(source))
@@ -1636,7 +1639,7 @@ export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 	var dependencies = Dict[i64, Array[LinkedRequest]]()
 	var resolver = Semantic.empty_resolver()
 	var entry = -1
-	var native_blocks = Array[string]()
+	var native_blocks = Array[IR.NativeBlock]()
 	# Consume the graph backing array, not a borrowed graph record. Only
 	# retained template environments need parsed units after lowering.
 	var units = source_units
@@ -1700,14 +1703,17 @@ export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 			return IR.plain_module(functions, -1, checked.type_table, unit.name + f": ${lowered.error}", lowered.line)
 		table = lowered.type_table
 		for block in lowered.native_blocks
-			native_blocks .= append(block)
+			native_blocks .= append(IR.NativeBlock(unit.name, block.source))
 		var public_functions = Array[Semantic.External]()
 		for id in 0..len(lowered.functions)
 			let function = lowered.functions[!id]
 			let signature = checked.signatures[!id]
 			if unit.parsed.exports.get(signature.name) or false
 				public_functions .= append(Semantic.External(signature.name, signature, base + id))
-			functions .= append(IR.owned_function(unit.name + f".${function.name}", function.body, function.parameters, function.result, function.types))
+			var owned = function
+			owned.name = unit.name + f".${function.name}"
+			owned.owner = unit.name
+			functions .= append(owned)
 		exported .= insert(unit.name, public_functions)
 		var unit_types = Array[ExportedType]()
 		var unit_constructors = Array[ExportedConstructor]()
@@ -1777,7 +1783,10 @@ export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 			let lowered = lower_definition(checked, local_id, environment.base)
 			if lowered.body.error != ""
 				return IR.plain_module(functions, -1, table, environment.module_name + f": ${lowered.body.error}", lowered.body.line)
-			functions[!cursor] = IR.owned_function(environment.module_name + f".${lowered.name}$${cursor}", lowered.body, lowered.parameters, lowered.result, lowered.types)
+			var specialized = lowered
+			specialized.name = environment.module_name + f".${lowered.name}$${cursor}"
+			specialized.owner = environment.module_name
+			functions[!cursor] = specialized
 		if len(requests) == 0
 			cursor += 1
 			continue

@@ -85,7 +85,7 @@ def main():
                             r'\ba\[\d+\] = s_array_i64_make\(',
                             r'\bb\[\d+\] = s_array_make\(',
                             r'\bd\[\d+\] = s_dict_new\(',
-                            r'\br\d+\[\d+\] = retain_R\d+\(',
+                            r'\br\d+\[\d+\] = retain_Rst1_\d+_\d+_\d+_\d+\(',
                             r'\bo\d+\[\d+\] = constructed;',
                             r'\bu\d+\[\d+\] = value;'):
                 assert re.search(pattern, emitted_code), pattern

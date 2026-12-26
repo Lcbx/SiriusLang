@@ -131,7 +131,7 @@ def main() -> i64
 	if Layout.verify_module(local_inferred) != "" or IR.borrow_owner(local_inferred.functions[!0].borrows, 3) >= 0
 		return 33
 	let forced_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, text.id, [0], IR.NoTransfer()), IR.MakeUnion(2, 1, 1, false), IR.UnionField(3, 2, 1, 0, IR.ProjectionBorrow()), IR.MakeUnion(2, 1, 1, false), IR.StringLength(4, 3), IR.ReturnTake(4, [0, 1, 2])]
-	let forced = IR.Function("main", IR.plain_program(forced_code, 5, "", 0), [], i, [t, text.id, u, t, i], [-1, -1, -1, 2, -1])
+	let forced = IR.function_with_borrows("main", IR.plain_program(forced_code, 5, "", 0), [], i, [t, text.id, u, t, i], [-1, -1, -1, 2, -1])
 	if Layout.verify_module(IR.plain_module([forced], 0, managed.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 		return 34
 	return 0

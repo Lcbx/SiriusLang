@@ -11,11 +11,11 @@ def main() -> i64
 	let i = Types.TYPE_I64
 	let record = Types.intern_record(Types.runtime_types(), [Types.RecordField("text", t)])
 	let r = record.id
-	let callee = IR.Function("pair", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(4, 2, 3), IR.ReturnTake(4, [0])], 5, "", 0), [t, t], i, [t, t, i, i, i], [-1, 1, -1, -1, -1])
+	let callee = IR.function_with_borrows("pair", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(4, 2, 3), IR.ReturnTake(4, [0])], 5, "", 0), [t, t], i, [t, t, i, i, i], [-1, 1, -1, -1, -1])
 	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowCopy(3, 2), IR.Call(4, 1, [2, 3], IR.NoTransfer()), IR.ReturnTake(4, []), IR.BorrowCopy(1, 0), IR.BorrowField(2, 1, 0), IR.Jump(1)]
-	let reader = IR.Function("reader", IR.plain_program(code, 5, "", 0), [r], i, [r, r, t, t, i], [0, 0, 1, 2, -1])
+	let reader = IR.function_with_borrows("reader", IR.plain_program(code, 5, "", 0), [r], i, [r, r, t, t, i], [0, 0, 1, 2, -1])
 	let entry_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowCopy(2, 1), IR.Call(3, 2, [2], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
-	let entry = IR.Function("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, r, r, i], [-1, -1, 1, -1])
+	let entry = IR.function_with_borrows("main", IR.plain_program(entry_code, 4, "", 0), [], i, [t, r, r, i], [-1, -1, 1, -1])
 	let raw = IR.plain_module([entry, callee, reader], 0, record.table, "", 0)
 	let error = Layout.verify_module(raw)
 	if error != ""
@@ -60,7 +60,7 @@ def main() -> i64
 	# Owned root, distinct arguments become repeated only after propagation.
 	# The original root must not be transferred to the consuming parameter.
 	let repeated_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.Jump(4), IR.BorrowCopy(3, 1), IR.Jump(6), IR.BorrowCopy(1, 0), IR.Jump(2), IR.Call(2, 1, [0, 3], IR.NoTransfer()), IR.ReturnTake(2, [0])]
-	let repeated = IR.Function("main", IR.plain_program(repeated_code, 4, "", 0), [], i, [t, t, i, t], [-1, 0, -1, 1])
+	let repeated = IR.function_with_borrows("main", IR.plain_program(repeated_code, 4, "", 0), [], i, [t, t, i, t], [-1, 0, -1, 1])
 	let repeated_result = Ownership.drop_dead_values(IR.plain_module([repeated, callee], 0, record.table, "", 0))
 	if Layout.verify_module(repeated_result) != ""
 		return 7
@@ -80,7 +80,7 @@ def main() -> i64
 	# A single canonical occurrence remains eligible for transfer. Rebuilding
 	# the implicit owner suffix must not count the eliminated alias twice.
 	let single_code: Array[IR.Instruction] = [IR.StringConstant(0, "hello"), IR.StringConstant(1, "world"), IR.BorrowCopy(2, 0), IR.Call(3, 1, [2, 1], IR.NoTransfer()), IR.ReturnTake(3, [0, 1])]
-	let single = IR.Function("main", IR.plain_program(single_code, 4, "", 0), [], i, [t, t, t, i], [-1, -1, 0, -1])
+	let single = IR.function_with_borrows("main", IR.plain_program(single_code, 4, "", 0), [], i, [t, t, t, i], [-1, -1, 0, -1])
 	let single_result = Ownership.drop_dead_values(IR.plain_module([single, callee], 0, record.table, "", 0))
 	if Layout.verify_module(single_result) != ""
 		return 12
@@ -97,7 +97,7 @@ def main() -> i64
 		return 14
 	# Reject invalid loans before propagation can erase their definitions.
 	let invalid_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.BorrowCopy(1, 0), IR.StringConstant(0, "new"), IR.StringLength(2, 1), IR.ReturnTake(2, [0])]
-	let invalid = IR.Function("main", IR.plain_program(invalid_code, 3, "", 0), [], i, [t, t, i], [-1, 0, -1])
+	let invalid = IR.function_with_borrows("main", IR.plain_program(invalid_code, 3, "", 0), [], i, [t, t, i], [-1, 0, -1])
 	if Ownership.drop_dead_values(IR.plain_module([invalid], 0, record.table, "", 0)).error == ""
 		return 10
 	# A fixed one-input instruction expands beyond three dependencies when
@@ -106,7 +106,7 @@ def main() -> i64
 	let chain_types = [t, t, t, t, t, i]
 	let chain_loans = [-1, 0, 1, 2, 3, -1]
 	let chain_code = chain.append(IR.StringLength(5, 4)).append(IR.ReturnTake(5, [0]))
-	let chain_function = IR.Function("main", IR.plain_program(chain_code, 6, "", 0), [], i, chain_types, chain_loans)
+	let chain_function = IR.function_with_borrows("main", IR.plain_program(chain_code, 6, "", 0), [], i, chain_types, chain_loans)
 	let chain_module = IR.plain_module([chain_function], 0, record.table, "", 0)
 	if Layout.verify_module(chain_module) != "" or Layout.verify_module(Ownership.drop_dead_values(chain_module)) != ""
 		return 15
@@ -118,7 +118,7 @@ def main() -> i64
 	# root is a direct operand AND the last implicit loan dependency.
 	let array = Types.intern_array(record.table, t)
 	let array_code = chain.append(IR.MakeArray(6, [4, 4, 0], IR.TransferPositions([2]))).append(IR.Constant(5, 0)).append(IR.ReturnTake(5, [0, 6]))
-	let array_function = IR.Function("main", IR.plain_program(array_code, 7, "", 0), [], i, chain_types.append(array.id), chain_loans.append(-1))
+	let array_function = IR.function_with_borrows("main", IR.plain_program(array_code, 7, "", 0), [], i, chain_types.append(array.id), chain_loans.append(-1))
 	if Layout.verify_module(IR.plain_module([array_function], 0, array.table, "", 0)) != "main: transfer source has implicit loan dependency"
 		return 17
 	return 0

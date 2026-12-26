@@ -29,13 +29,13 @@ def main() -> i64
 	let cleanups: Array[Array[i64]] = [[0, 1, 2, 5], [0, 1, 2, 4], [0, 1, 2, 5], [0, 1, 2, 5]]
 	let errors = ["main: consume of borrowed slot", "main: mutation of borrowed slot", "main: undefined input slot", "main: borrow outlives stable owner or lexical lifetime"]
 	for n in 0..len(codes)
-		let f = IR.Function("main", IR.plain_program(codes[!n].append(IR.ReturnTake(3, cleanups[!n])), len(types), "", 0), [], i, types, loans[!n])
+		let f = IR.function_with_borrows("main", IR.plain_program(codes[!n].append(IR.ReturnTake(3, cleanups[!n])), len(types), "", 0), [], i, types, loans[!n])
 		let error = Layout.verify_module(IR.plain_module([f], 0, r.table, "", 0))
 		if error != errors[!n]
 			print(error)
 			return 4
 	let loan_ends = prefix.append(IR.BorrowCopy(4, 2)).append(IR.Output(4, IR.Text(), false)).append(IR.SetField(1, 1, 2, true)).append(IR.ReturnTake(3, cleanups[!0]))
-	let good_loan = IR.Function("main", IR.plain_program(loan_ends, len(types), "", 0), [], i, types, loans[!0])
+	let good_loan = IR.function_with_borrows("main", IR.plain_program(loan_ends, len(types), "", 0), [], i, types, loans[!0])
 	if Layout.verify_module(IR.plain_module([good_loan], 0, r.table, "", 0)) != ""
 		return 7
 	# A borrowed replacement is still a copy. A live loan of an owned RHS
@@ -43,7 +43,7 @@ def main() -> i64
 	let copies: Array[Array[IR.Instruction]] = [prefix.append(IR.MakeRecord(5, r.id, [3, 2], IR.NoTransfer())).append(IR.BorrowField(4, 5, 1)).append(IR.SetField(1, 1, 4, false)), prefix.append(IR.BorrowCopy(4, 2)).append(IR.SetField(1, 1, 2, false)).append(IR.Output(4, IR.Text(), false))]
 	let copy_loans: Array[Array[i64]] = [[-1, -1, -1, -1, 5, -1], loans[!0]]
 	for n in 0..len(copies)
-		let f = IR.Function("main", IR.plain_program(copies[!n].append(IR.ReturnTake(3, cleanups[!0])), len(types), "", 0), [], i, types, copy_loans[!n])
+		let f = IR.function_with_borrows("main", IR.plain_program(copies[!n].append(IR.ReturnTake(3, cleanups[!0])), len(types), "", 0), [], i, types, copy_loans[!n])
 		let original = IR.plain_module([f], 0, r.table, "", 0)
 		if Layout.verify_module(original) != ""
 			return 8

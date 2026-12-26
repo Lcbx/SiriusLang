@@ -35,7 +35,7 @@ def main() -> i64
 	let bad_loans: Array[IR.Instruction] = [IR.FieldUpdate(6, [1], IR.FieldReplace(), 5, 8, IR.TransferPositions([2])), IR.MakeArray(7, [8], IR.TransferPositions([0])), IR.MakeArray(7, [0, 8], IR.TransferPositions([0])), IR.ArraySet(3, 5, 8, true), IR.FieldUpdate(6, [1], IR.FieldAppend(), -1, 8, IR.TransferPositions([1])), IR.FieldUpdate(6, [0], IR.FieldInsert(), 8, 0, IR.TransferPositions([2]))]
 	for instruction in bad_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7])), len(types), "", 0)
-		let f = IR.Function("main", body, [], i, types, loans)
+		let f = IR.function_with_borrows("main", body, [], i, types, loans)
 		if Layout.verify_module(IR.plain_module([f], 0, table, "", 0)) == ""
 			return 4
 	# A unique dead replacement is taken at position two; the index is read,

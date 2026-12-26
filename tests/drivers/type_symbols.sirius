@@ -1,0 +1,41 @@
+export rec Text(value: string)
+export rec Number(value: i64)
+export let Choice = Text | Number
+rec Columns(value: Array[string])
+
+def echo(value: Text) -> Text
+	return value
+
+def invoke(callback: Fn[Text, Text], value: Text) -> Text
+	return callback(value)
+
+export def exercise() -> i64
+	let row = Text("old")
+	if invoke(echo, row) != row
+		return 1
+	var rows = [row]
+	let saved = rows
+	let choices: Array[Choice] = rows
+	rows[!0] = Text("new")
+	if saved[!0] != row or choices[!0] != Choice.Text(row) or rows[!0] == row
+		return 2
+	let optional = Text?(row)
+	let wrapped: Optional[Choice] = optional
+	if wrapped! != Choice.Text(row) or optional != Text?(row)
+		return 3
+	let raw = Dict[string, Text]().insert("key", row)
+	let dict: Dict[string, Choice] = raw
+	if dict[!"key"] != Choice.Text(row) or raw[?"key"] != optional
+		return 4
+	if dict != Dict[string, Choice]().insert("key", Choice.Text(row)) or saved != [row]
+		return 5
+	var soa = SoA[Text]().append(row)
+	let snapshot = soa
+	soa.value[!0] = "changed"
+	if snapshot[!0] != row or soa[!0] != Text("changed")
+		return 6
+	let columns = Columns(["old"])
+	if columns.value != snapshot.value
+		return 7
+	print("stable")
+	return 0

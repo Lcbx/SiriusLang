@@ -134,12 +134,12 @@ def main():
         for policy in policies:
             code = emit(*policy)
             assert re.search(r's_array_i64_read_cell\([^\n]*\.f\d+\.f\d+,', code), policy
-            assert re.search(r'array_get_\d+\([^\n]*\.f\d+\.f\d+,', code), policy
+            assert re.search(r'array_get_st1_\d+_\d+_\d+_\d+\([^\n]*\.f\d+\.f\d+,', code), policy
             assert 'array_column_' not in code
             # Four numeric old-value reads and one managed old-value read
             # in change() must address the root, not projected arrays.
             assert len(re.findall(r's_array_i64_read_cell\([^\n]*\.f\d+\.f\d+,', code)) >= 5, policy
-            assert len(re.findall(r'array_get_\d+\([^\n]*\.f\d+\.f\d+,', code)) >= 2, policy
+            assert len(re.findall(r'array_get_st1_\d+_\d+_\d+_\d+\([^\n]*\.f\d+\.f\d+,', code)) >= 2, policy
             execute(code, audit)
         reused = emit('--reuse-slots')
         check_slots(emit('--slot-audit'), reused)
@@ -155,7 +155,7 @@ def main():
             # value read and update address that record's field directly.
             assert len(re.findall(r's_array_i64_read_cell\([^\n]*\.f\d+\.f\d+,', code)) >= 4, policy
             assert len(re.findall(r's_array_i64_write_cell\(&[^\n]*\.f\d+\.f\d+,', code)) >= 5, policy
-            assert re.search(r'array_get_\d+\([^\n]*\.f\d+\.f\d+,', code), policy
+            assert re.search(r'array_get_st1_\d+_\d+_\d+_\d+\([^\n]*\.f\d+\.f\d+,', code), policy
             execute(code, audit, INDEXED_EXPECTED)
         reused = emit('--reuse-slots')
         check_slots(emit('--slot-audit'), reused)

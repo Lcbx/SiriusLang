@@ -133,7 +133,7 @@ def main():
             'def main() -> i64\n\tlet a = SoA[Row]().append(Row(true, 7))\n'
             '\tlet b = projection(a)\n\treturn b[!0]\n', encoding='utf-8')
         text = emit()
-        match = re.search(r'static inline S_Array_i64 \*(f\d+)\((R\d+) p0\) \{', text)
+        match = re.search(r'static inline S_Array_i64 \*(f\d+)\((Rst1_\d+_\d+_\d+_\d+) p0\) \{', text)
         assert match, 'missing emitted projection'
         function, soa = match.groups()
         probe = r'''

@@ -245,7 +245,7 @@ def main() -> i64
                 assert r.returncode == 0 and r.stdout.splitlines() == [b'6', b'1'], (policy,r)
                 assert b'Sirius ARC audit: clean exit' in r.stderr, r
             c = emit(text)
-            match = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, S_Array \*p1, double p2\) \{\nS_MIR_FUNCTION', c)
+            match = re.search(r'static inline (Rst1_\d+_\d+_\d+_\d+) (f\d+)\(\1 p0, S_Array \*p1, double p2\) \{\nS_MIR_FUNCTION', c)
             assert match, 'missing emitted f64 step'
             aggregate, function = match.groups()
             generated.write_text(c[:c.index('int main(')] + FLOAT_PROBE.replace('STEP',function).replace('SOA',aggregate), encoding='utf-8')
@@ -333,8 +333,8 @@ def main(cli_args) -> i64
             # Probe the scalar-only and checked helpers through actual compiled
             # callers. A successful unique transform keeps its buffer identity.
             c = emit(singleton)
-            scalar = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, (?:uint64_t|double) p1\) \{\nS_MIR_FUNCTION', c)
-            step = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, ' + handle + r' \*p1\) \{\nS_MIR_FUNCTION', c)
+            scalar = re.search(r'static inline (Rst1_\d+_\d+_\d+_\d+) (f\d+)\(\1 p0, (?:uint64_t|double) p1\) \{\nS_MIR_FUNCTION', c)
+            step = re.search(r'static inline (Rst1_\d+_\d+_\d+_\d+) (f\d+)\(\1 p0, ' + handle + r' \*p1\) \{\nS_MIR_FUNCTION', c)
             assert scalar and step and scalar[1] == step[1], 'missing singleton source functions'
             aggregate = scalar[1]
             ctype = 'int64_t' if cell == 'i64' else 'double'
@@ -411,7 +411,7 @@ def main():
                 assert r.returncode == 0 and r.stdout.splitlines() == [b'6', b'13', b'1', b'6', b'13'], (policy,r)
                 assert b'Sirius ARC audit: clean exit' in r.stderr, r
             text = emit()
-            match = re.search(r'static inline (R\d+) (f\d+)\(\1 p0, S_Array_i64 \*p1, uint64_t p2\) \{\nS_MIR_FUNCTION',text)
+            match = re.search(r'static inline (Rst1_\d+_\d+_\d+_\d+) (f\d+)\(\1 p0, S_Array_i64 \*p1, uint64_t p2\) \{\nS_MIR_FUNCTION',text)
             assert match, 'missing emitted source step'
             soa, function = match.groups()
             probe = PROBE.replace('STEP',function).replace('SOA',soa)

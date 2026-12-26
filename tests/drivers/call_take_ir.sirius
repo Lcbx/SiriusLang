@@ -58,9 +58,9 @@ def main() -> i64
 			return 5
 	# A repeated borrowed callee parameter cannot rely on a credit that the
 	# consuming parameter is free to release, even if the caller is dead.
-	let borrowed_helper = IR.Function("helper", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(2, 2, 3), IR.ReturnTake(2, [0])], 4, "", 0), [t, t], i, [t, t, i, i], [-1, 1, -1, -1])
+	let borrowed_helper = IR.function_with_borrows("helper", IR.plain_program([IR.StringLength(2, 0), IR.StringLength(3, 1), IR.Add(2, 2, 3), IR.ReturnTake(2, [0])], 4, "", 0), [t, t], i, [t, t, i, i], [-1, 1, -1, -1])
 	let unsafe_code: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.Call(2, 0, [0, 0], IR.TransferPositions([0])), IR.ReturnTake(2, [0, 1])]
-	let unsafe = IR.Function("main", IR.plain_program(unsafe_code, 3, "", 0), [], i, types, [-1, -1, -1])
+	let unsafe = IR.function_with_borrows("main", IR.plain_program(unsafe_code, 3, "", 0), [], i, types, [-1, -1, -1])
 	if Layout.verify_module(IR.plain_module([borrowed_helper, unsafe], 1, table, "", 0)) != "main: cannot transfer alongside borrowed parameter"
 		return 18
 

@@ -115,7 +115,7 @@ def main(cli_args: Array[string]) -> i64
 	let borrowed_prefix: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.BorrowCopy(1, 0), IR.StringConstant(2, "z"), IR.Constant(5, 0)]
 	for take in [0, 1]
 		let body = IR.plain_program(borrowed_prefix.append(IR.MakeRecord(3, r, [0, 1, 2], IR.TransferPositions([take]))).append(IR.ReturnTake(5, [0, 2, 3, 4, 6, 7, 8])), len(types), "", 0)
-		let function = IR.Function("main", body, [], i, types, [-1, 0, -1, -1, -1, -1, -1, -1, -1])
+		let function = IR.function_with_borrows("main", body, [], i, types, [-1, 0, -1, -1, -1, -1, -1, -1, -1])
 		if Layout.verify_module(IR.plain_module([function], 0, table, "", 0)) == ""
 			return 6
 	for position in [0, 1]
@@ -167,11 +167,11 @@ def main(cli_args: Array[string]) -> i64
 		let loan_owners = [-1, -1, -1, -1, -1, -1, -1, -1, -1, source]
 		let loan_prefix = extraction_prefix.append(IR.BorrowCopy(9, source))
 		let bad_loan = loan_prefix.append(Rewrite.remap_instruction(takes[!n], aliases, [], 0)).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7, 8]))
-		let bad_function = IR.Function("main", IR.plain_program(bad_loan, len(loan_types), "", 0), [], i, loan_types, loan_owners)
+		let bad_function = IR.function_with_borrows("main", IR.plain_program(bad_loan, len(loan_types), "", 0), [], i, loan_types, loan_owners)
 		if Layout.verify_module(IR.plain_module([bad_function], 0, table, "", 0)) != "main: consume of borrowed slot"
 			return 23
 		let copy_loan = loan_prefix.append(Rewrite.remap_instruction(copies[!n], aliases, [], 0)).append(copies[!n]).append(IR.ReturnTake(5, [0, 1, 2, 3, 4, 6, 7, 8]))
-		let copy_function = IR.Function("main", IR.plain_program(copy_loan, len(loan_types), "", 0), [], i, loan_types, loan_owners)
+		let copy_function = IR.function_with_borrows("main", IR.plain_program(copy_loan, len(loan_types), "", 0), [], i, loan_types, loan_owners)
 		let canonical = Ownership.drop_dead_values(IR.plain_module([copy_function], 0, table, "", 0))
 		if Layout.verify_module(canonical) != "" or canonical.functions[!0].types[!9] != Types.NO_TYPE
 			return 24

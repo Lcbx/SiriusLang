@@ -127,7 +127,7 @@ def main() -> i64
 	let loan_types = types.append(soa.id)
 	let loan_prefix = prefix.append(IR.BorrowCopy(8, 3))
 	let valid_loan_body = IR.plain_program(loan_prefix.append(IR.FieldArrayRead(5, 8, 4, [0])).append(IR.ReturnTake(5, [2, 3, 6, 7])), len(loan_types), "", 0)
-	let valid_loan = IR.Function("main", valid_loan_body, [], i, loan_types, loans)
+	let valid_loan = IR.function_with_borrows("main", valid_loan_body, [], i, loan_types, loans)
 	let loan_error = Layout.verify_module(IR.plain_module([valid_loan], 0, soa.table, "", 0))
 	if loan_error != ""
 		print(loan_error)
@@ -136,7 +136,7 @@ def main() -> i64
 	var loan_case = 0
 	for instruction in invalid_loans
 		let body = IR.plain_program(loan_prefix.append(instruction).append(IR.FieldArrayRead(5, 8, 4, [0])).append(IR.ReturnTake(5, [2, 3, 6, 7])), len(loan_types), "", 0)
-		let f = IR.Function("main", body, [], i, loan_types, loans)
+		let f = IR.function_with_borrows("main", body, [], i, loan_types, loans)
 		let failure = Layout.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
 		var wanted = "main: mutation of borrowed slot"
 		if loan_case == 1
@@ -178,17 +178,17 @@ def main() -> i64
 		let borrowed = prefix.append(projection)
 		let valid = borrowed.append(IR.ArrayRead(5, 8, 4, false)).append(IR.ReturnTake(5, column_cleanup))
 		let body = IR.plain_program(valid, len(projected_types), "", 0)
-		let f = IR.Function("main", body, [], i, projected_types, column_loans)
+		let f = IR.function_with_borrows("main", body, [], i, projected_types, column_loans)
 		let failure = Layout.verify_module(IR.plain_module([f], 0, soa.table, "", 0))
 		if failure != ""
 			print(failure)
 			return 54
 		let invalid = borrowed.append(IR.FieldUpdate(3, [0], IR.FieldReplace(), 4, 0, IR.NoTransfer())).append(IR.ArrayRead(5, 8, 4, false)).append(IR.ReturnTake(5, column_cleanup))
-		let stale = IR.Function("main", IR.plain_program(invalid, len(projected_types), "", 0), [], i, projected_types, column_loans)
+		let stale = IR.function_with_borrows("main", IR.plain_program(invalid, len(projected_types), "", 0), [], i, projected_types, column_loans)
 		if Layout.verify_module(IR.plain_module([stale], 0, soa.table, "", 0)) == ""
 			return 55
 		let consumed = borrowed.append(IR.ArrayRead(5, 8, 4, true)).append(IR.ReturnTake(5, column_cleanup))
-		let bad = IR.Function("main", IR.plain_program(consumed, len(projected_types), "", 0), [], i, projected_types, column_loans)
+		let bad = IR.function_with_borrows("main", IR.plain_program(consumed, len(projected_types), "", 0), [], i, projected_types, column_loans)
 		if Layout.verify_module(IR.plain_module([bad], 0, soa.table, "", 0)) == ""
 			return 56
 	# Whole-column replacement reuses the SetField mutation/transfer contract.
@@ -206,7 +206,7 @@ def main() -> i64
 	let replace_loan = replacement.append(IR.BorrowCopy(10, 3))
 	let cleanup = [2, 3, 6, 7, 8, 9]
 	let positive_body = IR.plain_program(replace_loan.append(IR.FieldArrayRead(5, 10, 4, [0])).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
-	let positive = IR.Function("main", positive_body, [], i, replacement_loan_types, replacement_loans)
+	let positive = IR.function_with_borrows("main", positive_body, [], i, replacement_loan_types, replacement_loans)
 	let positive_error = Layout.verify_module(IR.plain_module([positive], 0, soa.table, "", 0))
 	if positive_error != ""
 		print(positive_error)
@@ -214,7 +214,7 @@ def main() -> i64
 	var loan_target = 10
 	for expected in ["main: mutation of borrowed slot", "main: borrow outlives stable owner or lexical lifetime"]
 		let body = IR.plain_program(replace_loan.append(IR.SetField(loan_target, 0, 8, false)).append(IR.FieldArrayRead(5, 10, 4, [0])).append(IR.ReturnTake(5, cleanup)), len(replacement_loan_types), "", 0)
-		let invalid_loan = IR.Function("main", body, [], i, replacement_loan_types, replacement_loans)
+		let invalid_loan = IR.function_with_borrows("main", body, [], i, replacement_loan_types, replacement_loans)
 		let error = Layout.verify_module(IR.plain_module([invalid_loan], 0, soa.table, "", 0))
 		if error != expected
 			print(error)

@@ -71,7 +71,7 @@ def main(cli_args: Array[string]) -> i64
 	let loan_prefix = prefix.append(IR.BorrowCopy(4, 0))
 	let loans = [-1, -1, -1, -1, 0, -1, -1, -1, -1, -1]
 	let loan_body = IR.plain_program(loan_prefix.append(IR.FieldUpdate(2, [0], IR.FieldReplace(), 3, 4, IR.TransferPositions([2]))).append(IR.ReturnTake(3, [0, 1, 2, 5, 6, 7, 8, 9])), len(types), "", 0)
-	let loan = IR.Function("main", loan_body, [], i, types, loans)
+	let loan = IR.function_with_borrows("main", loan_body, [], i, types, loans)
 	if Layout.verify_module(IR.plain_module([loan], 0, opt.table, "", 0)) != "main: consume of borrowed slot"
 		return 7
 	# Last-use inference preserves a live RHS, and transfers a dead RHS.

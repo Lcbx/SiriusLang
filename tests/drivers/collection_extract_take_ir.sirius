@@ -61,17 +61,17 @@ def main() -> i64
 	let bad_borrow = loan_prefix.append(IR.ArrayRead(5, 7, 4, true)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
 	let bad_owner = loan_prefix.append(IR.ArrayRead(5, 2, 4, true)).append(IR.ArrayLength(4, 7, [])).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
 	for code in [bad_borrow, bad_owner]
-		let f = IR.Function("main", IR.plain_program(code, len(types), "", 0), [], i, types, loans)
+		let f = IR.function_with_borrows("main", IR.plain_program(code, len(types), "", 0), [], i, types, loans)
 		if Layout.verify_module(IR.plain_module([f], 0, table, "", 0)) == ""
 			return 5
 	# Identity-loan canonicalization rewrites ordinary receivers and borrowed
 	# lookup keys, but leaves an explicit receiver transfer intact.
 	let copy_code = loan_prefix.append(IR.ArrayRead(5, 7, 4, false)).append(IR.ArrayLength(4, 2, [])).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
-	let copy_function = IR.Function("main", IR.plain_program(copy_code, len(types), "", 0), [], i, types, loans)
+	let copy_function = IR.function_with_borrows("main", IR.plain_program(copy_code, len(types), "", 0), [], i, types, loans)
 	let key_types = [t, t, a.id, d.id, i, t, o.id, t]
 	let key_loans = [-1, -1, -1, -1, -1, -1, -1, 0]
 	let key_code = prefix.append(IR.BorrowCopy(7, 0)).append(IR.DictGet(6, 3, 7, true)).append(IR.Output(0, IR.Text(), false)).append(IR.ReturnTake(4, [0, 1, 2, 3, 5, 6]))
-	let key_function = IR.Function("main", IR.plain_program(key_code, len(key_types), "", 0), [], i, key_types, key_loans)
+	let key_function = IR.function_with_borrows("main", IR.plain_program(key_code, len(key_types), "", 0), [], i, key_types, key_loans)
 	let expected: Array[IR.Instruction] = [IR.ArrayRead(5, 2, 4, false), IR.DictGet(6, 3, 0, true)]
 	let functions = [copy_function, key_function]
 	for n in 0..len(functions)

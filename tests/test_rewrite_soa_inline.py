@@ -81,7 +81,7 @@ def check_shared_helpers(text):
     assert "soa_length_" not in text
     # The physical record has the same field types in canonical order.
     structs = dict((name, body) for body, name in re.findall(
-        r'typedef struct \{\n([^{}]+?)\} (R\d+);', text))
+        r'typedef struct \{\n([^{}]+?)\} (Rst1_\d+_\d+_\d+_\d+);', text))
     pairs = [(a, b) for a, body in structs.items() for b in structs
              if a < b and body == structs[b] and 'S_Array' in body]
     assert len(pairs) == 1, pairs
@@ -167,7 +167,7 @@ def main():
             assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (0, EXPECTED, b'Sirius ARC audit: clean exit\n'), r
         # Replace main with a C probe of exactly the helper ABI emitted above.
         assert 'soa_length_' not in text
-        match = re.search(r'typedef struct \{\nS_Array \*f0;\nS_Array_i64 \*f1;\nS_Array \*f2;\n\} (R\d+);', text)
+        match = re.search(r'typedef struct \{\nS_Array \*f0;\nS_Array_i64 \*f1;\nS_Array \*f2;\n\} (Rst1_\d+_\d+_\d+_\d+);', text)
         assert match, 'missing inline column record'
         soa = match[1]
         probe = PROBE.replace('SOA', soa)

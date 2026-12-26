@@ -3,11 +3,72 @@ import mir_layout alias Layout
 import mir_verify alias Verify
 import types alias Types
 import emit_c alias Emit
+import lower alias Lower
+import modules alias Modules
+import parser alias Parser
+import mir_pipeline alias Pipeline
 
 def entry(code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
 	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)], 0, Types.runtime_types(), "", 0)
 
 def main() -> i64
+	# Native blocks retain their source module through lowering and the MIR
+	# emission pipeline. Empty ownership is reserved for single-file mode.
+	let single = Lower.lower("inline C \"\"\"/* single */\"\"\"\ndef main() -> i64\n\treturn 0\n")
+	if single.error != "" or len(single.native_blocks) != 1
+		return 5
+	if single.native_blocks[!0].owner != "" or single.native_blocks[!0].source != "/* single */"
+		return 6
+	let linked = Lower.lower_units([
+		Modules.Unit("A", Parser.parse("inline C \"\"\"/* a1 */\"\"\"\ninline C \"\"\"/* a2 */\"\"\"\n")),
+		Modules.Unit("B", Parser.parse("inline C \"\"\"/* b */\"\"\"\n")),
+		Modules.Unit("Main", Parser.parse("def main() -> i64\n\treturn 0\n"))])
+	if linked.error != "" or len(linked.native_blocks) != 3
+		return 7
+	let prepared = Pipeline.prepare_emission(linked, true, false, false)
+	if prepared.layout.error != "" or len(prepared.module.native_blocks) != 3
+		return 8
+	let blocks = prepared.module.native_blocks
+	if blocks[!0].owner != "A" or blocks[!0].source != "/* a1 */" or blocks[!1].owner != "A" or blocks[!1].source != "/* a2 */" or blocks[!2].owner != "B" or blocks[!2].source != "/* b */"
+		return 9
+	# Ownership follows the defining source, not the caller: cover generic
+	# instances, callback clones and both kinds of outlined numeric helper.
+	let library = "export rec Row(mass: Array[i64], label: string)\nexport def id(x)\n\treturn x\nexport def apply(f: Fn[i64, i64], x: i64) -> i64\n\treturn f(x)\nexport def work(p: Row) -> Row\n\tvar q = p\n\tq.mass = q.mass * 2 + 1\n\treturn q\n"
+	let consumer = "import A alias A\ndef inc(x: i64) -> i64\n\treturn x + 1\ndef main() -> i64\n\tlet p = A.work(A.Row([1, 2], \"x\"))\n\treturn A.apply(inc, A.id(len(p.mass)))\n"
+	let owned = Lower.lower_units([Modules.Unit("A", Parser.parse(library)), Modules.Unit("Main", Parser.parse(consumer))])
+	if owned.error != ""
+		return 10
+	for function in owned.functions
+		if (function.name.starts_with("A.") and function.owner != "A") or (function.name.starts_with("Main.") and function.owner != "Main")
+			return 11
+	var generic_found = false
+	for function in owned.functions
+		if function.name.starts_with("A.id$") and function.owner == "A"
+			generic_found = true
+	if not generic_found
+		return 12
+	for mode in 0..4
+		let plan = Pipeline.prepare_emission_with_kernels(owned, mode != 1, mode == 1 or mode == 3, mode == 2, true)
+		if plan.layout.error != ""
+			return 13
+		var callback_found = false
+		var array_found = false
+		var column_found = false
+		for function in plan.module.functions
+			if function.name.starts_with("A.apply$callback") and function.owner == "A"
+				callback_found = true
+			if function.name == "array_region" and function.owner == "A"
+				array_found = true
+			if function.name == "field_region" and function.owner == "A"
+				column_found = true
+			if (function.name.starts_with("A.") and function.owner != "A") or (function.name.starts_with("Main.") and function.owner != "Main")
+				return 14
+		if not callback_found or not array_found or not column_found
+			return 15
+	# Preparation retains independent MIR snapshots.
+	for function in owned.functions
+		if (function.name.starts_with("A.") and function.owner != "A") or (function.name.starts_with("Main.") and function.owner != "Main")
+			return 16
 	let i = Types.TYPE_I64
 	let f = Types.TYPE_F64
 	let s = Types.TYPE_STRING

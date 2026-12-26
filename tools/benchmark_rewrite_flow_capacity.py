@@ -43,7 +43,7 @@ def instrument_host(code, function, pc, count_slot):
     if body.count(label) != 1:
         raise ValueError('target MIR label not unique')
     site = body.index(label) + len(label)
-    match = re.match(r'(?P<lhs>\w+\[\d+\] = )s_array_make(?:_take)?\(0, NULL, (?P<args>sizeof\(R\d+ \), copy_item_\d+, drop_item_\d+)\);\n', body[site:])
+    match = re.match(r'(?P<lhs>\w+\[\d+\] = )s_array_make(?:_take)?\(0, NULL, (?P<args>sizeof\(Rst1_\d+_\d+_\d+_\d+ \), copy_item_st1_\d+_\d+_\d+_\d+, drop_item_st1_\d+_\d+_\d+_\d+)\);\n', body[site:])
     if not match:
         raise ValueError('target is not a zero-length generic record-array constructor')
     register = f'v[{count_slot}]'

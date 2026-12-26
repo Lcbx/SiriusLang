@@ -125,7 +125,7 @@ def main():
             source.write_text(fixture(size, dynamic))
             text = emit(modules=True)
             if dynamic:
-                assert re.search(r'= s_invoke_\d+_take1\(', text), text[-10000:]
+                assert re.search(r'= s_invoke_st1_\d+_\d+_\d+_\d+_take1\(', text), text[-10000:]
             counts[mode] = parse_profile(native(expected(size), ('-DSIRIUS_OWNERSHIP_PROFILE',)))
         assert counts['dynamic'] == counts['direct'], counts
         assert counts['dynamic']['i64_clone'] == counts['dynamic']['i64_copied'] == 0, counts
@@ -142,7 +142,7 @@ def main():
         # from receiving the unique accumulator credit.
         source.write_text(fixture(size, True, mixed=True))
         text = emit(modules=True)
-        assert re.search(r'= s_invoke_\d+_take1\(', text)
+        assert re.search(r'= s_invoke_st1_\d+_\d+_\d+_\d+_take1\(', text)
         mixed_counts = parse_profile(native(expected(size), ('-DSIRIUS_OWNERSHIP_PROFILE',)))
         assert mixed_counts == counts['direct'], mixed_counts
 
@@ -180,8 +180,8 @@ def main():
                 emit(*audit, *policy)
                 assert not native(PARTIAL_EXPECTED)
         plain = emit('--reuse-slots')
-        assert re.search(r'= s_invoke_\d+_take1_take2\(', plain)
-        assert re.search(r'= s_invoke_\d+\(', plain)  # repeated argument remains borrowed
+        assert re.search(r'= s_invoke_st1_\d+_\d+_\d+_\d+_take1_take2\(', plain)
+        assert re.search(r'= s_invoke_st1_\d+_\d+_\d+_\d+\(', plain)  # repeated argument remains borrowed
         audited = emit('--loan-audit', '--reuse-slots')
         check_loans(plain, audited)
         token_order = 'caller->tokens[0], caller->tokens[1]'

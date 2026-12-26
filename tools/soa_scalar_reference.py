@@ -18,7 +18,7 @@ _LOAD = r'\(uint64_t\)(?:p|in)\d+->data\[(?:i|n\d+ == 1 \? 0 : i)\]'
 _LOOP = (r'for \(size_t i = 0; i < n\d+; \+\+i\) \{\n'
          r'(?:uint64_t k\d+ = (?:' + _CELL_EXPR + '|' + _LOAD + r');\n)+'
          r'out->data\[i\] = signed_value\(k\d+\);\n\}\n')
-_ROOT = r'\{&(?:out|p\d+), 1, sizeof\((?:out|p\d+)\), scan_item_\d+\}'
+_ROOT = r'\{&(?:out|p\d+), 1, sizeof\((?:out|p\d+)\), scan_item_st1_\d+_\d+_\d+_\d+\}'
 FUSION_KERNEL = re.compile(
     r'^#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)\n'
     r'/\* S_ARRAY_FUSION_KERNEL \*/\n'

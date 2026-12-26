@@ -26,7 +26,7 @@ DECL = re.compile(r'^([^\n]+?)\b([vf]|[dsab]|[rou]\d+)\[(\d+)\]( = \{0\})?; \(vo
 MIR_FUNCTION = re.compile(r'^S_MIR_FUNCTION\((\d+)\)\n')
 BORROW_DECL = re.compile(r'^([^\n]+?)\b(borrowed\d+); \(void\)&\2;\n', re.M)
 # Accept exactly the generated release helpers, never arbitrary C calls.
-RELEASE = r'(s_dict_release|s_array_release|s_array_i64_release|s_string_release|release_[ROU]\d+)'
+RELEASE = r'(s_dict_release|s_array_release|s_array_i64_release|s_string_release|release_[ROU]st1_\d+_\d+_\d+_\d+)'
 GROUP = r'([dsab]|[rou]\d+)'
 CLEAN = re.compile(r'^for \(size_t i = (\d+); i < (\d+); \+\+i\) ' + RELEASE + r'\(' + GROUP + r'\[i\]\);\n', re.M)
 SINGLE = re.compile(r'^' + RELEASE + r'\(' + GROUP + r'\[(\d+)\]\);\n', re.M)
@@ -35,7 +35,7 @@ RESET = re.compile(r'^([dsab]|[rou]\d+)\[(\d+)\] = \([^\n]+?\)\{0\};\n', re.M)
 RETURN = 'return result; }\n'
 
 
-def return_sites(body, offset, groups, number):
+def return_sites(body, offset, groups, storage_types, number):
     """Yield the precise emitted cleanup spans and cell counts, checking bounds.
 
     This checks the emission format, not MIR ownership coverage (the verifier
@@ -69,7 +69,9 @@ def return_sites(body, offset, groups, number):
             else:
                 raise ValueError(f'f{number}: unrecognized return cleanup at {body[end:end+80]!r}')
             helpers = {'d': 's_dict_release', 'b': 's_array_release', 'a': 's_array_i64_release', 's': 's_string_release'}
-            expected = helpers.get(group, 'release_' + group.upper())
+            # Aggregate slots keep local numeric group names; the declaration
+            # supplies the structural C type used by its release helper.
+            expected = helpers.get(group, 'release_' + storage_types.get(group, ''))
             if release != expected or group not in managed or not 0 <= lo < hi <= managed[group]:
                 raise ValueError(f'f{number}: invalid cleanup range {group}[{lo}:{hi}]')
             cells = {(group, i) for i in range(lo, hi)}
@@ -105,6 +107,7 @@ def instrument(code, sample_every):
                 raise ValueError(f'f{number}: incorrect MIR diagnostic function ID')
             offset = marker.end()
         groups = {}
+        storage_types = {}
         zero_cells = 0
         borrowed = set()
         while loan := BORROW_DECL.match(body, offset):
@@ -117,6 +120,7 @@ def instrument(code, sample_every):
             if name in groups or count <= 0 or (zero and name in ('v', 'f')):
                 raise ValueError(f'f{number}: unexpected slot declaration')
             groups[name] = count
+            storage_types[name] = decl[1].strip()
             if zero:
                 zero_cells += count
             offset = decl.end()
@@ -127,7 +131,7 @@ def instrument(code, sample_every):
         cursor = offset
         rewritten = []
         visits = []
-        for start, ret, cells in return_sites(body, offset, groups, number):
+        for start, ret, cells in return_sites(body, offset, groups, storage_types, number):
             rewritten.extend([body[cursor:start],
                               'if (frame_sample) frame_start = frame_now();\n',
                               body[start:ret],

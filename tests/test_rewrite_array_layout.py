@@ -80,9 +80,9 @@ def main():
             # cells must not be confused just because their handle type agrees.
             assert 's_array_i64_make(' in code, flags
             assert re.search(r's_array_make(?:_take)?\([^\n]*sizeof\(bool \), NULL, NULL\)', code), flags
-            assert re.search(r's_array_make(?:_take)?\([^\n]*sizeof\(R\d+ \), NULL, NULL\)', code), flags
-            assert re.search(r's_array_make(?:_take)?\([^\n]*sizeof\(R\d+ \), copy_item_\d+, drop_item_\d+\)', code), flags
-            assert re.search(r's_array_new\(sizeof\(U\d+ \), copy_item_\d+, drop_item_\d+\)', code), flags
+            assert re.search(r's_array_make(?:_take)?\([^\n]*sizeof\(Rst1_\d+_\d+_\d+_\d+ \), NULL, NULL\)', code), flags
+            assert re.search(r's_array_make(?:_take)?\([^\n]*sizeof\(Rst1_\d+_\d+_\d+_\d+ \), copy_item_st1_\d+_\d+_\d+_\d+, drop_item_st1_\d+_\d+_\d+_\d+\)', code), flags
+            assert re.search(r's_array_new\(sizeof\(Ust1_\d+_\d+_\d+_\d+ \), copy_item_st1_\d+_\d+_\d+_\d+, drop_item_st1_\d+_\d+_\d+_\d+\)', code), flags
             assert 'bool array_item = ' in code, flags
             compile_rewrite_c(cc, generated, binary, audit)
             result = run_command([str(binary)], capture_output=True, timeout=30)

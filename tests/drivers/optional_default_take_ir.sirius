@@ -52,13 +52,13 @@ def main(cli_args: Array[string]) -> i64
 	# Explicit borrowed operand and a live loan on the absent edge.
 	let loan_types = [t, o.id, t, i, t, o.id]
 	let borrowed: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0, false), IR.BorrowCopy(5, 1), IR.OptionalDefaultTake(2, 5, 5), IR.StringConstant(2, "fallback"), IR.Constant(3, 0), IR.ReturnTake(3, [0, 1, 2, 4])]
-	let b = IR.Function("main", IR.plain_program(borrowed, len(loan_types), "", 0), [], i, loan_types, [-1, -1, -1, -1, -1, 1])
+	let b = IR.function_with_borrows("main", IR.plain_program(borrowed, len(loan_types), "", 0), [], i, loan_types, [-1, -1, -1, -1, -1, 1])
 	if Layout.verify_module(IR.plain_module([b], 0, o.table, "", 0)) != "main: consume of borrowed slot"
 		return 5
 	# An identity loan used only on the absent path is canonicalized away.
 	# Reinitialization is then legal, since there is no remaining loan.
 	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "x"), IR.MakeOptional(1, 0, false), IR.BorrowCopy(5, 1), IR.OptionalDefault(2, 1, 7), IR.OptionalDefault(2, 5, 7), IR.StringConstant(2, "fallback"), IR.Jump(7), IR.Output(2, IR.Text(), false), IR.Constant(3, 0), IR.ReturnTake(3, [0, 1, 2, 4])]
-	let f = IR.Function("main", IR.plain_program(loan, len(loan_types), "", 0), [], i, loan_types, [-1, -1, -1, -1, -1, 1])
+	let f = IR.function_with_borrows("main", IR.plain_program(loan, len(loan_types), "", 0), [], i, loan_types, [-1, -1, -1, -1, -1, 1])
 	let loan_module = IR.plain_module([f], 0, o.table, "", 0)
 	if Layout.verify_module(loan_module) != ""
 		print(Layout.verify_module(loan_module))

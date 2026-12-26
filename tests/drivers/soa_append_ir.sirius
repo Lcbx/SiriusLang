@@ -112,7 +112,7 @@ def main(cli_args: Array[string]) -> i64
 		checks = 2
 		let loan_types = types.append(a)
 		let loan_code = prefix.append(IR.MakeRecord(4, soa.id, [2, 3], IR.NoTransfer())).append(IR.MakeArray(2, [], IR.NoTransfer())).append(IR.BorrowCopy(5, 2)).append(IR.SetField(4, 0, 5, false)).append(IR.ReturnTake(0, [2, 3, 4]))
-		let f = IR.Function("main", IR.plain_program(loan_code, len(loan_types), "", 0), [], Types.TYPE_I64, loan_types, [-1, -1, -1, -1, -1, 2])
+		let f = IR.function_with_borrows("main", IR.plain_program(loan_code, len(loan_types), "", 0), [], Types.TYPE_I64, loan_types, [-1, -1, -1, -1, -1, 2])
 		raw_module = IR.plain_module([f], 0, soa.table, "", 0)
 	let prepared = Pipeline.prepare_emission(raw_module, false, false, false)
 	if prepared.layout.error != ""

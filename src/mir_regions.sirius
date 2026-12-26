@@ -327,14 +327,18 @@ def outline_function_regions(function: IR.Function, signatures: Array[IR.CallSig
 			let column = plan_column_region(function, flows, writes, reads, region, start, end, cursor, target, table)
 			for pc in region.start..cursor
 				result.body.instructions[!pc] = IR.Nop()
-			helpers .= append(region.helper)
+			var array_helper = region.helper
+			array_helper.owner = function.owner
+			helpers .= append(array_helper)
 			if column.projection >= 0
 				for pc in column.projection..region.start
 					result.body.instructions[!pc] = IR.Nop()
 				result.types[!region.output] = function.types[!column.receiver]
 				result.body.instructions[!cursor] = IR.Call(region.output, target + 1, column.arguments, IR.NoTransfer())
 				result.body.instructions[!column.replacement] = IR.CopyRecord(column.receiver, region.output)
-				helpers .= append(column.helper)
+				var column_helper = column.helper
+				column_helper.owner = function.owner
+				helpers .= append(column_helper)
 				cursor = column.projection
 			else
 				result.body.instructions[!cursor] = IR.Call(region.output, target, region.arguments, IR.NoTransfer())

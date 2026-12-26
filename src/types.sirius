@@ -59,6 +59,171 @@ export def valid_type(table: TypeTable, id: i64) -> bool
 export def has_kind(table: TypeTable, id: i64, kind: TypeKind) -> bool
 	return valid_type(table, id) and table.entries[!id].kind == kind
 
+# Canonical serialization of the reachable descriptor graph. The caller must
+# supply an interned or verified table; an invalid root returns an empty key.
+# Discovery numbers are local to this traversal, never type-table IDs. Shared
+# children are emitted once, avoiding exponential growth for nested DAGs.
+export def structural_identity(table: TypeTable, root: i64) -> string
+	if not valid_type(table, root)
+		return ""
+	var nodes = [root]
+	var indices = Dict[i64, i64]()
+	indices .= insert(root, 0)
+	var parts = ["sirius-type-v1;"]
+	var cursor = 0
+	while cursor < len(nodes)
+		let descriptor = table.entries[!nodes[!cursor]]
+		var children = Array[i64]()
+		match descriptor.kind
+			I64
+				parts .= append("i;")
+			Bool
+				parts .= append("b;")
+			String
+				parts .= append("s;")
+			F64
+				parts .= append("f;")
+			Optional
+				parts .= append("o;")
+				children .= append(descriptor.payload)
+			Array
+				parts .= append("a;")
+				children .= append(descriptor.payload)
+			ColumnArray
+				parts .= append("c;")
+				children .= append(descriptor.payload)
+			Dictionary
+				parts .= append("d;")
+				children .= append(descriptor.key)
+				children .= append(descriptor.payload)
+			Record | Union | Enum
+				match descriptor.kind
+					Record
+						parts .= append("r;")
+					Union
+						parts .= append("u;")
+					Enum
+						parts .= append("e;")
+					I64 | Bool | String | Optional | Array | Dictionary | ColumnArray | F64 | FunctionType
+						return ""
+				parts .= append(str(len(descriptor.fields)) + ";")
+				for field in descriptor.fields
+					parts .= append(str(len(field.name)) + ":" + field.name)
+					if descriptor.kind != Enum()
+						children .= append(field.type)
+			FunctionType
+				parts .= append("n;" + str(len(descriptor.fields)) + ";")
+				for field in descriptor.fields
+					children .= append(field.type)
+				children .= append(descriptor.payload)
+		for child in children
+			var index = indices.get(child) or -1
+			if index < 0
+				index = len(nodes)
+				indices .= insert(child, index)
+				nodes .= append(child)
+			parts .= append(str(index) + ";")
+		cursor += 1
+	return "".join(parts)
+
+# Fingerprints are compact lookup candidates, not proof of identity. The
+# values are ordered by local type ID only for convenient lookup. Their bytes
+# depend solely on the descriptor and its children's fingerprints.
+export rec TypeFingerprints(values: Array[string], error: string)
+
+export enum FingerprintComparison
+	InvalidFingerprint
+	DifferentFingerprint
+	MatchingType
+	FingerprintCollision
+
+# Four bounded polynomial hashes avoid signed overflow on every target.
+# This is deterministic, not a cryptographic or collision-free digest.
+def fingerprint_frame(frame: string) -> string
+	var a = 1
+	var b = 1
+	var c = 1
+	var d = 1
+	for i in 0..len(frame)
+		let byte = frame.byte_at(i) or 0
+		a = (a * 257 + byte) % 2147483647
+		b = (b * 263 + byte) % 2147483647
+		c = (c * 269 + byte) % 2147483647
+		d = (d * 271 + byte) % 2147483647
+	return "st1_" + str(a) + "_" + str(b) + "_" + str(c) + "_" + str(d)
+
+# Interned or verified tables have earlier children and canonical descriptors.
+# Only immediate descriptor data and already computed fingerprints are read,
+# so total input size is linear in descriptor edges and label bytes. A collision
+# within this table is reported instead of assigning the same candidate twice.
+export def structural_fingerprints(table: TypeTable) -> TypeFingerprints
+	var values = Array[string]()
+	var seen = Dict[string, i64]()
+	for id in 0..len(table.entries)
+		let descriptor = table.entries[!id]
+		var parts = ["sirius-type-fingerprint-v1;"]
+		match descriptor.kind
+			I64
+				parts .= append("i;")
+			Bool
+				parts .= append("b;")
+			String
+				parts .= append("s;")
+			F64
+				parts .= append("f;")
+			Optional | Array | ColumnArray
+				match descriptor.kind
+					Optional
+						parts .= append("o;")
+					Array
+						parts .= append("a;")
+					ColumnArray
+						parts .= append("c;")
+					I64 | Bool | String | Record | Dictionary | Enum | Union | F64 | FunctionType
+						return TypeFingerprints([], "invalid fingerprint kind")
+				parts .= append(values[!descriptor.payload])
+			Dictionary
+				parts .= append("d;" + values[!descriptor.key] + ";" + values[!descriptor.payload])
+			Record | Union | Enum
+				match descriptor.kind
+					Record
+						parts .= append("r;")
+					Union
+						parts .= append("u;")
+					Enum
+						parts .= append("e;")
+					I64 | Bool | String | Optional | Array | Dictionary | ColumnArray | F64 | FunctionType
+						return TypeFingerprints([], "invalid fingerprint kind")
+				parts .= append(str(len(descriptor.fields)) + ";")
+				for field in descriptor.fields
+					parts .= append(str(len(field.name)) + ":" + field.name)
+					if descriptor.kind != Enum()
+						parts .= append(";" + values[!field.type] + ";")
+			FunctionType
+				parts .= append("n;" + str(len(descriptor.fields)) + ";")
+				for field in descriptor.fields
+					parts .= append(values[!field.type] + ";")
+				parts .= append(values[!descriptor.payload])
+		let fingerprint = fingerprint_frame("".join(parts))
+		if (seen.get(fingerprint) or -1) >= 0
+			return TypeFingerprints([], "structural type fingerprint collision")
+		seen .= insert(fingerprint, id)
+		values .= append(fingerprint)
+	return TypeFingerprints(values, "")
+
+# Candidates must have been computed for the supplied types using the same
+# fingerprint version. Equal candidates from independent tables or persisted
+# data need exact identity checks before reuse. Callers must also handle
+# FingerprintCollision when assigning names or cache entries.
+export def compare_structural_fingerprints(first: TypeTable, first_type: i64, first_fingerprint: string, second: TypeTable, second_type: i64, second_fingerprint: string) -> FingerprintComparison
+	if not valid_type(first, first_type) or not valid_type(second, second_type) or first_fingerprint == "" or second_fingerprint == ""
+		return InvalidFingerprint()
+	if first_fingerprint != second_fingerprint
+		return DifferentFingerprint()
+	if structural_identity(first, first_type) == structural_identity(second, second_type)
+		return MatchingType()
+	return FingerprintCollision()
+
 # Noncapturing function values are canonical by signature, not identity.
 # Ordered fields hold parameters; payload is the result. The handle is
 # non-owning even when the signature contains managed types.

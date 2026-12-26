@@ -144,7 +144,7 @@ def main():
                 assert 's_array_make_soa(' not in text
                 if program == FIELDS:
                     body = text[text.index('S_MIR_FUNCTION('):]
-                    assert re.search(r'array_get_\d+\(', body), policy
+                    assert re.search(r'array_get_st1_\d+_\d+_\d+_\d+\(', body), policy
                 if program == MIXED:
                     assert 's_array_make(' in text and 'copy_item_' in text
                 compile_c(cc, generated, binary, runtime, extra_flags=flags)

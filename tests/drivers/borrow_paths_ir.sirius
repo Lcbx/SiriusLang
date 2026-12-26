@@ -18,7 +18,7 @@ def main() -> i64
 	# Reordered blocks, identity loan between projections, and a
 	# three-segment path whose intermediate values are unused.
 	let code: Array[IR.Instruction] = [IR.Jump(4), IR.BorrowField(4, 3, 0), IR.StringLength(5, 4), IR.ReturnTake(5, []), IR.BorrowField(1, 0, 0), IR.BorrowCopy(2, 1), IR.BorrowField(3, 2, 1), IR.Jump(1)]
-	let reader = IR.Function("reader", IR.plain_program(code, 6, "", 0), [q], i, [q, o, o, r, t, i], [0, 0, 1, 2, 3, -1])
+	let reader = IR.function_with_borrows("reader", IR.plain_program(code, 6, "", 0), [q], i, [q, o, o, r, t, i], [0, 0, 1, 2, 3, -1])
 	let raw = IR.plain_module([entry, reader], 0, top.table, "", 0)
 	if Layout.verify_module(raw) != ""
 		print(Layout.verify_module(raw))
@@ -47,7 +47,7 @@ def main() -> i64
 		return 4
 	# Explicit path verifier must reject malformed paths and wrong owners.
 	let direct: Array[IR.Instruction] = [IR.BorrowPath(1, 0, [0, 1, 0]), IR.StringLength(2, 1), IR.ReturnTake(2, [])]
-	let direct_reader = IR.Function("direct", IR.plain_program(direct, 3, "", 0), [q], i, [q, t, i], [0, 0, -1])
+	let direct_reader = IR.function_with_borrows("direct", IR.plain_program(direct, 3, "", 0), [q], i, [q, t, i], [0, 0, -1])
 	let direct_module = IR.plain_module([entry, direct_reader], 0, top.table, "", 0)
 	if Layout.verify_module(direct_module) != ""
 		return 5
@@ -62,7 +62,7 @@ def main() -> i64
 		return 7
 	# A materialized intermediate that has a non-projection use survives.
 	let fan: Array[IR.Instruction] = [IR.BorrowField(1, 0, 0), IR.BorrowField(2, 1, 1), IR.BorrowField(3, 2, 0), IR.ReadField(4, 1, 0, false), IR.StringLength(5, 3), IR.Add(6, 4, 5), IR.ReturnTake(6, [])]
-	let fan_reader = IR.Function("fan", IR.plain_program(fan, 7, "", 0), [q], i, [q, o, r, t, i, i, i], [0, 0, 1, 2, -1, -1, -1])
+	let fan_reader = IR.function_with_borrows("fan", IR.plain_program(fan, 7, "", 0), [q], i, [q, o, r, t, i, i, i], [0, 0, 1, 2, -1, -1, -1])
 	let fan_result = Ownership.drop_dead_values(IR.plain_module([entry, fan_reader], 0, top.table, "", 0))
 	if Layout.verify_module(fan_result) != ""
 		return 8
@@ -72,7 +72,7 @@ def main() -> i64
 	# Reject explicit flattened loans across root mutation, rather than
 	# treating a borrowed path as a retained snapshot.
 	let mutation: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.Constant(2, 0), IR.MakeRecord(3, o, [2, 1], IR.NoTransfer()), IR.BorrowPath(4, 3, [1, 0]), IR.SetField(3, 1, 1, false), IR.StringLength(5, 4), IR.ReturnTake(5, [0, 1, 3])]
-	let bad = IR.Function("main", IR.plain_program(mutation, 6, "", 0), [], i, [t, r, i, o, t, i], [-1, -1, -1, -1, 3, -1])
+	let bad = IR.function_with_borrows("main", IR.plain_program(mutation, 6, "", 0), [], i, [t, r, i, o, t, i], [-1, -1, -1, -1, 3, -1])
 	let bad_module = IR.plain_module([bad], 0, top.table, "", 0)
 	if Ownership.drop_dead_values(bad_module).error == ""
 		return 10

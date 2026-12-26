@@ -40,7 +40,7 @@ def main() -> i64
 	var invalid = join
 	invalid[!2] = IR.BorrowField(2, 1, 0)
 	invalid[!7] = IR.ReturnTake(4, [0, 1])
-	let bad = IR.Function("main", IR.plain_program(invalid, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+	let bad = IR.function_with_borrows("main", IR.plain_program(invalid, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
 	if Layout.verify_module(IR.plain_module([bad], 0, record.table, "", 0)) == ""
 		return 3
 	# Four predecessors force the packed predecessor list to spill. Every
@@ -55,7 +55,7 @@ def main() -> i64
 			return 15
 		changed[!2] = IR.BorrowField(2, 1, 0)
 		changed[!16] = IR.ReturnTake(4, [0, 1])
-		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+		let invalid_loan = IR.function_with_borrows("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
 		if Layout.verify_module(IR.plain_module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 			return 16
 	# Long paths, multiple seeds and repeated joins: process each path once,
@@ -85,7 +85,7 @@ def main() -> i64
 		changed[!2] = IR.BorrowField(2, 1, 0)
 		changed[!second - 1] = IR.ReturnTake(4, [0, 1])
 		changed[!len(changed) - 1] = IR.ReturnTake(4, [0, 1])
-		let invalid_loan = IR.Function("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+		let invalid_loan = IR.function_with_borrows("main", IR.plain_program(changed, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
 		if Layout.verify_module(IR.plain_module([invalid_loan], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 			return 19
 	# Reexecuting the definition on the backedge refreshes the loan.
@@ -110,7 +110,7 @@ def main() -> i64
 	# Lexical lifetime must hold along the path, not just at the read.
 	let lexical_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Jump(4), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
 	let lexical = IR.Lexical([IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(2, 8), IR.Lifetime(0, 8), IR.Lifetime(0, 8)], [0, 1, 2, 3, 6, 4, 7], 8)
-	let scoped_bad = IR.Function("main", IR.Program(lexical_code, len(types), "", 0, lexical), [], i, types, [-1, -1, 1, -1, -1])
+	let scoped_bad = IR.function_with_borrows("main", IR.Program(lexical_code, len(types), "", 0, lexical), [], i, types, [-1, -1, 1, -1, -1])
 	if Layout.verify_module(IR.plain_module([scoped_bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 		return 8
 	# A block's extrema may include points outside the checked subinterval.
@@ -119,17 +119,17 @@ def main() -> i64
 	let local_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
 	let local_ranges = [IR.Lifetime(0, 8), IR.Lifetime(1, 5), IR.Lifetime(2, 5), IR.Lifetime(0, 8), IR.Lifetime(0, 8)]
 	for points in [[0, 1, 2, 3, 4, 7], [0, 1, 4, 2, 3, 7]]
-		let good = IR.Function("main", IR.Program(local_code, len(types), "", 0, IR.Lexical(local_ranges, points, 8)), [], i, types, [-1, -1, 1, -1, -1])
+		let good = IR.function_with_borrows("main", IR.Program(local_code, len(types), "", 0, IR.Lexical(local_ranges, points, 8)), [], i, types, [-1, -1, 1, -1, -1])
 		if Layout.verify_module(IR.plain_module([good], 0, record.table, "", 0)) != ""
 			return 20
 	for points in [[0, 1, 2, 6, 4, 7], [0, 1, 4, 1, 3, 7]]
-		let bad = IR.Function("main", IR.Program(local_code, len(types), "", 0, IR.Lexical(local_ranges, points, 8)), [], i, types, [-1, -1, 1, -1, -1])
+		let bad = IR.function_with_borrows("main", IR.Program(local_code, len(types), "", 0, IR.Lexical(local_ranges, points, 8)), [], i, types, [-1, -1, 1, -1, -1])
 		if Layout.verify_module(IR.plain_module([bad], 0, record.table, "", 0)) != "main: borrow outlives stable owner or lexical lifetime"
 			return 21
 	# The prefix of a block checked for an earlier read does not prove that
 	# later reads in the same block are stable. A mutation between them fails.
 	let late_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.Jump(4), IR.StringLength(4, 2), IR.Nop(), IR.StringLength(4, 2), IR.ReturnTake(4, [0, 1])]
-	let late = IR.Function("main", IR.plain_program(late_code, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
+	let late = IR.function_with_borrows("main", IR.plain_program(late_code, len(types), "", 0), [], i, types, [-1, -1, 1, -1, -1])
 	if Layout.verify_module(IR.plain_module([late], 0, record.table, "", 0)) != ""
 		return 22
 	var changed_late = late
@@ -145,10 +145,10 @@ def main() -> i64
 	# A parameter-only borrow map needs no local stability proof, but the
 	# decoder must still reject consumes or writes to that parameter.
 	let entry = IR.owned_function("main", IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 0), [], i, [i])
-	let reader = IR.Function("reader", IR.plain_program([IR.StringLength(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
+	let reader = IR.function_with_borrows("reader", IR.plain_program([IR.StringLength(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
 	if Layout.verify_module(IR.plain_module([entry, reader], 0, record.table, "", 0)) != ""
 		return 10
-	let invalid_reader = IR.Function("reader", IR.plain_program([IR.Drop(0), IR.Constant(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
+	let invalid_reader = IR.function_with_borrows("reader", IR.plain_program([IR.Drop(0), IR.Constant(1, 0), IR.ReturnTake(1, [])], 2, "", 0), [t], i, [t, i], [0, -1])
 	if Layout.verify_module(IR.plain_module([entry, invalid_reader], 0, record.table, "", 0)) != "reader: consume of borrowed slot"
 		return 11
 	# All three in-place mutation families must reject a borrowed receiver.
@@ -169,7 +169,7 @@ def main() -> i64
 		var cleanup = Array[i64]()
 		if n == 1
 			cleanup = [2]
-		let loan = IR.Function("mutator", IR.plain_program(code.append(IR.ReturnTake(1, cleanup)), 3, "", 0), [receiver], i, slots, [0, -1, -1])
+		let loan = IR.function_with_borrows("mutator", IR.plain_program(code.append(IR.ReturnTake(1, cleanup)), 3, "", 0), [receiver], i, slots, [0, -1, -1])
 		let bad_error = Layout.verify_module(IR.plain_module([entry, loan], 0, collection.table, "", 0))
 		if bad_error != "mutator: mutation of borrowed slot"
 			print(bad_error)

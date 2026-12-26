@@ -45,7 +45,7 @@ def main() -> i64
 	if Layout.verify_module(live) != "main: undefined input slot"
 		return 7
 	# A compatible target may borrow a transferred argument.
-	let borrowed = IR.Function("borrowed", IR.plain_program([IR.StringConcat(2, 0, 1), IR.ReturnTake(2, [1, 2])], 3, "", 0), [t, t], t, [t, t, t], [0, -1, -1])
+	let borrowed = IR.function_with_borrows("borrowed", IR.plain_program([IR.StringConcat(2, 0, 1), IR.ReturnTake(2, [1, 2])], 3, "", 0), [t, t], t, [t, t, t], [0, -1, -1])
 	var mixed = raw
 	mixed.functions[!2] = borrowed
 	if Layout.verify_module(mixed) != ""

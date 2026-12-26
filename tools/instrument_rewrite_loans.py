@@ -20,7 +20,7 @@ ROOT = re.compile(ROOT_CELL)
 # the whole root's epoch, matching the current whole-owner loan contract.
 WRITE = re.compile(r'\b(' + ROOT_CELL + r')(?:\.\w+)*\s*=(?!=)'
                    r'|\b(?:store_\w+|s_array(?:_i64)?_set(?:_item_take|_soa_column)?|s_array_trivial_set|s_array_(?:i64|f64)_write_(?:cell|proven|guarded(?:_update)?)|array_set_column_\d+_explicit_field_\d+|soa_set_R\d+)\(&(' + ROOT_CELL + r')'
-                   r'|\b(?:release_[ROU]\d+|s_(?:dict|array|array_i64|string)_release)\((' + ROOT_CELL + r')')
+                   r'|\b(?:release_[ROU]st1_\d+_\d+_\d+_\d+|s_(?:dict|array|array_i64|string)_release)\((' + ROOT_CELL + r')')
 LABEL = re.compile(r'^S_MIR_LABEL\((\d+)\);$')
 
 
@@ -28,7 +28,7 @@ def owner_name(root):
     return 'epoch_' + root.replace('[', '_').replace(']', '')
 
 DEFINE = re.compile(r'^(borrowed\d+) = ((?:p\d+|borrowed\d+|[dsabrou]\d*\[\d+\])(?:\.f\d+|\.data\.p\d+)*);$')
-SCANNER = re.compile(r'^static inline void (scan_item_\d+)\(const void \*cell, S_ArcAuditVisit visit, void \*context\) \{\n([^\n]+)', re.M)
+SCANNER = re.compile(r'^static inline void (scan_item_st1_\d+_\d+_\d+_\d+)\(const void \*cell, S_ArcAuditVisit visit, void \*context\) \{\n([^\n]+)', re.M)
 
 
 def instrument(code):
@@ -39,7 +39,7 @@ def instrument(code):
         line = match[2]
         if pointer := re.fullmatch(r'visit\(\*\((S_\w+ \*)const \*\)cell, context\);', line):
             scanners[pointer[1]] = match[1]
-        elif aggregate := re.fullmatch(r'const ([ROU]\d+) \*value = cell;', line):
+        elif aggregate := re.fullmatch(r'const ([ROU]st1_\d+_\d+_\d+_\d+) \*value = cell;', line):
             scanners[aggregate[1]] = match[1]
     functions = list(FUNCTION.finditer(code))
     main = MAIN.search(code)

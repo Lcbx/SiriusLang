@@ -171,7 +171,7 @@ def elaborate_column_function(function: IR.Function, table: Types.TypeTable, sig
 		if len(body.lexical.points) != 0
 			for j in begin..len(code)
 				points .= append(body.lexical.points[!pc])
-	return IR.Function(function.name, IR.Program(code, len(types), body.error, body.line, IR.Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types, borrows)
+	return IR.Function(function.name, IR.Program(code, len(types), body.error, body.line, IR.Lexical(ranges, points, body.lexical.end)), function.parameters, function.result, types, borrows, function.owner)
 
 export def elaborate_column_checks(module: IR.Module) -> IR.Module
 	var result = module

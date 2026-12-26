@@ -86,7 +86,7 @@ def main() -> i64
 	let r = record.id
 	let types = [t, r, t, t, r, i]
 	let loan: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.MakeRecord(4, r, [0], IR.NoTransfer()), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
-	let f = IR.Function("main", IR.plain_program(loan, len(types), "", 0), [], i, types, [-1, -1, 1, 2, -1, -1])
+	let f = IR.function_with_borrows("main", IR.plain_program(loan, len(types), "", 0), [], i, types, [-1, -1, 1, 2, -1, -1])
 	let verified = Layout.verify_module_layout(IR.plain_module([f], 0, record.table, "", 0), true)
 	if verified.error != ""
 		return 7
@@ -200,7 +200,7 @@ def main() -> i64
 		return 30
 	# A shared CFG partition must cover both incoming edges of a loan use.
 	let cfg_code: Array[IR.Instruction] = [IR.StringConstant(0, "old"), IR.MakeRecord(1, r, [0], IR.NoTransfer()), IR.BorrowField(2, 1, 0), IR.BorrowCopy(3, 2), IR.Constant(6, 1), IR.Branch(6, 7), IR.Nop(), IR.MakeRecord(4, r, [0], IR.NoTransfer()), IR.StringLength(5, 3), IR.Drop(1), IR.ReturnTake(5, [0, 1, 4])]
-	let cfg_function = IR.Function("main", IR.plain_program(cfg_code, 7, "", 0), [], i, types.append(b), [-1, -1, 1, 2, -1, -1, -1])
+	let cfg_function = IR.function_with_borrows("main", IR.plain_program(cfg_code, 7, "", 0), [], i, types.append(b), [-1, -1, 1, 2, -1, -1, -1])
 	let cfg_module = IR.plain_module([cfg_function], 0, record.table, "", 0)
 	let cfg_dense = Layout.verify_emission_layout(cfg_module, false, true)
 	let cfg_reused = Layout.verify_emission_layout(cfg_module, true, true)

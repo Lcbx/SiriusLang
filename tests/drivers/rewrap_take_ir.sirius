@@ -47,17 +47,17 @@ def main(cli_args: Array[string]) -> i64
 		return 6
 	let borrowed_prefix = prefix.append(IR.MakeRecord(7, h.id, [1], IR.NoTransfer())).append(IR.BorrowField(6, 7, 0))
 	let cleanup = [0, 1, 2, 4, 5, 7]
-	let borrowed = IR.Function("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6, true)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 7, -1])
+	let borrowed = IR.function_with_borrows("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6, true)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 7, -1])
 	if Layout.verify_module(IR.plain_module([borrowed], 0, h.table, "", 0)) != "main: consume of borrowed slot"
 		return 7
-	let copy = IR.Function("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6, false)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, borrowed.borrows)
+	let copy = IR.function_with_borrows("main", IR.plain_program(borrowed_prefix.append(IR.RewrapValue(2, 6, false)).append(IR.ReturnTake(3, cleanup)), len(types), "", 0), [], i, types, borrowed.borrows)
 	let copy_module = IR.plain_module([copy], 0, h.table, "", 0)
 	let copy_optimized = Ownership.drop_dead_values(copy_module)
 	if Layout.verify_module(copy_optimized) != "" or count(copy_optimized, true) != 0
 		print(Layout.verify_module(copy_optimized))
 		return 8
 	let live_code = prefix.append(IR.BorrowCopy(6, 1)).append(IR.RewrapValue(2, 1, true)).append(IR.ReadField(4, 6, 0, false)).append(IR.ReturnTake(3, cleanup))
-	let live = IR.Function("main", IR.plain_program(live_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 1, -1])
+	let live = IR.function_with_borrows("main", IR.plain_program(live_code, len(types), "", 0), [], i, types, [-1, -1, -1, -1, -1, -1, 1, -1])
 	if Layout.verify_module(IR.plain_module([live], 0, h.table, "", 0)) != "main: undefined input slot"
 		return 9
 	let emitted = Emit.emit(raw)

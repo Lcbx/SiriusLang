@@ -328,17 +328,25 @@ export def lexical_exit(lifetime: Lifetime, source: i64, target: i64) -> bool
 
 # Empty map denotes the original all-owned convention. Otherwise -1 = owned,
 # self = caller-owned parameter, other slot = immediate local borrow owner.
-export rec Function(name: string, body: Program, parameters: Array[i64], result: i64, types: Array[i64], borrows: Array[i64])
+# The owner is the defining source module; an empty name denotes single-file
+# or hand-built MIR. It is independent of the diagnostic name and function ID.
+export rec Function(name: string, body: Program, parameters: Array[i64], result: i64, types: Array[i64], borrows: Array[i64], owner: string)
 
 export def owned_function(name: string, body: Program, parameters: Array[i64], result: i64, types: Array[i64]) -> Function
-	return Function(name, body, parameters, result, types, [])
+	return Function(name, body, parameters, result, types, [], "")
+
+export def function_with_borrows(name: string, body: Program, parameters: Array[i64], result: i64, types: Array[i64], borrows: Array[i64]) -> Function
+	return Function(name, body, parameters, result, types, borrows, "")
 
 export def borrow_owner(borrows: Array[i64], slot: i64) -> i64
 	if len(borrows) == 0
 		return -1
 	return borrows[!slot]
 
-export rec Module(functions: Array[Function], entry: i64, type_table: Types.TypeTable, error: string, line: i64, native_blocks: Array[string])
+# A blank owner denotes single-file compilation, which has no module name.
+# Linked modules retain the defining source name even after MIR passes.
+export rec NativeBlock(owner: string, source: string)
+export rec Module(functions: Array[Function], entry: i64, type_table: Types.TypeTable, error: string, line: i64, native_blocks: Array[NativeBlock])
 
 export def plain_module(functions: Array[Function], entry: i64, type_table: Types.TypeTable, error: string, line: i64) -> Module
 	return Module(functions, entry, type_table, error, line, [])
