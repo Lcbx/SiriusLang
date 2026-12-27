@@ -2,8 +2,8 @@
 import re
 
 FUNCTION_SYMBOL = r'sf1_\d+_\d+_\d+_\d+'
-FUNCTION = re.compile(r'^static inline [^\n]+?\b(' + FUNCTION_SYMBOL + r')\([^\n]*\) \{\n', re.M)
-MAIN = re.compile(r'^int main\(int argc, char \*\*argv\) \{[\s\S]*\}\n?\Z', re.M)
+FUNCTION = re.compile(r'^(?:static inline )?[^\n]+?\b(' + FUNCTION_SYMBOL + r')\([^\n]*\) \{\n', re.M)
+MAIN = re.compile(r'^int main\(int argc, char \*\*argv\) \{[\s\S]*\}\n?(?:#endif\n)?\Z', re.M)
 DECL = re.compile(r'^([^\n]+?)\b([vf]|[dsab]|[rou]\d+)\[(\d+)\]( = \{0\})?; \(void\)\2;\n', re.M)
 MIR_FUNCTION = re.compile(r'^S_MIR_FUNCTION\((\d+)\)\n')
 BORROW_DECL = re.compile(r'^([^\n]+?)\b(borrowed\d+); \(void\)&\2;\n', re.M)

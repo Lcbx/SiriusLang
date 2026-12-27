@@ -21,7 +21,12 @@ typedef struct LoanProbe {
     LoanRef small[4];
 } LoanProbe;
 typedef struct { LoanProbe *loan; size_t index; bool capture; } LoanVisit;
+#ifdef SIRIUS_SPLIT_LOAN_STATE
+extern const char *s_split_loan_site;
+#define loan_site s_split_loan_site
+#else
 static const char *loan_site;
+#endif
 static inline void loan_at(const char *site) { loan_site = site; }
 static _Noreturn void loan_fail(const char *reason) {
     fprintf(stderr, "Sirius loan audit: %s (%s)\n", reason, loan_site ? loan_site : "probe");
@@ -116,7 +121,12 @@ static inline void loan_capture_logical(LoanProbe *loan, const void *value,
    order. The callee consumes the pending frame before it can call recursively.
    Tokens live in the caller's C frame until it returns from the call. */
 typedef struct { size_t target, count; LoanProbe *tokens; } LoanCall;
+#ifdef SIRIUS_SPLIT_LOAN_STATE
+extern LoanCall *s_split_loan_pending;
+#define loan_pending s_split_loan_pending
+#else
 static LoanCall *loan_pending;
+#endif
 static inline void loan_call_begin(LoanCall *frame) {
     if (loan_pending) loan_fail("unconsumed caller loan frame");
     loan_pending = frame;

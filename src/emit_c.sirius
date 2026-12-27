@@ -851,14 +851,17 @@ def record_literal(type_names: Array[string], type: i64, values: Array[string]) 
 		fields .= append(f".f${i} = ${values[!i]}")
 	return f"(R${type_names[!type]}){" + ", ".join(fields) + "}"
 
-def declaration(function_names: Array[string], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable) -> string
+def declaration(function_names: Array[string], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, split: bool) -> string
 	var parameters = Array[string]()
 	for i in 0..len(function.parameters)
 		parameters .= append(c_type(type_names, function.parameters[!i], table) + f"p${i}")
 	var arguments = ", ".join(parameters)
 	if len(parameters) == 0
 		arguments = "void"
-	return "static inline " + c_type(type_names, function.result, table) + f"${function_names[!id]}(${arguments})"
+	var linkage = "static inline "
+	if split
+		linkage = ""
+	return linkage + c_type(type_names, function.result, table) + f"${function_names[!id]}(${arguments})"
 
 # Take one record field while destroying its enclosing owned value. Release
 # siblings individually, then clear the root (record or active union payload).
@@ -1293,7 +1296,12 @@ def invoke_name(type_names: Array[string], type: i64, positions: Array[i64]) -> 
 
 # Word handles never encode C pointers. Generate typed dispatch only for
 # used signatures and only for verified address-taken functions.
-def function_dispatch(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], module: IR.Module, loan_audit: bool) -> string
+enum DispatchMode
+	EmbeddedDispatch
+	DispatchDeclarations
+	DispatchDefinitions
+
+def function_dispatch(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], module: IR.Module, loan_audit: bool, mode: DispatchMode) -> string
 	if not Types.has_function_types(module.type_table)
 		return ""
 	var targets = Dict[i64, Array[i64]]()
@@ -1339,7 +1347,17 @@ def function_dispatch(function_names: Array[string], function_handles: Array[i64
 					owning = true
 			if loan_audit and owning
 				parameters .= append("LoanCall *caller")
-			lines .= append("static inline " + c_type(type_names, descriptor.payload, table) + invoke_name(type_names, type, positions) + "(" + ", ".join(parameters) + ") { switch (target) {\n")
+			var linkage = ""
+			match mode
+				EmbeddedDispatch
+					linkage = "static inline "
+				DispatchDeclarations | DispatchDefinitions
+					linkage = ""
+			let signature = linkage + c_type(type_names, descriptor.payload, table) + invoke_name(type_names, type, positions) + "(" + ", ".join(parameters) + ")"
+			if mode == DispatchDeclarations()
+				lines .= append(signature + ";\n")
+				continue
+			lines .= append(signature + " { switch (target) {\n")
 			let entries = targets.get(type) or Array[i64]()
 			for target in entries
 				let callee = module.functions[!target]
@@ -1643,14 +1661,14 @@ def proven_write(cell: i64, array: string, index: string, item: string, guards: 
 			extra = f", &${name}"
 	return f"${helper}${suffix}(&${array}, signed_value(${index}), ${value}${extra});\n"
 
-def emit_function(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts) -> EmittedFunction
+def emit_function(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts, split: bool) -> EmittedFunction
 	let program = function.body
 	let names = layout.names
 	var native = ""
 	var kernel = ""
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(type_names, function, table)
-	var lines = [declaration(function_names, type_names, function, id, table) + f" {\n${kernel}S_MIR_FUNCTION(${id})\n", layout.declarations, audit_frame_setup(type_names, function, table, layout, sparse)]
+	var lines = [declaration(function_names, type_names, function, id, table, split) + f" {\n${kernel}S_MIR_FUNCTION(${id})\n", layout.declarations, audit_frame_setup(type_names, function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
 	if auditing
 		lines .= append(loan.declarations)
@@ -2483,7 +2501,7 @@ def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\n" + "".join(entries)
 	return LiteralPool(ids, code, "".join(registrations), "")
 
-export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
+export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool) -> Result
 	if escape_report and static_literals
 		return Result("", "escape report describes heap literal allocation sites; use ordinary emission", 0)
 	if slot_audit and (not early_drops or reuse or loan_audit)
@@ -2518,10 +2536,15 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			break
 	if floating
 		lines .= append("#include <float.h>\n#include <math.h>\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)\n#error Sirius f64 requires strict floating-point semantics\n#endif\n_Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021 && sizeof(double) == 8 && FLT_EVAL_METHOD == 0, \"Sirius requires binary64 evaluation\");\n#if defined(__clang__)\n#pragma clang fp contract(off)\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"fp-contract=off\")\n#else\n#pragma STDC FP_CONTRACT OFF\n#endif\n")
-	for block in prepared.module.native_blocks
-		lines .= append(f"\n${block.source}\n")
+	if not split
+		for block in prepared.module.native_blocks
+			lines .= append(f"\n${block.source}\n")
 	if loan_audit
+		if split
+			lines .= append("#define SIRIUS_SPLIT_LOAN_STATE\n")
 		lines .= append("#include \"loan_probe.h\"\n")
+		if split
+			lines .= append("#ifndef SIRIUS_DISPATCH_UNIT\nconst char *s_split_loan_site; LoanCall *s_split_loan_pending;\n#endif\n")
 	var has_strings = false
 	for function in prepared.module.functions
 		if IR.function_has_strings(function)
@@ -2533,7 +2556,11 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		pool = literal_pool(prepared.module, escapes)
 		if pool.error != ""
 			return Result("", pool.error, prepared.module.line)
+		if split
+			lines .= append("#ifndef SIRIUS_DISPATCH_UNIT\n")
 		lines .= append(pool.code)
+		if split
+			lines .= append("#endif\n")
 	lines .= append("static inline void store_dict(S_Dict **dst, S_Dict *value) { s_dict_release(*dst); *dst = value; }\n")
 	lines .= append("static inline void store_array(S_Array_i64 **dst, S_Array_i64 *value) { s_array_i64_release(*dst); *dst = value; }\n")
 	lines .= append("static inline int64_t array_index(const S_Array_i64 *a, int64_t i) { if (!a) s_panic(\"null array\"); if (i < 0 && a->length <= INT64_MAX && i >= -(int64_t)a->length) return i + (int64_t)a->length; return i; }\n")
@@ -2547,20 +2574,40 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		lines .= append("static inline int64_t managed_array_index(const S_Array *a, int64_t i) { size_t n = s_array_length(a); if (i < 0 && n <= INT64_MAX && i >= -(int64_t)n) return i + (int64_t)n; return i; }\n")
 	if has_strings
 		lines .= append("static inline void store_string(S_String **dst, S_String *value) { s_string_release(*dst); *dst = value; }\n")
-	lines .= append("static int64_t signed_value(uint64_t n) { int64_t r; memcpy(&r, &n, sizeof r); return r; }\n")
+	var signed_linkage = "static "
+	if split
+		signed_linkage = "static inline "
+	lines .= append(signed_linkage + "int64_t signed_value(uint64_t n) { int64_t r; memcpy(&r, &n, sizeof r); return r; }\n")
 	if floating
+		if split
+			lines .= append("#ifndef SIRIUS_DISPATCH_UNIT\n")
 		lines .= append(intrinsic_array_helpers(type_names, prepared.module))
+		if split
+			lines .= append("#endif\n")
 	lines .= append(value_definitions(type_names, prepared.module.type_table, floating_types))
 	lines .= append(dict_item_helpers(type_names, prepared.module.type_table))
 	if has_managed_arrays
 		lines .= append(array_item_helpers(type_names, prepared.module.type_table))
 	lines .= append(rewrap_definitions(type_names, prepared.module))
+	if split
+		for id in 0..len(prepared.module.functions)
+			lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, true) + ";\n")
+		lines .= append("#ifdef SIRIUS_DISPATCH_UNIT\n")
+		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDefinitions()))
+		lines .= append("#else\n")
+		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDeclarations()))
+		# Shared headers and aggregate types must precede body-only native C:
+		# its pragmas may otherwise alter only one translation unit's layouts.
+		for block in prepared.module.native_blocks
+			lines .= append(f"\n${block.source}\n")
 	let native_slot = len(lines)
 	lines .= append("")
-	for id in 0..len(prepared.module.functions)
-		lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
+	if not split
+		for id in 0..len(prepared.module.functions)
+			lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, false) + ";\n")
 	lines .= append(map_array_helpers(function_names, type_names, prepared.module))
-	lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit))
+	if not split
+		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, EmbeddedDispatch()))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
 	# across function emission; completed rows are no longer consulted.
 	let signatures = IR.call_signatures(prepared.module.functions)
@@ -2600,7 +2647,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
-		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges)
+		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges, split)
 		if emitted.code == ""
 			return Result("", "unelaborated ownership instruction", prepared.module.line)
 		lines .= append(emitted.code)
@@ -2627,7 +2674,12 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} S_Array *args = s_arguments();\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame entry_frame; const S_ArcAuditRootRange entry_roots[] = {{&args, 1, sizeof(args), ${scanner}}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&entry_frame, entry_roots, 1);\n#endif\n${loan_start}uint64_t result = ${function_names[!prepared.module.entry]}(args);\n${loan_end}#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&entry_frame);\n#endif\ns_array_release(args); return (int)signed_value(result); }\n")
 	else
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(${function_names[!prepared.module.entry]}(s_arguments())); }\n")
+	if split
+		lines .= append("#endif\n")
 	return Result("".join(lines), "", 0)
+
+export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
+	return emit_mode_split(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, escape_report, static_literals, false)
 
 export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result
 	return emit_mode_with_escape(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, false, false)

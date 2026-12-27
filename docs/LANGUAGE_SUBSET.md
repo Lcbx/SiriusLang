@@ -98,6 +98,8 @@ Generic tag-only subtraction (`S-T`, including repeated subtraction) and type-op
 
 `import Path.Module alias U` resolves `source-root/Path/Module.sirius`. Module graphs must be acyclic. Use `--check-modules source-root Entry` or `--compile-modules source-root Entry output.c`. The two-argument single-file mode rejects imports and does not specialize generics.
 
+Native emission also accepts `--split-dispatch` before the other emission options. Compile its generated C twice: once normally for function bodies, and once with `SIRIUS_DISPATCH_UNIT` defined for the link-owned function-value dispatchers. Link both objects with the runtime. This experimental mode still emits the whole linked program and is not per-module caching; see [split dispatch](LANGUAGE_IMPLEMENTATION.md#compiler-and-backend-plan).
+
 `export` exposes functions, record types/constructors, enum and union aliases and integer constants. Module `let` constants support signed decimal `i64` literals, previous constants and imported constants. Local values can shadow them. Initializer expressions, annotations and forward references are unsupported.
 
 Use `U.Box(3)`, `U.Color.Red()` or `U.Item.Number(U.Number(3))`. Bare module labels such as `U.Red()` must be unambiguous across public enum declarations. Imported matches accept both `U.Red` / `U.Number(n)` and three-part qualified labels. The latter can match a public union's private alternatives without exporting constructors. An imported index expression such as `U.Color.index(U.Red)` requires both qualifiers to refer to the same module. Bare three-part labels as index arguments and general re-exports are unsupported.

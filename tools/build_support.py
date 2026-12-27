@@ -103,6 +103,8 @@ _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for o
 
 
 def _emits_c(args: list[str]) -> bool:
+	if len(args) > 1 and args[1] == '--split-dispatch':
+		args = [args[0], *args[2:]]
 	if len(args) > 1 and args[1] == '--static-literals':
 		args = [args[0], *args[2:]]
 	if len(args) > 1 and args[1] in ('--loan-audit', '--slot-audit', '--escape-report'):

@@ -8,7 +8,7 @@ The order below guides task selection. Detailed plans and remaining work follow;
 
 ### Decide or fix now (1–6)
 
-- [ ] **1. Per-module C emission and caching.** Separate function-value dispatch and literal placement from the linked graph; emit and cache one C file per module. Reconcile handle and symbol collisions across modules. Decide where `inline C` belongs, preserving its once-per-module semantics. Test incremental builds against clean builds (D29–D32).
+- [ ] **1. Per-module C emission and caching.** Adapt link-owned function-value dispatch and literal placement for independent module emission; emit and cache one C file per module. Reconcile handle and symbol collisions across modules. Decide where `inline C` belongs, preserving its once-per-module semantics. Test incremental builds against clean builds (D29–D32).
 - [ ] **2. Source locations and diagnostics.** Carry file, line and column through AST and MIR; report both definition and use sites for generic errors. Reuse the locations for interpreter diagnostics (C1).
 - [ ] **3. Integer division.** Make `/` and `//` match D7 (float-only `/`, floor integer `//`, matching `%`), or explicitly revise the design. Cover negative operands, zero and overflow traps in native and interpreted execution.
 - [ ] **4. Impure calls.** Settle the proposed rules: bare statements only for impure functions returning `{}`, explicit `impure` on exports, and no impure `Fn` values. Specify the treatment of existing builtins and externals; complete effect plumbing (M1).
