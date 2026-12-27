@@ -76,6 +76,21 @@ def test_fresh_output(root):
     with patch('build_support.subprocess.run', side_effect=generate):
         assert run_list([compiler, source, output], check=True) is ok
     assert output.read_bytes() == b'fresh C'
+    companions = [Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c')]
+    split_command = [compiler, '--warnings-as-errors', '--split-dispatch', source, output]
+    for path in [output, *companions]:
+        path.write_bytes(b'old')
+    with patch('build_support.subprocess.run', return_value=ok):
+        rejects(RuntimeError, lambda: run_list(split_command), 'without producing nonempty C')
+    assert all(not path.exists() for path in [output, *companions])
+    def generate_split(*args, **kwargs):
+        for path in [output, *companions]:
+            path.write_bytes(b'fresh')
+        return ok
+    with patch('build_support.subprocess.run', side_effect=generate_split):
+        assert run_list(split_command, check=True) is ok
+    assert all(path.read_bytes() == b'fresh' for path in [output, *companions])
+    output.write_bytes(b'fresh C')
     # A real native test driver can take C files as inputs. Its CLI is not the
     # compiler CLI; leave those files alone, as well as --check-modules inputs.
     with patch('build_support.subprocess.run', return_value=ok):

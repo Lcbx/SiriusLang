@@ -144,7 +144,7 @@ def main():
                     assert previous != code, 'fixture did not perturb numbering'
                 previous = code
                 native(b'stable\n')
-    print('PASS stable function symbols: declarations, generics, callbacks, regions, map/FFI, invalid identities; native and ARC')
+    print('PASS stable function symbols and cross-graph collision checks; native and ARC')
 
 
 if __name__ == '__main__':

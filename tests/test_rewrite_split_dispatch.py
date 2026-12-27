@@ -2,6 +2,8 @@
 """Separately compiled native dispatch for scalar and managed function values."""
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -51,16 +53,19 @@ def main():
     cache = BuildCache(cc)
     compiler = compiler_override() or cache.rewrite_compiler()
     with tempfile.TemporaryDirectory(prefix='sirius-split-dispatch-') as td:
-        root = Path(td)
+        root = Path(td) / 'directory with spaces'
+        root.mkdir()
         generated = root / 'generated.c'
+        shared = root / 'generated.c.shared.h'
+        dispatcher = root / 'generated.c.dispatch.c'
         body_obj, dispatch_obj = root / 'body.o', root / 'dispatch.o'
         binary = executable_path(root / 'program')
         (root / 'Lib.sirius').write_text(LIBRARY, encoding='utf-8')
         (root / 'Noise.sirius').write_text('export def extra(x: i64) -> i64\n\treturn x + 1\n', encoding='utf-8')
         def build_and_run(flags, expected, options=()):
             common = [cc, *C_FLAGS, *flags, *options, '-I', str(RUNTIME), '-I', str(ROOT / 'tools')]
-            for target, extra in ((body_obj, ()), (dispatch_obj, ('-DSIRIUS_DISPATCH_UNIT',))):
-                run_command([*common, *extra, '-c', generated, '-o', target], capture_output=True, check=True, timeout=90)
+            for source_file, target in ((generated, body_obj), (dispatcher, dispatch_obj)):
+                run_command([*common, '-c', source_file, '-o', target], capture_output=True, check=True, timeout=90)
             run_command([cc, *options, body_obj, dispatch_obj, cache.runtime(flags), *link_flags(cc), '-o', binary],
                         capture_output=True, check=True, timeout=90)
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
@@ -76,7 +81,7 @@ def main():
                     args = [compiler, '--split-dispatch', '--static-literals',
                             *(['--loan-audit'] if audit else []), mode, root, 'Main', generated]
                     run_command(args, capture_output=True, check=True, timeout=90)
-                    code = generated.read_text(encoding='utf-8')
+                    code = dispatcher.read_text(encoding='utf-8')
                     dispatch = dict(re.findall(r'case UINT64_C\((\d+)\):.*?\b(sf1_\d+_\d+_\d+_\d+)\(', code))
                     assert len(dispatch) >= 2, dispatch
                     if baseline is None:
@@ -95,7 +100,7 @@ def main():
         for audit in (False, True):
             run_command([compiler, '--split-dispatch', *(['--loan-audit'] if audit else []), source, generated],
                         capture_output=True, check=True, timeout=90)
-            code = generated.read_text(encoding='utf-8')
+            code = shared.read_text(encoding='utf-8') + generated.read_text(encoding='utf-8')
             if audit:
                 assert check_loans(plain, code)['borrowed_reads'] > 0
             else:
@@ -104,6 +109,28 @@ def main():
         source.write_text('def main() -> i64\n\tprint(42)\n\treturn 0\n', encoding='utf-8')
         run_command([compiler, '--split-dispatch', source, generated], capture_output=True, check=True, timeout=90)
         build_and_run((), b'42\n')
+        relocated = root / 'relocated files'
+        relocated.mkdir()
+        old_generated, old_dispatcher = generated, dispatcher
+        for path in (generated, dispatcher, shared):
+            shutil.copyfile(path, relocated / path.name)
+        generated, dispatcher = relocated / generated.name, relocated / dispatcher.name
+        build_and_run((), b'42\n')
+        generated, dispatcher = old_generated, old_dispatcher
+        bad_source = root / 'invalid.sirius'
+        bad_source.write_text('def main() -> i64\n\treturn missing_name\n', encoding='utf-8')
+        bad_output = root / 'invalid.c'
+        result = subprocess.run([compiler, '--split-dispatch', bad_source, bad_output], capture_output=True, timeout=90)
+        assert result.returncode != 0, result
+        assert all(not p.exists() for p in (bad_output, Path(str(bad_output) + '.shared.h'),
+                                            Path(str(bad_output) + '.dispatch.c')))
+        invalid_name = root / 'invalid?.c'
+        result = subprocess.run([compiler, '--split-dispatch', source, invalid_name], capture_output=True, timeout=90)
+        assert result.returncode == 2 and b'invalid split output path' in result.stderr, result
+        if os.name != 'nt':
+            invalid_name = root / 'invalid\\name.c'
+            result = subprocess.run([compiler, '--split-dispatch', source, invalid_name], capture_output=True, timeout=90)
+            assert result.returncode == 2 and b'invalid split output path' in result.stderr, result
         source.write_text('''def add(x: f64) -> f64
 \treturn x + 1.0
 def twice(x: f64) -> f64
@@ -115,10 +142,12 @@ def choose(flag: bool) -> Fn[f64, f64]
 def main() -> i64
 \tlet f = choose(false)
 \tprint(f(2.5))
+\tlet values = fma([2.0], 3.0, 1.0)
+\tprint(values[!0])
 \treturn 0
 ''', encoding='utf-8')
         run_command([compiler, '--split-dispatch', source, generated], capture_output=True, check=True, timeout=90)
-        build_and_run((), b'3.5\n')
+        build_and_run((), b'3.5\n7\n')
         # A native pragma used to pack only the body unit's generated types,
         # including loan-audit structs. Compare the actual layouts across
         # units and exercise an aggregate passed through dynamic dispatch.
@@ -151,14 +180,13 @@ def main() -> i64
         for audit in (False, True):
             run_command([compiler, '--split-dispatch', *(['--loan-audit'] if audit else []), source, generated],
                         capture_output=True, check=True, timeout=90)
-            code = generated.read_text(encoding='utf-8')
+            code = shared.read_text(encoding='utf-8')
             record = re.search(r'typedef struct \{\nbool f0;\nuint64_t f1;\n\} (Rst1_\d+_\d+_\d+_\d+);', code)
             assert record, 'missing packet layout'
-            generated.write_text(code + '\n#ifdef SIRIUS_DISPATCH_UNIT\n'
-                                 + f'size_t split_dispatch_layout_size(void) {{ return sizeof({record[1]}); }}\n'
-                                 + '#else\n'
-                                 + f'size_t split_body_layout_size(void) {{ return sizeof({record[1]}); }}\n'
-                                 + '#endif\n', encoding='utf-8')
+            with generated.open('a', encoding='utf-8') as output:
+                output.write(f'\nsize_t split_body_layout_size(void) {{ return sizeof({record[1]}); }}\n')
+            with dispatcher.open('a', encoding='utf-8') as output:
+                output.write(f'\nsize_t split_dispatch_layout_size(void) {{ return sizeof({record[1]}); }}\n')
             flags = ARC_FLAGS if audit else ()
             build_and_run(flags, b'42\n')
             if 'gcc' in Path(cc).name.lower():

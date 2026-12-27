@@ -318,9 +318,47 @@ def linked_identities() -> bool
 	let second_fingerprints = Types.structural_fingerprints(second.type_table)
 	if first_fingerprints.error != "" or second_fingerprints.error != ""
 		return false
-	return Types.compare_structural_fingerprints(first.type_table, first_type, first_fingerprints.values[!first_type], second.type_table, second_type, second_fingerprints.values[!second_type]) == Types.MatchingType()
+	if Types.compare_structural_fingerprints(first.type_table, first_type, first_fingerprints.values[!first_type], second.type_table, second_type, second_fingerprints.values[!second_type]) != Types.MatchingType()
+		return false
+	let first_identities = Types.IdentityTable(first.type_table, first_fingerprints.values)
+	let second_identities = Types.IdentityTable(second.type_table, second_fingerprints.values)
+	return Types.reconcile_structural_fingerprints([first_identities, second_identities, first_identities]) == ""
+
+def reconcile_type_identities() -> bool
+	# These types do not appear in function specialization arguments.
+	let array = Types.intern_array(Types.initial_types(), Types.TYPE_BOOL)
+	let optional = Types.intern_optional(Types.initial_types(), Types.TYPE_BOOL)
+	let array_names = Types.structural_fingerprints(array.table).values
+	let optional_names = Types.structural_fingerprints(optional.table).values
+	let first = Types.IdentityTable(array.table, array_names)
+	let second = Types.IdentityTable(optional.table, optional_names)
+	if Types.reconcile_structural_fingerprints(Array[Types.IdentityTable]()) != "" or Types.reconcile_structural_fingerprints([first, second]) != ""
+		return false
+	var collided = second
+	collided.fingerprints[!optional.id] = array_names[!array.id]
+	if Types.reconcile_structural_fingerprints([first, collided]) != "structural type fingerprint collision across tables"
+		return false
+	if Types.reconcile_structural_fingerprints([collided, first]) != "structural type fingerprint collision across tables"
+		return false
+	var malformed = second
+	malformed.fingerprints = Array[string]()
+	if Types.reconcile_structural_fingerprints([malformed]) != "invalid structural identity candidates"
+		return false
+	malformed = second
+	malformed.fingerprints[!optional.id] = ""
+	if Types.reconcile_structural_fingerprints([malformed]) != "invalid structural identity candidates"
+		return false
+	malformed = second
+	malformed.fingerprints[!optional.id] = optional_names[!Types.TYPE_BOOL]
+	if Types.reconcile_structural_fingerprints([malformed]) != "invalid structural identity candidates"
+		return false
+	var invalid = second
+	invalid.table.entries[!optional.id].payload = optional.id
+	return Types.reconcile_structural_fingerprints([invalid]) == "invalid structural identity type table" and Types.reconcile_structural_fingerprints([first, second]) == ""
 
 def main(cli_args: Array[string]) -> i64
+	if not reconcile_type_identities()
+		return 44
 	if not linked_identities()
 		return 43
 	let identities = identity_fixture(false)

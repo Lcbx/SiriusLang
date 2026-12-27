@@ -103,6 +103,8 @@ _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for o
 
 
 def _emits_c(args: list[str]) -> bool:
+	if len(args) > 1 and args[1] == '--warnings-as-errors':
+		args = [args[0], *args[2:]]
 	if len(args) > 1 and args[1] == '--split-dispatch':
 		args = [args[0], *args[2:]]
 	if len(args) > 1 and args[1] == '--static-literals':
@@ -123,14 +125,19 @@ def run_command(command, **kwargs):
 	args = [os.fspath(arg) if isinstance(arg, os.PathLike) else str(arg) for arg in command]
 	cwd = Path(kwargs.get('cwd') or Path.cwd())
 	executable = cwd / args[0]
-	output = None
+	outputs = []
 	if executable.resolve() in _compilers and _emits_c(args):
 		output = cwd / args[-1]
+		outputs = [output]
+		if '--split-dispatch' in args[1:3]:
+			outputs += [Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c')]
 		# Every supported emission command takes its C output as the last argument.
 		# Avoid deleting any input if a caller accidentally aliases paths.
-		if any(output.resolve() == (cwd / arg).resolve() for arg in args[:-1]):
-			raise ValueError(f'Compiler output aliases an input: {output}')
-		output.unlink(missing_ok=True)
+		for path in outputs:
+			if any(path.resolve() == (cwd / arg).resolve() for arg in args[:-1]):
+				raise ValueError(f'Compiler output aliases an input: {path}')
+		for path in outputs:
+			path.unlink(missing_ok=True)
 	audited = executable.resolve() in _audited_compilers
 	if audited:
 		# Require positive evidence of a clean audit, even for expected compiler
@@ -161,9 +168,10 @@ def run_command(command, **kwargs):
 		result.stderr = stderr[:len(stderr) - len(lines[-1])]
 		if check:
 			result.check_returncode()
-	if output is not None and result.returncode == 0:
-		if not output.is_file() or output.stat().st_size == 0:
-			raise RuntimeError(f'Compiler reported success without producing nonempty C: {output}')
+	if result.returncode == 0:
+		for path in outputs:
+			if not path.is_file() or path.stat().st_size == 0:
+				raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
 	return result
 
 

@@ -1,8 +1,16 @@
 import identity alias Identity
 import ir alias IR
+import types alias Types
 
 export rec Symbols(values: Array[string], error: string)
 export rec Handles(values: Array[i64], error: string)
+
+# Candidates describe verified graphs prepared with the same identity version.
+# They are lookup keys, never proof that two origins are equal.
+export rec IdentityGraph(functions: Array[IR.Function], table: Types.TypeTable, symbols: Array[string], handles: Array[i64])
+rec OriginPair(first: i64, second: i64)
+rec OriginSite(graph: i64, function: i64)
+rec OriginComparison(equal: bool, visited: Dict[string, bool])
 
 # Two bounded components fit in a positive signed word; native function
 # values use the same bits as uint64_t without depending on graph indices.
@@ -93,3 +101,119 @@ export def build(functions: Array[IR.Function], type_names: Array[string]) -> Sy
 		seen .= insert(symbol, true)
 		values .= append(symbol)
 	return Symbols(values, "")
+
+# Compare the origin DAG without expanding shared callback/region ancestors.
+# Graphs have already passed build(), so referenced indices are earlier and
+# specialization type IDs are valid. Diagnostic names and bodies are excluded.
+def same_origin(first: IdentityGraph, first_id: i64, second: IdentityGraph, second_id: i64, prefix: string, visited: Dict[string, bool]) -> OriginComparison
+	var pending = [OriginPair(first_id, second_id)]
+	var seen = visited
+	var cursor = 0
+	while cursor < len(pending)
+		let pair = pending[!cursor]
+		cursor += 1
+		let key = prefix + "f" + str(pair.first) + ":" + str(pair.second)
+		if seen.get(key) or false
+			continue
+		seen .= insert(key, true)
+		let a = first.functions[!pair.first]
+		let b = second.functions[!pair.second]
+		if a.owner != b.owner
+			return OriginComparison(false, seen)
+		match a.identity
+			IR.DeclarationIdentity(name, specialized, arguments)
+				match b.identity
+					IR.DeclarationIdentity(other_name, other_specialized, other_arguments)
+						if name != other_name or specialized != other_specialized or len(arguments) != len(other_arguments)
+							return OriginComparison(false, seen)
+						for i in 0..len(arguments)
+							let left = arguments[!i]
+							let right = other_arguments[!i]
+							let type_key = prefix + "t" + str(left) + ":" + str(right)
+							if not (seen.get(type_key) or false)
+								if Types.structural_identity(first.table, left) != Types.structural_identity(second.table, right)
+									return OriginComparison(false, seen)
+								seen .= insert(type_key, true)
+					IR.CallbackIdentity | IR.RegionIdentity
+						return OriginComparison(false, seen)
+			IR.CallbackIdentity(parent, bindings)
+				match b.identity
+					IR.CallbackIdentity(other_parent, other_bindings)
+						if len(bindings) != len(other_bindings)
+							return OriginComparison(false, seen)
+						pending .= append(OriginPair(parent, other_parent))
+						for i in 0..len(bindings)
+							let left = bindings[!i]
+							let right = other_bindings[!i]
+							if (left == -1) != (right == -1)
+								return OriginComparison(false, seen)
+							if left != -1
+								pending .= append(OriginPair(left, right))
+					IR.DeclarationIdentity | IR.RegionIdentity
+						return OriginComparison(false, seen)
+			IR.RegionIdentity(parent, start, end, column)
+				match b.identity
+					IR.RegionIdentity(other_parent, other_start, other_end, other_column)
+						if start != other_start or end != other_end or column != other_column
+							return OriginComparison(false, seen)
+						pending .= append(OriginPair(parent, other_parent))
+					IR.DeclarationIdentity | IR.CallbackIdentity
+						return OriginComparison(false, seen)
+	return OriginComparison(true, seen)
+
+# Reconcile a complete prospective linked set before independently prepared
+# graphs exchange symbols or handles. Inputs must use the same fingerprint
+# version, and candidate arrays must have been computed for their graphs.
+# Equal origins do not imply equal implementations, signatures, or ABI.
+export def reconcile(graphs: Array[IdentityGraph]) -> string
+	for graph in graphs
+		if Types.verify_types(graph.table) != ""
+			return "invalid function identity type table"
+		if len(graph.symbols) != len(graph.functions) or len(graph.handles) != len(graph.functions)
+			return "invalid function identity candidates"
+		let types = Types.structural_fingerprints(graph.table)
+		if types.error != ""
+			return types.error
+		let origins = build(graph.functions, types.values)
+		if origins.error != ""
+			return origins.error
+		var own_symbols = Dict[string, bool]()
+		for symbol in graph.symbols
+			if symbol == "" or (own_symbols.get(symbol) or false)
+				return "invalid function identity candidates"
+			own_symbols .= insert(symbol, true)
+		if check_handles(graph.handles) != ""
+			return "colliding function handles"
+		for candidate in graph.handles
+			if candidate < 0 or candidate >= 4611686018427387904
+				return "invalid function identity candidates"
+	var symbol_sites = Dict[string, i64]()
+	var sites = Array[OriginSite]()
+	var compared = Dict[string, bool]()
+	for graph_id in 0..len(graphs)
+		let graph = graphs[!graph_id]
+		for id in 0..len(graph.functions)
+			let symbol = graph.symbols[!id]
+			let previous = symbol_sites.get(symbol) or -1
+			if previous >= 0
+				let site = sites[!previous]
+				let prefix = str(site.graph) + ":" + str(graph_id) + ":"
+				let comparison = same_origin(graphs[!site.graph], site.function, graph, id, prefix, compared)
+				if not comparison.equal
+					return "colliding function identities across graphs"
+				compared = comparison.visited
+				if graphs[!site.graph].handles[!site.function] != graph.handles[!id]
+					return "inconsistent function handles across graphs"
+			else
+				symbol_sites .= insert(symbol, len(sites))
+				sites .= append(OriginSite(graph_id, id))
+	var handle_sites = Dict[i64, string]()
+	for graph in graphs
+		for id in 0..len(graph.functions)
+			let candidate = graph.handles[!id]
+			let symbol = graph.symbols[!id]
+			let previous = handle_sites.get(candidate) or ""
+			if previous != "" and previous != symbol
+				return "colliding function handles across graphs"
+			handle_sites .= insert(candidate, symbol)
+	return ""

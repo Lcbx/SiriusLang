@@ -211,6 +211,39 @@ export def compare_structural_fingerprints(first: TypeTable, first_type: i64, fi
 		return MatchingType()
 	return FingerprintCollision()
 
+export rec IdentityTable(table: TypeTable, fingerprints: Array[string])
+
+rec TypeIdentitySite(table: i64, type: i64)
+
+# Candidates must have been computed for their tables using the same version.
+# Include every table in the prospective link; candidate equality alone is not
+# proof that types from different tables are identical.
+export def reconcile_structural_fingerprints(tables: Array[IdentityTable]) -> string
+	var candidates = Dict[string, i64]()
+	var sites = Array[TypeIdentitySite]()
+	for table_id in 0..len(tables)
+		let identities = tables[!table_id]
+		if verify_types(identities.table) != ""
+			return "invalid structural identity type table"
+		if len(identities.fingerprints) != len(identities.table.entries)
+			return "invalid structural identity candidates"
+		var own = Dict[string, bool]()
+		for type in 0..len(identities.fingerprints)
+			let candidate = identities.fingerprints[!type]
+			if candidate == "" or (own.get(candidate) or false)
+				return "invalid structural identity candidates"
+			own .= insert(candidate, true)
+			let previous = candidates.get(candidate) or -1
+			if previous >= 0
+				let site = sites[!previous]
+				let first = tables[!site.table]
+				if compare_structural_fingerprints(first.table, site.type, candidate, identities.table, type, candidate) != MatchingType()
+					return "structural type fingerprint collision across tables"
+			else
+				candidates .= insert(candidate, len(sites))
+				sites .= append(TypeIdentitySite(table_id, type))
+	return ""
+
 # Noncapturing function values are canonical by signature, not identity.
 # Ordered fields hold parameters; payload is the result. The handle is
 # non-owning even when the signature contains managed types.

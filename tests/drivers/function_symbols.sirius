@@ -8,7 +8,99 @@ def declaration(owner: string, name: string) -> IR.Function
 	function.owner = owner
 	return function
 
+def graph(functions: Array[IR.Function], table: Types.TypeTable) -> Symbols.IdentityGraph
+	let names = Symbols.build(functions, Types.structural_fingerprints(table).values)
+	return Symbols.IdentityGraph(functions, table, names.values, Symbols.handles(names.values).values)
+
+def force_symbol(first: Symbols.IdentityGraph, first_id: i64, second: Symbols.IdentityGraph, second_id: i64) -> Symbols.IdentityGraph
+	var result = second
+	result.symbols[!second_id] = first.symbols[!first_id]
+	result.handles[!second_id] = first.handles[!first_id]
+	return result
+
+def cross_graph_checks() -> i64
+	# Structurally equal specialization arguments have different local IDs.
+	let first_array = Types.intern_array(Types.runtime_types(), Types.TYPE_BOOL)
+	let added = Types.intern_optional(Types.runtime_types(), Types.TYPE_BOOL)
+	let second_array = Types.intern_array(added.table, Types.TYPE_BOOL)
+	if first_array.id == second_array.id
+		return 21
+	var generic = declaration("A", "generic")
+	generic.identity = IR.DeclarationIdentity("generic", true, [first_array.id])
+	var moved = generic
+	moved.identity = IR.DeclarationIdentity("generic", true, [second_array.id])
+	let first = graph([generic], first_array.table)
+	let second = graph([declaration("Noise", "unrelated"), moved], second_array.table)
+	if Symbols.reconcile([first, second, first]) != ""
+		return 22
+	# Forcing a shared candidate cannot hide a type, name, or owner mismatch.
+	var wrong = moved
+	wrong.identity = IR.DeclarationIdentity("generic", true, [added.id])
+	let wrong_type = force_symbol(first, 0, graph([wrong], second_array.table), 0)
+	if Symbols.reconcile([first, wrong_type]) != "colliding function identities across graphs"
+		return 23
+	let wrong_name = force_symbol(first, 0, graph([declaration("A", "other")], first_array.table), 0)
+	if Symbols.reconcile([first, wrong_name]) != "colliding function identities across graphs"
+		return 24
+	let wrong_owner = force_symbol(first, 0, graph([declaration("B", "generic")], first_array.table), 0)
+	if Symbols.reconcile([first, wrong_owner]) != "colliding function identities across graphs"
+		return 25
+	var same = first
+	same.handles[!0] = 17
+	if Symbols.reconcile([first, same]) != "inconsistent function handles across graphs"
+		return 26
+	var handle_collision = graph([declaration("B", "other")], first_array.table)
+	handle_collision.handles[!0] = first.handles[!0]
+	if Symbols.reconcile([first, handle_collision]) != "colliding function handles across graphs"
+		return 27
+	var malformed = first
+	malformed.symbols = Array[string]()
+	if Symbols.reconcile([malformed]) != "invalid function identity candidates"
+		return 28
+	malformed = first
+	malformed.handles[!0] = -1
+	if Symbols.reconcile([malformed]) != "invalid function identity candidates"
+		return 29
+	# Derived identities compare their parents and callback targets, including
+	# repeated references, rather than trusting their parent fingerprints.
+	let a = declaration("A", "a")
+	let b = declaration("A", "b")
+	var apply = declaration("A", "apply")
+	apply.parameters = [Types.TYPE_I64, Types.TYPE_I64]
+	var callback = apply
+	callback.identity = IR.CallbackIdentity(2, [0, 0])
+	var region = a
+	region.identity = IR.RegionIdentity(3, 10, 20, false)
+	let base = graph([a, b, apply, callback, region], first_array.table)
+	callback.identity = IR.CallbackIdentity(2, [0, 1])
+	region.identity = IR.RegionIdentity(3, 10, 20, false)
+	let changed = graph([a, b, apply, callback, region], first_array.table)
+	if Symbols.reconcile([base, force_symbol(base, 3, changed, 3)]) != "colliding function identities across graphs"
+		return 30
+	if Symbols.reconcile([base, force_symbol(base, 4, changed, 4)]) != "colliding function identities across graphs"
+		return 31
+	callback.identity = IR.CallbackIdentity(2, [0, 0])
+	region.identity = IR.RegionIdentity(3, 10, 20, true)
+	let column = graph([a, b, apply, callback, region], first_array.table)
+	if Symbols.reconcile([base, force_symbol(base, 4, column, 4)]) != "colliding function identities across graphs"
+		return 32
+	var lineage = [a]
+	var moved_lineage = [declaration("Noise", "before"), a]
+	for i in 0..10
+		var left = a
+		left.identity = IR.RegionIdentity(i, i, i + 1, false)
+		var right = a
+		right.identity = IR.RegionIdentity(i + 1, i, i + 1, false)
+		lineage .= append(left)
+		moved_lineage .= append(right)
+	if Symbols.reconcile([graph(lineage, first_array.table), graph(moved_lineage, second_array.table)]) != ""
+		return 33
+	return 0
+
 def main() -> i64
+	let cross = cross_graph_checks()
+	if cross != 0
+		return cross
 	let table = Types.runtime_types()
 	let types = Types.structural_fingerprints(table).values
 	let a = declaration("A", "same")
@@ -61,6 +153,7 @@ def main() -> i64
 	let derived = Symbols.build([a, b, apply, left, right, other, region, column, later], types)
 	if derived.error != ""
 		return 5
+	let derived_graph = graph([a, b, apply, left, right, other, region, column, later], table)
 	# The same origins/bindings at different graph positions keep their names.
 	left.identity = IR.CallbackIdentity(3, [2, -1])
 	right.identity = IR.CallbackIdentity(3, [-1, 2])
@@ -74,6 +167,8 @@ def main() -> i64
 	for i in 2..len(derived.values)
 		if derived.values[!i] != moved.values[!i + 1]
 			return 7
+	if Symbols.reconcile([derived_graph, graph([declaration("Noise", "unused"), b, a, apply, left, right, other, region, column, later], table)]) != ""
+		return 18
 	# Duplicate origins and malformed derivations fail before emitting any C.
 	let duplicate = Emit.emit(IR.plain_module([a, a], 0, table, "", 0))
 	if duplicate.error != "duplicate or colliding function identity" or duplicate.code != ""

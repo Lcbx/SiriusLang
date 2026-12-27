@@ -14,6 +14,7 @@ import escape alias Escape
 let OCTAL_ESCAPE_WIDTH = 4
 
 export rec Result(code: string, error: string, line: i64)
+export rec Emission(code: string, header: string, dispatch: string, error: string, line: i64)
 
 # C representation families are backend policy, not logical type identity.
 # Bool uses a bool value in aggregates and parameters but a word in MIR slots.
@@ -2501,30 +2502,33 @@ def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
 	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\n" + "".join(entries)
 	return LiteralPool(ids, code, "".join(registrations), "")
 
-export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool) -> Result
+export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool) -> Emission
 	if escape_report and static_literals
-		return Result("", "escape report describes heap literal allocation sites; use ordinary emission", 0)
+		return Emission("", "", "", "escape report describes heap literal allocation sites; use ordinary emission", 0)
 	if slot_audit and (not early_drops or reuse or loan_audit)
-		return Result("", "slot audit requires dense early-drop emission without loan instrumentation", 0)
+		return Emission("", "", "", "slot audit requires dense early-drop emission without loan instrumentation", 0)
 	var prepared = Pipeline.prepare_emission_with_kernels(raw, early_drops, scope_drops, reuse, not escape_report)
 	if prepared.layout.error != ""
-		return Result("", prepared.layout.error, prepared.module.line)
+		return Emission("", "", "", prepared.layout.error, prepared.module.line)
 	# Preparation can add types. Name the final verified table once, and fail
 	# before emitting any C if two descriptors share a candidate.
 	let fingerprints = Types.structural_fingerprints(prepared.module.type_table)
 	if fingerprints.error != ""
-		return Result("", fingerprints.error, prepared.module.line)
+		return Emission("", "", "", fingerprints.error, prepared.module.line)
 	let type_names = fingerprints.values
 	let symbols = Symbols.build(prepared.module.functions, type_names)
 	if symbols.error != ""
-		return Result("", symbols.error, prepared.module.line)
+		return Emission("", "", "", symbols.error, prepared.module.line)
 	let function_names = symbols.values
 	let handles = Symbols.handles(function_names)
 	if handles.error != ""
-		return Result("", handles.error, prepared.module.line)
+		return Emission("", "", "", handles.error, prepared.module.line)
 	let function_handles = handles.values
 	let entry_function = prepared.module.functions[!prepared.module.entry]
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
+	var body_prefix = Array[string]()
+	var header = ""
+	var dispatch = ""
 	let floating_types = Types.floating_types(prepared.module.type_table)
 	var floating = false
 	for function in prepared.module.functions
@@ -2544,7 +2548,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			lines .= append("#define SIRIUS_SPLIT_LOAN_STATE\n")
 		lines .= append("#include \"loan_probe.h\"\n")
 		if split
-			lines .= append("#ifndef SIRIUS_DISPATCH_UNIT\nconst char *s_split_loan_site; LoanCall *s_split_loan_pending;\n#endif\n")
+			body_prefix .= append("const char *s_split_loan_site; LoanCall *s_split_loan_pending;\n")
 	var has_strings = false
 	for function in prepared.module.functions
 		if IR.function_has_strings(function)
@@ -2555,12 +2559,11 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	if static_literals
 		pool = literal_pool(prepared.module, escapes)
 		if pool.error != ""
-			return Result("", pool.error, prepared.module.line)
+			return Emission("", "", "", pool.error, prepared.module.line)
 		if split
-			lines .= append("#ifndef SIRIUS_DISPATCH_UNIT\n")
-		lines .= append(pool.code)
-		if split
-			lines .= append("#endif\n")
+			body_prefix .= append(pool.code)
+		else
+			lines .= append(pool.code)
 	lines .= append("static inline void store_dict(S_Dict **dst, S_Dict *value) { s_dict_release(*dst); *dst = value; }\n")
 	lines .= append("static inline void store_array(S_Array_i64 **dst, S_Array_i64 *value) { s_array_i64_release(*dst); *dst = value; }\n")
 	lines .= append("static inline int64_t array_index(const S_Array_i64 *a, int64_t i) { if (!a) s_panic(\"null array\"); if (i < 0 && a->length <= INT64_MAX && i >= -(int64_t)a->length) return i + (int64_t)a->length; return i; }\n")
@@ -2580,10 +2583,9 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	lines .= append(signed_linkage + "int64_t signed_value(uint64_t n) { int64_t r; memcpy(&r, &n, sizeof r); return r; }\n")
 	if floating
 		if split
-			lines .= append("#ifndef SIRIUS_DISPATCH_UNIT\n")
-		lines .= append(intrinsic_array_helpers(type_names, prepared.module))
-		if split
-			lines .= append("#endif\n")
+			body_prefix .= append(intrinsic_array_helpers(type_names, prepared.module))
+		else
+			lines .= append(intrinsic_array_helpers(type_names, prepared.module))
 	lines .= append(value_definitions(type_names, prepared.module.type_table, floating_types))
 	lines .= append(dict_item_helpers(type_names, prepared.module.type_table))
 	if has_managed_arrays
@@ -2592,10 +2594,10 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	if split
 		for id in 0..len(prepared.module.functions)
 			lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, true) + ";\n")
-		lines .= append("#ifdef SIRIUS_DISPATCH_UNIT\n")
-		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDefinitions()))
-		lines .= append("#else\n")
 		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDeclarations()))
+		header = "".join(lines)
+		dispatch = function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDefinitions())
+		lines = body_prefix
 		# Shared headers and aggregate types must precede body-only native C:
 		# its pragmas may otherwise alter only one translation unit's layouts.
 		for block in prepared.module.native_blocks
@@ -2624,32 +2626,32 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			plan = prepared.layout.cleanups[!id]
 		let layout = slot_layout(type_names, function, prepared.module.type_table, intervals, reuse, plan, early_drops)
 		if len(layout.names) != len(function.types)
-			return Result("", function.name + ": invalid physical slot layout", prepared.module.line)
+			return Emission("", "", "", function.name + ": invalid physical slot layout", prepared.module.line)
 		var audit = Audit.LoanAuditPlan([], [], "")
 		var loan = LoanLayout([], "", "")
 		if loan_audit
 			audit = Audit.loan_audit_plan(function, signatures, prepared.module.type_table)
 			if audit.error != ""
-				return Result("", function.name + f": ${audit.error}", prepared.module.line)
+				return Emission("", "", "", function.name + f": ${audit.error}", prepared.module.line)
 			loan = loan_layout(function, layout.names, audit)
 			if loan.error != ""
-				return Result("", function.name + f": ${loan.error}", prepared.module.line)
+				return Emission("", "", "", function.name + f": ${loan.error}", prepared.module.line)
 		var occupancy = Audit.SlotAuditPlan([], "")
 		if slot_audit
 			occupancy = Audit.slot_audit_plan(function, signatures, prepared.module.type_table)
 			if occupancy.error != ""
-				return Result("", function.name + f": ${occupancy.error}", prepared.module.line)
+				return Emission("", "", "", function.name + f": ${occupancy.error}", prepared.module.line)
 		if escape_report
 			let report = Escape.report_function(function, signatures, prepared.module.type_table, id)
 			if report.error != ""
-				return Result("", function.name + f": ${report.error}", prepared.module.line)
+				return Emission("", "", "", function.name + f": ${report.error}", prepared.module.line)
 			lines .= append(report.text)
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
 		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges, split)
 		if emitted.code == ""
-			return Result("", "unelaborated ownership instruction", prepared.module.line)
+			return Emission("", "", "", "unelaborated ownership instruction", prepared.module.line)
 		lines .= append(emitted.code)
 		if emitted.native != ""
 			lines[!native_slot] += emitted.native
@@ -2674,12 +2676,11 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} S_Array *args = s_arguments();\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame entry_frame; const S_ArcAuditRootRange entry_roots[] = {{&args, 1, sizeof(args), ${scanner}}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&entry_frame, entry_roots, 1);\n#endif\n${loan_start}uint64_t result = ${function_names[!prepared.module.entry]}(args);\n${loan_end}#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&entry_frame);\n#endif\ns_array_release(args); return (int)signed_value(result); }\n")
 	else
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(${function_names[!prepared.module.entry]}(s_arguments())); }\n")
-	if split
-		lines .= append("#endif\n")
-	return Result("".join(lines), "", 0)
+	return Emission("".join(lines), header, dispatch, "", 0)
 
 export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
-	return emit_mode_split(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, escape_report, static_literals, false)
+	let emitted = emit_mode_split(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, escape_report, static_literals, false)
+	return Result(emitted.code, emitted.error, emitted.line)
 
 export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result
 	return emit_mode_with_escape(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, false, false)
