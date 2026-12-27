@@ -199,8 +199,8 @@ def main():
         plain = generated.read_text()
         # The same signature has an all-borrowing and a partially consuming
         # target; the dynamic boundary must not impose either convention.
-        assert re.search(r'case 0: return sf1_\d+_\d+_\d+_\d+\(a0, a1, a2\);', plain)
-        assert re.search(r'case 1: return sf1_\d+_\d+_\d+_\d+\(s_array_i64_retain\(a0\), a1, a2\);', plain)
+        assert re.search(r'case UINT64_C\(\d+\): return sf1_\d+_\d+_\d+_\d+\(a0, a1, a2\);', plain)
+        assert re.search(r'case UINT64_C\(\d+\): return sf1_\d+_\d+_\d+_\d+\(s_array_i64_retain\(a0\), a1, a2\);', plain)
         assert emit('--loan-audit', '--reuse-slots').returncode == 0
         audited = generated.read_text()
         check_loans(plain, audited)

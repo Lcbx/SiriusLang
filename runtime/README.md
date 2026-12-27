@@ -33,7 +33,7 @@ An inline SoA holds one ordinary counted array pointer per field. Integer column
 
 Compile pooled `--static-literals` output and the runtime with `SIRIUS_STATIC_STRINGS`. Headers carry length, count and a data pointer. Heap strings still use one allocation, with inline bytes after the extra pointer. Static descriptors use immutable C bytes, explicit lengths and a reserved `SIZE_MAX` count. Retain/release are no-ops for these process-lifetime values. Ordinary string operations behave identically on either representation.
 
-`s_string_register_literals` guards linkage to the matching ABI and registers immortal leaf addresses under ARC. Each has a stable identity and zero shadow credits. Scans validate registration and the sentinel. Forged, duplicate and unregistered descriptors fail. Static leaves cannot relocate or acquire child scanners. Profiles exclude static bytes and no-op credit transitions. Pooling deliberately gives equal literal bytes one identity.
+`s_string_register_literals` guards linkage to the matching ABI and registers immortal leaf addresses under ARC. Each has a stable identity and zero shadow credits. Scans validate registration and the sentinel. Forged, duplicate and unregistered descriptors fail. Static leaves cannot relocate or acquire child scanners. Profiles exclude static bytes and no-op credit transitions. Emission gives equal literal bytes one descriptor and registers each descriptor once; its content-derived C name is independent of literal order within the linked program.
 
 ## Experimental empty-array allocation policies
 

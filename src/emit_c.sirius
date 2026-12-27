@@ -1,4 +1,5 @@
 import function_symbols alias Symbols
+import identity alias Identity
 import ir alias IR
 import mir_audit alias Audit
 import mir_kernel alias Kernel
@@ -1292,7 +1293,7 @@ def invoke_name(type_names: Array[string], type: i64, positions: Array[i64]) -> 
 
 # Word handles never encode C pointers. Generate typed dispatch only for
 # used signatures and only for verified address-taken functions.
-def function_dispatch(function_names: Array[string], type_names: Array[string], module: IR.Module, loan_audit: bool) -> string
+def function_dispatch(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], module: IR.Module, loan_audit: bool) -> string
 	if not Types.has_function_types(module.type_table)
 		return ""
 	var targets = Dict[i64, Array[i64]]()
@@ -1371,7 +1372,7 @@ def function_dispatch(function_names: Array[string], type_names: Array[string], 
 						token += 1
 				let call = f"${function_names[!target]}(" + ", ".join(actual) + ")"
 				if len(roots) != 0 or (loan_audit and owning)
-					lines .= append(f"case ${target}: { ")
+					lines .= append(f"case UINT64_C(${function_handles[!target]}): { ")
 					if len(roots) != 0
 						lines .= append("\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame dispatch_frame; const S_ArcAuditRootRange dispatch_roots[] = {" + ", ".join(roots) + "};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&dispatch_frame, dispatch_roots, " + str(len(roots)) + ");\n#endif\n")
 					if loan_audit
@@ -1392,7 +1393,7 @@ def function_dispatch(function_names: Array[string], type_names: Array[string], 
 						lines .= append("\n#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&dispatch_frame);\n#endif\n" + "".join(releases))
 					lines .= append("return result; }\n")
 				else
-					lines .= append(f"case ${target}: return ${call};\n")
+					lines .= append(f"case UINT64_C(${function_handles[!target]}): return ${call};\n")
 			# An invocation without any reference of this signature can occur in
 			# an unused function. Suppress unused parameter warnings in that case.
 			lines .= append("default: ")
@@ -1642,7 +1643,7 @@ def proven_write(cell: i64, array: string, index: string, item: string, guards: 
 			extra = f", &${name}"
 	return f"${helper}${suffix}(&${array}, signed_value(${index}), ${value}${extra});\n"
 
-def emit_function(function_names: Array[string], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, i64], escapes: string, fuse: bool, ranges: Ranges.RangeFacts) -> EmittedFunction
+def emit_function(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts) -> EmittedFunction
 	let program = function.body
 	let names = layout.names
 	var native = ""
@@ -2142,11 +2143,11 @@ def emit_function(function_names: Array[string], type_names: Array[string], func
 				lines .= append(f"${names[!dst]} = ${method}(${names[!left]}, ${names[!right]});\n")
 			IR.StringConstant(dst, value)
 				var expression = ""
-				var literal = -1
+				var literal = ""
 				if len(literals) != 0
-					literal = literals.get(value) or -1
-				if literal >= 0
-					expression = f"&s_literal_pool[${literal}]"
+					literal = literals.get(value) or ""
+				if literal != ""
+					expression = f"&${literal}"
 				else
 					expression = "s_string_from_bytes(" + c_bytes(value, escapes) + ", " + str(len(value)) + ")"
 				lines .= append(store_named("store_string", names[!dst], expression, initialize))
@@ -2289,7 +2290,7 @@ def emit_function(function_names: Array[string], type_names: Array[string], func
 				native += prototype + definition
 				lines .= append(names[!dst] + f" = ${bridge}(" + ", ".join(arguments) + ");\n")
 			IR.FunctionRef(dst, target)
-				lines .= append(f"${names[!dst]} = UINT64_C(${target});\n")
+				lines .= append(f"${names[!dst]} = UINT64_C(${function_handles[!target]});\n")
 			IR.Invoke(dst, inputs, takes)
 				var arguments = Array[string]()
 				let positions = IR.taken_positions(takes)
@@ -2454,25 +2455,33 @@ def emit_function(function_names: Array[string], type_names: Array[string], func
 	lines .= append("}\n")
 	return EmittedFunction("".join(lines), native)
 
-# Pool IDs follow first occurrence in the verified module, never hash-table order.
-rec LiteralPool(ids: Dict[string, i64], code: string, register: string)
+# Names depend only on literal bytes; first occurrence controls declaration and
+# registration order, not references. Equal bytes share one descriptor.
+rec LiteralPool(ids: Dict[string, string], code: string, register: string, error: string)
 
 def literal_pool(module: IR.Module, escapes: string) -> LiteralPool
-	var ids = Dict[string, i64]()
+	var ids = Dict[string, string]()
+	var seen = Dict[string, bool]()
 	var entries = Array[string]()
+	var registrations = Array[string]()
 	for function in module.functions
 		for instruction in function.body.instructions
 			match instruction
 				IR.StringConstant(dst, value)
-					if (ids.get(value) or -1) < 0
-						ids .= insert(value, len(entries))
-						entries .= append("{S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "},\n")
+					if (ids.get(value) or "") == ""
+						let name = "sl1_" + Identity.fingerprint("sirius-static-literal-v1;" + Identity.field(value))
+						if seen.get(name) or false
+							return LiteralPool(Dict[string, string](), "", "", "colliding static literal identities")
+						seen .= insert(name, true)
+						ids .= insert(value, name)
+						entries .= append("static S_String " + name + " = {S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "};\n")
+						registrations .= append(" s_string_register_literals(&" + name + ", 1);")
 				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeArrayCapacity | IR.MakeDict | IR.FunctionRef | IR.Invoke
 					continue
 	if len(entries) == 0
-		return LiteralPool(ids, "", "")
-	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\nstatic S_String s_literal_pool[] = {\n" + "".join(entries) + "};\n"
-	return LiteralPool(ids, code, " s_string_register_literals(s_literal_pool, sizeof(s_literal_pool) / sizeof(*s_literal_pool));")
+		return LiteralPool(ids, "", "", "")
+	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\n" + "".join(entries)
+	return LiteralPool(ids, code, "".join(registrations), "")
 
 export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
 	if escape_report and static_literals
@@ -2492,6 +2501,10 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	if symbols.error != ""
 		return Result("", symbols.error, prepared.module.line)
 	let function_names = symbols.values
+	let handles = Symbols.handles(function_names)
+	if handles.error != ""
+		return Result("", handles.error, prepared.module.line)
+	let function_handles = handles.values
 	let entry_function = prepared.module.functions[!prepared.module.entry]
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	let floating_types = Types.floating_types(prepared.module.type_table)
@@ -2515,9 +2528,11 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 			has_strings = true
 	# Diagnostics can need escaping even without runtime string slots.
 	let escapes = byte_escapes()
-	var pool = LiteralPool(Dict[string, i64](), "", "")
+	var pool = LiteralPool(Dict[string, string](), "", "", "")
 	if static_literals
 		pool = literal_pool(prepared.module, escapes)
+		if pool.error != ""
+			return Result("", pool.error, prepared.module.line)
 		lines .= append(pool.code)
 	lines .= append("static inline void store_dict(S_Dict **dst, S_Dict *value) { s_dict_release(*dst); *dst = value; }\n")
 	lines .= append("static inline void store_array(S_Array_i64 **dst, S_Array_i64 *value) { s_array_i64_release(*dst); *dst = value; }\n")
@@ -2545,7 +2560,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	for id in 0..len(prepared.module.functions)
 		lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
 	lines .= append(map_array_helpers(function_names, type_names, prepared.module))
-	lines .= append(function_dispatch(function_names, type_names, prepared.module, loan_audit))
+	lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
 	# across function emission; completed rows are no longer consulted.
 	let signatures = IR.call_signatures(prepared.module.functions)
@@ -2585,7 +2600,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
-		let emitted = emit_function(function_names, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges)
+		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges)
 		if emitted.code == ""
 			return Result("", "unelaborated ownership instruction", prepared.module.line)
 		lines .= append(emitted.code)

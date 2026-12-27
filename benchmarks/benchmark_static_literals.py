@@ -28,7 +28,7 @@ STATIC = ('-DSIRIUS_STATIC_STRINGS',)
 PROFILE = ('-DSIRIUS_OWNERSHIP_PROFILE', '-DSIRIUS_OWNERSHIP_PEAK')
 # A heap-only descriptor build isolates the extra pointer and sentinel check.
 VARIANTS = {'flexible-heap': (), 'descriptor-heap': STATIC, 'static-pool': STATIC}
-POOL = re.compile(r'^\{S_STRING_STATIC_RC, (\d+), ".*"\},$', re.M)
+POOL = re.compile(r'^static S_String sl1_\d+_\d+_\d+_\d+ = \{S_STRING_STATIC_RC, (\d+), ".*"\};$', re.M)
 HEAP_LITERAL = re.compile(r'\bs_string_from_bytes\("(?:\\[0-7]{3})*", \d+\)')
 
 
@@ -145,7 +145,7 @@ def main():
             pooled_code = pooled.read_text(encoding='utf-8')
             lengths = list(map(int, POOL.findall(pooled_code)))
             if ('s_string_from_bytes(' in pooled_code
-                    or len(re.findall(r'&s_literal_pool\[\d+\]', pooled_code)) != literal_sites):
+                    or len(re.findall(r'&sl1_\d+_\d+_\d+_\d+\b', pooled_code)) - len(lengths) != literal_sites):
                 raise ValueError('literal pool occurrence count does not match allocation sites')
             row = {'case': case, 'n': None if case == 'compiler' else args.size,
                    'literal_sites': literal_sites, 'distinct_literals': len(lengths),

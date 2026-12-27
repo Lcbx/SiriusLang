@@ -2,6 +2,37 @@ import identity alias Identity
 import ir alias IR
 
 export rec Symbols(values: Array[string], error: string)
+export rec Handles(values: Array[i64], error: string)
+
+# Two bounded components fit in a positive signed word; native function
+# values use the same bits as uint64_t without depending on graph indices.
+def handle(symbol: string) -> i64
+	let frame = "sirius-function-handle-v1;" + Identity.field(symbol)
+	var a = 1
+	var b = 1
+	for i in 0..len(frame)
+		let byte = frame.byte_at(i) or 0
+		a = (a * 257 + byte) % 2147483647
+		b = (b * 263 + byte) % 2147483647
+	return a * 2147483648 + b
+
+# Kept separate so collision rejection can be tested with forced candidates.
+export def check_handles(values: Array[i64]) -> string
+	var seen = Dict[i64, bool]()
+	for value in values
+		if seen.get(value) or false
+			return "colliding function handles"
+		seen .= insert(value, true)
+	return ""
+
+export def handles(symbols: Array[string]) -> Handles
+	var values = Array[i64]()
+	for symbol in symbols
+		values .= append(handle(symbol))
+	let error = check_handles(values)
+	if error != ""
+		return Handles([], error)
+	return Handles(values, "")
 
 def earlier_origin(functions: Array[IR.Function], id: i64, parent: i64) -> bool
 	return parent >= 0 and parent < id and functions[!parent].owner == functions[!id].owner

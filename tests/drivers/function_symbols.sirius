@@ -17,6 +17,16 @@ def main() -> i64
 	let reordered = Symbols.build([declaration("Noise", "unused"), b, a], types)
 	if originals.error != "" or reordered.error != "" or originals.values[!0] != reordered.values[!2] or originals.values[!1] != reordered.values[!1]
 		return 1
+	let original_handles = Symbols.handles(originals.values)
+	let moved_handles = Symbols.handles(reordered.values)
+	if original_handles.error != "" or moved_handles.error != "" or original_handles.values[!0] != moved_handles.values[!2] or original_handles.values[!1] != moved_handles.values[!1] or original_handles.values[!0] == original_handles.values[!1]
+		return 14
+	# A forced collision exercises the same check used before C emission.
+	if Symbols.check_handles([17, 18, 17]) != "colliding function handles" or Symbols.check_handles([17, 18]) != ""
+		return 15
+	let duplicates = Symbols.handles([originals.values[!0], originals.values[!0]])
+	if duplicates.error != "colliding function handles" or len(duplicates.values) != 0
+		return 16
 	# Diagnostic names and source lines are not declaration identities.
 	var renamed = a
 	renamed.name = "diagnostic$999"

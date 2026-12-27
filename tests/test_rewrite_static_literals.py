@@ -19,6 +19,7 @@ from test_rewrite_string_emission import byte_fixture, quoted
 STATIC = ('-DSIRIUS_STATIC_STRINGS',)
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_MIR_INTERVAL='1', SIRIUS_ARC_AUDIT_REPORT='1')
 CLEAN = b'Sirius ARC audit: clean exit\n'
+LITERAL = re.compile(r'^static S_String (sl1_\d+_\d+_\d+_\d+) = \{S_STRING_STATIC_RC, (\d+), (".*")\};$', re.M)
 
 # Register actual static addresses, not just a header sentinel. Fault controls
 # must never require dereferencing freed storage or invoking undefined behavior.
@@ -135,11 +136,11 @@ def main():
         for mode in modes:
             code = native(fixture, mode, EXPECTED, (text,))
             assert text.read_bytes() == b'a\0b'
-            assert code.count('{S_STRING_STATIC_RC, 3, "\\141\\000\\142"},') == 1
-            assert code.count('{S_STRING_STATIC_RC, 3, "\\141\\000\\143"},') == 1
-            assert code.count('{S_STRING_STATIC_RC, 0, ""},') == 1
+            assert code.count('{S_STRING_STATIC_RC, 3, "\\141\\000\\142"};') == 1
+            assert code.count('{S_STRING_STATIC_RC, 3, "\\141\\000\\143"};') == 1
+            assert code.count('{S_STRING_STATIC_RC, 0, ""};') == 1
             assert 's_string_from_bytes(' not in code
-            entries = re.findall(r'^\{S_STRING_STATIC_RC, (\d+), (".*")\},$', code, re.M)
+            entries = [(length, value) for _, length, value in LITERAL.findall(code)]
             assert len(entries) == len(set(entries))
         print('PASS deduplicated binary/UTF-8 literals, equality, dictionary keys, snapshots, returns, I/O and recursive loans in selected modes', flush=True)
 
@@ -155,10 +156,10 @@ def main():
         code = native(fixture, '--combined-reuse', normalize_newlines(value.encode() + b'\n'))
         data = value.encode('utf-8')
         encoded = ''.join(f'\\{b:03o}' for b in data)
-        assert f'{{S_STRING_STATIC_RC, {len(data)}, "{encoded}"}},' in code
+        assert f'{{S_STRING_STATIC_RC, {len(data)}, "{encoded}"}};' in code
         # No pool for a program that never creates a string.
         fixture.write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
-        assert 's_literal_pool' not in emit(fixture, audit=False)
+        assert not LITERAL.search(emit(fixture, audit=False))
         run_command([compiler, fixture, root / 'ordinary.c'], capture_output=True, check=True)
         assert generated.read_bytes() == (root / 'ordinary.c').read_bytes()
 
@@ -185,7 +186,60 @@ def main():
         assert result.returncode != 0 and b's_string_register_literals' in result.stderr, result
         result = run_command([compiler, '--static-literals', '--escape-report', fixture, generated], capture_output=True)
         assert result.returncode == 1 and b'escape report describes heap literal allocation sites' in result.stderr and not generated.exists(), result
-        print('PASS exact byte emission, empty module pool, deterministic IDs, ABI mismatch and report rejection', flush=True)
+        print('PASS exact byte emission, empty module pool, deterministic names, ABI mismatch and report rejection', flush=True)
+
+        # Both module order and preceding unrelated literals change. Equal
+        # bytes across modules still share one descriptor and one registration.
+        (root / 'Lib.sirius').write_text(r'''export def value() -> string
+	return "shared\0literal"
+export def empty() -> string
+	return ""
+''', encoding='utf-8')
+        (root / 'Noise.sirius').write_text(r'''export def noise() -> string
+	return "noise"
+export def shared() -> string
+	return "shared\0literal"
+''', encoding='utf-8')
+        main_body = r'''def main() -> i64
+	print(L.value())
+	print(L.value())
+	print("shared\0literal")
+	print(L.empty())
+	return 0
+'''
+        baseline = None
+        baseline_order = None
+        reordered = False
+        static_runtime = cache.runtime(STATIC)
+        for header in ('import Lib alias L\n',
+                       'import Noise alias N\nimport Lib alias L\n',
+                       'import Lib alias L\nimport Noise alias N\n'):
+            (root / 'Main.sirius').write_text(header + main_body, encoding='utf-8')
+            run_command([compiler, '--static-literals', '--compile-modules', root, 'Main', generated],
+                        capture_output=True, check=True, timeout=90)
+            code = generated.read_text(encoding='utf-8')
+            entries = LITERAL.findall(code)
+            identities = {(length, value): name for name, length, value in entries}
+            assert len(identities) == len(entries), entries
+            assert len(entries) == (2 if header == 'import Lib alias L\n' else 3), entries
+            if baseline is None:
+                baseline = identities
+                baseline_order = [name for name, _, _ in entries]
+            assert baseline.items() <= identities.items(), (baseline, identities)
+            order = [name for name, _, _ in entries]
+            if any(order.index(name) != index for index, name in enumerate(baseline_order)):
+                reordered = True
+            for name in identities.values():
+                assert code.count('s_string_register_literals(&' + name + ', 1);') == 1
+                assert code.count('&' + name) >= 2
+            for extra, obj, env, stderr in ((STATIC, static_runtime, os.environ, b''),
+                                             (flags, runtime, ENV, CLEAN)):
+                compile_c(cache.cc, generated, binary, obj, extra_flags=extra)
+                result = subprocess.run([binary], env=env, capture_output=True, timeout=30)
+                assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
+                    0, b'shared\0literal\nshared\0literal\nshared\0literal\n\n', stderr), result
+        assert reordered, 'fixture did not perturb literal ordering'
+        print('PASS stable literal names across module reordering, shared bytes, native and ARC', flush=True)
 
         # A separate C-level control tests audit registration and immortal
         # identity without relying on the compiler to emit the expected calls.

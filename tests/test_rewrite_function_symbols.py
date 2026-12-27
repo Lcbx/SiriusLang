@@ -28,6 +28,10 @@ export def bump(x: i64) -> i64
 	return native_bump(x)
 export def double(x: i64) -> i64
 	return x * 2
+export def choose(flag: bool) -> Fn[i64, i64]
+	if flag
+		return bump
+	return double
 export def apply(f: Fn[i64, i64], x: i64) -> i64
 	return f(x)
 export def compose(f: Fn[i64, i64], g: Fn[i64, i64], x: i64) -> i64
@@ -57,6 +61,10 @@ export def exercise() -> i64
 		return 5
 	if map_intrinsic(bump, [1, 2]) != [2, 3]
 		return 6
+	let dynamic = choose(false)
+	let dynamic2 = choose(true)
+	if dynamic(7) != 14 or dynamic2(7) != 8
+		return 8
 	print("stable")
 	return 0
 '''
@@ -72,6 +80,7 @@ MAIN_SOURCE = '''def main() -> i64
 	return L.exercise()
 '''
 HELPER = re.compile(r'\b(?:s_map_' + FUNCTION_SYMBOL + r'|s_ffi_' + FUNCTION_SYMBOL + r'_\d+)\b')
+DISPATCH = re.compile(r'case UINT64_C\((\d+)\): return (' + FUNCTION_SYMBOL + r')\(')
 
 
 def main():
@@ -104,6 +113,7 @@ def main():
                    'import Other alias O\nimport Noise alias N\nimport Lib alias L\n',
                    'import Lib alias L\nimport Noise alias N\nimport Other alias O\n')
         baseline = None
+        baseline_dispatch = None
         for policy in ('--compile-modules', '--compile-modules-reuse-slots', '--compile-modules-conservative-ownership'):
             previous = None
             for header in imports:
@@ -114,6 +124,10 @@ def main():
                 definitions = list(FUNCTION.finditer(code))
                 check_function_ids(code, definitions, MAIN.search(code))
                 names = {m[1] for m in definitions} | set(HELPER.findall(code))
+                dispatch = {symbol: handle for handle, symbol in DISPATCH.findall(code)}
+                assert len(dispatch) >= 2, dispatch
+                for handle in dispatch.values():
+                    assert re.search(r'= UINT64_C\(' + handle + r'\);', code), handle
                 assert not re.search(r'\b(?:f\d+|s_map_\d+|s_ffi_\d+_\d+)\(', code)
                 assert any(n.startswith('s_map_') for n in names)
                 assert any(n.startswith('s_ffi_') for n in names)
@@ -121,9 +135,11 @@ def main():
                 # of outlined helpers must supplement the source declarations.
                 assert len(definitions) >= 23, len(definitions)
                 if baseline is None:
-                    assert len(definitions) == 23, len(definitions)
+                    assert len(definitions) == 24, len(definitions)
                     baseline = names
+                    baseline_dispatch = dispatch
                 assert baseline <= names, (policy, header, baseline - names)
+                assert baseline_dispatch.items() <= dispatch.items(), (policy, header, baseline_dispatch, dispatch)
                 if previous is not None:
                     assert previous != code, 'fixture did not perturb numbering'
                 previous = code
