@@ -115,6 +115,7 @@ export def specialize_callbacks(raw: IR.Module) -> IR.Module
 					continue
 		if cursor != job.function
 			function.name += f"$callback${cursor}"
+			function.identity = IR.CallbackIdentity(job.function, job.entry)
 			changed = true
 		if changed
 			result.functions[!cursor] = function

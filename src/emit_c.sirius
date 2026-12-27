@@ -1,3 +1,4 @@
+import function_symbols alias Symbols
 import ir alias IR
 import mir_audit alias Audit
 import mir_kernel alias Kernel
@@ -849,14 +850,14 @@ def record_literal(type_names: Array[string], type: i64, values: Array[string]) 
 		fields .= append(f".f${i} = ${values[!i]}")
 	return f"(R${type_names[!type]}){" + ", ".join(fields) + "}"
 
-def declaration(type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable) -> string
+def declaration(function_names: Array[string], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable) -> string
 	var parameters = Array[string]()
 	for i in 0..len(function.parameters)
 		parameters .= append(c_type(type_names, function.parameters[!i], table) + f"p${i}")
 	var arguments = ", ".join(parameters)
 	if len(parameters) == 0
 		arguments = "void"
-	return "static inline " + c_type(type_names, function.result, table) + f"f${id}(${arguments})"
+	return "static inline " + c_type(type_names, function.result, table) + f"${function_names[!id]}(${arguments})"
 
 # Take one record field while destroying its enclosing owned value. Release
 # siblings individually, then clear the root (record or active union payload).
@@ -1291,7 +1292,7 @@ def invoke_name(type_names: Array[string], type: i64, positions: Array[i64]) -> 
 
 # Word handles never encode C pointers. Generate typed dispatch only for
 # used signatures and only for verified address-taken functions.
-def function_dispatch(type_names: Array[string], module: IR.Module, loan_audit: bool) -> string
+def function_dispatch(function_names: Array[string], type_names: Array[string], module: IR.Module, loan_audit: bool) -> string
 	if not Types.has_function_types(module.type_table)
 		return ""
 	var targets = Dict[i64, Array[i64]]()
@@ -1368,7 +1369,7 @@ def function_dispatch(type_names: Array[string], module: IR.Module, loan_audit: 
 					actual .= append(value)
 					if Types.ownership_type(table, parameter) and not IR.contains_slot(positions, position + 1)
 						token += 1
-				let call = f"f${target}(" + ", ".join(actual) + ")"
+				let call = f"${function_names[!target]}(" + ", ".join(actual) + ")"
 				if len(roots) != 0 or (loan_audit and owning)
 					lines .= append(f"case ${target}: { ")
 					if len(roots) != 0
@@ -1402,7 +1403,7 @@ def function_dispatch(type_names: Array[string], module: IR.Module, loan_audit: 
 			lines .= append("s_panic(\"invalid function value\"); } }\n")
 	return "".join(lines)
 
-def map_array_helpers(type_names: Array[string], module: IR.Module) -> string
+def map_array_helpers(function_names: Array[string], type_names: Array[string], module: IR.Module) -> string
 	var emitted = Array[i64]()
 	var lines = Array[string]()
 	for function in module.functions
@@ -1414,7 +1415,7 @@ def map_array_helpers(type_names: Array[string], module: IR.Module) -> string
 					if not IR.contains_slot(emitted, target)
 						emitted .= append(target)
 						let callee = module.functions[!target]
-						lines .= append(elementwise_array_helper(type_names, f"s_map_${target}", f"f${target}", callee.parameters, callee.result, module.type_table, true))
+						lines .= append(elementwise_array_helper(type_names, f"s_map_${function_names[!target]}", function_names[!target], callee.parameters, callee.result, module.type_table, true))
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
 					continue
 	return "".join(lines)
@@ -1641,14 +1642,14 @@ def proven_write(cell: i64, array: string, index: string, item: string, guards: 
 			extra = f", &${name}"
 	return f"${helper}${suffix}(&${array}, signed_value(${index}), ${value}${extra});\n"
 
-def emit_function(type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, i64], escapes: string, fuse: bool, ranges: Ranges.RangeFacts) -> EmittedFunction
+def emit_function(function_names: Array[string], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, i64], escapes: string, fuse: bool, ranges: Ranges.RangeFacts) -> EmittedFunction
 	let program = function.body
 	let names = layout.names
 	var native = ""
 	var kernel = ""
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(type_names, function, table)
-	var lines = [declaration(type_names, function, id, table) + f" {\n${kernel}S_MIR_FUNCTION(${id})\n", layout.declarations, audit_frame_setup(type_names, function, table, layout, sparse)]
+	var lines = [declaration(function_names, type_names, function, id, table) + f" {\n${kernel}S_MIR_FUNCTION(${id})\n", layout.declarations, audit_frame_setup(type_names, function, table, layout, sparse)]
 	let auditing = len(audit.steps) != 0
 	if auditing
 		lines .= append(loan.declarations)
@@ -2052,7 +2053,7 @@ def emit_function(type_names: Array[string], function: IR.Function, id: i64, tab
 						if IR.borrow_owner(functions[!target].borrows, arg) < 0
 							value = retain_value(type_names, table, function.types[!input], value)
 						inputs .= append(value)
-				let call = f"f${target}(" + ", ".join(inputs) + ")"
+				let call = f"${function_names[!target]}(" + ", ".join(inputs) + ")"
 				lines .= append(store_value(type_names, table, function.types[!dst], names[!dst], call, initialize))
 				if taking
 					lines .= append("}\n")
@@ -2282,7 +2283,7 @@ def emit_function(type_names: Array[string], function: IR.Function, id: i64, tab
 				# direct-call bridge avoids shadowing C symbols with MIR local names
 				# such as p0, v or f. Neither bridge uses an indirect call.
 				let result_type = foreign_c_type(function.types[!dst])
-				let bridge = f"s_ffi_${id}_${index}"
+				let bridge = f"s_ffi_${function_names[!id]}_${index}"
 				let prototype = f"extern ${result_type} (${symbol})(${parameter_list});\n"
 				let definition = f"static inline ${result_type} ${bridge}(${bridge_list}) { return (${symbol})(" + ", ".join(bridge_arguments) + "); }\n"
 				native += prototype + definition
@@ -2315,7 +2316,7 @@ def emit_function(type_names: Array[string], function: IR.Function, id: i64, tab
 				var arguments = Array[string]()
 				for input in inputs
 					arguments .= append(map_operand(function.types[!input], names[!input]))
-				let call = f"s_map_${target}(" + ", ".join(arguments) + ")"
+				let call = f"s_map_${function_names[!target]}(" + ", ".join(arguments) + ")"
 				lines .= append(store_value(type_names, table, function.types[!dst], names[!dst], call, initialize))
 			IR.ElementwiseIntrinsic(dst, kind, inputs)
 				let array = Types.is_array(table, function.types[!dst])
@@ -2487,6 +2488,10 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	if fingerprints.error != ""
 		return Result("", fingerprints.error, prepared.module.line)
 	let type_names = fingerprints.values
+	let symbols = Symbols.build(prepared.module.functions, type_names)
+	if symbols.error != ""
+		return Result("", symbols.error, prepared.module.line)
+	let function_names = symbols.values
 	let entry_function = prepared.module.functions[!prepared.module.entry]
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
 	let floating_types = Types.floating_types(prepared.module.type_table)
@@ -2538,9 +2543,9 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 	let native_slot = len(lines)
 	lines .= append("")
 	for id in 0..len(prepared.module.functions)
-		lines .= append(declaration(type_names, prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
-	lines .= append(map_array_helpers(type_names, prepared.module))
-	lines .= append(function_dispatch(type_names, prepared.module, loan_audit))
+		lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table) + ";\n")
+	lines .= append(map_array_helpers(function_names, type_names, prepared.module))
+	lines .= append(function_dispatch(function_names, type_names, prepared.module, loan_audit))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
 	# across function emission; completed rows are no longer consulted.
 	let signatures = IR.call_signatures(prepared.module.functions)
@@ -2580,7 +2585,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
-		let emitted = emit_function(type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges)
+		let emitted = emit_function(function_names, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges)
 		if emitted.code == ""
 			return Result("", "unelaborated ownership instruction", prepared.module.line)
 		lines .= append(emitted.code)
@@ -2596,7 +2601,7 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		if len(prepared.layout.bounds) != 0
 			prepared.layout.bounds[!id] = Ranges.RangeFacts([], [], [], [], [], [])
 	if len(entry_function.parameters) == 0
-		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(f${prepared.module.entry}()); }\n")
+		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(${function_names[!prepared.module.entry]}()); }\n")
 	elif IR.borrow_owner(entry_function.borrows, 0) >= 0
 		let scanner = audit_scanner(type_names, prepared.module.type_table, entry_function.parameters[!0])
 		var loan_start = ""
@@ -2604,9 +2609,9 @@ export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops:
 		if loan_audit
 			loan_start = f"LoanProbe entry_token = {0}; loan_capture_logical(&entry_token, &args, &args, ${scanner}, NULL, NULL, NULL, NULL, NULL); LoanCall entry_call = {${prepared.module.entry}, 1, &entry_token}; loan_call_begin(&entry_call);\n"
 			loan_end = "loan_call_end(&entry_call);\n"
-		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} S_Array *args = s_arguments();\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame entry_frame; const S_ArcAuditRootRange entry_roots[] = {{&args, 1, sizeof(args), ${scanner}}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&entry_frame, entry_roots, 1);\n#endif\n${loan_start}uint64_t result = f${prepared.module.entry}(args);\n${loan_end}#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&entry_frame);\n#endif\ns_array_release(args); return (int)signed_value(result); }\n")
+		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} S_Array *args = s_arguments();\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame entry_frame; const S_ArcAuditRootRange entry_roots[] = {{&args, 1, sizeof(args), ${scanner}}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&entry_frame, entry_roots, 1);\n#endif\n${loan_start}uint64_t result = ${function_names[!prepared.module.entry]}(args);\n${loan_end}#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&entry_frame);\n#endif\ns_array_release(args); return (int)signed_value(result); }\n")
 	else
-		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(f${prepared.module.entry}(s_arguments())); }\n")
+		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${pool.register} return (int)signed_value(${function_names[!prepared.module.entry]}(s_arguments())); }\n")
 	return Result("".join(lines), "", 0)
 
 export def emit_mode(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool) -> Result

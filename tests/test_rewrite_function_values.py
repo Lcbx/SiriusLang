@@ -108,7 +108,7 @@ def main():
             assert result.returncode == 0, (policy, result)
             text = generated.read_text()
             assert 's_invoke_' in text
-            assert '$callback' in text or len(re.findall(r'static .* f\d+\(', text)) > 8, text[:4000]
+            assert '$callback' in text or len(re.findall(r'static .* sf1_\d+_\d+_\d+_\d+\(', text)) > 8, text[:4000]
             native()
         assert compile_source('--reuse-slots', source).returncode == 0
         reused = generated.read_text()
@@ -169,7 +169,7 @@ def main() -> i64
                           + '\treturn 0\n')
         result = compile_source(source)
         assert result.returncode == 0, result
-        definitions = re.findall(r'^static inline [^\n]* f\d+\([^\n]*\) \{', generated.read_text(), re.MULTILINE)
+        definitions = re.findall(r'^static inline [^\n]* sf1_\d+_\d+_\d+_\d+\([^\n]*\) \{', generated.read_text(), re.MULTILINE)
         assert len(definitions) == targets + 2 + 64, len(definitions)
         native(''.join(f'{10+i}\n' for i in range(targets)).encode())
         verifier = cache.rewrite_driver('rewrite-function-values-ir', DRIVERS / 'function_values_ir.sirius', extra_modules=MODULES)

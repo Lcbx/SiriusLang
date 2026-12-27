@@ -241,7 +241,7 @@ def main() -> None:
             contents = generated.read_bytes()
             result = run(compiler, '--compile-modules', directory, 'Main', generated)
             assert result.returncode == 0 and generated.read_bytes() == contents, (number, result.stderr)
-            definitions = len(re.findall(rb'^static inline [^\n]* f\d+\([^\n]*\) \{', contents, re.MULTILINE))
+            definitions = len(re.findall(rb'^static inline [^\n]* sf1_\d+_\d+_\d+_\d+\([^\n]*\) \{', contents, re.MULTILINE))
             assert definitions == count, (number, definitions, count)
             binary = executable_path(directory / f'valid_{number}')
             execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT',

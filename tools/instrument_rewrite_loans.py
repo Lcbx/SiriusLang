@@ -9,7 +9,7 @@ import argparse
 import re
 from pathlib import Path
 
-from emitted_c_patterns import FUNCTION, MAIN, BORROW_DECL
+from emitted_c_patterns import check_function_ids, FUNCTION, MAIN, BORROW_DECL
 from soa_scalar_reference import scalar_reference, exclusion_counts
 
 TOKEN = re.compile(r'\bborrowed\d+\b')
@@ -45,8 +45,7 @@ def instrument(code):
     main = MAIN.search(code)
     if not functions or not main or main.start() < functions[-1].end():
         raise ValueError('not rewrite-generated C')
-    if [int(m[1]) for m in functions] != list(range(len(functions))):
-        raise ValueError('unexpected function IDs')
+    check_function_ids(code, functions, main)
     output = [code[:functions[0].start()], '#include "loan_probe.h"\n']
     definitions = uses = 0
     for i, match in enumerate(functions):

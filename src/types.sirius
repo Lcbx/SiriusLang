@@ -1,3 +1,5 @@
+import identity alias Identity
+
 # A type ID is an index in a canonical table, not an encoded type kind.
 export enum TypeKind
 	I64
@@ -137,21 +139,6 @@ export enum FingerprintComparison
 	MatchingType
 	FingerprintCollision
 
-# Four bounded polynomial hashes avoid signed overflow on every target.
-# This is deterministic, not a cryptographic or collision-free digest.
-def fingerprint_frame(frame: string) -> string
-	var a = 1
-	var b = 1
-	var c = 1
-	var d = 1
-	for i in 0..len(frame)
-		let byte = frame.byte_at(i) or 0
-		a = (a * 257 + byte) % 2147483647
-		b = (b * 263 + byte) % 2147483647
-		c = (c * 269 + byte) % 2147483647
-		d = (d * 271 + byte) % 2147483647
-	return "st1_" + str(a) + "_" + str(b) + "_" + str(c) + "_" + str(d)
-
 # Interned or verified tables have earlier children and canonical descriptors.
 # Only immediate descriptor data and already computed fingerprints are read,
 # so total input size is linear in descriptor edges and label bytes. A collision
@@ -204,7 +191,7 @@ export def structural_fingerprints(table: TypeTable) -> TypeFingerprints
 				for field in descriptor.fields
 					parts .= append(values[!field.type] + ";")
 				parts .= append(values[!descriptor.payload])
-		let fingerprint = fingerprint_frame("".join(parts))
+		let fingerprint = "st1_" + Identity.fingerprint("".join(parts))
 		if (seen.get(fingerprint) or -1) >= 0
 			return TypeFingerprints([], "structural type fingerprint collision")
 		seen .= insert(fingerprint, id)

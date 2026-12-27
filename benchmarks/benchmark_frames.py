@@ -19,7 +19,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from emitted_c_patterns import FUNCTION, MAIN, DECL, MIR_FUNCTION, BORROW_DECL
+from emitted_c_patterns import check_function_ids, FUNCTION, MAIN, DECL, MIR_FUNCTION, BORROW_DECL
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc, register_compiler, run_command
 from project_paths import executable_path
 from rewrite_paths import ENTRY, MODULES, RUNTIME, RUNTIME_C, SOURCE
@@ -91,16 +91,14 @@ def instrument(code, sample_every):
     main = MAIN.search(code)
     if not matches or not main or main.start() < matches[-1].end():
         raise ValueError('not rewrite-generated C')
-    if [int(m[1]) for m in matches] != list(range(len(matches))):
-        raise ValueError('unexpected function IDs')
+    check_function_ids(code, matches, main)
     rows = []
     parts = [code[:matches[0].start()]]
     for number, match in enumerate(matches):
         end = matches[number + 1].start() if number + 1 < len(matches) else main.start()
         body = code[match.end():end]
         offset = 0
-        # Compact MIR checkpoints declare their diagnostic function ID before
-        # physical storage. Accept pre-compaction C for historical comparisons.
+        # Compact MIR checkpoints declare the diagnostic ID before storage.
         if marker := MIR_FUNCTION.match(body):
             if int(marker[1]) != number:
                 raise ValueError(f'f{number}: incorrect MIR diagnostic function ID')
@@ -152,7 +150,7 @@ def instrument(code, sample_every):
     # Keep the generated main unchanged apart from normal-exit reporting.
     tail = main[0]
     tail, replacements = re.subn(
-        r'return \(int\)signed_value\((f\d+\((?:s_arguments\(\))?\)|result)\);',
+        r'return \(int\)signed_value\((sf1_\d+_\d+_\d+_\d+\((?:s_arguments\(\))?\)|result)\);',
         r'int frame_status = (int)signed_value(\1); frame_report(); return frame_status;', tail)
     if replacements != 1:
         raise ValueError('unrecognized generated main')

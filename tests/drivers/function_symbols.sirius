@@ -1,0 +1,88 @@
+import emit_c alias Emit
+import function_symbols alias Symbols
+import ir alias IR
+import types alias Types
+
+def declaration(owner: string, name: string) -> IR.Function
+	var function = IR.owned_function(name, IR.plain_program([IR.Constant(0, 0), IR.Return(0)], 1, "", 1), [], Types.TYPE_I64, [Types.TYPE_I64])
+	function.owner = owner
+	return function
+
+def main() -> i64
+	let table = Types.runtime_types()
+	let types = Types.structural_fingerprints(table).values
+	let a = declaration("A", "same")
+	let b = declaration("B", "same")
+	let originals = Symbols.build([a, b], types)
+	let reordered = Symbols.build([declaration("Noise", "unused"), b, a], types)
+	if originals.error != "" or reordered.error != "" or originals.values[!0] != reordered.values[!2] or originals.values[!1] != reordered.values[!1]
+		return 1
+	# Diagnostic names and source lines are not declaration identities.
+	var renamed = a
+	renamed.name = "diagnostic$999"
+	renamed.body.line = 99
+	if Symbols.build([renamed], types).values[!0] != originals.values[!0]
+		return 2
+	# Module/name boundaries must be framed, not joined with a dot.
+	if Symbols.build([declaration("A.B", "C"), declaration("A", "B.C")], types).error != ""
+		return 3
+	var first = a
+	first.identity = IR.DeclarationIdentity("same", true, [Types.TYPE_I64, Types.TYPE_STRING])
+	var second = a
+	second.identity = IR.DeclarationIdentity("same", true, [Types.TYPE_STRING, Types.TYPE_I64])
+	var zero = a
+	zero.identity = IR.DeclarationIdentity("same", true, [])
+	if Symbols.build([a, first, second, zero], types).error != ""
+		return 4
+	var apply = declaration("A", "apply")
+	apply.parameters = [Types.TYPE_I64, Types.TYPE_I64]
+	var left = apply
+	left.identity = IR.CallbackIdentity(2, [0, -1])
+	var right = apply
+	right.identity = IR.CallbackIdentity(2, [-1, 0])
+	var other = apply
+	other.identity = IR.CallbackIdentity(2, [1, -1])
+	var region = a
+	region.identity = IR.RegionIdentity(3, 10, 20, false)
+	var column = a
+	column.identity = IR.RegionIdentity(3, 10, 20, true)
+	var later = a
+	later.identity = IR.RegionIdentity(3, 21, 30, false)
+	let derived = Symbols.build([a, b, apply, left, right, other, region, column, later], types)
+	if derived.error != ""
+		return 5
+	# The same origins/bindings at different graph positions keep their names.
+	left.identity = IR.CallbackIdentity(3, [2, -1])
+	right.identity = IR.CallbackIdentity(3, [-1, 2])
+	other.identity = IR.CallbackIdentity(3, [1, -1])
+	region.identity = IR.RegionIdentity(4, 10, 20, false)
+	column.identity = IR.RegionIdentity(4, 10, 20, true)
+	later.identity = IR.RegionIdentity(4, 21, 30, false)
+	let moved = Symbols.build([declaration("Noise", "unused"), b, a, apply, left, right, other, region, column, later], types)
+	if moved.error != ""
+		return 6
+	for i in 2..len(derived.values)
+		if derived.values[!i] != moved.values[!i + 1]
+			return 7
+	# Duplicate origins and malformed derivations fail before emitting any C.
+	let duplicate = Emit.emit(IR.plain_module([a, a], 0, table, "", 0))
+	if duplicate.error != "duplicate or colliding function identity" or duplicate.code != ""
+		return 8
+	var invalid = a
+	invalid.identity = IR.DeclarationIdentity("same", true, [len(types)])
+	if Symbols.build([invalid], types).error != "invalid specialization identity"
+		return 9
+	invalid.identity = IR.CallbackIdentity(1, [0, -1])
+	if Symbols.build([a, invalid], types).error != "invalid callback identity origin"
+		return 10
+	invalid.identity = IR.CallbackIdentity(0, [2, -1])
+	if Symbols.build([apply, invalid], types).error != "invalid callback identity target"
+		return 11
+	invalid.identity = IR.RegionIdentity(0, -1, 20, false)
+	if Symbols.build([a, invalid], types).error != "invalid region identity origin"
+		return 12
+	invalid.identity = IR.RegionIdentity(0, 10, 20, false)
+	invalid.owner = "B"
+	if Symbols.build([a, invalid], types).error != "invalid region identity origin"
+		return 13
+	return 0

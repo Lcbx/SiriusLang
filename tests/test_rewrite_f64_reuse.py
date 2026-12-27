@@ -126,7 +126,7 @@ def main():
             source.write_text(SOURCE.replace('a * 2.0 + b', expression), encoding='utf-8')
             run_command([str(compiler), str(source), str(generated)], check=True, timeout=120)
             text = generated.read_text(encoding='utf-8')
-            kernel = re.search(r'static inline S_Array \*(f\d+)\(S_Array \*p0, S_Array \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
+            kernel = re.search(r'static inline S_Array \*(sf1_\d+_\d+_\d+_\d+)\(S_Array \*p0, S_Array \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
             assert kernel, 'missing emitted fused kernel'
             assert 's_array_is_unique(p0) && p0 != p1' in text
             assert 's_array_is_unique(p1)' not in text

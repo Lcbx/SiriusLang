@@ -696,7 +696,7 @@ def main():
             output = generated.read_bytes()
             result = run(compiler, '--compile-modules', root, 'Main', generated)
             assert result.returncode == 0 and generated.read_bytes() == output, (number, result.stderr)
-            definitions = len(re.findall(rb'^static inline [^\n]*f\d+\([^\n]*\) \{', output, re.MULTILINE))
+            definitions = len(re.findall(rb'^static inline [^\n]*\bsf1_\d+_\d+_\d+_\d+\([^\n]*\) \{', output, re.MULTILINE))
             assert definitions == count, (number, definitions, count)
             binary = executable_path(root / f'case_{number}')
             execute([cache.cc, *C_FLAGS, '-Wno-unused-function', '-DSIRIUS_ARC_AUDIT',

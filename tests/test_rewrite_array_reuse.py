@@ -115,7 +115,7 @@ def main():
         source.write_text(SOURCE, encoding='utf-8')
         run_command([str(compiler), str(source), str(generated)], check=True, capture_output=True, timeout=120)
         text = generated.read_text(encoding='utf-8')
-        kernel = re.search(r'static inline S_Array_i64 \*(f\d+)\(S_Array_i64 \*p0, S_Array_i64 \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
+        kernel = re.search(r'static inline S_Array_i64 \*(sf1_\d+_\d+_\d+_\d+)\(S_Array_i64 \*p0, S_Array_i64 \*p1\) \{\n#if !defined\(SIRIUS_ARRAY_UNFUSED_REFERENCE\)', text)
         assert kernel, 'missing emitted fused kernel'
         assert 'p0->refcount == 1 && p0 != p1' in text
         assert 'p1->refcount == 1' not in text, 'borrowed parameter made reusable'

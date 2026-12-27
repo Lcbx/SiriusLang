@@ -1,0 +1,64 @@
+import identity alias Identity
+import ir alias IR
+
+export rec Symbols(values: Array[string], error: string)
+
+def earlier_origin(functions: Array[IR.Function], id: i64, parent: i64) -> bool
+	return parent >= 0 and parent < id and functions[!parent].owner == functions[!id].owner
+
+# Called after verification/preparation and structural type collision checks.
+# Build from immediate origins only: no bodies, diagnostic names, linked IDs,
+# local type IDs or transitive identity-string expansion enter these frames.
+# Candidates are for this emission, not persistent interface/cache identities.
+export def build(functions: Array[IR.Function], type_names: Array[string]) -> Symbols
+	var values = Array[string]()
+	var seen = Dict[string, bool]()
+	for id in 0..len(functions)
+		let function = functions[!id]
+		var parts = ["sirius-function-symbol-v1;", Identity.field(function.owner)]
+		match function.identity
+			IR.DeclarationIdentity(name, specialized, arguments)
+				if name == "" or (not specialized and len(arguments) != 0)
+					return Symbols([], "invalid declaration identity")
+				parts .= append("d;" + Identity.field(name))
+				if specialized
+					parts .= append("s;" + str(len(arguments)) + ";")
+					for type in arguments
+						if type < 0 or type >= len(type_names) or type_names[!type] == ""
+							return Symbols([], "invalid specialization identity")
+						parts .= append(Identity.field(type_names[!type]))
+				else
+					parts .= append("n;")
+			IR.CallbackIdentity(parent, bindings)
+				if not earlier_origin(functions, id, parent)
+					return Symbols([], "invalid callback identity origin")
+				if len(bindings) != len(functions[!parent].parameters)
+					return Symbols([], "invalid callback identity bindings")
+				parts .= append("c;" + Identity.field(values[!parent]) + str(len(bindings)) + ";")
+				var known = false
+				for target in bindings
+					if target < -1 or target >= id
+						return Symbols([], "invalid callback identity target")
+					if target == -1
+						parts .= append("u;")
+					else
+						known = true
+						parts .= append("k;" + Identity.field(values[!target]))
+				if not known
+					return Symbols([], "invalid callback identity bindings")
+			IR.RegionIdentity(parent, start, end, column)
+				if not earlier_origin(functions, id, parent) or start < 0 or end < start
+					return Symbols([], "invalid region identity origin")
+				parts .= append("r;" + Identity.field(values[!parent]) + str(start) + ";" + str(end) + ";")
+				if column
+					parts .= append("c;")
+				else
+					parts .= append("a;")
+		let symbol = "sf1_" + Identity.fingerprint("".join(parts))
+		# Both repeated origins and collisions must fail, never silently merge
+		# distinct functions or produce duplicate C definitions.
+		if seen.get(symbol) or false
+			return Symbols([], "duplicate or colliding function identity")
+		seen .= insert(symbol, true)
+		values .= append(symbol)
+	return Symbols(values, "")

@@ -84,7 +84,7 @@ def main() -> i64
                 assert c_literal(value) in code, (mode, repr(value))
             # Labels must remain consecutive, even after non-fallthrough
             # branches. The C compiler also checks every goto's target.
-            bodies = re.split(r'(?m)^static inline [^\n]+ f\d+\([^\n]*\) \{\n', code)[1:]
+            bodies = re.split(r'(?m)^static inline [^\n]+ sf1_\d+_\d+_\d+_\d+\([^\n]*\) \{\n', code)[1:]
             assert len(bodies) == 3, (mode, len(bodies))
             for function in bodies:
                 labels = re.findall(r'(?m)^S_MIR_LABEL\((\d+)\);$', function)

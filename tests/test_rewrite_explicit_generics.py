@@ -138,12 +138,12 @@ def main():
         # Explicit and inferred calls share the same fully-inferable instance.
         source.write_text('import Utility alias U\ndef main() -> i64\n\tprint(U.identity[i64](1))\n\tprint(U.identity(2))\n\treturn 0\n')
         assert emit().returncode == 0
-        definitions = re.findall(rb'^static inline [^\n]* f\d+\([^\n]*\) \{', generated.read_bytes(), re.MULTILINE)
+        definitions = re.findall(rb'^static inline [^\n]* sf1_\d+_\d+_\d+_\d+\([^\n]*\) \{', generated.read_bytes(), re.MULTILINE)
         assert len(definitions) == 2, definitions
         # Non-inferable bindings distinguish otherwise identical argument and result signatures.
         source.write_text('import Utility alias U\ndef main() -> i64\n\tprint(U.body_only[string](1))\n\tprint(U.body_only[i64](1))\n\tprint(U.body_only[string](2))\n\treturn 0\n')
         assert emit().returncode == 0
-        definitions = re.findall(rb'^static inline [^\n]* f\d+\([^\n]*\) \{', generated.read_bytes(), re.MULTILINE)
+        definitions = re.findall(rb'^static inline [^\n]* sf1_\d+_\d+_\d+_\d+\([^\n]*\) \{', generated.read_bytes(), re.MULTILINE)
         assert len(definitions) == 3, definitions
         for expression, diagnostic in INVALID:
             source.write_text(HEADER + 'def main() -> i64\n\tlet invalid = ' + expression + '\n\treturn 0\n')

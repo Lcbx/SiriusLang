@@ -1786,6 +1786,7 @@ export def lower_units(source_units: Array[Modules.Unit]) -> IR.Module
 			var specialized = lowered
 			specialized.name = environment.module_name + f".${lowered.name}$${cursor}"
 			specialized.owner = environment.module_name
+			specialized.identity = IR.DeclarationIdentity(lowered.name, true, job.arguments)
 			functions[!cursor] = specialized
 		if len(requests) == 0
 			cursor += 1

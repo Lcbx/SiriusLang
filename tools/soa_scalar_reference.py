@@ -88,7 +88,7 @@ COLUMN_KERNEL = re.compile(
     r'(?P<extent>size_t expected = p0\.(?P=field)->length;\n)?'
     r'S_Array_i64 \*column = p0\.(?P=field); p0\.(?P=field) = NULL;\n'
     r'(?:S_Array_i64 \*taken\d+ = p\d+; p\d+ = NULL;\n)*'
-    r'S_Array_i64 \*updated = f\d+\((?:' + _COLUMN_ARG + r', )*column(?:, ' + _COLUMN_ARG + r')*\);\n'
+    r'S_Array_i64 \*updated = sf1_\d+_\d+_\d+_\d+\((?:' + _COLUMN_ARG + r', )*column(?:, ' + _COLUMN_ARG + r')*\);\n'
     r'(?(extent)if \(updated->length != expected\) s_panic\("SoA column length mismatch"\);\n)'
     r'p0\.(?P=field) = updated;\n'
     r'(?:s_array_i64_release\(p\d+\);\np\d+ = NULL;\n)*'

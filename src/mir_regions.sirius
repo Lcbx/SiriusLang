@@ -271,7 +271,7 @@ def plan_column_region(function: IR.Function, flows: Array[Effects.Flow], writes
 
 rec RegionFunction(function: IR.Function, helpers: Array[IR.Function])
 
-def outline_function_regions(function: IR.Function, signatures: Array[IR.CallSignature], table: Types.TypeTable, integers: i64, floats: i64, base: i64) -> RegionFunction
+def outline_function_regions(origin: i64, function: IR.Function, signatures: Array[IR.CallSignature], table: Types.TypeTable, integers: i64, floats: i64, base: i64) -> RegionFunction
 	let decoded = Effects.decode_body(function.body, function.types, function.parameters, function.result, signatures, table, function.borrows)
 	let flows = decoded.flows
 	let blocks = CFG.block_boundaries(flows)
@@ -329,6 +329,7 @@ def outline_function_regions(function: IR.Function, signatures: Array[IR.CallSig
 				result.body.instructions[!pc] = IR.Nop()
 			var array_helper = region.helper
 			array_helper.owner = function.owner
+			array_helper.identity = IR.RegionIdentity(origin, region.start, cursor, false)
 			helpers .= append(array_helper)
 			if column.projection >= 0
 				for pc in column.projection..region.start
@@ -338,6 +339,7 @@ def outline_function_regions(function: IR.Function, signatures: Array[IR.CallSig
 				result.body.instructions[!column.replacement] = IR.CopyRecord(column.receiver, region.output)
 				var column_helper = column.helper
 				column_helper.owner = function.owner
+				column_helper.identity = IR.RegionIdentity(origin, region.start, cursor, true)
 				helpers .= append(column_helper)
 				cursor = column.projection
 			else
@@ -362,7 +364,7 @@ export def outline_array_regions(raw: IR.Module) -> IR.Module
 			continue
 		if len(signatures) == 0
 			signatures = IR.call_signatures(result.functions)
-		let outlined = outline_function_regions(function, signatures, result.type_table, integers, floats, len(result.functions))
+		let outlined = outline_function_regions(id, function, signatures, result.type_table, integers, floats, len(result.functions))
 		if len(outlined.helpers) == 0
 			continue
 		result.functions[!id] = outlined.function

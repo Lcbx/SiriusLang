@@ -174,7 +174,7 @@ def main():
 	return 0
 """)
         assert emit().returncode == 0
-        definitions = re.findall(rb'^static inline [^\n]* f\d+\([^\n]*\) \{', generated.read_bytes(), re.MULTILINE)
+        definitions = re.findall(rb'^static inline [^\n]* sf1_\d+_\d+_\d+_\d+\([^\n]*\) \{', generated.read_bytes(), re.MULTILINE)
         # HEADER also contains three concrete callback declarations.
         assert len(definitions) == 8, definitions
         for body, diagnostic in INVALID_CALLS:

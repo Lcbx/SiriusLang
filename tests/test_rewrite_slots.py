@@ -60,7 +60,7 @@ def main():
         reused_original = reused.read_bytes()
         run([driver, generated, reused])
         assert generated.read_bytes() == original and reused.read_bytes() == reused_original
-        functions = re.split(r'^static inline [^\n]+\bf\d+\([^\n]*\) \{\n', code, flags=re.M)
+        functions = re.split(r'^static inline [^\n]+\bsf1_\d+_\d+_\d+_\d+\([^\n]*\) \{\n', code, flags=re.M)
         assert len(functions) == 3, len(functions)
         # Both return edges transfer their parameter slot directly.
         check_layout(functions[1], [('v', 2), ('s', 2)], 2)

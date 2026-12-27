@@ -150,10 +150,10 @@ def main():
         fails(audited.replace(correct, wrong, 1), 'borrowed reference provenance changed')
         print('PASS wrong emitted projection escapes ARC and C-derived probe, fails MIR audit')
 
-        call = re.search(r'\bf0\((r\d+\[\d+\]), (r\d+\[\d+\])\);', plain)
-        assert call and call[1] != call[2]
+        call = re.search(r'\b(sf1_\d+_\d+_\d+_\d+)\((r\d+\[\d+\]), (r\d+\[\d+\])\);', plain)
+        assert call and call[2] != call[3]
         correct = call[0]
-        wrong = f'f0({call[2]}, {call[1]});'
+        wrong = f'{call[1]}({call[3]}, {call[2]});'
         assert correct in audited
         clean(plain.replace(correct, wrong, 1))
         old_probe, _ = instrument(plain.replace(correct, wrong, 1))

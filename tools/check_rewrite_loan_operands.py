@@ -10,7 +10,7 @@ import argparse
 import re
 from pathlib import Path
 
-from emitted_c_patterns import FUNCTION, MAIN, BORROW_DECL
+from emitted_c_patterns import check_function_ids, FUNCTION, MAIN, BORROW_DECL
 from instrument_rewrite_loans import ROOT, WRITE
 from soa_scalar_reference import scalar_reference, exclusion_counts
 
@@ -33,8 +33,7 @@ def functions(code):
     main = MAIN.search(code)
     if not matches or not main or main.start() < matches[-1].end():
         raise ValueError('not rewrite-generated C')
-    if [int(m[1]) for m in matches] != list(range(len(matches))):
-        raise ValueError('unexpected function IDs')
+    check_function_ids(code, matches, main)
     return [(m[0], code[m.end():matches[i+1].start() if i+1 < len(matches) else main.start()])
             for i, m in enumerate(matches)]
 

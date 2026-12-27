@@ -122,7 +122,7 @@ def main():
             result = compile_source(*policy, source)
             assert result.returncode == 0, (policy, result)
             text = generated.read_text()
-            helpers = re.findall(r'static inline S_Array(?:_i64)? \*s_map_(\d+)\(', text)
+            helpers = re.findall(r'static inline S_Array(?:_i64)? \*s_map_(sf1_\d+_\d+_\d+_\d+)\(', text)
             assert len(helpers) == len(set(helpers)) == 10, helpers
             assert 's_arc_audit_frame_enter(&map_frame' in text
             native()
