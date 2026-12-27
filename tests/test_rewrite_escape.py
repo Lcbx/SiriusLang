@@ -7,9 +7,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from benchmark_rewrite_escape import (RETURN, BORROWED_CALL, OWNED_CALL, UPDATE,
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
+from benchmark_escape import (RETURN, BORROWED_CALL, OWNED_CALL, UPDATE,
                                       instrument, parse_report, parse_counts, runtime_coverage)
-from benchmark_rewrite_computed_strings import computed_sites
+from benchmark_computed_strings import computed_sites
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS

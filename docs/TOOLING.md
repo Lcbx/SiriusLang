@@ -96,6 +96,8 @@ The second command adds default and combined-reuse self-hosting. `SIRIUS_MSAN_CC
 
 ## Benchmarks
 
+Benchmark and profiling entry points live in `benchmarks/`, named `benchmark_<topic>.py` and `profile_<topic>.py`. `tools/` contains build, test and audit infrastructure. Follow the [repository placement policy](../benchmarks/README.md#repository-placement) for new scripts and temporary experiments.
+
 Use the [benchmark index](../benchmarks/README.md) for reproduction. Compare matched source, C flags, runtime and policies. For code-generation changes, use old and new emitters to build two hosts from the same compiler source, then time those hosts on identical workload C. Compare emitter costs separately. Keep machine-specific reports in `.build/` and timed runs free of instrumentation.
 
 ## Array fusion and reuse

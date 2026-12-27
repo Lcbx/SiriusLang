@@ -179,7 +179,7 @@ for ownership verification.
 
 `SIRIUS_ARRAY_SITE_PROFILE` (with `SIRIUS_MEMORY_PROFILE`) adds diagnostic
 constructor lineage to generic array headers. The benchmark tool
-`tools/benchmark_rewrite_array_sites.py` uses escape-report annotations to
+`benchmarks/benchmark_array_sites.py` uses escape-report annotations to
 tag generated constructors, and CoW clones inherit that site. Runtime-only
 constructors use bucket zero. The exit report includes a simultaneous
 generic payload peak composition, fresh/resize requests, occupancy, initial

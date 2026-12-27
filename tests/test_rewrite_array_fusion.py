@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
@@ -15,7 +16,7 @@ from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
 from soa_scalar_reference import scalar_reference, exclusion_counts
-from benchmark_rewrite_escape import parse_report
+from benchmark_escape import parse_report
 
 FUNCTIONS = '''rec Particle(mass: i64, label: string)
 def affine(a: Array[i64], b: Array[i64], factor: i64) -> Array[i64]

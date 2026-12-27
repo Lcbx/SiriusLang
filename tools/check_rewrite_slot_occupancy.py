@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import re
 from pathlib import Path
 
-from benchmark_rewrite_frames import BORROW_DECL, DECL, FUNCTION, MAIN, MIR_FUNCTION
+from emitted_c_patterns import BORROW_DECL, DECL, FUNCTION, MAIN, MIR_FUNCTION
 from check_rewrite_loan_operands import blocks, functions, LITERAL
 from soa_scalar_reference import scalar_reference, exclusion_counts
 

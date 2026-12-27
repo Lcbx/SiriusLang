@@ -7,10 +7,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from benchmark_rewrite_empty_arrays import VARIANTS, SENTINEL, LAZY
-from benchmark_rewrite_memory import MEMORY, parse_memory
-from benchmark_rewrite_escape import run
-from benchmark_rewrite_static_literals import STATIC
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
+from benchmark_empty_arrays import VARIANTS, SENTINEL, LAZY
+from benchmark_memory import MEMORY, parse_memory
+from benchmark_escape import run
+from benchmark_static_literals import STATIC
 from build_support import ARC_FLAGS, C_FLAGS, BuildCache, compile_c, compiler_override, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, RUNTIME

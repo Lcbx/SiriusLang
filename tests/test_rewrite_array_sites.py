@@ -7,11 +7,12 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from benchmark_rewrite_array_sites import SITE_FLAGS, instrument, parse_sites
-from benchmark_rewrite_empty_arrays import LAZY
-from benchmark_rewrite_escape import run
-from benchmark_rewrite_memory import MEMORY
-from benchmark_rewrite_static_literals import PROFILE, STATIC
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
+from benchmark_array_sites import SITE_FLAGS, instrument, parse_sites
+from benchmark_empty_arrays import LAZY
+from benchmark_escape import run
+from benchmark_memory import MEMORY
+from benchmark_static_literals import PROFILE, STATIC
 from build_support import ARC_FLAGS, BuildCache, C_FLAGS, compiler_override, link_flags, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import RUNTIME, RUNTIME_C

@@ -8,12 +8,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from test_support import module_compile_flags, ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
-from benchmark_rewrite_escape import parse_report, BORROWED_CALL, OWNED_CALL
+from benchmark_escape import parse_report, BORROWED_CALL, OWNED_CALL
 
 FUNCTIONS = '''rec Box(items: Array[i64], label: string)
 rec Wide(a: string, b: string, c: string, d: string, e: string)

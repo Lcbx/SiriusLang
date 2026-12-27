@@ -15,7 +15,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         report = Path(td) / 'kernels.json'
         # Includes an odd column length and a non-vector-multiple tail.
-        run_command([sys.executable, str(ROOT / 'tools/benchmark_soa_kernels.py'),
+        run_command([sys.executable, str(ROOT / 'benchmarks/benchmark_soa_kernels.py'),
                      '--cc', require_cc(), '--size', '67', '--passes', '3',
                      '--repeats', '1', '--json', str(report)], check=True, timeout=120)
         result = json.loads(report.read_text())

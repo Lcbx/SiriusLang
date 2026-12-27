@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from test_support import ownership_policies, run_command
@@ -12,7 +13,7 @@ from rewrite_paths import DRIVERS, MODULES, ENTRY
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
-from benchmark_rewrite_escape import parse_report, RETURN
+from benchmark_escape import parse_report, RETURN
 
 PROGRAM = '''rec Particle(mass: i64, label: string)
 def scale(a: Array[i64], factor: i64)

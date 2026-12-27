@@ -2,7 +2,7 @@
 
 ```sh
 python tools/build_compiler.py --cc clang --output .build/sirius
-python tools/benchmark_rewrite_escape.py --compiler .build/sirius --cc clang --size 1024 --json .build/escape.json
+python benchmarks/benchmark_escape.py --compiler .build/sirius --cc clang --size 1024 --json .build/escape.json
 python tests/test_rewrite_escape.py
 python tests/test_rewrite_escape_scc.py
 python tests/test_rewrite_escape_exposure.py

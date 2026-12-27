@@ -10,11 +10,12 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import build_runtime, run_list
 from build_support import BuildCache, compiler_override, link_flags, register_compiler, require_cc
 from benchmark_prepared_declarations import dependency_fixture, ordinary_fixture, ordinary_modules_fixture
 from profile_result_retries import instrument_semantic, summarize
-from benchmark_rewrite_slot_promotion import pe_stack_reserve, windows_constrained_stack
+from benchmark_slot_promotion import pe_stack_reserve, windows_constrained_stack
 from project_paths import ROOT
 from rewrite_paths import ENTRY, MODULES, DRIVERS
 from test_rewrite_lexer import golden_fixtures
@@ -324,9 +325,9 @@ def test_windows_stack_probe(root):
             assert not output.exists()
             output.write_bytes(b'wrong' if wrong_output else reference.read_bytes())
             return subprocess.CompletedProcess(command, code, b'', b'')
-        with patch('benchmark_rewrite_slot_promotion.run', side_effect=link), \
-             patch('benchmark_rewrite_slot_promotion.link_flags', side_effect=lambda cc, stack_reserve_bytes: (str(stack_reserve_bytes),)), \
-             patch('benchmark_rewrite_slot_promotion.subprocess.run', side_effect=execute):
+        with patch('benchmark_slot_promotion.run', side_effect=link), \
+             patch('benchmark_slot_promotion.link_flags', side_effect=lambda cc, stack_reserve_bytes: (str(stack_reserve_bytes),)), \
+             patch('benchmark_slot_promotion.subprocess.run', side_effect=execute):
             action = lambda: windows_constrained_stack('cc', (), objects, root, 'default', reference, output, [512])
             if expected is None:
                 rejects(RuntimeError, action, 'expected stack reserve' if wrong_reserve else None)

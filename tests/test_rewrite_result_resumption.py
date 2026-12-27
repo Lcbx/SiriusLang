@@ -5,8 +5,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from benchmark_prepared_declarations import dependency_fixture
-from benchmark_rewrite_ownership import parse_profile
+from benchmark_ownership import parse_profile
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, execute, register_compiler, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from test_support import run_command

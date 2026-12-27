@@ -7,11 +7,12 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import run_command, build_runtime
 from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
-from benchmark_rewrite_frames import instrument
+from benchmark_frames import instrument
 
 
 def run(command):

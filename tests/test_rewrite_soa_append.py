@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES
@@ -13,8 +14,8 @@ from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from instrument_rewrite_loans import instrument
-from benchmark_rewrite_memory import MEMORY, checked_profile
-from benchmark_rewrite_static_literals import PROFILE
+from benchmark_memory import MEMORY, checked_profile
+from benchmark_static_literals import PROFILE
 
 PROGRAM = '''rec Row(a: i64, b: string, c: Array[i64], d: bool, e: f64)
 rec Box(rows: SoA[Row])

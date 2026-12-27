@@ -6,9 +6,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import require_assertions, run_command
 from build_support import BuildCache, compile_c, require_cc
-from benchmark_rewrite_static_literals import PROFILE, STATIC, static_profile
+from benchmark_static_literals import PROFILE, STATIC, static_profile
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS
 

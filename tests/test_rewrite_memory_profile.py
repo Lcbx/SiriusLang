@@ -7,11 +7,12 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import require_assertions
 from build_support import C_FLAGS, link_flags, require_cc
-from benchmark_rewrite_memory import MEMORY, parse_memory
-from benchmark_rewrite_escape import run
-from benchmark_rewrite_static_literals import STATIC
+from benchmark_memory import MEMORY, parse_memory
+from benchmark_escape import run
+from benchmark_static_literals import STATIC
 from project_paths import executable_path
 from rewrite_paths import DRIVERS, RUNTIME
 

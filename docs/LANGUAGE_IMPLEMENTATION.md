@@ -362,7 +362,7 @@ The backend can take a managed cell from unique parent storage when a bounded sa
 - Admit selected scalar/string work, local record staging and cleanup before mutation. Consecutive leaf updates may take independent operands, but only verified self-growth consumes and reinitializes the active receiver. No new extraction or general local computation follows the first mutation. No leaf mutation follows the start of writeback.
 - For nested extraction, restore enclosing cells in reverse order. A direct loan of an owned record's field may feed its paired indexed extraction and exact consuming restoration. Calls, parent observations, other borrowed operands, alternate entries and ambiguous origins retain the ordinary copy path.
 
-The runtime checks uniqueness and bounds, clears the moved cell and uses ordinary child CoW plus the taking writeback. Shared parents keep the copying path. Exact ARC observes remaining credits and MIR loan audits model early invalidation. `SIRIUS_CELL_RESTORE_REFERENCE` disables the physical move. [Indexed update tests](../tests/test_rewrite_cell_restore.py) · [Benchmark](../tools/benchmark_indexed_field_updates.py)
+The runtime checks uniqueness and bounds, clears the moved cell and uses ordinary child CoW plus the taking writeback. Shared parents keep the copying path. Exact ARC observes remaining credits and MIR loan audits model early invalidation. `SIRIUS_CELL_RESTORE_REFERENCE` disables the physical move. [Indexed update tests](../tests/test_rewrite_cell_restore.py) · [Benchmark](../benchmarks/benchmark_indexed_field_updates.py)
 
 ### Emission lifetimes
 

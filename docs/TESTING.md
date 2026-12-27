@@ -46,6 +46,15 @@ related suites and check their contents when choosing coverage.
 | Build, test harness or bootstrap | `tooling`, `bootstrap` | Run the affected command directly as well; the bootstrap suite ignores compiler overrides to test the seed independently. |
 | Standard library | `functional_core`, `callback_result`, `function_values` for `Std.Functional`; `generic_match` for `Std.Types` | Include native linked-module, invalid-input and ownership cases for the changed API. Historical modules are porting references. |
 
+## Repository layout
+
+`python tests/test_rewrite_layout.py` checks benchmark/profiler placement and names,
+the complete [runner inventory](../benchmarks/README.md#runner-inventory), documented
+commands and links, and standalone `--help` for every runner without a toolchain or
+`PYTHONPATH`. It runs in the full suite and checks new runners automatically.
+After moving a runner, also run its relevant native regression suites so that
+subprocess paths, imported parsers and output validation are exercised.
+
 ## Additional checks when relevant
 
 - For compiler-process ARC changes, run `python tools/test_all.py --audit-compiler` and `python tools/generate_bootstrap.py --audit-compiler --check`. Fixture ARC tests exercise emitted programs separately. [Auditing](TOOLING.md#arc-checkpoints)

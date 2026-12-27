@@ -3,13 +3,13 @@
 Run from the root. All runners support `--help`. [Numerical semantics](../../docs/LANGUAGE_SUBSET.md) · [Storage contracts](../../runtime/README.md)
 
 ```sh
-python tools/benchmark_array_arithmetic.py --cc clang --json .build/arithmetic.json
-python tools/benchmark_array_fusion.py --cc clang --compare-reuse --json .build/fusion.json
-python tools/benchmark_array_fusion.py --cc clang --cell f64 --fma --native --compare-reuse --json .build/fma.json
-python tools/benchmark_explicit_soa.py --cc clang --include-optional --json .build/explicit-soa.json
+python benchmarks/benchmark_array_arithmetic.py --cc clang --json .build/arithmetic.json
+python benchmarks/benchmark_array_fusion.py --cc clang --compare-reuse --json .build/fusion.json
+python benchmarks/benchmark_array_fusion.py --cc clang --cell f64 --fma --native --compare-reuse --json .build/fma.json
+python benchmarks/benchmark_explicit_soa.py --cc clang --include-optional --json .build/explicit-soa.json
 ```
 
-| Runner (in `tools/`) | Comparison |
+| Runner (in `benchmarks/`) | Comparison |
 | --- | --- |
 | `benchmark_array_arithmetic.py` | Rank-one arithmetic vs ordinary loop and scalar C |
 | `benchmark_array_fusion.py` | Fused/unfused, scalar/vectorized, guarded reuse, array, record-field (`--region record`) or SoA regions |

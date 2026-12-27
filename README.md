@@ -41,4 +41,4 @@ The compiler supports rank-one arrays, explicit column-oriented `SoA`, dictionar
 | [Runtime](runtime/README.md) and [benchmarks](benchmarks/README.md) | C ABI and reproducible measurements |
 | [Priorities](TODO.md) and [project directives](AGENTS.md) | Backlog and contributor rules |
 
-The compiler lives in [src/](src/), the C seed in [bootstrap/](bootstrap/) and regression suites in [tests/](tests/). Run `python tools/test_all.py` from the repository root.
+The compiler lives in [src/](src/), the C seed in [bootstrap/](bootstrap/) and regression suites in [tests/](tests/). Build and audit utilities live in [tools/](tools/); measurement runners and protocols live in [benchmarks/](benchmarks/README.md). Run `python tools/test_all.py` from the repository root.

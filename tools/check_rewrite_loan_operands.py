@@ -10,7 +10,7 @@ import argparse
 import re
 from pathlib import Path
 
-from benchmark_rewrite_frames import FUNCTION, MAIN, BORROW_DECL
+from emitted_c_patterns import FUNCTION, MAIN, BORROW_DECL
 from instrument_rewrite_loans import ROOT, WRITE
 from soa_scalar_reference import scalar_reference, exclusion_counts
 

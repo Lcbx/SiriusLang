@@ -7,8 +7,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from benchmark_prepared_declarations import ordinary_modules_fixture
-from benchmark_rewrite_memory import MEMORY, parse_memory
+from benchmark_memory import MEMORY, parse_memory
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, execute, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, MODULES

@@ -3,8 +3,8 @@
 Run the emitted native accumulation workloads from the root.
 
 ```sh
-python tools/benchmark_rewrite_ownership.py --json .build/ownership.json
-python tools/benchmark_rewrite_ownership.py --rss --cases array_i64 array_shared --sizes 8192 16384 32768
+python benchmarks/benchmark_ownership.py --json .build/ownership.json
+python benchmarks/benchmark_ownership.py --rss --cases array_i64 array_shared --sizes 8192 16384 32768
 python tests/test_rewrite_ownership_profile.py
 ```
 
@@ -62,9 +62,9 @@ Use `--expect-counters` with a report from your own matched baseline when exact 
 ## Dynamic callback accumulation
 
 ```sh
-python tools/benchmark_dynamic_fold.py --compiler path/to/sirius \
+python benchmarks/benchmark_dynamic_fold.py --compiler path/to/sirius \
     --sizes 4096 16384 --repeats 5 --json .build/dynamic-fold.json
-python tools/benchmark_dynamic_fold.py --compiler path/to/sirius \
+python benchmarks/benchmark_dynamic_fold.py --compiler path/to/sirius \
     --mixed --sizes 4096 16384 --repeats 5 --json .build/mixed-fold.json
 ```
 
@@ -133,3 +133,15 @@ counters independently of timing. The default loan pipeline can already avoid
 projection retains; direct path reads additionally avoid owned intermediate
 projections in conservative mode. Use uninstrumented matched builds for any
 native timing claims.
+
+## Indexed field updates
+
+```sh
+python benchmarks/benchmark_indexed_field_updates.py --help
+```
+
+Use this runner for managed cells under indexed record fields. Select workload
+sizes and repeats with its CLI, pass the previous compiler with `--reference` and
+the candidate with `--compiler`, and keep native flags and runtime matched. Check values, preserved
+snapshots and ownership/memory counters before comparing ordinary timings. Save
+the JSON report under `.build/`.

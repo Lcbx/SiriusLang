@@ -5,8 +5,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import run_command, build_runtime
-from benchmark_rewrite_frames import CLEAN, RESULT, RESET, RETURN, instrument, parse_counts
+from benchmark_frames import CLEAN, RESULT, RESET, RETURN, instrument, parse_counts
 from build_support import BuildCache, require_cc
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, compile_rewrite_c

@@ -1,7 +1,7 @@
 """Select explicit MIR reference branches for independent native audit tools."""
 import re
 
-from benchmark_rewrite_frames import FUNCTION, MAIN
+from emitted_c_patterns import FUNCTION, MAIN
 
 # Kernel bodies have no MIR labels or physical slots. These tools verify only
 # the emitted reference. Array fusion independently registers its actual

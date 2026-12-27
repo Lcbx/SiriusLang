@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from build_support import BuildCache, require_cc, compile_c
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES
@@ -14,7 +15,7 @@ from test_support import ownership_policies, run_command
 from check_rewrite_slot_occupancy import check as check_slots
 from check_rewrite_loan_operands import check as check_loans
 from benchmark_indexed_field_updates import program as indexed_benchmark
-from benchmark_rewrite_ownership import parse_profile
+from benchmark_ownership import parse_profile
 
 PROGRAM = '''rec Part(numbers: Array[i64], texts: Array[string])
 rec Row(label: string, mass: i64)

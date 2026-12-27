@@ -6,8 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from benchmark_indexed_field_updates import variant_program
-from benchmark_rewrite_ownership import parse_profile
+from benchmark_ownership import parse_profile
 from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, require_cc
 from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots

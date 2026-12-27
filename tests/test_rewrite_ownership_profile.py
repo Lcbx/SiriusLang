@@ -6,8 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import run_command, build_runtime
-from benchmark_rewrite_ownership import parse_profile
+from benchmark_ownership import parse_profile
 from build_support import BuildCache, C_FLAGS, execute, link_flags, require_cc
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import DRIVERS, ENTRY, MODULES, RUNTIME, RUNTIME_C, compile_rewrite_c
@@ -51,7 +52,7 @@ def main():
         print('PASS ownership profile: unique/shared runtime paths, legacy dictionary counter agreement', flush=True)
         compiler = BuildCache(cc).rewrite_driver(
             'restart-compiler', ENTRY, extra_modules=MODULES)
-        execute([sys.executable, str(ROOT / 'tools/benchmark_rewrite_ownership.py'),
+        execute([sys.executable, str(ROOT / 'benchmarks/benchmark_ownership.py'),
                  '--compiler', str(compiler), '--sizes', '8', '16', '--repeats', '1',
                  '--optimization', '0', '--json', str(root / 'report.json')])
         rows = json.loads((root / 'report.json').read_text())['rows']
