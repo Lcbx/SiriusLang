@@ -62,7 +62,7 @@ Intervals sample independently and require at least one executed checkpoint. Che
 
 `tools/instrument_rewrite_loans.py` instruments a temporary C copy. Compile both units with `SIRIUS_ARC_AUDIT` and include `tools/`. Non-dereferencing allocation identity lookups survive relocation and do not change refcounts. The observer compares ordered managed-reference snapshots including nulls and aliases, physical write epochs and borrowed-parent definition epochs. Failures exit with status 87 and a function/label/cell diagnostic.
 
-The C-derived probe trusts source expressions reconstructed from generated C. It cannot catch a wrong origin already in those expressions. It recognizes current C forms, starts a local parameter origin and cannot see lexical exits without writes. [Probe regression](../tests/test_rewrite_loan_audit.py)
+The C-derived probe trusts source expressions reconstructed from generated C. It cannot catch a wrong origin already in those expressions. It recognizes current C forms, starts a local parameter origin and cannot see lexical exits without writes. [Probe regression](../tests/test_loan_audit.py)
 
 ## Experimental MIR-driven loan audit
 

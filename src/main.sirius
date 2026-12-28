@@ -19,12 +19,12 @@ static int64_t s_path_separator(int64_t byte) {
 """
 extern C def s_path_separator(byte: i64) -> i64
 
-def emit_policy(raw: IR.Module, policy: string, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool) -> Emit.Emission
+def emit_policy(raw: IR.Module, policy: string, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool, split_modules: bool) -> Emit.Emission
 	let conservative = policy == "--conservative-ownership" or policy == "--compile-modules-conservative-ownership"
 	let scope = policy == "--scope-drops" or policy == "--compile-modules-scope-drops"
 	let combined = policy == "--combined-drops" or policy == "--compile-modules-combined-drops" or policy == "--combined-reuse" or policy == "--compile-modules-combined-reuse"
 	let reuse = policy == "--reuse-slots" or policy == "--compile-modules-reuse-slots" or policy == "--combined-reuse" or policy == "--compile-modules-combined-reuse"
-	return Emit.emit_mode_split(raw, not (conservative or scope), scope or combined, reuse, loan_audit, slot_audit, escape_report, static_literals, split)
+	return Emit.emit_mode_split(raw, not (conservative or scope), scope or combined, reuse, loan_audit, slot_audit, escape_report, static_literals, split, split_modules)
 
 # The companion files are adjacent to the requested body. Use only its
 # basename in includes so the entire set can be moved to another directory.
@@ -43,7 +43,7 @@ def split_header_name(path: string) -> string
 			return ""
 	return name + ".shared.h"
 
-def write_emission(path: string, result: Emit.Emission, split: bool) -> bool
+def write_emission(path: string, result: Emit.Emission, split: bool, split_modules: bool) -> bool
 	if split
 		let header_name = split_header_name(path)
 		if header_name == ""
@@ -56,6 +56,17 @@ def write_emission(path: string, result: Emit.Emission, split: bool) -> bool
 		if not write_text(path + ".dispatch.c", include + result.dispatch)
 			eprint("cannot write output: " + path + ".dispatch.c")
 			return false
+		if split_modules
+			var manifest = Array[string]()
+			for i in 0..len(result.modules)
+				let suffix = ".module." + str(i) + ".c"
+				if not write_text(path + suffix, include + result.modules[!i].code)
+					eprint("cannot write output: " + path + suffix)
+					return false
+				manifest .= append(result.modules[!i].owner + "\t" + suffix + "\n")
+			if not write_text(path + ".modules", "".join(manifest))
+				eprint("cannot write output: " + path + ".modules")
+				return false
 		if not write_text(path, include + result.code)
 			eprint("cannot write output: " + path)
 			return false
@@ -101,7 +112,8 @@ def main(cli_args: Array[string]) -> i64
 		args = [original[!0]]
 		for i in 2..len(original)
 			args .= append(original[!i])
-	let split = len(args) > 1 and args[!1] == "--split-dispatch"
+	let split_modules = len(args) > 1 and args[!1] == "--split-modules"
+	let split = split_modules or (len(args) > 1 and args[!1] == "--split-dispatch")
 	if split
 		let original = args
 		args = [original[!0]]
@@ -121,6 +133,9 @@ def main(cli_args: Array[string]) -> i64
 		args = [original[!0]]
 		for i in 2..len(original)
 			args .= append(original[!i])
+	if split_modules and (len(args) != 5 or not (args[!1] == "--compile-modules" or args[!1] == "--compile-modules-reuse-slots" or args[!1] == "--compile-modules-scope-drops" or args[!1] == "--compile-modules-conservative-ownership" or args[!1] == "--compile-modules-combined-drops" or args[!1] == "--compile-modules-combined-reuse"))
+		eprint("--split-modules requires a module compilation mode")
+		return EXIT_IO_OR_USAGE_ERROR
 	if (len(args) == 3 or (len(args) > 3 and args[!3] == "--")) and args[!1] == "--interpret" and not split and not static_literals and not loan_audit and not slot_audit and not escape_report
 		let source = read_text(args[!2]) else return EXIT_IO_OR_USAGE_ERROR
 		let parsed = Parser.parse(source)
@@ -167,16 +182,28 @@ def main(cli_args: Array[string]) -> i64
 		if not report_module_warnings(graph, strict_warnings)
 			return EXIT_COMPILE_ERROR
 		let raw = Lower.lower_units(graph.units)
-		let result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report, static_literals, split)
+		var result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report, static_literals, split, split_modules)
 		if result.error != ""
 			eprint(f"ERROR ${result.line}: ${result.error}")
 			return EXIT_COMPILE_ERROR
-		if not write_emission(args[!4], result, split)
+		if split_modules
+			var bodies = result.modules
+			for unit in graph.units
+				var found = false
+				for body in bodies
+					if body.owner == unit.name
+						found = true
+						break
+				if not found
+					bodies .= append(Emit.ModuleBody(unit.name, ""))
+			result = Emit.Emission(result.code, result.header, result.dispatch, result.error, result.line, bodies)
+		if not write_emission(args[!4], result, split, split_modules)
 			return EXIT_IO_OR_USAGE_ERROR
 		return 0
 	if len(args) != 3 and not (len(args) == 4 and (args[!1] == "--reuse-slots" or args[!1] == "--scope-drops" or args[!1] == "--conservative-ownership" or args[!1] == "--combined-drops" or args[!1] == "--combined-reuse"))
 		eprint("usage: rewrite [--warnings-as-errors] --interpret input.sirius [-- args...] | rewrite [--warnings-as-errors] --interpret-modules source-root Entry [-- args...] | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] [--conservative-ownership or --scope-drops or --reuse-slots or --combined-drops or --combined-reuse] input.sirius output.c | rewrite [--warnings-as-errors] --check-modules source-root Entry | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-conservative-ownership source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-reuse-slots source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-scope-drops source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-drops source-root Entry output.c | rewrite [--warnings-as-errors] [--static-literals] [--loan-audit or --slot-audit or --escape-report] --compile-modules-combined-reuse source-root Entry output.c")
 		eprint("native emission also accepts --split-dispatch before --static-literals and audit options; output.c gains output.c.dispatch.c and output.c.shared.h")
+		eprint("module compilation also accepts --split-modules in that position; output.c.modules lists its additional body files")
 		return EXIT_IO_OR_USAGE_ERROR
 	var offset = 0
 	if len(args) == 4
@@ -188,10 +215,10 @@ def main(cli_args: Array[string]) -> i64
 	let parsed = Parser.parse(contents)
 	if not report_plain_strings(parsed, args[!1 + offset], strict_warnings)
 		return EXIT_COMPILE_ERROR
-	let result = emit_policy(Lower.lower_parsed(parsed), policy, loan_audit, slot_audit, escape_report, static_literals, split)
+	let result = emit_policy(Lower.lower_parsed(parsed), policy, loan_audit, slot_audit, escape_report, static_literals, split, false)
 	if result.error != ""
 		eprint(f"ERROR ${result.line}: ${result.error}")
 		return EXIT_COMPILE_ERROR
-	if not write_emission(args[!2 + offset], result, split)
+	if not write_emission(args[!2 + offset], result, split, false)
 		return EXIT_IO_OR_USAGE_ERROR
 	return 0

@@ -60,10 +60,10 @@ python tools/build_compiler.py --output .build/sirius
 .build/sirius --loan-audit --compile-modules-combined-reuse src main .build/loan.c
 cc -std=c11 -O0 -ffp-contract=off -DSIRIUS_ARC_AUDIT -I runtime -I tools .build/loan.c runtime/sirius_rewrite_runtime.c -lm -o .build/loan
 SIRIUS_ARC_AUDIT_MIR_INTERVAL=2000000 SIRIUS_ARC_AUDIT_REPORT=1 .build/loan --compile-modules-combined-reuse src main .build/rebuilt.c
-python tests/test_rewrite_loan_mir.py
+python tests/test_loan_mir.py
 ```
 
-For both full compiler policies, use `SIRIUS_TEST_LOAN_AUDIT_FULL=1 python tools/test_all.py --match test_rewrite_loan_mir --timeout 0`. Use `--full-only default`, `combined-reuse` or `all` on the standalone suite to skip its fixtures. `--full-timeout` overrides the per-policy 1200-second limit. The full check requires multiple sampled ARC checkpoints, nonzero union projection coverage and exact ordinary C. Default C must match the seed. [Loan audit contract](../runtime/README.md#experimental-mir-driven-loan-audit)
+For both full compiler policies, use `SIRIUS_TEST_LOAN_AUDIT_FULL=1 python tools/test_all.py --match test_loan_mir --timeout 0`. Use `--full-only default`, `combined-reuse` or `all` on the standalone suite to skip its fixtures. `--full-timeout` overrides the per-policy 1200-second limit. The full check requires multiple sampled ARC checkpoints, nonzero union projection coverage and exact ordinary C. Default C must match the seed. [Loan audit contract](../runtime/README.md#experimental-mir-driven-loan-audit)
 
 ## Ordinary emission checks
 
@@ -79,13 +79,13 @@ python tools/check_rewrite_loan_operands.py .build/ordinary.c .build/annotated.c
 python tools/check_rewrite_slot_occupancy.py .build/dense.c .build/reused.c
 ```
 
-The loan checker compares recognized C operands, definitions, writes and union tag/field relationships. It is not a general C parser. The slot checker compares dense default with reuse, or combined-drops with combined-reuse. It recovers ordered physical uses from ordinary C and checks occupancy along CFG edges. `SIRIUS_TEST_SLOT_AUDIT_FULL=1` adds both complete graph comparisons to `tests/test_rewrite_slot_occupancy.py`. [Occupancy checks](LANGUAGE_IMPLEMENTATION.md#independent-physical-occupancy-checking-experimental)
+The loan checker compares recognized C operands, definitions, writes and union tag/field relationships. It is not a general C parser. The slot checker compares dense default with reuse, or combined-drops with combined-reuse. It recovers ordered physical uses from ordinary C and checks occupancy along CFG edges. `SIRIUS_TEST_SLOT_AUDIT_FULL=1` adds both complete graph comparisons to `tests/test_slot_occupancy.py`. [Occupancy checks](LANGUAGE_IMPLEMENTATION.md#independent-physical-occupancy-checking-experimental)
 
 On Linux x86-64, run MemorySanitizer with Clang and ordinary C, which avoids audit-only frame zeroing.
 
 ```sh
-SIRIUS_TEST_MSAN=1 python tests/test_rewrite_sparse_init.py
-SIRIUS_TEST_MSAN=1 SIRIUS_MSAN_SELF_HOST=1 python tests/test_rewrite_sparse_init.py
+SIRIUS_TEST_MSAN=1 python tests/test_sparse_init.py
+SIRIUS_TEST_MSAN=1 SIRIUS_MSAN_SELF_HOST=1 python tests/test_sparse_init.py
 ```
 
 The second command adds default and combined-reuse self-hosting. `SIRIUS_MSAN_CC` selects Clang. Fixtures use `-O0` and fixed low executable addresses. Explicitly enabled tests fail if MSan cannot build or run. MSan checks initialization. The occupancy checker can also detect the wrong value in an initialized cell.

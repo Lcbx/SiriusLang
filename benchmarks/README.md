@@ -43,7 +43,7 @@ copies. Use Git history for old measurements and pre-removal source. Retain
 correctness contracts and reasons for rejected approaches in the canonical docs.
 
 When moving or renaming a runner, update imports, subprocess calls, documentation
-and this inventory together. `python tests/test_rewrite_layout.py` checks runner
+and this inventory together. `python tests/test_layout.py` checks runner
 placement, naming, inventory, documented paths and every runner's `--help` from an
 unrelated working directory. It also runs in `python tools/test_all.py`.
 

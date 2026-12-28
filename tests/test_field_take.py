@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Last-use record field replacement: MIR legality, native ARC and CoW."""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
+from test_support import run_command, build_runtime
+from benchmark_ownership import parse_profile
+from build_support import BuildCache, require_cc
+from project_paths import executable_path, normalize_newlines
+from rewrite_paths import ENTRY, MODULES, DRIVERS, compile_rewrite_c
+
+
+def run(*args):
+    return run_command([str(x) for x in args], capture_output=True, check=True, timeout=240)
+
+
+def main():
+    cc = require_cc()
+    cache = BuildCache(cc)
+    compiler = cache.rewrite_driver('restart-compiler', ENTRY, extra_modules=MODULES)
+    driver = cache.rewrite_driver('field-take-ir', DRIVERS / 'field_take_ir.sirius', extra_modules=MODULES, translation_timeout=240)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        generated = root / 'driver.c'
+        binary = executable_path(root / 'driver')
+        result = run_command([str(driver)], capture_output=True, timeout=240)
+        assert (result.returncode, normalize_newlines(result.stdout)) == (0, b'PASS field replacement MIR takes\n'), result
+        print('PASS field replacement MIR: verifier, borrow stability, live and dead replacement', flush=True)
+        audit, profile = root / 'audit.o', root / 'profile.o'
+        for obj, flag in ((audit, '-DSIRIUS_ARC_AUDIT'), (profile, '-DSIRIUS_OWNERSHIP_PROFILE')):
+            build_runtime(cc, obj, flag)
+        measurements = []
+        for flags in (['--conservative-ownership'], [], ['--reuse-slots']):
+            run(compiler, *flags, DRIVERS / 'field_take.sirius', generated)
+            compile_rewrite_c(cc, generated, binary, audit)
+            result = run(binary)
+            assert (normalize_newlines(result.stdout), result.stderr) == (b'PASS field replacement takes\n', b''), result
+            compile_rewrite_c(cc, generated, binary, profile)
+            result = run(binary)
+            assert normalize_newlines(result.stdout) == b'PASS field replacement takes\n', result
+            measurements.append(parse_profile(result.stderr))
+        baseline, optimized, reuse = measurements
+        assert optimized == reuse, measurements
+        for counts in measurements:
+            for kind in ('i64', 'array', 'dict', 'string'):
+                assert counts[kind + '_new'] == counts[kind + '_free'], counts
+        assert (optimized['i64_retain'], optimized['string_retain'], optimized['dict_retain']) == (14, 31, 7), measurements
+        assert (optimized['i64_clone'], optimized['array_clone'], optimized['dict_clone']) == (0, 1, 0), measurements
+        assert optimized['array_copied'] == 2 and optimized['alloc_calls'] == 58, measurements
+        print('PASS field replacement source: ARC, nested updates, snapshots, slot reuse and exact counters', flush=True)
+
+
+if __name__ == '__main__':
+    main()

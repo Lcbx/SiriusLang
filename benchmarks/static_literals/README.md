@@ -8,14 +8,14 @@ An escape-site profile identified fixed string literals as the dominant allocati
 python tools/build_compiler.py --cc clang --output .build/sirius
 python benchmarks/benchmark_static_literals.py --compiler .build/sirius --cc clang --repeats 5 --rss --json .build/static-literals-clang.json
 python benchmarks/benchmark_static_literals.py --compiler .build/sirius --cc gcc --repeats 5 --cases compiler --rss --json .build/static-literals-gcc.json
-python tests/test_rewrite_static_literals.py
+python tests/test_static_literals.py
 ```
 
 On Windows with MinGW GCC in `PATH`:
 
 ```powershell
 python benchmarks/benchmark_static_literals.py --cc gcc --repeats 7 --rss --json .build/static-literals-windows-gcc.json
-python tools/test_all.py --match test_rewrite_static_literals
+python tools/test_all.py --match test_static_literals
 ```
 
 

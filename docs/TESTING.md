@@ -14,19 +14,28 @@ python tools/test_all.py
 
 After a compiler change, run `python tools/generate_bootstrap.py` and `python tools/generate_bootstrap.py --check` before the full suite. The independent bootstrap suite also builds a clean copy and executes a generated snapshot program.
 
+## Writing and optimizing tests
+
+- Give each fixture a clear correctness purpose. Preserve distinct assertions and cases for valid and invalid programs, diagnostics, ownership modes, snapshots, traps and fault injection as relevant. Similar suite names alone do not establish redundancy.
+- Share expensive setup and compilation when source, compiler, flags, runtime, instrumentation and other relevant inputs are equivalent. Keep separate builds when a difference is under test, including the independent bootstrap. Reuse a binary for independent checks without removing their assertions or executions.
+- Split independent fixtures into reasonably balanced jobs so `test_all.py` can run them concurrently. Prefer its job limit to nested worker pools that can oversubscribe the machine. Keep focused selections useful and document when a complete matrix spans multiple suites.
+- Isolate writable outputs and temporary directories per job. Shared caches must be safe under concurrent access; tests that alter generated code or binaries must use private copies. Preserve fresh-output checks and failures when compilation does not produce the expected artifact.
+- Measure test-speed changes against a matched baseline with the same checks, toolchain and concurrency. Repeat timings, distinguish wall time from aggregate work, and consider warm and cold caches when relevant. Retain optimizations only when the benefit is supported by measurements without weakening coverage.
+- Run affected suites during development. For changes to scheduling, shared setup or isolation, verify the affected jobs both serially and concurrently, including focused ownership selections where applicable. Run the full suite at a milestone; fixed comparisons and fault tests must retain their required modes.
+
 ## Selecting ownership modes
 
 ```sh
-python tools/test_all.py --match 'test_rewrite_soa_*' --ownership default --ownership reuse-slots
-python tests/test_rewrite_loan_mir.py --ownership combined-reuse
+python tools/test_all.py --match 'test_soa_*' --ownership default --ownership reuse-slots
+python tests/test_loan_mir.py --ownership combined-reuse
 ```
 
 Choices are `default`, `reuse-slots`, `conservative`, `scope-drops`, `combined-drops` and `combined-reuse`. These select repeatable fixture matrices. Fixed comparisons and fault tests retain their required modes. Omit the option for full coverage. Participating suites use `ownership_policies()` from `test_support` to select the matrix. [Compiler policies](TOOLING.md#alternate-ownership-modes)
 
 ## Focused suites by affected area
 
-Names below omit the `tests/test_rewrite_` prefix and `.py` suffix. For example,
-`lexer` means `python tests/test_rewrite_lexer.py`. The list is deliberately
+Names below omit the `tests/test_` prefix and `.py` suffix. For example,
+`lexer` means `python tests/test_lexer.py`. The list is deliberately
 selective; use `python tools/test_all.py --list --match '*term*'` to discover
 related suites and check their contents when choosing coverage.
 
@@ -46,9 +55,14 @@ related suites and check their contents when choosing coverage.
 | Build, test harness or bootstrap | `tooling`, `bootstrap` | Run the affected command directly as well; the bootstrap suite ignores compiler overrides to test the seed independently. |
 | Standard library | `functional_core`, `callback_result`, `function_values` for `Std.Functional`; `generic_match` for `Std.Types` | Include native linked-module, invalid-input and ownership cases for the changed API. Historical modules are porting references. |
 
+Run both `arc_roots` and `arc_mir` for the complete ARC matrix. The suites
+split MIR fixtures between them so they can run concurrently; `arc_roots`
+also checks function-boundary roots and heap edges on its fixtures, reusing
+their compiled binaries for the MIR checks.
+
 ## Repository layout
 
-`python tests/test_rewrite_layout.py` checks benchmark/profiler placement and names,
+`python tests/test_layout.py` checks benchmark/profiler placement and names,
 the complete [runner inventory](../benchmarks/README.md#runner-inventory), documented
 commands and links, and standalone `--help` for every runner without a toolchain or
 `PYTHONPATH`. It runs in the full suite and checks new runners automatically.

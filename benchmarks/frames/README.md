@@ -2,7 +2,7 @@
 
 ```sh
 python benchmarks/benchmark_frames.py --json .build/frames.json
-python tests/test_rewrite_frames.py
+python tests/test_frames.py
 ```
 
 Supply `--generated PATH` for existing compiler C. By default the runner measures three uninstrumented translations and one instrumented translation, requiring byte-identical fixed points. Use `--repeats`, `--sample-every`, `--optimization` and `--timeout` to adjust the workload.

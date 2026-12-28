@@ -11,6 +11,7 @@ import errno
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -100,12 +101,49 @@ def compiler_override() -> Path | None:
 
 _OWNERSHIP_OPTIONS = ('--conservative-ownership', '--scope-drops', '--reuse-slots', '--combined-drops', '--combined-reuse')
 _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for option in _OWNERSHIP_OPTIONS))
+_MODULE_SUFFIX = re.compile(r'\.module\.(?:0|[1-9][0-9]*)\.c\Z', re.ASCII)
+
+
+def _module_outputs(output: Path) -> list[Path]:
+	"""Find old module bodies in this output's reserved numeric namespace."""
+	if not output.parent.is_dir():
+		return []
+	prefix = output.name
+	if os.name == 'nt':
+		prefix = prefix.casefold()
+	result = []
+	for path in output.parent.iterdir():
+		name = path.name.casefold() if os.name == 'nt' else path.name
+		if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):]):
+			result.append(path)
+	return result
+
+
+def _manifest_outputs(output: Path, manifest: Path) -> list[Path]:
+	try:
+		rows = manifest.read_text(encoding='utf-8').splitlines()
+	except (OSError, UnicodeError) as error:
+		raise RuntimeError(f'Cannot read compiler module manifest: {manifest}') from error
+	owners, suffixes = set(), set()
+	result = []
+	for row in rows:
+		parts = row.split('\t')
+		if (len(parts) != 2 or not parts[0] or not _MODULE_SUFFIX.fullmatch(parts[1])
+				or parts[0] in owners or parts[1] in suffixes):
+			raise RuntimeError(f'Invalid compiler module manifest: {manifest}')
+		owner, suffix = parts
+		owners.add(owner)
+		suffixes.add(suffix)
+		result.append(Path(str(output) + suffix))
+	if not result:
+		raise RuntimeError(f'Invalid compiler module manifest: {manifest}')
+	return result
 
 
 def _emits_c(args: list[str]) -> bool:
 	if len(args) > 1 and args[1] == '--warnings-as-errors':
 		args = [args[0], *args[2:]]
-	if len(args) > 1 and args[1] == '--split-dispatch':
+	if len(args) > 1 and args[1] in ('--split-dispatch', '--split-modules'):
 		args = [args[0], *args[2:]]
 	if len(args) > 1 and args[1] == '--static-literals':
 		args = [args[0], *args[2:]]
@@ -126,17 +164,22 @@ def run_command(command, **kwargs):
 	cwd = Path(kwargs.get('cwd') or Path.cwd())
 	executable = cwd / args[0]
 	outputs = []
+	manifest = None
 	if executable.resolve() in _compilers and _emits_c(args):
 		output = cwd / args[-1]
 		outputs = [output]
-		if '--split-dispatch' in args[1:3]:
+		if '--split-dispatch' in args[1:3] or '--split-modules' in args[1:3]:
 			outputs += [Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c')]
+		if '--split-modules' in args[1:3]:
+			manifest = Path(str(output) + '.modules')
+			outputs.append(manifest)
 		# Every supported emission command takes its C output as the last argument.
 		# Avoid deleting any input if a caller accidentally aliases paths.
-		for path in outputs:
+		old_outputs = outputs + (_module_outputs(output) if manifest is not None else [])
+		for path in old_outputs:
 			if any(path.resolve() == (cwd / arg).resolve() for arg in args[:-1]):
 				raise ValueError(f'Compiler output aliases an input: {path}')
-		for path in outputs:
+		for path in old_outputs:
 			path.unlink(missing_ok=True)
 	audited = executable.resolve() in _audited_compilers
 	if audited:
@@ -172,6 +215,10 @@ def run_command(command, **kwargs):
 		for path in outputs:
 			if not path.is_file() or path.stat().st_size == 0:
 				raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
+		if manifest is not None:
+			for path in _manifest_outputs(output, manifest):
+				if not path.is_file() or path.stat().st_size == 0:
+					raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
 	return result
 
 

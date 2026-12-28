@@ -8,7 +8,7 @@ The order below guides task selection. Detailed plans and remaining work follow;
 
 ### Decide or fix now (1–6)
 
-- [ ] **1. Per-module C emission and caching.** Adapt link-owned function-value dispatch and literal placement for independent module emission; emit and cache one C file per module. Reconcile handle and symbol collisions across modules. Decide where `inline C` belongs, preserving its once-per-module semantics. Test incremental builds against clean builds (D29–D32).
+- [ ] **1. Per-module C emission and caching.** The experimental `--split-modules` partitions ordinary function bodies after whole-graph preparation; native blocks and foreign-call wrappers, literals, dispatch and shared declarations remain link-owned. Adapt these boundaries and graph-dependent optimization for independent module emission, and cache one C file per module. Reconcile handle and symbol collisions across modules. Decide where `inline C` belongs, preserving its once-per-module semantics and existing cross-module C visibility. Test incremental builds against clean builds (D29–D32).
 - [ ] **2. Source locations and diagnostics.** Carry file, line and column through AST and MIR; report both definition and use sites for generic errors. Reuse the locations for interpreter diagnostics (C1).
 - [ ] **3. Integer division.** Make `/` and `//` match D7 (float-only `/`, floor integer `//`, matching `%`), or explicitly revise the design. Cover negative operands, zero and overflow traps in native and interpreted execution.
 - [ ] **4. Impure calls.** Settle the proposed rules: bare statements only for impure functions returning `{}`, explicit `impure` on exports, and no impure `Fn` values. Specify the treatment of existing builtins and externals; complete effect plumbing (M1).
@@ -152,7 +152,7 @@ Item 21 follows item 4; M1 effect plumbing is also needed earlier for library I/
   is a no-op while one thread runs. `Task[R]` is a generational handle in a
   per-scope table (stale handles trap) and scope close waits for children.
   An empty run queue with blocked tasks and no timers traps, naming the
-  blocked operations. Add a concurrency suite (`test_rewrite_concurrency.py`)
+  blocked operations. Add a concurrency suite (`test_concurrency.py`)
   using temporary test-only open/close intrinsics to cover the §8.6 producer/consumer,
   rendezvous, close races, deadlock, FIFO order.
 - [ ] M3, surface language: add `with ... as` to the lexer and parser;

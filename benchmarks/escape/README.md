@@ -3,9 +3,9 @@
 ```sh
 python tools/build_compiler.py --cc clang --output .build/sirius
 python benchmarks/benchmark_escape.py --compiler .build/sirius --cc clang --size 1024 --json .build/escape.json
-python tests/test_rewrite_escape.py
-python tests/test_rewrite_escape_scc.py
-python tests/test_rewrite_escape_exposure.py
+python tests/test_escape.py
+python tests/test_escape_scc.py
+python tests/test_escape_exposure.py
 ```
 
 The runner verifies annotated C against ordinary output and instruments explicit allocation labels. Two executions must agree on checksums or C hashes, site counts and ARC/CoW counters. Visits count primary backing objects, while allocator calls can include multiple requests per object. Clones and helper-internal allocations are outside site attribution. Peak counts live buffers, so assess requested bytes, stack usage, RSS and lifetime separately before considering regions. [Analysis contract](../../docs/LANGUAGE_IMPLEMENTATION.md#backing-allocation-report-experimental)

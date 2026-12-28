@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Separately compiled native dispatch for scalar and managed function values."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from build_support import ARC_FLAGS, C_FLAGS, BuildCache, compiler_override, link_flags, require_cc
+from project_paths import ROOT, executable_path, normalize_newlines
+from rewrite_paths import RUNTIME
+from test_support import run_command
+from test_managed_function_values import FUNCTIONS as MANAGED_FUNCTIONS, BODY as MANAGED_BODY, EXPECTED as MANAGED_EXPECTED
+from check_rewrite_loan_operands import check as check_loans
+
+LIBRARY = '''export rec Box(text: string, values: Array[i64])
+inline C """static int64_t native_identity(int64_t x) { return x; }"""
+extern C def native_identity(x: i64) -> i64
+export def keep(box: Box) -> Box
+\treturn box
+export def change(box: Box) -> Box
+\tvar result = box
+\tresult.text = box.text + "!"
+\tresult.values = box.values.append(native_identity(7))
+\treturn result
+export def choose(flag: bool) -> Fn[Box, Box]
+\tif flag
+\t\treturn keep
+\treturn change
+export def apply(f: Fn[Box, Box], value: Box) -> Box
+\treturn f(value)
+'''
+BODY = '''def main() -> i64
+\tlet original = L.Box("saved", [1, 2])
+\tlet f = L.choose(false)
+\tlet changed = L.apply(f, original)
+\tlet g = L.choose(true)
+\tlet kept = g(original)
+\tprint(changed.text)
+\tprint(len(changed.values))
+\tprint(kept.text)
+\tprint(len(original.values))
+\treturn 0
+'''
+
+
+def main():
+    cc = require_cc()
+    cache = BuildCache(cc)
+    compiler = compiler_override() or cache.rewrite_compiler()
+    with tempfile.TemporaryDirectory(prefix='sirius-split-dispatch-') as td:
+        root = Path(td) / 'directory with spaces'
+        root.mkdir()
+        generated = root / 'generated.c'
+        shared = root / 'generated.c.shared.h'
+        dispatcher = root / 'generated.c.dispatch.c'
+        body_obj, dispatch_obj = root / 'body.o', root / 'dispatch.o'
+        binary = executable_path(root / 'program')
+        (root / 'Lib.sirius').write_text(LIBRARY, encoding='utf-8')
+        (root / 'Noise.sirius').write_text('export def extra(x: i64) -> i64\n\treturn x + 1\n', encoding='utf-8')
+        def build_and_run(flags, expected, options=()):
+            common = [cc, *C_FLAGS, *flags, *options, '-I', str(RUNTIME), '-I', str(ROOT / 'tools')]
+            for source_file, target in ((generated, body_obj), (dispatcher, dispatch_obj)):
+                run_command([*common, '-c', source_file, '-o', target], capture_output=True, check=True, timeout=90)
+            run_command([cc, *options, body_obj, dispatch_obj, cache.runtime(flags), *link_flags(cc), '-o', binary],
+                        capture_output=True, check=True, timeout=90)
+            with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
+                result = run_command([binary], capture_output=True, timeout=30)
+            assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), result
+
+        baseline = None
+        missing_dispatch_checked = False
+        for header in ('import Lib alias L\n', 'import Noise alias N\nimport Lib alias L\n'):
+            (root / 'Main.sirius').write_text(header + BODY, encoding='utf-8')
+            for mode in ('--compile-modules', '--compile-modules-reuse-slots'):
+                for audit in (False, True):
+                    args = [compiler, '--split-dispatch', '--static-literals',
+                            *(['--loan-audit'] if audit else []), mode, root, 'Main', generated]
+                    run_command(args, capture_output=True, check=True, timeout=90)
+                    code = dispatcher.read_text(encoding='utf-8')
+                    dispatch = dict(re.findall(r'case UINT64_C\((\d+)\):.*?\b(sf1_\d+_\d+_\d+_\d+)\(', code))
+                    assert len(dispatch) >= 2, dispatch
+                    if baseline is None:
+                        baseline = dispatch
+                    assert baseline.items() <= dispatch.items(), (baseline, dispatch)
+                    flags = ('-DSIRIUS_STATIC_STRINGS', *ARC_FLAGS) if audit else ('-DSIRIUS_STATIC_STRINGS',)
+                    build_and_run(flags, b'saved!\n3\nsaved\n2\n')
+                    if not missing_dispatch_checked:
+                        missing = run_command([cc, body_obj, cache.runtime(flags), *link_flags(cc), '-o', binary],
+                                              capture_output=True, timeout=90)
+                        assert missing.returncode != 0 and b's_invoke_' in missing.stderr, missing
+                        missing_dispatch_checked = True
+        source = root / 'single.sirius'
+        source.write_text(MANAGED_FUNCTIONS + MANAGED_BODY, encoding='utf-8')
+        plain = ''
+        for audit in (False, True):
+            run_command([compiler, '--split-dispatch', *(['--loan-audit'] if audit else []), source, generated],
+                        capture_output=True, check=True, timeout=90)
+            code = shared.read_text(encoding='utf-8') + generated.read_text(encoding='utf-8')
+            if audit:
+                assert check_loans(plain, code)['borrowed_reads'] > 0
+            else:
+                plain = code
+            build_and_run(ARC_FLAGS, MANAGED_EXPECTED)
+        source.write_text('def main() -> i64\n\tprint(42)\n\treturn 0\n', encoding='utf-8')
+        run_command([compiler, '--split-dispatch', source, generated], capture_output=True, check=True, timeout=90)
+        build_and_run((), b'42\n')
+        relocated = root / 'relocated files'
+        relocated.mkdir()
+        old_generated, old_dispatcher = generated, dispatcher
+        for path in (generated, dispatcher, shared):
+            shutil.copyfile(path, relocated / path.name)
+        generated, dispatcher = relocated / generated.name, relocated / dispatcher.name
+        build_and_run((), b'42\n')
+        generated, dispatcher = old_generated, old_dispatcher
+        bad_source = root / 'invalid.sirius'
+        bad_source.write_text('def main() -> i64\n\treturn missing_name\n', encoding='utf-8')
+        bad_output = root / 'invalid.c'
+        result = subprocess.run([compiler, '--split-dispatch', bad_source, bad_output], capture_output=True, timeout=90)
+        assert result.returncode != 0, result
+        assert all(not p.exists() for p in (bad_output, Path(str(bad_output) + '.shared.h'),
+                                            Path(str(bad_output) + '.dispatch.c')))
+        invalid_name = root / 'invalid?.c'
+        result = subprocess.run([compiler, '--split-dispatch', source, invalid_name], capture_output=True, timeout=90)
+        assert result.returncode == 2 and b'invalid split output path' in result.stderr, result
+        if os.name != 'nt':
+            invalid_name = root / 'invalid\\name.c'
+            result = subprocess.run([compiler, '--split-dispatch', source, invalid_name], capture_output=True, timeout=90)
+            assert result.returncode == 2 and b'invalid split output path' in result.stderr, result
+        source.write_text('''def add(x: f64) -> f64
+\treturn x + 1.0
+def twice(x: f64) -> f64
+\treturn x * 2.0
+def choose(flag: bool) -> Fn[f64, f64]
+\tif flag
+\t\treturn twice
+\treturn add
+def main() -> i64
+\tlet f = choose(false)
+\tprint(f(2.5))
+\tlet values = fma([2.0], 3.0, 1.0)
+\tprint(values[!0])
+\treturn 0
+''', encoding='utf-8')
+        run_command([compiler, '--split-dispatch', source, generated], capture_output=True, check=True, timeout=90)
+        build_and_run((), b'3.5\n7\n')
+        # A native pragma used to pack only the body unit's generated types,
+        # including loan-audit structs. Compare the actual layouts across
+        # units and exercise an aggregate passed through dynamic dispatch.
+        source.write_text('''inline C """
+#pragma pack(1)
+extern size_t split_body_layout_size(void);
+extern size_t split_dispatch_layout_size(void);
+static int64_t layouts_match(void) {
+    return split_body_layout_size() == split_dispatch_layout_size();
+}
+"""
+extern C def layouts_match() -> i64
+rec Packet(flag: bool, value: i64)
+def identity(p: Packet) -> Packet
+\treturn p
+def change(p: Packet) -> Packet
+\treturn Packet(p.flag, p.value + 1)
+def choose(flag: bool) -> Fn[Packet, Packet]
+\tif flag
+\t\treturn identity
+\treturn change
+def main() -> i64
+\tif layouts_match() != 1
+\t\treturn 1
+\tlet f = choose(false)
+\tlet result = f(Packet(true, 41))
+\tprint(result.value)
+\treturn 0
+''', encoding='utf-8')
+        for audit in (False, True):
+            run_command([compiler, '--split-dispatch', *(['--loan-audit'] if audit else []), source, generated],
+                        capture_output=True, check=True, timeout=90)
+            code = shared.read_text(encoding='utf-8')
+            record = re.search(r'typedef struct \{\nbool f0;\nuint64_t f1;\n\} (Rst1_\d+_\d+_\d+_\d+);', code)
+            assert record, 'missing packet layout'
+            with generated.open('a', encoding='utf-8') as output:
+                output.write(f'\nsize_t split_body_layout_size(void) {{ return sizeof({record[1]}); }}\n')
+            with dispatcher.open('a', encoding='utf-8') as output:
+                output.write(f'\nsize_t split_dispatch_layout_size(void) {{ return sizeof({record[1]}); }}\n')
+            flags = ARC_FLAGS if audit else ()
+            build_and_run(flags, b'42\n')
+            if 'gcc' in Path(cc).name.lower():
+                build_and_run(flags, b'42\n', ('-flto', '-Werror=lto-type-mismatch'))
+        source.write_text('inline C """#pragma pack(1)"""\n' + MANAGED_FUNCTIONS + MANAGED_BODY, encoding='utf-8')
+        run_command([compiler, '--split-dispatch', '--loan-audit', source, generated],
+                    capture_output=True, check=True, timeout=90)
+        build_and_run(ARC_FLAGS, MANAGED_EXPECTED)
+        # Split the same graph by owner. Its native block and foreign wrapper
+        # remain together, while managed functions cross module boundaries.
+        (root / 'Math.sirius').write_text('''def plus(x: f64) -> f64
+\treturn x + 1.0
+export def calculate() -> f64
+\tlet mapped = map_intrinsic(plus, [1.0, 2.0])
+\tlet fused = fma(mapped, 2.0, 1.0)
+\treturn fused[!1]
+''', encoding='utf-8')
+        (root / 'NativeDecl.sirius').write_text(
+            'import Lib alias L\nexport extern C def native_identity(x: i64) -> i64\n', encoding='utf-8')
+        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(N.native_identity(4))\n\treturn 0\n')
+        (root / 'Main.sirius').write_text(
+            'import Lib alias L\nimport Math alias M\nimport NativeDecl alias N\nimport Noise alias Q\n' + body,
+            encoding='utf-8')
+        for static, audit, mode in ((False, False, '--compile-modules'),
+                                    (True, False, '--compile-modules-reuse-slots'),
+                                    (True, True, '--compile-modules')):
+            run_command([compiler, '--split-modules', *(['--static-literals'] if static else []),
+                         *(['--loan-audit'] if audit else []), mode, root, 'Main', generated],
+                        capture_output=True, check=True, timeout=90)
+            manifest = Path(str(generated) + '.modules').read_text(encoding='utf-8').splitlines()
+            entries = [line.split('\t') for line in manifest]
+            assert {owner for owner, _ in entries} == {'Lib', 'Main', 'Math', 'NativeDecl', 'Noise'}, entries
+            module_sources = [Path(str(generated) + suffix) for _, suffix in entries]
+            common = [cc, *C_FLAGS, *(['-DSIRIUS_STATIC_STRINGS'] if static else []),
+                      *(ARC_FLAGS if audit else ()), '-I', str(RUNTIME), '-I', str(ROOT / 'tools')]
+            objects = []
+            for index, unit in enumerate((generated, dispatcher, *module_sources)):
+                obj = root / f'module-test-{index}.o'
+                run_command([*common, '-c', unit, '-o', obj], capture_output=True, check=True, timeout=90)
+                objects.append(obj)
+            runtime_flags = (*(['-DSIRIUS_STATIC_STRINGS'] if static else []), *(ARC_FLAGS if audit else ()))
+            run_command([cc, *objects, cache.runtime(runtime_flags),
+                         *link_flags(cc), '-o', binary], capture_output=True, check=True, timeout=90)
+            with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
+                result = run_command([binary], capture_output=True, timeout=30)
+            assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+                0, b'saved!\n3\nsaved\n2\n7\n4\n', b''), result
+            missing_index = 2 + [owner for owner, _ in entries].index('Main')
+            missing_objects = objects[:missing_index] + objects[missing_index + 1:]
+            missing = run_command([cc, *missing_objects, cache.runtime(()), *link_flags(cc), '-o', binary],
+                                  capture_output=True, timeout=90)
+            assert missing.returncode != 0, missing
+        invalid = run_command([compiler, '--split-modules', source, generated], capture_output=True, timeout=90)
+        assert invalid.returncode == 2 and b'requires a module compilation mode' in invalid.stderr, invalid
+        invalid = run_command([compiler, '--split-modules', '--escape-report', '--compile-modules',
+                               root, 'Main', generated], capture_output=True, timeout=90)
+        assert invalid.returncode != 0 and b'module splitting requires native split emission' in invalid.stderr, invalid
+    print('PASS separately compiled dispatch, reordered modules, managed snapshots, static strings and loan audit')
+
+
+if __name__ == '__main__':
+    main()

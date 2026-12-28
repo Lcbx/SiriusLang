@@ -5,7 +5,7 @@ Run the emitted native accumulation workloads from the root.
 ```sh
 python benchmarks/benchmark_ownership.py --json .build/ownership.json
 python benchmarks/benchmark_ownership.py --rss --cases array_i64 array_shared --sizes 8192 16384 32768
-python tests/test_rewrite_ownership_profile.py
+python tests/test_ownership_profile.py
 ```
 
 Match compilers, runtime, native flags, inputs and ownership mode. The runner separates warmed uninstrumented timing, repeatable ownership reports and ARC-audited fixtures. Timings include startup, verification and cleanup. `--rss` uses a separate Linux GNU time run. Use `--compiler`, `--ownership` and `--help` to select variants.
@@ -78,7 +78,7 @@ cleanup. `--mixed` makes the unselected alternate callback borrow the accumulato
 rather than consume it. A uniquely owned accumulator passed to a consuming target
 should have the same copy counts as the direct callback even in that case; shared
 data may require copies. The regression
-`tests/test_rewrite_dynamic_call_take.py` checks this comparison, as well as
+`tests/test_dynamic_call_take.py` checks this comparison, as well as
 partial transfers, dispatcher-owned roots, mixed borrowed tokens and preserved snapshots.
 
 ## Managed SoA column replacement
@@ -105,7 +105,7 @@ allocation calls and column clone counts. Last-use transfer removes the
 replacement's retain/release pair, not the snapshot's required CoW. For native
 timing, use a larger loop count in the same fixture for both compilers, remove
 the profile macro, warm up both executables and alternate execution order.
-`tests/test_rewrite_managed_column_take.py` checks the default and reused-slot
+`tests/test_managed_column_take.py` checks the default and reused-slot
 profiles, all ownership policies, live and borrowed values, self-replacement,
 nested managed columns, ARC, loans, slot occupancy and checked traps.
 

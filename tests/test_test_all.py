@@ -38,6 +38,10 @@ from test_support import ownership_policies
 print(repr(ownership_policies()))
 ''')
     script(tests, 'test_fixed', 'import sys\nassert len(sys.argv) == 1\n')
+    runner_test = script(tests, 'test_test_all', 'import sys\nassert len(sys.argv) == 1\n')
+    assert set(test_all.select_scripts(tests, groups=('rewrite',))) == set(tests.glob('test_*.py')) - {runner_test}
+    assert test_all.select_scripts(tests, include=('test_matrix',)) == [probe]
+    assert probe not in test_all.select_scripts(tests, exclude=('test_matrix*',))
 
     def invoke(*options):
         output = StringIO()

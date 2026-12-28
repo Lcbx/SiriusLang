@@ -19,7 +19,8 @@ from project_paths import ROOT
 from build_support import BuildCache, require_cc, resolve_executable
 from test_support import OWNERSHIP_ENV, add_ownership_option, require_assertions
 
-GROUP_PATTERNS = {'rewrite': ('test_rewrite_*',)}  # compatibility with existing invocations
+GROUP_PATTERNS = {'rewrite': ('test_*',)}  # compatibility with existing invocations
+GROUP_EXCLUDES = {'rewrite': ('test_test_all',)}
 
 
 def select_scripts(root: Path, include=(), exclude=(), groups=()):
@@ -28,7 +29,8 @@ def select_scripts(root: Path, include=(), exclude=(), groups=()):
     directory = root.parent / 'tests' if root.name == 'tools' else root
     return [p for p in sorted(directory.glob('test_*.py'))
             if (not include or matches(p, include)) and not matches(p, exclude)
-            and (not groups or any(matches(p, GROUP_PATTERNS[g]) for g in groups))]
+            and (not groups or any(matches(p, GROUP_PATTERNS[g])
+                                   and not matches(p, GROUP_EXCLUDES[g]) for g in groups))]
 
 
 def stop_process(process):
