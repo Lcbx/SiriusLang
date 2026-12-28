@@ -172,7 +172,7 @@ def run_command(command, **kwargs):
 			outputs += [Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c')]
 		if '--split-modules' in args[1:3]:
 			manifest = Path(str(output) + '.modules')
-			outputs.append(manifest)
+			outputs += [manifest, Path(str(output) + '.literals.c')]
 		# Every supported emission command takes its C output as the last argument.
 		# Avoid deleting any input if a caller accidentally aliases paths.
 		old_outputs = outputs + (_module_outputs(output) if manifest is not None else [])

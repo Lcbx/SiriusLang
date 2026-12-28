@@ -18,7 +18,8 @@ from test_managed_function_values import FUNCTIONS as MANAGED_FUNCTIONS, BODY as
 from check_rewrite_loan_operands import check as check_loans
 
 LIBRARY = '''export rec Box(text: string, values: Array[i64])
-inline C """static int64_t native_identity(int64_t x) { return x; }"""
+inline C """static void s_register_link_literals(void) { }
+static int64_t native_identity(int64_t x) { s_register_link_literals(); return x; }"""
 extern C def native_identity(x: i64) -> i64
 export def keep(box: Box) -> Box
 \treturn box
@@ -58,6 +59,7 @@ def main():
         generated = root / 'generated.c'
         shared = root / 'generated.c.shared.h'
         dispatcher = root / 'generated.c.dispatch.c'
+        literals = root / 'generated.c.literals.c'
         body_obj, dispatch_obj = root / 'body.o', root / 'dispatch.o'
         binary = executable_path(root / 'program')
         (root / 'Lib.sirius').write_text(LIBRARY, encoding='utf-8')
@@ -206,7 +208,8 @@ export def calculate() -> f64
 ''', encoding='utf-8')
         (root / 'NativeDecl.sirius').write_text(
             'import Lib alias L\nexport extern C def native_identity(x: i64) -> i64\n', encoding='utf-8')
-        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(N.native_identity(4))\n\treturn 0\n')
+        (root / 'Lib.sirius').write_text(LIBRARY + '\nexport def saved() -> string\n\treturn "saved"\n', encoding='utf-8')
+        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(N.native_identity(4))\n\tprint(L.saved())\n\treturn 0\n')
         (root / 'Main.sirius').write_text(
             'import Lib alias L\nimport Math alias M\nimport NativeDecl alias N\nimport Noise alias Q\n' + body,
             encoding='utf-8')
@@ -220,10 +223,18 @@ export def calculate() -> f64
             entries = [line.split('\t') for line in manifest]
             assert {owner for owner, _ in entries} == {'Lib', 'Main', 'Math', 'NativeDecl', 'Noise'}, entries
             module_sources = [Path(str(generated) + suffix) for _, suffix in entries]
+            literal_code = literals.read_text(encoding='utf-8')
+            if static:
+                names = re.findall(r'^S_String (sl1_\w+) = ', literal_code, re.MULTILINE)
+                assert len(names) == len(set(names)) == 2, names
+                assert literal_code.count('s_string_register_literals(') == len(names)
+                assert not re.search(r'^S_String sl1_\w+ = ', generated.read_text(encoding='utf-8'), re.MULTILINE)
+            else:
+                assert 's_string_register_literals(' not in literal_code
             common = [cc, *C_FLAGS, *(['-DSIRIUS_STATIC_STRINGS'] if static else []),
                       *(ARC_FLAGS if audit else ()), '-I', str(RUNTIME), '-I', str(ROOT / 'tools')]
             objects = []
-            for index, unit in enumerate((generated, dispatcher, *module_sources)):
+            for index, unit in enumerate((generated, dispatcher, literals, *module_sources)):
                 obj = root / f'module-test-{index}.o'
                 run_command([*common, '-c', unit, '-o', obj], capture_output=True, check=True, timeout=90)
                 objects.append(obj)
@@ -233,12 +244,27 @@ export def calculate() -> f64
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
                 result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
-                0, b'saved!\n3\nsaved\n2\n7\n4\n', b''), result
-            missing_index = 2 + [owner for owner, _ in entries].index('Main')
+                0, b'saved!\n3\nsaved\n2\n7\n4\nsaved\n', b''), result
+            missing_literal = run_command([cc, *objects[:2], *objects[3:], cache.runtime(runtime_flags),
+                                           *link_flags(cc), '-o', binary], capture_output=True, timeout=90)
+            assert missing_literal.returncode != 0 and b's_ffi_register_link_literals' in missing_literal.stderr, missing_literal
+            missing_index = 3 + [owner for owner, _ in entries].index('Main')
             missing_objects = objects[:missing_index] + objects[missing_index + 1:]
             missing = run_command([cc, *missing_objects, cache.runtime(()), *link_flags(cc), '-o', binary],
                                   capture_output=True, timeout=90)
             assert missing.returncode != 0, missing
+        (root / 'Empty.sirius').write_text('def main() -> i64\n\treturn 0\n', encoding='utf-8')
+        run_command([compiler, '--split-modules', '--static-literals', '--compile-modules', root, 'Empty', generated],
+                    capture_output=True, check=True, timeout=90)
+        literal_code = literals.read_text(encoding='utf-8')
+        assert 's_string_register_literals(' not in literal_code
+        entries = [line.split('\t') for line in Path(str(generated) + '.modules').read_text(encoding='utf-8').splitlines()]
+        units = [generated, dispatcher, literals, *(Path(str(generated) + suffix) for _, suffix in entries)]
+        flags = ('-DSIRIUS_STATIC_STRINGS', *ARC_FLAGS)
+        run_command([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-I', str(ROOT / 'tools'), *units,
+                     cache.runtime(flags), *link_flags(cc), '-o', binary], capture_output=True, check=True, timeout=90)
+        result = run_command([binary], capture_output=True, timeout=30)
+        assert (result.returncode, result.stdout, result.stderr) == (0, b'', b''), result
         invalid = run_command([compiler, '--split-modules', source, generated], capture_output=True, timeout=90)
         assert invalid.returncode == 2 and b'requires a module compilation mode' in invalid.stderr, invalid
         invalid = run_command([compiler, '--split-modules', '--escape-report', '--compile-modules',

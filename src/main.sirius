@@ -57,6 +57,9 @@ def write_emission(path: string, result: Emit.Emission, split: bool, split_modul
 			eprint("cannot write output: " + path + ".dispatch.c")
 			return false
 		if split_modules
+			if not write_text(path + ".literals.c", include + result.literals)
+				eprint("cannot write output: " + path + ".literals.c")
+				return false
 			var manifest = Array[string]()
 			for i in 0..len(result.modules)
 				let suffix = ".module." + str(i) + ".c"
@@ -196,7 +199,7 @@ def main(cli_args: Array[string]) -> i64
 						break
 				if not found
 					bodies .= append(Emit.ModuleBody(unit.name, ""))
-			result = Emit.Emission(result.code, result.header, result.dispatch, result.error, result.line, bodies)
+			result = Emit.Emission(result.code, result.header, result.dispatch, result.error, result.line, bodies, result.literals)
 		if not write_emission(args[!4], result, split, split_modules)
 			return EXIT_IO_OR_USAGE_ERROR
 		return 0

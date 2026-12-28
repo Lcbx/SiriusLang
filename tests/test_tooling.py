@@ -91,21 +91,24 @@ def test_fresh_output(root):
         assert run_list(split_command, check=True) is ok
     assert all(path.read_bytes() == b'fresh' for path in [output, *companions])
     manifest = Path(str(output) + '.modules')
+    literals = Path(str(output) + '.literals.c')
     module_command = [compiler, '--warnings-as-errors', '--split-modules', '--compile-modules', root, 'Main', output]
-    for path in [output, *companions, manifest]:
+    for path in [output, *companions, manifest, literals]:
         path.write_bytes(b'old')
     with patch('build_support.subprocess.run', return_value=ok):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
-    assert all(not path.exists() for path in [output, *companions, manifest])
+    assert all(not path.exists() for path in [output, *companions, manifest, literals])
     bodies = [Path(str(output) + f'.module.{i}.c') for i in range(2)]
     unrelated = Path(str(output) + '.module.notes.c')
     unrelated.write_bytes(b'keep')
-    def generate_modules(*args, body_data=(b'body 0', b'body 1'),
+    def generate_modules(*args, body_data=(b'body 0', b'body 1'), literal_data=b'literals',
                          manifest_data='Main\t.module.0.c\nLib\t.module.1.c\n', **kwargs):
         assert all(not path.exists() for path in bodies)
         for path in [output, *companions]:
             path.write_bytes(b'fresh')
         manifest.write_text(manifest_data, encoding='utf-8')
+        if literal_data is not None:
+            literals.write_bytes(literal_data)
         for path, data in zip(bodies, body_data):
             if data is not None:
                 path.write_bytes(data)
@@ -114,6 +117,9 @@ def test_fresh_output(root):
         assert run_list(module_command, check=True) is ok
     assert [path.read_bytes() for path in bodies] == [b'body 0', b'body 1']
     assert unrelated.read_bytes() == b'keep'
+    for literal_data in (None, b''):
+        with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, literal_data=literal_data, **k)):
+            rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     # A prior body's presence must never make an incomplete new build pass.
     with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, body_data=(b'new', None), **k)):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
@@ -132,6 +138,11 @@ def test_fresh_output(root):
     with patch('build_support.subprocess.run', return_value=ok):
         rejects(ValueError, lambda: run_list(alias_command), 'aliases an input')
     assert bodies[0].read_bytes() == b'input' and output.read_bytes() == b'keep output'
+    literals.write_bytes(b'input')
+    alias_command = [compiler, '--split-modules', '--compile-modules', literals, 'Main', output]
+    with patch('build_support.subprocess.run', return_value=ok):
+        rejects(ValueError, lambda: run_list(alias_command), 'aliases an input')
+    assert literals.read_bytes() == b'input' and output.read_bytes() == b'keep output'
     output.write_bytes(b'fresh C')
     # A real native test driver can take C files as inputs. Its CLI is not the
     # compiler CLI; leave those files alone, as well as --check-modules inputs.
