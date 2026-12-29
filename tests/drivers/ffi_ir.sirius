@@ -75,17 +75,33 @@ def main(args) -> i64
 	let good = entry([IR.Constant(0, 0), IR.ForeignCall(1, "abs64", [0], false), IR.Return(1)], [i, i])
 	if Layout.verify_module(good) != "" or Emit.emit(good).error != ""
 		return 1
-	# Hand-built MIR can combine static literals and an FFI operation in the
-	# same function, which must stay in the entry unit with its declarations.
-	var mixed = entry([IR.StringConstant(0, "foreign literal"), IR.Output(0, IR.Text(), false), IR.Constant(1, 0), IR.ForeignCall(2, "abs64", [1], false), IR.Return(2)], [s, i, i])
+	# Hand-built MIR can combine static literals, a map and an FFI operation in
+	# one entry-unit function. Its map target can itself contain a foreign call.
+	let array = Types.find_array(Types.runtime_types(), i)
+	let mixed_entry = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, "foreign literal"), IR.Output(0, IR.Text(), false), IR.Constant(1, 0), IR.ForeignCall(2, "abs64", [1], false), IR.MakeArray(3, [2], IR.NoTransfer()), IR.ElementwiseCall(4, 1, [3]), IR.Return(2)], 5, "", 0), [], i, [s, i, i, array, array])
+	let mixed_target = IR.owned_function("map_target", IR.plain_program([IR.ForeignCall(1, "abs64", [0], false), IR.Return(1)], 2, "", 0), [i], i, [i, i])
+	var mixed = IR.plain_module([mixed_entry, mixed_target], 0, Types.runtime_types(), "", 0)
 	mixed.native_blocks = [IR.NativeBlock("", "static int64_t abs64(int64_t x) { return x < 0 ? -x : x; }")]
 	let split = Emit.emit_mode_split(mixed, true, false, false, true, false, false, true, true, true)
-	if split.error != "" or len(split.modules) != 0 or (split.code.find("extern S_String sl1_") or -1) < 0 or (split.header.find("extern S_String sl1_") or -1) >= 0
+	if split.error != "" or len(split.modules) != 0 or (split.code.find("extern S_String sl1_") or -1) < 0 or (split.header.find("extern S_String sl1_") or -1) >= 0 or (split.code.find("static inline S_Array_i64 *s_map_") or -1) < 0
 		return 17
 	let prefix = args[!1] + "/ffi_split"
 	let include = "#include \"ffi_split.shared.h\"\n"
 	if not write_text(prefix + ".shared.h", split.header) or not write_text(prefix + ".c", include + split.code) or not write_text(prefix + ".dispatch.c", include + split.dispatch) or not write_text(prefix + ".literals.c", include + split.literals)
 		return 18
+	# Foreign calls pin the containing function to the entry unit even when
+	# there are no native blocks. Its array intrinsic still needs a helper.
+	let float_array = Types.intern_array(Types.runtime_types(), f)
+	let float_code: Array[IR.Instruction] = [IR.Constant(0, 4612811918334230528), IR.ForeignCall(1, "floor", [0], false), IR.MakeArray(2, [1], IR.NoTransfer()), IR.Constant(3, 4611686018427387904), IR.Constant(4, 4607182418800017408), IR.ElementwiseIntrinsic(5, Types.Fma(), [2, 3, 4]), IR.Constant(6, 0), IR.ArrayRead(7, 5, 6, false), IR.Output(7, IR.Floating(), false), IR.Return(6)]
+	let float_entry = IR.owned_function("main", IR.plain_program(float_code, 8, "", 0), [], i, [f, f, float_array.id, f, f, float_array.id, i, f])
+	let float_module = IR.plain_module([float_entry], 0, float_array.table, "", 0)
+	let float_split = Emit.emit_mode_split(float_module, true, false, false, true, false, false, true, true, true)
+	if float_split.error != "" or len(float_split.modules) != 0 or (float_split.code.find("static inline S_Array *s_array_f64_fma(") or -1) < 0
+		return 19
+	let float_prefix = args[!1] + "/ffi_float_split"
+	let float_include = "#include \"ffi_float_split.shared.h\"\n"
+	if not write_text(float_prefix + ".shared.h", float_split.header) or not write_text(float_prefix + ".c", float_include + float_split.code) or not write_text(float_prefix + ".dispatch.c", float_include + float_split.dispatch) or not write_text(float_prefix + ".literals.c", float_include + float_split.literals)
+		return 20
 	let invalid = [entry([IR.Constant(0, 0), IR.ForeignCall(1, "bad-symbol", [0], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "s_ffi_arg0", [0], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [-1], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [2], false), IR.Return(1)], [i, i, f]), entry([IR.StringConstant(0, "x"), IR.ForeignCall(1, "foreign", [0], false), IR.Return(1)], [s, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [0], false), IR.Return(0)], [i, s])]
 	for module in invalid
 		if Layout.verify_module(module) == ""

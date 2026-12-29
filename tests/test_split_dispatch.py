@@ -199,12 +199,15 @@ def main() -> i64
         build_and_run(ARC_FLAGS, MANAGED_EXPECTED)
         # Split the same graph by owner. Its native block and foreign wrapper
         # remain together, while managed functions cross module boundaries.
-        (root / 'Math.sirius').write_text('''def plus(x: f64) -> f64
+        (root / 'Math.sirius').write_text('''export def plus(x: f64) -> f64
 \treturn x + 1.0
 export def calculate() -> f64
 \tlet mapped = map_intrinsic(plus, [1.0, 2.0])
-\tlet fused = fma(mapped, 2.0, 1.0)
+\tlet fused = fma(mapped, 2.0, 1.0) + 1.0
 \treturn fused[!1]
+export def extra_float() -> f64
+\tlet result = fma([1.0], 1.0, 0.0)
+\treturn result[!0]
 def even(n: i64) -> i64
 \tif n == 0
 \t\treturn 1
@@ -218,14 +221,17 @@ export def parity(n: i64) -> i64
 ''', encoding='utf-8')
         (root / 'NativeDecl.sirius').write_text(
             'import Lib alias L\nexport extern C def native_identity(x: i64) -> i64\n', encoding='utf-8')
-        (root / 'Lib.sirius').write_text(LIBRARY + '\nexport def saved() -> string\n\treturn "saved"\n', encoding='utf-8')
-        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(M.parity(5))\n\tprint(N.native_identity(4))\n\tprint(L.saved())\n\treturn 0\n')
+        native_helper = 'static int64_t native_identity(int64_t x) { (void)&s_array_f64_fma; s_register_link_literals(); return x; }'
+        split_library = LIBRARY.replace('static int64_t native_identity(int64_t x) { s_register_link_literals(); return x; }', native_helper)
+        (root / 'Lib.sirius').write_text(split_library + '\nexport def saved() -> string\n\treturn "saved"\n', encoding='utf-8')
+        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(M.parity(5))\n\tlet mapped = map_intrinsic(M.plus, [5.0])\n\tprint(mapped[!0])\n\tprint(N.native_identity(4))\n\tprint(L.saved())\n\treturn 0\n')
         (root / 'Main.sirius').write_text(
             'import Lib alias L\nimport Math alias M\nimport NativeDecl alias N\nimport Noise alias Q\n' + body,
             encoding='utf-8')
-        for static, audit, mode in ((False, False, '--compile-modules'),
-                                    (True, False, '--compile-modules-reuse-slots'),
-                                    (True, True, '--compile-modules')):
+        for static, audit, mode, reference in ((False, False, '--compile-modules', False),
+                                               (False, False, '--compile-modules', True),
+                                               (True, False, '--compile-modules-reuse-slots', False),
+                                               (True, True, '--compile-modules', False)):
             run_command([compiler, '--split-modules', *(['--static-literals'] if static else []),
                          *(['--loan-audit'] if audit else []), mode, root, 'Main', generated],
                         capture_output=True, check=True, timeout=90)
@@ -234,6 +240,18 @@ export def parity(n: i64) -> i64
             assert {owner for owner, _ in entries} == {'Lib', 'Main', 'Math', 'NativeDecl', 'Noise'}, entries
             module_sources = [Path(str(generated) + suffix) for _, suffix in entries]
             assert not re.search(r'\b(sf1_\d+_\d+_\d+_\d+)\(', shared.read_text(encoding='utf-8'))
+            for owner, unit in zip((owner for owner, _ in entries), module_sources):
+                code = unit.read_text(encoding='utf-8')
+                definitions = re.findall(r'^static inline [^\n]*\bs_map_(sf1_\d+_\d+_\d+_\d+)\(', code, re.MULTILINE)
+                references = re.findall(r'\bs_map_(sf1_\d+_\d+_\d+_\d+)\(', code)
+                assert len(definitions) == len(set(definitions)), (owner, definitions)
+                assert set(definitions) == set(references), (owner, definitions, references)
+                assert len(definitions) == (1 if owner in ('Math', 'Main') else 0), (owner, definitions)
+                assert code.count('static inline S_Array *s_array_f64_fma(') == int(owner == 'Math'), owner
+                if owner == 'Math' and not audit:
+                    assert 'S_ARRAY_FUSION_KERNEL' in code and 'SIRIUS_ARRAY_UNFUSED_REFERENCE' in code
+            assert generated.read_text(encoding='utf-8').count('static inline S_Array *s_array_f64_fma(') == 1
+            assert 's_array_f64_fma(' not in dispatcher.read_text(encoding='utf-8')
             literal_code = literals.read_text(encoding='utf-8')
             if static:
                 names = re.findall(r'^S_String (sl1_\w+) = ', literal_code, re.MULTILINE)
@@ -250,7 +268,8 @@ export def parity(n: i64) -> i64
             else:
                 assert 's_string_register_literals(' not in literal_code
             common = [cc, *C_FLAGS, *(['-DSIRIUS_STATIC_STRINGS'] if static else []),
-                      *(ARC_FLAGS if audit else ()), '-I', str(RUNTIME), '-I', str(ROOT / 'tools')]
+                      *(ARC_FLAGS if audit else ()), *(['-DSIRIUS_ARRAY_UNFUSED_REFERENCE'] if reference else []),
+                      '-I', str(RUNTIME), '-I', str(ROOT / 'tools')]
             objects = []
             for index, unit in enumerate((generated, dispatcher, literals, *module_sources)):
                 obj = root / f'module-test-{index}.o'
@@ -262,7 +281,7 @@ export def parity(n: i64) -> i64
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
                 result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
-                0, b'saved!\n3\nsaved\n2\n7\n0\n4\nsaved\n', b''), result
+                0, b'saved!\n3\nsaved\n2\n8\n0\n6\n4\nsaved\n', b''), result
             missing_literal = run_command([cc, *objects[:2], *objects[3:], cache.runtime(runtime_flags),
                                            *link_flags(cc), '-o', binary], capture_output=True, timeout=90)
             assert missing_literal.returncode != 0 and b's_ffi_register_link_literals' in missing_literal.stderr, missing_literal

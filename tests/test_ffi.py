@@ -270,6 +270,16 @@ def main(args) -> i64
         result = run_command([binary], env=env, capture_output=True, timeout=30)
         assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
             0, b'foreign literal\n', b'Sirius ARC audit: clean exit\n'), result
+        float_sources = [root / f'ffi_float_split{suffix}' for suffix in ('.c', '.dispatch.c', '.literals.c')]
+        assert float_sources[0].read_text(encoding='utf-8').count('static inline S_Array *s_array_f64_fma(') == 1
+        for unit in float_sources[1:]:
+            assert 'static inline S_Array *s_array_f64_fma(' not in unit.read_text(encoding='utf-8')
+        run_command([cc, *C_FLAGS, *split_flags, '-I', RUNTIME, '-I', ROOT / 'tools',
+                     *float_sources, cache.runtime(split_flags), *link_flags(cc), '-o', binary],
+                    capture_output=True, check=True, timeout=90)
+        result = run_command([binary], env=env, capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
+            0, b'5\n', b'Sirius ARC audit: clean exit\n'), result
     print('PASS scalar FFI: raw C, C ABI, modules, policies, audits, invalid declarations and typed MIR')
 
 

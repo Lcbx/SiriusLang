@@ -35,6 +35,33 @@ def right(value, extra=''):
     return f'export def value() -> i64\n{extra}\treturn {value}\n'
 
 
+def mapped_right(target):
+    return f'''def twice(x: i64) -> i64
+\treturn x * 2
+def increment(x: i64) -> i64
+\treturn x + 1
+export def value() -> i64
+\tlet original = [10, 20]
+\tlet first = map_intrinsic(twice, original)
+\tlet second = map_intrinsic(twice, original)
+\tlet third = map_intrinsic({target}, original)
+\tprint(first[!0])
+\tprint(second[!1])
+\tprint(original[!1])
+\treturn third[!0]
+'''
+
+
+def floating_right(use_fma):
+    expression = 'fma(values, 2.0, 1.0)' if use_fma else 'values'
+    return f'''export def value() -> i64
+\tlet values = [1.0, 2.0]
+\tlet result = {expression}
+\tprint(result[!1])
+\treturn 20
+'''
+
+
 def main():
     cc = require_cc()
     cache = BuildCache(cc)
@@ -123,6 +150,49 @@ def main():
                         assert 'literals' not in reused
                 print(f'PASS edit {value}, header changed={header != previous_header}, reused={sorted(reused)}')
             previous, previous_header, previous_literal_count = current, header, literal_count
+
+        # Both scalar functions and the array type exist before the edit.
+        # Only the map target in Right changes, so Left must remain reusable.
+        previous = {}
+        for target, result_value in (('twice', 20), ('increment', 11)):
+            (sources / 'Right.sirius').write_text(mapped_right(target), encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 2)
+            _, _, clean_result, clean_header = build(clean, {}, 2)
+            expected = f'saved!\nsaved\nsaved\n20\n40\n20\n{result_value}\n'.encode()
+            assert header == clean_header
+            assert result == clean_result == (0, expected, b'Sirius ARC audit: clean exit\n')
+            for name in ('entry', 'Left', 'Main', 'Right'):
+                code = current[name][2].decode()
+                definitions = re.findall(r'^static inline [^\n]*\bs_map_(sf1_\d+_\d+_\d+_\d+)\(', code, re.MULTILINE)
+                references = re.findall(r'\bs_map_(sf1_\d+_\d+_\d+_\d+)\(', code)
+                assert len(definitions) == len(set(definitions)), (name, definitions)
+                assert set(definitions) == set(references), (name, definitions, references)
+                assert len(definitions) == ((1 if target == 'twice' else 2) if name == 'Right' else 0), (name, definitions)
+            if previous:
+                assert header == previous_header
+                assert 'Left' in reused and 'Right' not in reused, reused
+                print(f'PASS map target edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
+
+        # Float types are already present when Right introduces its first
+        # intrinsic. Other module sources and the shared header stay stable.
+        previous = {}
+        for use_fma in (False, True):
+            (sources / 'Right.sirius').write_text(floating_right(use_fma), encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 2)
+            _, _, clean_result, clean_header = build(clean, {}, 2)
+            assert header == clean_header
+            expected = b'saved!\nsaved\nsaved\n5\n20\n' if use_fma else b'saved!\nsaved\nsaved\n2\n20\n'
+            assert result == clean_result == (0, expected, b'Sirius ARC audit: clean exit\n')
+            for name in ('entry', 'dispatch', 'literals', 'Left', 'Main', 'Right'):
+                code = current[name][2].decode()
+                count = code.count('static inline S_Array *s_array_f64_fma(')
+                assert count == int(use_fma and name == 'Right'), (name, count)
+            if previous:
+                assert header == previous_header
+                assert reused == {'entry', 'dispatch', 'literals', 'Left', 'Main'}, reused
+                print(f'PASS intrinsic edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
 
 
 if __name__ == '__main__':

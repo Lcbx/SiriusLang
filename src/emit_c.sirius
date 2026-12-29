@@ -16,7 +16,7 @@ let OCTAL_ESCAPE_WIDTH = 4
 export rec Result(code: string, error: string, line: i64)
 export rec ModuleBody(owner: string, code: string)
 export rec Emission(code: string, header: string, dispatch: string, error: string, line: i64, modules: Array[ModuleBody], literals: string)
-rec ModuleChunks(owner: string, parts: Array[string], literals: Dict[string, bool])
+rec ModuleChunks(owner: string, parts: Array[string], literals: Dict[string, bool], maps: Array[i64], intrinsics: Array[Types.IntrinsicKind])
 
 # C representation families are backend policy, not logical type identity.
 # Bool uses a bool value in aggregates and parameters but a word in MIR slots.
@@ -1425,12 +1425,15 @@ def function_dispatch(function_names: Array[string], function_handles: Array[i64
 			lines .= append("s_panic(\"invalid function value\"); } }\n")
 	return "".join(lines)
 
-rec MapHelpers(code: string, declarations: string)
+rec MapHelpers(code: string, by_target: Array[string])
 
 def map_array_helpers(function_names: Array[string], type_names: Array[string], module: IR.Module, split_modules: bool) -> MapHelpers
 	var emitted = Array[i64]()
 	var lines = Array[string]()
-	var declarations = Array[string]()
+	var by_target = Array[string]()
+	if split_modules
+		for id in 0..len(module.functions)
+			by_target .= append("")
 	for function in module.functions
 		for instruction in function.body.instructions
 			if IR.Instruction.index(instruction) != IR.Instruction.index(IR.ElementwiseCall)
@@ -1440,12 +1443,14 @@ def map_array_helpers(function_names: Array[string], type_names: Array[string], 
 					if not IR.contains_slot(emitted, target)
 						emitted .= append(target)
 						let callee = module.functions[!target]
+						let helper = elementwise_array_helper(type_names, f"s_map_${function_names[!target]}", function_names[!target], callee.parameters, callee.result, module.type_table, true)
 						if split_modules
-							declarations .= append(declaration(function_names, type_names, callee, target, module.type_table, true) + ";\n")
-						lines .= append(elementwise_array_helper(type_names, f"s_map_${function_names[!target]}", function_names[!target], callee.parameters, callee.result, module.type_table, true))
+							by_target[!target] = declaration(function_names, type_names, callee, target, module.type_table, true) + ";\n" + helper
+						else
+							lines .= append(helper)
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
 					continue
-	return MapHelpers("".join(lines), "".join(declarations))
+	return MapHelpers("".join(lines), by_target)
 
 def contains_intrinsic(kinds: Array[Types.IntrinsicKind], kind: Types.IntrinsicKind) -> bool
 	for candidate in kinds
@@ -1617,7 +1622,7 @@ export def array_fusion_kernel(type_names: Array[string], function: IR.Function,
 	lines .= append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) { s_arc_audit_check_frames(); s_arc_audit_frame_leave(&kernel_frame); }\n#endif\nreturn out;\n#else\n")
 	return "".join(lines)
 
-rec EmittedFunction(code: string, native: string, literals: Array[string], calls: Array[i64])
+rec EmittedFunction(code: string, native: string, literals: Array[string], calls: Array[i64], maps: Array[i64], intrinsics: Array[Types.IntrinsicKind])
 
 # A field selector is a canonical index, never a physical offset.
 def indexed_location(receiver: string, path: Array[i64]) -> string
@@ -1675,6 +1680,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 	var native = ""
 	var used_literals = Array[string]()
 	var calls = Array[i64]()
+	var used_maps = Array[i64]()
+	var used_intrinsics = Array[Types.IntrinsicKind]()
 	var kernel = ""
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(type_names, function, table)
@@ -1984,7 +1991,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					lines .= append("}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
-				return EmittedFunction("", "", [], [])
+				return EmittedFunction("", "", [], [], [], [])
 			IR.ArraySet(input, index, item, take_item)
 				if proven_access
 					lines .= append(proven_write(function.types[!item], names[!input], names[!index], names[!item], guards, guard_edge))
@@ -2346,6 +2353,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 				if len(positions) != 0
 					lines .= append("}\n")
 			IR.ElementwiseCall(dst, target, inputs)
+				if split_modules and not IR.contains_slot(used_maps, target)
+					used_maps .= append(target)
 				var arguments = Array[string]()
 				for input in inputs
 					arguments .= append(map_operand(function.types[!input], names[!input]))
@@ -2353,6 +2362,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 				lines .= append(store_value(type_names, table, function.types[!dst], names[!dst], call, initialize))
 			IR.ElementwiseIntrinsic(dst, kind, inputs)
 				let array = Types.is_array(table, function.types[!dst])
+				if split_modules and array and not contains_intrinsic(used_intrinsics, kind)
+					used_intrinsics .= append(kind)
 				var arguments = Array[string]()
 				for input in inputs
 					var operand = names[!input]
@@ -2438,7 +2449,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 			IR.Copy(dst, input)
 				lines .= append(f"${names[!dst]} = ${names[!input]};\n")
 			IR.Return
-				return EmittedFunction("", "", [], [])
+				return EmittedFunction("", "", [], [], [], [])
 			IR.ReturnTake(input, slots)
 				if auditing
 					lines .= append(loan_cleanup(function))
@@ -2485,7 +2496,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 	if kernel != ""
 		lines .= append("#endif\n")
 	lines .= append("}\n")
-	return EmittedFunction("".join(lines), native, used_literals, calls)
+	return EmittedFunction("".join(lines), native, used_literals, calls, used_maps, used_intrinsics)
 
 # Names depend only on literal bytes; first occurrence controls declaration and
 # registration order, not references. Equal bytes share one descriptor.
@@ -2628,7 +2639,9 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	lines .= append(signed_linkage + "int64_t signed_value(uint64_t n) { int64_t r; memcpy(&r, &n, sizeof r); return r; }\n")
 	if floating
 		if split
-			body_prefix .= append(intrinsic_array_helpers(type_names, prepared.module))
+			# Inline C can refer to these helpers before any emitted function.
+			if not split_modules or len(prepared.module.native_blocks) != 0
+				body_prefix .= append(intrinsic_array_helpers(type_names, prepared.module))
 		else
 			lines .= append(intrinsic_array_helpers(type_names, prepared.module))
 	lines .= append(value_definitions(type_names, prepared.module.type_table, floating_types))
@@ -2670,14 +2683,11 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, false) + ";\n")
 	let maps = map_array_helpers(function_names, type_names, prepared.module, split_modules)
 	lines .= append(maps.code)
-	var module_helpers = ""
-	if split_modules
-		module_helpers = maps.declarations + maps.code
-		if floating
-			module_helpers = intrinsic_array_helpers(type_names, prepared.module) + module_helpers
 	var module_chunks = Array[ModuleChunks]()
 	var module_indices = Dict[string, i64]()
 	var entry_literals = Dict[string, bool]()
+	var entry_maps = Array[i64]()
+	var entry_intrinsics = Array[Types.IntrinsicKind]()
 	if not split
 		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, EmbeddedDispatch()))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
@@ -2727,20 +2737,39 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			if unit < 0
 				unit = len(module_chunks)
 				module_indices .= insert(function.owner, unit)
-				module_chunks .= append(ModuleChunks(function.owner, [module_helpers], Dict[string, bool]()))
+				module_chunks .= append(ModuleChunks(function.owner, [], Dict[string, bool](), [], []))
 			var parts = module_chunks[!unit].parts
+			var unit_maps = module_chunks[!unit].maps
+			var unit_intrinsics = module_chunks[!unit].intrinsics
 			let declarations = literal_declarations(emitted.literals, module_chunks[!unit].literals)
 			parts .= append(declarations.code)
 			for target in emitted.calls
 				parts .= append(prototypes[!target])
+			for target in emitted.maps
+				if not IR.contains_slot(unit_maps, target)
+					unit_maps .= append(target)
+					parts .= append(maps.by_target[!target])
+			for kind in emitted.intrinsics
+				if not contains_intrinsic(unit_intrinsics, kind)
+					unit_intrinsics .= append(kind)
+					parts .= append(intrinsic_array_helper(type_names, kind, prepared.module.type_table))
 			parts .= append(emitted.native)
 			parts .= append(emitted.code)
-			module_chunks[!unit] = ModuleChunks(function.owner, parts, declarations.seen)
+			module_chunks[!unit] = ModuleChunks(function.owner, parts, declarations.seen, unit_maps, unit_intrinsics)
 		else
 			if split_modules
 				let declarations = literal_declarations(emitted.literals, entry_literals)
 				entry_literals = declarations.seen
 				lines[!literal_slot] += declarations.code
+				if len(prepared.module.native_blocks) == 0
+					for kind in emitted.intrinsics
+						if not contains_intrinsic(entry_intrinsics, kind)
+							entry_intrinsics .= append(kind)
+							lines[!literal_slot] += intrinsic_array_helper(type_names, kind, prepared.module.type_table)
+				for target in emitted.maps
+					if not IR.contains_slot(entry_maps, target)
+						entry_maps .= append(target)
+						lines .= append(maps.by_target[!target])
 			lines .= append(emitted.code)
 			if emitted.native != ""
 				lines[!native_slot] += emitted.native
