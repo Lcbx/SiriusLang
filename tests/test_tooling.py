@@ -97,33 +97,48 @@ def test_fresh_output(root):
         path.write_bytes(b'old')
     with patch('build_support.subprocess.run', return_value=ok):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
-    assert all(not path.exists() for path in [output, *companions, manifest, literals])
+    assert all(path.read_bytes() == b'old' for path in [output, *companions, manifest, literals])
     bodies = [Path(str(output) + f'.module.{i}.c') for i in range(2)]
-    unrelated = Path(str(output) + '.module.notes.c')
+    unrelated = Path(str(output) + '.module.7.c')
     unrelated.write_bytes(b'keep')
-    def generate_modules(*args, body_data=(b'body 0', b'body 1'), literal_data=b'literals',
+    def generate_modules(args, *rest, body_data=(b'body 0', b'body 1'), literal_data=b'literals',
                          manifest_data='Main\t.module.0.c\nLib\t.module.1.c\n', **kwargs):
-        assert all(not path.exists() for path in bodies)
-        for path in [output, *companions]:
+        staged = Path(args[-1])
+        assert staged.name == output.name and staged.parent != output.parent
+        staged_bodies = [Path(str(staged) + f'.module.{i}.c') for i in range(2)]
+        assert all(not path.exists() for path in staged_bodies)
+        for path in [staged, Path(str(staged) + '.shared.h'), Path(str(staged) + '.dispatch.c')]:
             path.write_bytes(b'fresh')
-        manifest.write_text(manifest_data, encoding='utf-8')
+        Path(str(staged) + '.modules').write_text(manifest_data, encoding='utf-8')
         if literal_data is not None:
-            literals.write_bytes(literal_data)
-        for path, data in zip(bodies, body_data):
+            Path(str(staged) + '.literals.c').write_bytes(literal_data)
+        for path, data in zip(staged_bodies, body_data):
             if data is not None:
                 path.write_bytes(data)
         return ok
-    with patch('build_support.subprocess.run', side_effect=generate_modules):
+    published = []
+    replace = os.replace
+    def record_replace(source, target):
+        assert not manifest.exists()
+        published.append(Path(target))
+        replace(source, target)
+    with patch('build_support.subprocess.run', side_effect=generate_modules), \
+         patch('build_support.os.replace', side_effect=record_replace):
         assert run_list(module_command, check=True) is ok
+    assert published[-1] == manifest
     assert [path.read_bytes() for path in bodies] == [b'body 0', b'body 1']
     assert unrelated.read_bytes() == b'keep'
+    with patch('build_support.subprocess.run', return_value=fail):
+        assert run_list(module_command) is fail
+    assert manifest.read_text(encoding='utf-8') == 'Main\t.module.0.c\nLib\t.module.1.c\n'
     for literal_data in (None, b''):
         with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, literal_data=literal_data, **k)):
             rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     # A prior body's presence must never make an incomplete new build pass.
     with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, body_data=(b'new', None), **k)):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
-    assert not bodies[1].exists()
+    assert bodies[1].read_bytes() == b'body 1'
+    assert manifest.read_text(encoding='utf-8') == 'Main\t.module.0.c\nLib\t.module.1.c\n'
     with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, body_data=(b'new', b''), **k)):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     for bad_manifest in ('Main\t.module.0.c\nMain\t.module.1.c\n',
@@ -131,6 +146,16 @@ def test_fresh_output(root):
                          'Main\t../source.sirius\n', 'Main\t.module.00.c\n', 'bad row\n'):
         with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, manifest_data=bad_manifest, **k)):
             rejects(RuntimeError, lambda: run_list(module_command), 'Invalid compiler module manifest')
+    # A failed publication must not leave a manifest describing mixed outputs.
+    def fail_replace(source, target):
+        if Path(target) == bodies[0]:
+            raise OSError('publication failed')
+        replace(source, target)
+    with patch('build_support.subprocess.run', side_effect=generate_modules), \
+         patch('build_support.os.replace', side_effect=fail_replace):
+        rejects(OSError, lambda: run_list(module_command), 'publication failed')
+    assert not manifest.exists()
+    assert unrelated.read_bytes() == b'keep'
     # Check every candidate for input aliasing before removing any output.
     bodies[0].write_bytes(b'input')
     output.write_bytes(b'keep output')

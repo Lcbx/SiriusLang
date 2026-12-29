@@ -104,21 +104,6 @@ _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for o
 _MODULE_SUFFIX = re.compile(r'\.module\.(?:0|[1-9][0-9]*)\.c\Z', re.ASCII)
 
 
-def _module_outputs(output: Path) -> list[Path]:
-	"""Find old module bodies in this output's reserved numeric namespace."""
-	if not output.parent.is_dir():
-		return []
-	prefix = output.name
-	if os.name == 'nt':
-		prefix = prefix.casefold()
-	result = []
-	for path in output.parent.iterdir():
-		name = path.name.casefold() if os.name == 'nt' else path.name
-		if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):]):
-			result.append(path)
-	return result
-
-
 def _manifest_outputs(output: Path, manifest: Path) -> list[Path]:
 	try:
 		rows = manifest.read_text(encoding='utf-8').splitlines()
@@ -157,30 +142,58 @@ def _emits_c(args: list[str]) -> bool:
 def run_command(command, **kwargs):
 	"""Run a command; enforce fresh C output for registered Sirius compilations.
 
-	Retains subprocess.run's return/exception semantics for failing commands.
-	Module-check commands and unrelated native programs are not emissions.
+	Split-module emissions are staged and validated before publishing their
+	manifest. Other emissions retain subprocess.run's normal failure semantics.
 	"""
 	args = [os.fspath(arg) if isinstance(arg, os.PathLike) else str(arg) for arg in command]
-	cwd = Path(kwargs.get('cwd') or Path.cwd())
+	cwd = Path(kwargs.get('cwd') or Path.cwd()).resolve()
 	executable = cwd / args[0]
 	outputs = []
-	manifest = None
 	if executable.resolve() in _compilers and _emits_c(args):
 		output = cwd / args[-1]
 		outputs = [output]
-		if '--split-dispatch' in args[1:3] or '--split-modules' in args[1:3]:
+		split = '--split-dispatch' in args[1:3] or '--split-modules' in args[1:3]
+		modules = '--split-modules' in args[1:3]
+		if split:
 			outputs += [Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c')]
-		if '--split-modules' in args[1:3]:
-			manifest = Path(str(output) + '.modules')
-			outputs += [manifest, Path(str(output) + '.literals.c')]
-		# Every supported emission command takes its C output as the last argument.
-		# Avoid deleting any input if a caller accidentally aliases paths.
-		old_outputs = outputs + (_module_outputs(output) if manifest is not None else [])
-		for path in old_outputs:
-			if any(path.resolve() == (cwd / arg).resolve() for arg in args[:-1]):
+		if modules:
+			outputs += [Path(str(output) + '.modules'), Path(str(output) + '.literals.c')]
+		inputs = {(cwd / arg).resolve() for arg in args[:-1]}
+		for path in outputs:
+			if path.resolve() in inputs:
 				raise ValueError(f'Compiler output aliases an input: {path}')
-		for path in old_outputs:
+		if modules:
+			# A numeric body can be named only after the compiler produces the
+			# manifest. Reject possible input aliases before invoking the compiler.
+			for path in inputs:
+				name = str(path)
+				prefix = str(output.resolve())
+				if os.name == 'nt':
+					name, prefix = name.casefold(), prefix.casefold()
+				if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):]):
+					raise ValueError(f'Compiler output aliases an input: {path}')
+			with tempfile.TemporaryDirectory(prefix='.sirius-emission-', dir=output.parent) as tmp:
+				staged = Path(tmp) / output.name
+				staged_outputs = [staged, *(Path(str(staged) + str(path)[len(str(output)):])
+					for path in outputs[1:])]
+				staged_args = [*args[:-1], str(staged)]
+				manifest = Path(str(staged) + '.modules')
+				result = _run_checked_command(staged_args, kwargs, executable, staged_outputs, manifest)
+				if result.returncode == 0:
+					bodies = _manifest_outputs(staged, manifest)
+					# An absent manifest marks an interrupted publication as incomplete.
+					Path(str(output) + '.modules').unlink(missing_ok=True)
+					for path in [*(p for p in staged_outputs if p != manifest), *bodies, manifest]:
+						suffix = str(path)[len(str(staged)):]
+						os.replace(path, Path(str(output) + suffix))
+				result.args = args
+				return result
+		for path in outputs:
 			path.unlink(missing_ok=True)
+	return _run_checked_command(args, kwargs, executable, outputs, None)
+
+
+def _run_checked_command(args, kwargs, executable, outputs, manifest):
 	audited = executable.resolve() in _audited_compilers
 	if audited:
 		# Require positive evidence of a clean audit, even for expected compiler
@@ -216,7 +229,7 @@ def run_command(command, **kwargs):
 			if not path.is_file() or path.stat().st_size == 0:
 				raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
 		if manifest is not None:
-			for path in _manifest_outputs(output, manifest):
+			for path in _manifest_outputs(outputs[0], manifest):
 				if not path.is_file() or path.stat().st_size == 0:
 					raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
 	return result

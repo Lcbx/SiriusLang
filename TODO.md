@@ -8,7 +8,7 @@ The order below guides task selection. Detailed plans and remaining work follow;
 
 ### Decide or fix now (1–6)
 
-- [ ] **1. Per-module C emission and caching.** The experimental `--split-modules` partitions ordinary function bodies after whole-graph preparation and emits a separate link-owned literal file; native blocks and foreign-call wrappers, dispatch and shared declarations remain graph-dependent. Adapt these boundaries and graph-dependent optimization for independent module emission, and cache one C file per module. Reconcile handle and symbol collisions across modules. Decide where `inline C` belongs, preserving its once-per-module semantics and existing cross-module C visibility. Test incremental builds against clean builds (D29–D32).
+- [ ] **1. Per-module C emission and caching.** Follow the [module resource plan](#module-resource-plan) to emit and cache one C file per module plus shared link units. Verify incremental builds against clean builds (D29–D32).
 - [ ] **2. Source locations and diagnostics.** Carry file, line and column through AST and MIR; report both definition and use sites for generic errors. Reuse the locations for interpreter diagnostics (C1).
 - [ ] **3. Integer division.** Make `/` and `//` match D7 (float-only `/`, floor integer `//`, matching `%`), or explicitly revise the design. Cover negative operands, zero and overflow traps in native and interpreted execution.
 - [ ] **4. Impure calls.** Settle the proposed rules: bare statements only for impure functions returning `{}`, explicit `impure` on exports, and no impure `Fn` values. Specify the treatment of existing builtins and externals; complete effect plumbing (M1).
@@ -72,6 +72,58 @@ The order below guides task selection. Detailed plans and remaining work follow;
 - [ ] Extend rank-one kernels and bounded DAGs with evidence. Assess ranked shapes separately. Prefer ordinary library loops. Check N-ary broadcasting and fusion before retiring `map_intrinsic` or migrating `fma`. Keep callback transfer and guard extensions evidence-driven.
 - [ ] Strengthen interpreter validation and differential tests for CoW and ARC-sensitive programs alongside items 10, 11 and 15.
 - [ ] Extend C interop with explicit lifetime, NUL, handle, aggregate, buffer and build/link contracts (D33). Complete effect plumbing under M1 and callbacks in side track F below.
+
+## Module resource plan
+
+Start with `--split-modules` and whole-graph preparation. First make an
+unrelated private edit leave other modules' C and header inputs unchanged.
+Independent emission and reuse of cached C depend on item 6. Skipping
+unchanged checks belongs to item 14.
+
+- [x] **Protect split outputs.** [Build support](tools/build_support.py) stages
+  split-module builds in a fresh directory, validates outputs and publishes the
+  manifest last. It leaves unlisted numeric bodies alone and rejects incomplete
+  builds even when old bodies exist. Callers must serialize builds and readers
+  of the same output set. Direct compiler invocations retain their own output
+  handling.
+- [ ] **Collect dependencies once.** In the [C emitter](src/emit_c.sirius),
+  give each resource a typed key, dependencies and placement rule. Record
+  uses while emitting each function, including unfused fallbacks, before
+  releasing its MIR. Replace the separate call, literal, map and intrinsic
+  lists. A map helper requires its target's prototype, which requires the
+  signature's layouts. Keep function definitions separate from prototypes
+  so mutually recursive calls need no definition ordering.
+- [ ] **Place resources per translation unit.** Start from each owner's
+  functions, including specializations and outlined kernels. Compute the
+  transitive dependencies and emit each declaration or local helper once
+  in deterministic dependency order. Move layouts, ARC scanners, ownership,
+  equality, collection and rewrap helpers, dispatch declarations and floating
+  point requirements out of the shared header as their dependencies become
+  explicit. Preserve strict numerics and identical layouts across units.
+- [ ] **Plan shared definitions.** Give entry, dispatch and literals their
+  own dependency sets. Define each dispatcher once per signature and
+  transfer pattern, share loan state and register each distinct literal
+  once. Keep `inline C` blocks once per module in graph order with foreign
+  wrappers and all declarations they can see. Preserve cross-module static
+  references and prototype checks until a native visibility contract is
+  agreed.
+- [ ] **Cache native objects.** List every unit and its inputs in a versioned
+  manifest. Use stable owner names so import order cannot renumber files.
+  Remove graph numbering from reusable C while preserving audit diagnostics.
+  Key objects by generated source, included headers, runtime ABI, target,
+  toolchain and flags. Relink only the current manifest's objects.
+- [ ] **Emit modules independently.** With item 6, track implementation and
+  imported interface fingerprints separately. Record specialization requests,
+  inferred conventions and optimization inputs, including callback budgets.
+  Invalidate affected callers through recursive cycles. Before linking,
+  reconcile exact type and function origins, handles and literal bytes across
+  all units. Check ABI agreement and reject missing or duplicate definitions.
+- [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
+  and [split dispatch](tests/test_split_dispatch.py) with import reordering,
+  private type changes, first use of `f64`, changed signatures and callback
+  targets. Assert which objects rebuild and compare output, traps, CoW
+  snapshots and ARC/loan audits with clean builds. Check bootstrap fixed
+  points and run `python tools/test_all.py` at milestones.
 
 ## Standard library I/O migration (D33)
 
