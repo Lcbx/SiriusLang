@@ -11,7 +11,7 @@ import mir_pipeline alias Pipeline
 def entry(code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
 	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)], 0, Types.runtime_types(), "", 0)
 
-def main() -> i64
+def main(args) -> i64
 	# Native blocks retain their source module through lowering and the MIR
 	# emission pipeline. Empty ownership is reserved for single-file mode.
 	let single = Lower.lower("inline C \"\"\"/* single */\"\"\"\ndef main() -> i64\n\treturn 0\n")
@@ -75,6 +75,17 @@ def main() -> i64
 	let good = entry([IR.Constant(0, 0), IR.ForeignCall(1, "abs64", [0], false), IR.Return(1)], [i, i])
 	if Layout.verify_module(good) != "" or Emit.emit(good).error != ""
 		return 1
+	# Hand-built MIR can combine static literals and an FFI operation in the
+	# same function, which must stay in the entry unit with its declarations.
+	var mixed = entry([IR.StringConstant(0, "foreign literal"), IR.Output(0, IR.Text(), false), IR.Constant(1, 0), IR.ForeignCall(2, "abs64", [1], false), IR.Return(2)], [s, i, i])
+	mixed.native_blocks = [IR.NativeBlock("", "static int64_t abs64(int64_t x) { return x < 0 ? -x : x; }")]
+	let split = Emit.emit_mode_split(mixed, true, false, false, true, false, false, true, true, true)
+	if split.error != "" or len(split.modules) != 0 or (split.code.find("extern S_String sl1_") or -1) < 0 or (split.header.find("extern S_String sl1_") or -1) >= 0
+		return 17
+	let prefix = args[!1] + "/ffi_split"
+	let include = "#include \"ffi_split.shared.h\"\n"
+	if not write_text(prefix + ".shared.h", split.header) or not write_text(prefix + ".c", include + split.code) or not write_text(prefix + ".dispatch.c", include + split.dispatch) or not write_text(prefix + ".literals.c", include + split.literals)
+		return 18
 	let invalid = [entry([IR.Constant(0, 0), IR.ForeignCall(1, "bad-symbol", [0], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "s_ffi_arg0", [0], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [-1], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [2], false), IR.Return(1)], [i, i, f]), entry([IR.StringConstant(0, "x"), IR.ForeignCall(1, "foreign", [0], false), IR.Return(1)], [s, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [0], false), IR.Return(0)], [i, s])]
 	for module in invalid
 		if Layout.verify_module(module) == ""

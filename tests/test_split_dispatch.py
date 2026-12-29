@@ -205,11 +205,21 @@ export def calculate() -> f64
 \tlet mapped = map_intrinsic(plus, [1.0, 2.0])
 \tlet fused = fma(mapped, 2.0, 1.0)
 \treturn fused[!1]
+def even(n: i64) -> i64
+\tif n == 0
+\t\treturn 1
+\treturn odd(n - 1)
+def odd(n: i64) -> i64
+\tif n == 0
+\t\treturn 0
+\treturn even(n - 1)
+export def parity(n: i64) -> i64
+\treturn even(n)
 ''', encoding='utf-8')
         (root / 'NativeDecl.sirius').write_text(
             'import Lib alias L\nexport extern C def native_identity(x: i64) -> i64\n', encoding='utf-8')
         (root / 'Lib.sirius').write_text(LIBRARY + '\nexport def saved() -> string\n\treturn "saved"\n', encoding='utf-8')
-        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(N.native_identity(4))\n\tprint(L.saved())\n\treturn 0\n')
+        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(M.parity(5))\n\tprint(N.native_identity(4))\n\tprint(L.saved())\n\treturn 0\n')
         (root / 'Main.sirius').write_text(
             'import Lib alias L\nimport Math alias M\nimport NativeDecl alias N\nimport Noise alias Q\n' + body,
             encoding='utf-8')
@@ -223,12 +233,20 @@ export def calculate() -> f64
             entries = [line.split('\t') for line in manifest]
             assert {owner for owner, _ in entries} == {'Lib', 'Main', 'Math', 'NativeDecl', 'Noise'}, entries
             module_sources = [Path(str(generated) + suffix) for _, suffix in entries]
+            assert not re.search(r'\b(sf1_\d+_\d+_\d+_\d+)\(', shared.read_text(encoding='utf-8'))
             literal_code = literals.read_text(encoding='utf-8')
             if static:
                 names = re.findall(r'^S_String (sl1_\w+) = ', literal_code, re.MULTILINE)
                 assert len(names) == len(set(names)) == 2, names
                 assert literal_code.count('s_string_register_literals(') == len(names)
                 assert not re.search(r'^S_String sl1_\w+ = ', generated.read_text(encoding='utf-8'), re.MULTILINE)
+                assert not re.search(r'extern S_String sl1_\w+', shared.read_text(encoding='utf-8'))
+                for unit in (generated, dispatcher, *module_sources):
+                    code = unit.read_text(encoding='utf-8')
+                    declarations = re.findall(r'^extern S_String (sl1_\w+);$', code, re.MULTILINE)
+                    references = re.findall(r'&(sl1_\w+)', code)
+                    assert len(declarations) == len(set(declarations)), (unit, declarations)
+                    assert set(declarations) == set(references), (unit, declarations, references)
             else:
                 assert 's_string_register_literals(' not in literal_code
             common = [cc, *C_FLAGS, *(['-DSIRIUS_STATIC_STRINGS'] if static else []),
@@ -244,7 +262,7 @@ export def calculate() -> f64
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
                 result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
-                0, b'saved!\n3\nsaved\n2\n7\n4\nsaved\n', b''), result
+                0, b'saved!\n3\nsaved\n2\n7\n0\n4\nsaved\n', b''), result
             missing_literal = run_command([cc, *objects[:2], *objects[3:], cache.runtime(runtime_flags),
                                            *link_flags(cc), '-o', binary], capture_output=True, timeout=90)
             assert missing_literal.returncode != 0 and b's_ffi_register_link_literals' in missing_literal.stderr, missing_literal

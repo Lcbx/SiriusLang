@@ -16,7 +16,7 @@ let OCTAL_ESCAPE_WIDTH = 4
 export rec Result(code: string, error: string, line: i64)
 export rec ModuleBody(owner: string, code: string)
 export rec Emission(code: string, header: string, dispatch: string, error: string, line: i64, modules: Array[ModuleBody], literals: string)
-rec ModuleChunks(owner: string, parts: Array[string])
+rec ModuleChunks(owner: string, parts: Array[string], literals: Dict[string, bool])
 
 # C representation families are backend policy, not logical type identity.
 # Bool uses a bool value in aggregates and parameters but a word in MIR slots.
@@ -1425,9 +1425,12 @@ def function_dispatch(function_names: Array[string], function_handles: Array[i64
 			lines .= append("s_panic(\"invalid function value\"); } }\n")
 	return "".join(lines)
 
-def map_array_helpers(function_names: Array[string], type_names: Array[string], module: IR.Module) -> string
+rec MapHelpers(code: string, declarations: string)
+
+def map_array_helpers(function_names: Array[string], type_names: Array[string], module: IR.Module, split_modules: bool) -> MapHelpers
 	var emitted = Array[i64]()
 	var lines = Array[string]()
+	var declarations = Array[string]()
 	for function in module.functions
 		for instruction in function.body.instructions
 			if IR.Instruction.index(instruction) != IR.Instruction.index(IR.ElementwiseCall)
@@ -1437,10 +1440,12 @@ def map_array_helpers(function_names: Array[string], type_names: Array[string], 
 					if not IR.contains_slot(emitted, target)
 						emitted .= append(target)
 						let callee = module.functions[!target]
+						if split_modules
+							declarations .= append(declaration(function_names, type_names, callee, target, module.type_table, true) + ";\n")
 						lines .= append(elementwise_array_helper(type_names, f"s_map_${function_names[!target]}", function_names[!target], callee.parameters, callee.result, module.type_table, true))
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
 					continue
-	return "".join(lines)
+	return MapHelpers("".join(lines), "".join(declarations))
 
 def contains_intrinsic(kinds: Array[Types.IntrinsicKind], kind: Types.IntrinsicKind) -> bool
 	for candidate in kinds
@@ -1612,7 +1617,7 @@ export def array_fusion_kernel(type_names: Array[string], function: IR.Function,
 	lines .= append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) { s_arc_audit_check_frames(); s_arc_audit_frame_leave(&kernel_frame); }\n#endif\nreturn out;\n#else\n")
 	return "".join(lines)
 
-rec EmittedFunction(code: string, native: string)
+rec EmittedFunction(code: string, native: string, literals: Array[string], calls: Array[i64])
 
 # A field selector is a canonical index, never a physical offset.
 def indexed_location(receiver: string, path: Array[i64]) -> string
@@ -1664,10 +1669,12 @@ def proven_write(cell: i64, array: string, index: string, item: string, guards: 
 			extra = f", &${name}"
 	return f"${helper}${suffix}(&${array}, signed_value(${index}), ${value}${extra});\n"
 
-def emit_function(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts, split: bool) -> EmittedFunction
+def emit_function(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts, split: bool, split_modules: bool) -> EmittedFunction
 	let program = function.body
 	let names = layout.names
 	var native = ""
+	var used_literals = Array[string]()
+	var calls = Array[i64]()
 	var kernel = ""
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(type_names, function, table)
@@ -1977,7 +1984,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					lines .= append("}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
-				return EmittedFunction("", "")
+				return EmittedFunction("", "", [], [])
 			IR.ArraySet(input, index, item, take_item)
 				if proven_access
 					lines .= append(proven_write(function.types[!item], names[!input], names[!index], names[!item], guards, guard_edge))
@@ -2047,6 +2054,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					let value = names[!input]
 					lines .= append(store_value(type_names, table, field_type, target, retain_value(type_names, table, field_type, value), false))
 			IR.Call(dst, target, arguments, takes)
+				if split_modules and not IR.contains_slot(calls, target)
+					calls .= append(target)
 				var inputs = Array[string]()
 				let taking = IR.has_transfers(takes)
 				if taking
@@ -2169,6 +2178,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					literal = literals.get(value) or ""
 				if literal != ""
 					expression = f"&${literal}"
+					if split_modules
+						used_literals .= append(literal)
 				else
 					expression = "s_string_from_bytes(" + c_bytes(value, escapes) + ", " + str(len(value)) + ")"
 				lines .= append(store_named("store_string", names[!dst], expression, initialize))
@@ -2427,7 +2438,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 			IR.Copy(dst, input)
 				lines .= append(f"${names[!dst]} = ${names[!input]};\n")
 			IR.Return
-				return EmittedFunction("", "")
+				return EmittedFunction("", "", [], [])
 			IR.ReturnTake(input, slots)
 				if auditing
 					lines .= append(loan_cleanup(function))
@@ -2474,18 +2485,17 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 	if kernel != ""
 		lines .= append("#endif\n")
 	lines .= append("}\n")
-	return EmittedFunction("".join(lines), native)
+	return EmittedFunction("".join(lines), native, used_literals, calls)
 
 # Names depend only on literal bytes; first occurrence controls declaration and
 # registration order, not references. Equal bytes share one descriptor.
-rec LiteralPool(ids: Dict[string, string], code: string, register: string, error: string, declarations: string)
+rec LiteralPool(ids: Dict[string, string], code: string, register: string, error: string)
 
 def literal_pool(module: IR.Module, escapes: string, shared: bool) -> LiteralPool
 	var ids = Dict[string, string]()
 	var seen = Dict[string, bool]()
 	var entries = Array[string]()
 	var registrations = Array[string]()
-	var declarations = Array[string]()
 	for function in module.functions
 		for instruction in function.body.instructions
 			match instruction
@@ -2493,21 +2503,31 @@ def literal_pool(module: IR.Module, escapes: string, shared: bool) -> LiteralPoo
 					if (ids.get(value) or "") == ""
 						let name = "sl1_" + Identity.fingerprint("sirius-static-literal-v1;" + Identity.field(value))
 						if seen.get(name) or false
-							return LiteralPool(Dict[string, string](), "", "", "colliding static literal identities", "")
+							return LiteralPool(Dict[string, string](), "", "", "colliding static literal identities")
 						seen .= insert(name, true)
 						ids .= insert(value, name)
 						var linkage = "static "
 						if shared
 							linkage = ""
-							declarations .= append("extern S_String " + name + ";\n")
 						entries .= append(linkage + "S_String " + name + " = {S_STRING_STATIC_RC, " + str(len(value)) + ", " + c_bytes(value, escapes) + "};\n")
 						registrations .= append(" s_string_register_literals(&" + name + ", 1);")
 				IR.ForeignCall | IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.FieldArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ElementwiseCall | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringLength | IR.StringCompare | IR.StringStarts | IR.StringEnds | IR.StringByteAt | IR.StringFind | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcat | IR.StringConcatMany | IR.StringSlice | IR.StringFormat | IR.StringJoin | IR.MakeArray | IR.MakeArrayCapacity | IR.MakeDict | IR.FunctionRef | IR.Invoke
 					continue
 	if len(entries) == 0
-		return LiteralPool(ids, "", "", "", "")
+		return LiteralPool(ids, "", "", "")
 	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\n" + "".join(entries)
-	return LiteralPool(ids, code, "".join(registrations), "", "".join(declarations))
+	return LiteralPool(ids, code, "".join(registrations), "")
+
+rec LiteralDeclarations(code: string, seen: Dict[string, bool])
+
+def literal_declarations(names: Array[string], previous: Dict[string, bool]) -> LiteralDeclarations
+	var seen = previous
+	var declarations = Array[string]()
+	for name in names
+		if not (seen.get(name) or false)
+			seen .= insert(name, true)
+			declarations .= append("extern S_String " + name + ";\n")
+	return LiteralDeclarations("".join(declarations), seen)
 
 # Foreign wrappers remain with the combined native blocks until the native C
 # visibility contract can be split without breaking references to static C.
@@ -2572,20 +2592,18 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			has_strings = true
 	# Diagnostics can need escaping even without runtime string slots.
 	let escapes = byte_escapes()
-	var pool = LiteralPool(Dict[string, string](), "", "", "", "")
+	var pool = LiteralPool(Dict[string, string](), "", "", "")
 	var literal_unit = ""
 	var literal_register = ""
 	if static_literals
 		pool = literal_pool(prepared.module, escapes, split_modules)
 		if pool.error != ""
 			return Emission("", "", "", pool.error, prepared.module.line, [], "")
-		if split_modules
-			lines .= append(pool.declarations)
-		elif split
-			body_prefix .= append(pool.code)
-			lines .= append(pool.declarations)
-		else
-			lines .= append(pool.code)
+		if not split_modules
+			if split
+				body_prefix .= append(pool.code)
+			else
+				lines .= append(pool.code)
 		literal_register = pool.register
 	if split_modules
 		lines .= append("void s_ffi_register_link_literals(void);\n")
@@ -2618,13 +2636,29 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	if has_managed_arrays
 		lines .= append(array_item_helpers(type_names, prepared.module.type_table))
 	lines .= append(rewrap_definitions(type_names, prepared.module))
+	var prototypes = Array[string]()
 	if split
 		for id in 0..len(prepared.module.functions)
-			lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, true) + ";\n")
+			let prototype = declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, true) + ";\n"
+			prototypes .= append(prototype)
+			if not split_modules
+				lines .= append(prototype)
 		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDeclarations()))
 		header = "".join(lines)
 		dispatch = function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDefinitions())
+		if split_modules
+			# Native blocks retain the graph-wide declarations they previously
+			# received from the header. Dispatch targets also need declarations.
+			dispatch = "".join(prototypes) + dispatch
+			var prefixed = ["".join(prototypes)]
+			for part in body_prefix
+				prefixed .= append(part)
+			body_prefix = prefixed
 		lines = body_prefix
+	let literal_slot = len(lines)
+	if split_modules
+		lines .= append("")
+	if split
 		# Shared headers and aggregate types must precede body-only native C:
 		# its pragmas may otherwise alter only one translation unit's layouts.
 		for block in prepared.module.native_blocks
@@ -2634,15 +2668,16 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	if not split
 		for id in 0..len(prepared.module.functions)
 			lines .= append(declaration(function_names, type_names, prepared.module.functions[!id], id, prepared.module.type_table, false) + ";\n")
-	let maps = map_array_helpers(function_names, type_names, prepared.module)
-	lines .= append(maps)
+	let maps = map_array_helpers(function_names, type_names, prepared.module, split_modules)
+	lines .= append(maps.code)
 	var module_helpers = ""
 	if split_modules
-		module_helpers = maps
+		module_helpers = maps.declarations + maps.code
 		if floating
 			module_helpers = intrinsic_array_helpers(type_names, prepared.module) + module_helpers
 	var module_chunks = Array[ModuleChunks]()
 	var module_indices = Dict[string, i64]()
+	var entry_literals = Dict[string, bool]()
 	if not split
 		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, EmbeddedDispatch()))
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
@@ -2684,7 +2719,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
-		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges, split)
+		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges, split, split_modules)
 		if emitted.code == ""
 			return Emission("", "", "", "unelaborated ownership instruction", prepared.module.line, [], "")
 		if split_modules and not uses_foreign(function)
@@ -2692,12 +2727,20 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			if unit < 0
 				unit = len(module_chunks)
 				module_indices .= insert(function.owner, unit)
-				module_chunks .= append(ModuleChunks(function.owner, [module_helpers]))
+				module_chunks .= append(ModuleChunks(function.owner, [module_helpers], Dict[string, bool]()))
 			var parts = module_chunks[!unit].parts
+			let declarations = literal_declarations(emitted.literals, module_chunks[!unit].literals)
+			parts .= append(declarations.code)
+			for target in emitted.calls
+				parts .= append(prototypes[!target])
 			parts .= append(emitted.native)
 			parts .= append(emitted.code)
-			module_chunks[!unit] = ModuleChunks(function.owner, parts)
+			module_chunks[!unit] = ModuleChunks(function.owner, parts, declarations.seen)
 		else
+			if split_modules
+				let declarations = literal_declarations(emitted.literals, entry_literals)
+				entry_literals = declarations.seen
+				lines[!literal_slot] += declarations.code
 			lines .= append(emitted.code)
 			if emitted.native != ""
 				lines[!native_slot] += emitted.native

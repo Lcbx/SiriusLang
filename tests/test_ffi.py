@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_support import BuildCache, require_cc, compile_c, C_FLAGS
+from build_support import BuildCache, require_cc, compile_c, C_FLAGS, link_flags
 from project_paths import executable_path, normalize_newlines
 from rewrite_paths import ENTRY, MODULES, RUNTIME, DRIVERS
 from project_paths import ROOT
@@ -256,8 +256,20 @@ def main(args) -> i64
         result = compile_source('--compile-modules', root, 'Verify')
         assert result.returncode == 0, result
         compile_c(cc, generated, binary, runtime, extra_flags=flags)
-        result = run_command([binary], capture_output=True, timeout=30)
+        result = run_command([binary, root], capture_output=True, timeout=30)
         assert result.returncode == 0 and not result.stderr, result
+        # Compile and execute the hand-built split MIR, including a literal in
+        # the same function as a foreign call, under both ARC and loan audits.
+        split_flags = (*flags, '-DSIRIUS_STATIC_STRINGS')
+        split_sources = [root / f'ffi_split{suffix}' for suffix in ('.c', '.dispatch.c', '.literals.c')]
+        run_command([cc, *C_FLAGS, *split_flags, '-I', RUNTIME, '-I', ROOT / 'tools',
+                     *split_sources, cache.runtime(split_flags), *link_flags(cc), '-o', binary],
+                    capture_output=True, check=True, timeout=90)
+        env = dict(os.environ, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='1', SIRIUS_ARC_AUDIT_MIR_INTERVAL='1',
+                   SIRIUS_ARC_AUDIT_REPORT='1')
+        result = run_command([binary], env=env, capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
+            0, b'foreign literal\n', b'Sirius ARC audit: clean exit\n'), result
     print('PASS scalar FFI: raw C, C ABI, modules, policies, audits, invalid declarations and typed MIR')
 
 
