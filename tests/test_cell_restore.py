@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Private consuming cell extraction/restoration: MIR proofs, CoW and audits."""
+"""Private consuming cell extraction/restoration: CoW and audits."""
 import os
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -14,7 +13,6 @@ from build_support import ARC_FLAGS, BuildCache, compile_c, compiler_override, r
 from check_rewrite_loan_operands import check as check_loans
 from check_rewrite_slot_occupancy import check as check_slots
 from project_paths import ROOT, executable_path, normalize_newlines
-from rewrite_paths import DRIVERS, MODULES
 from test_support import ownership_policies, run_command
 
 ENV = dict(os.environ, SIRIUS_ARC_AUDIT_ROOT_INTERVAL='1',
@@ -239,19 +237,7 @@ def main():
     compiler = compiler_override() or cache.rewrite_compiler()
     with tempfile.TemporaryDirectory(prefix='sirius-cell-restore-') as td:
         root = Path(td)
-        for path in MODULES:
-            shutil.copyfile(path, root / path.name)
-        shutil.copyfile(DRIVERS / 'cell_restore_ir.sirius', root / 'Main.sirius')
         generated, binary = root / 'out.c', executable_path(root / 'out')
-        run_command([compiler, '--compile-modules', root, 'Main', generated], check=True,
-                    capture_output=True, timeout=180)
-        compile_c(cc, generated, binary, cache.runtime(ARC_FLAGS), extra_flags=ARC_FLAGS)
-        # Exhaustive root reconciliation scans the compiler proof driver
-        # at every MIR label; allow for its much larger audit workload.
-        r = run_command([binary], env=ENV, capture_output=True, timeout=300)
-        assert (r.returncode, normalize_newlines(r.stdout), normalize_newlines(r.stderr)) == (
-            0, b'PASS cell restoration MIR proofs\n', b'Sirius ARC audit: clean exit\n'), r
-        print('PASS direct MIR: same index/path, control-flow, parent observations, consuming restore and nested arrays', flush=True)
         source = root / 'source.sirius'
 
         def emit(text, *opts):

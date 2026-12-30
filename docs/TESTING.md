@@ -60,6 +60,10 @@ split MIR fixtures between them so they can run concurrently; `arc_roots`
 also checks function-boundary roots and heap edges on its fixtures, reusing
 their compiled binaries for the MIR checks.
 
+Run both `cell_restore` and `cell_restore_ir` for complete cell-restoration
+coverage. The latter runs the exhaustive MIR proof driver independently of the
+native fixture matrix so the two can run concurrently.
+
 ## Repository layout
 
 `python tests/test_layout.py` checks benchmark/profiler placement and names,
