@@ -1,5 +1,6 @@
 import identity alias Identity
 import ir alias IR
+import link_requirements alias Link
 
 # Each unit lists a literal at most once. A definition belongs to the
 # link-owned literal pool; requirements describe references from unit bodies.
@@ -13,27 +14,31 @@ export def name(value: string) -> string
 
 # Extract static-literal uses from the prepared bodies assigned to one unit.
 # Definitions must align with functions; unassigned bodies are not emitted here.
-export def requirements(functions: Array[IR.Function], definitions: Array[bool]) -> Requirements
-	if len(functions) != len(definitions)
-		return Requirements(LiteralUnit([]), "invalid static literal function metadata")
+export def from_uses(uses: Link.BodyUses) -> Requirements
+	if uses.error != ""
+		return Requirements(LiteralUnit([]), uses.error)
 	var literals = Array[Literal]()
-	var seen = Dict[string, bool]()
-	for id in 0..len(functions)
-		if definitions[!id]
-			for instruction in functions[!id].body.instructions
-				match instruction
-					IR.StringConstant(dst, value)
-						if not (seen.get(value) or false)
-							seen .= insert(value, true)
-							literals .= append(Literal(name(value), value, false, true))
-					IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.ElementwiseCall | IR.FunctionRef | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.Invoke
-						continue
+	for value in uses.literals
+		literals .= append(Literal(name(value), value, false, true))
 	return Requirements(LiteralUnit(literals), "")
+
+export def requirements(functions: Array[IR.Function], definitions: Array[bool]) -> Requirements
+	return from_uses(Link.collect(functions, definitions))
+
+# The emitter pools every prepared function, in the same first-use order used
+# when extracting requirements for an assigned subset of those functions.
+export def all_requirements(functions: Array[IR.Function]) -> Requirements
+	var definitions = Array[bool]()
+	for function in functions
+		definitions .= append(true)
+	return requirements(functions, definitions)
 
 # Verify completeness against exact bytes and the canonical identity. Other
 # metadata validity and cross-unit definitions are checked by reconcile_link.
 export def verify_requirements(functions: Array[IR.Function], definitions: Array[bool], unit: LiteralUnit) -> string
-	let extracted = requirements(functions, definitions)
+	return verify_extracted(requirements(functions, definitions), unit)
+
+export def verify_extracted(extracted: Requirements, unit: LiteralUnit) -> string
 	if extracted.error != ""
 		return extracted.error
 	var required = Dict[string, bool]()

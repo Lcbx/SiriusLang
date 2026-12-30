@@ -1,6 +1,7 @@
 import emit_c alias Emit
 import function_symbols alias Symbols
 import ir alias IR
+import link_requirements alias Link
 import literal_symbols alias Literals
 import types alias Types
 
@@ -59,12 +60,22 @@ def literal_requirement_checks() -> i64
 	var second = declaration("B", "second")
 	second.body = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.StringConstant(0, "a\0c"), IR.Return(0)], 1, "", 1)
 	let functions = [first, second]
+	var mixed = first
+	mixed.body = IR.plain_program([IR.StringConstant(0, "x"), IR.Call(0, 1, [], IR.NoTransfer()), IR.ElementwiseCall(0, 2, []), IR.FunctionRef(0, 3), IR.StringConstant(0, "x"), IR.Return(0)], 1, "", 1)
+	let uses = Link.collect([mixed, second], [true, false])
+	if uses.error != "" or uses.targets[!0] != [1, 2, 3] or len(uses.targets[!1]) != 0 or uses.literals != ["x"]
+		return 90
 	let left = Literals.requirements(functions, [true, false])
 	let right = Literals.requirements(functions, [false, true])
 	if left.error != "" or right.error != "" or len(left.unit.literals) != 2 or len(right.unit.literals) != 2
 		return 70
 	if left.unit.literals[!0].value != "a\0b" or left.unit.literals[!1].value != "" or right.unit.literals[!1].value != "a\0c"
 		return 71
+	let all = Literals.all_requirements(functions)
+	if all.error != "" or len(all.unit.literals) != 3 or all.unit.literals[!0].value != "a\0b" or all.unit.literals[!1].value != "" or all.unit.literals[!2].value != "a\0c"
+		return 88
+	if all.unit.literals[!0].name != Literals.name("a\0b") or len(Literals.all_requirements(Array[IR.Function]()).unit.literals) != 0
+		return 89
 	if Literals.verify_requirements(functions, [true, false], left.unit) != "" or Literals.verify_requirements(functions, [false, true], right.unit) != ""
 		return 72
 	let pool = Literals.LiteralUnit([Literals.Literal(Literals.name("a\0b"), "a\0b", true, false), Literals.Literal(Literals.name(""), "", true, false), Literals.Literal(Literals.name("a\0c"), "a\0c", true, false)])

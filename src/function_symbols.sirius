@@ -1,5 +1,6 @@
 import identity alias Identity
 import ir alias IR
+import link_requirements alias Link
 import literal_symbols alias Literals
 import types alias Types
 
@@ -254,24 +255,21 @@ def equal_link_signature(first: IdentityGraph, first_id: i64, second: IdentityGr
 			return false
 	return true
 
-rec LinkTarget(present: bool, target: i64)
-
-def direct_link_target(instruction: IR.Instruction) -> LinkTarget
-	match instruction
-		IR.Call(dst, target, arguments, takes)
-			return LinkTarget(true, target)
-		IR.ElementwiseCall(dst, target, arguments)
-			return LinkTarget(true, target)
-		IR.FunctionRef(dst, target)
-			return LinkTarget(true, target)
-		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.Invoke
-			return LinkTarget(false, 0)
 
 # The inputs describe one complete prospective link. Candidate hashes are
 # checked against their contents and never stand in for exact origins or ABI.
 # Effects and required references are verified facts supplied by the preparer;
 # this function does not infer missing facts from absent bodies.
 export def reconcile_link(units: Array[LinkUnit]) -> string
+	return reconcile_link_uses(units, link_uses(units))
+
+def link_uses(units: Array[LinkUnit]) -> Array[Link.BodyUses]
+	var uses = Array[Link.BodyUses]()
+	for unit in units
+		uses .= append(Link.collect(unit.graph.functions, unit.definitions))
+	return uses
+
+def reconcile_link_uses(units: Array[LinkUnit], uses: Array[Link.BodyUses]) -> string
 	var graphs = Array[IdentityGraph]()
 	var identities = Array[Types.IdentityTable]()
 	for unit in units
@@ -299,20 +297,16 @@ export def reconcile_link(units: Array[LinkUnit]) -> string
 	for graph_id in 0..len(units)
 		let unit = units[!graph_id]
 		let graph = unit.graph
-		let type_names = Types.structural_fingerprints(graph.table)
-		let computed = build(graph.functions, type_names.values)
+		let computed = build(graph.functions, identities[!graph_id].fingerprints)
 		let computed_handles = handles(computed.values)
 		if computed.error != "" or computed_handles.error != "" or computed.values != graph.symbols or computed_handles.values != graph.handles
 			return "invalid link identity candidates"
 		for id in 0..len(graph.functions)
 			if not valid_link_signature(graph, id)
 				return "invalid link signature"
-			if unit.definitions[!id]
-				for instruction in graph.functions[!id].body.instructions
-					let target = direct_link_target(instruction)
-					if target.present
-						if not Types.in_bounds(target.target, len(graph.functions)) or not unit.required[!target.target]
-							return "missing link dependency metadata"
+			for target in uses[!graph_id].targets[!id]
+				if not Types.in_bounds(target, len(graph.functions)) or not unit.required[!target]
+					return "missing link dependency metadata"
 			let symbol = graph.symbols[!id]
 			let previous = by_symbol.get(symbol) or -1
 			if previous < 0
@@ -343,12 +337,14 @@ export def reconcile_static_link(units: Array[StaticLinkUnit], pool: Literals.Li
 	var functions = Array[LinkUnit]()
 	for unit in units
 		functions .= append(unit.functions)
-	let function_error = reconcile_link(functions)
+	let uses = link_uses(functions)
+	let function_error = reconcile_link_uses(functions, uses)
 	if function_error != ""
 		return function_error
 	var literals = Array[Literals.LiteralUnit]()
-	for unit in units
-		let error = Literals.verify_requirements(unit.functions.graph.functions, unit.functions.definitions, unit.literals)
+	for id in 0..len(units)
+		let unit = units[!id]
+		let error = Literals.verify_extracted(Literals.from_uses(uses[!id]), unit.literals)
 		if error != ""
 			return error
 		literals .= append(unit.literals)
