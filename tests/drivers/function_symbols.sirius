@@ -1,6 +1,7 @@
 import emit_c alias Emit
 import function_symbols alias Symbols
 import ir alias IR
+import literal_symbols alias Literals
 import types alias Types
 
 def declaration(owner: string, name: string) -> IR.Function
@@ -17,6 +18,112 @@ def force_symbol(first: Symbols.IdentityGraph, first_id: i64, second: Symbols.Id
 	result.symbols[!second_id] = first.symbols[!first_id]
 	result.handles[!second_id] = first.handles[!first_id]
 	return result
+
+def literal_link_checks() -> i64
+	let value = "a\0b"
+	let symbol = Literals.name(value)
+	let definition = Literals.Literal(symbol, value, true, false)
+	let reference = Literals.Literal(symbol, value, false, true)
+	let owner = Literals.LiteralUnit([definition])
+	let consumer = Literals.LiteralUnit([reference])
+	let empty = Literals.Literal(Literals.name(""), "", true, true)
+	let embedded = Literals.Literal(Literals.name("a\0c"), "a\0c", true, true)
+	if Literals.reconcile_link([consumer, owner, consumer, Literals.LiteralUnit([empty, embedded])]) != ""
+		return 61
+	if Literals.reconcile_link([consumer]) != "missing static literal definition across units"
+		return 62
+	if Literals.reconcile_link([owner, owner]) != "duplicate static literal definition across units"
+		return 63
+	if Literals.reconcile_link([Literals.LiteralUnit([definition, reference])]) != "duplicate static literal metadata in unit"
+		return 64
+	let both = Literals.Literal(symbol, value, true, true)
+	if Literals.reconcile_link([Literals.LiteralUnit([both])]) != ""
+		return 65
+	let collision = Literals.Literal(symbol, "a\0c", false, true)
+	if Literals.reconcile_link([owner, Literals.LiteralUnit([collision])]) != "colliding static literal identities across units"
+		return 66
+	let forged = Literals.Literal("forged", value, true, true)
+	if Literals.reconcile_link([Literals.LiteralUnit([forged])]) != "invalid static literal identity"
+		return 67
+	let unused = Literals.Literal(symbol, value, false, false)
+	if Literals.reconcile_link([Literals.LiteralUnit([unused])]) != "invalid static literal link metadata"
+		return 68
+	let empty_name = Literals.Literal("", "", true, true)
+	if Literals.reconcile_link([Literals.LiteralUnit([empty_name])]) != "invalid static literal identity"
+		return 69
+	return 0
+
+def literal_requirement_checks() -> i64
+	var first = declaration("A", "first")
+	first.body = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.StringConstant(0, ""), IR.StringConstant(0, "a\0b"), IR.Return(0)], 1, "", 1)
+	var second = declaration("B", "second")
+	second.body = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.StringConstant(0, "a\0c"), IR.Return(0)], 1, "", 1)
+	let functions = [first, second]
+	let left = Literals.requirements(functions, [true, false])
+	let right = Literals.requirements(functions, [false, true])
+	if left.error != "" or right.error != "" or len(left.unit.literals) != 2 or len(right.unit.literals) != 2
+		return 70
+	if left.unit.literals[!0].value != "a\0b" or left.unit.literals[!1].value != "" or right.unit.literals[!1].value != "a\0c"
+		return 71
+	if Literals.verify_requirements(functions, [true, false], left.unit) != "" or Literals.verify_requirements(functions, [false, true], right.unit) != ""
+		return 72
+	let pool = Literals.LiteralUnit([Literals.Literal(Literals.name("a\0b"), "a\0b", true, false), Literals.Literal(Literals.name(""), "", true, false), Literals.Literal(Literals.name("a\0c"), "a\0c", true, false)])
+	if Literals.reconcile_link([left.unit, right.unit, pool]) != ""
+		return 73
+	if Literals.verify_requirements(functions, [true, true], left.unit) != "missing static literal requirement metadata"
+		return 74
+	let definition_only = Literals.LiteralUnit([Literals.Literal(Literals.name("a\0b"), "a\0b", true, false), Literals.Literal(Literals.name(""), "", true, true)])
+	if Literals.verify_requirements(functions, [true, false], definition_only) != "missing static literal requirement metadata"
+		return 75
+	let forged = Literals.LiteralUnit([Literals.Literal("forged", "a\0b", false, true), Literals.Literal(Literals.name(""), "", false, true)])
+	if Literals.verify_requirements(functions, [true, false], forged) != "missing static literal requirement metadata"
+		return 76
+	if Literals.verify_requirements(functions, [false, false], Literals.LiteralUnit([])) != ""
+		return 77
+	if Literals.requirements(functions, [true]).error != "invalid static literal function metadata" or Literals.verify_requirements(functions, [], left.unit) != "invalid static literal function metadata"
+		return 78
+	if Literals.requirements(Array[IR.Function](), []).error != "" or Literals.verify_requirements(Array[IR.Function](), [], Literals.LiteralUnit([])) != ""
+		return 79
+	return 0
+
+def static_link_checks() -> i64
+	var first = declaration("A", "first")
+	first.body = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.StringConstant(0, ""), IR.Return(0)], 1, "", 1)
+	var second = declaration("B", "second")
+	second.body = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.Return(0)], 1, "", 1)
+	let identity = graph([first, second], Types.runtime_types())
+	let left_functions = Symbols.LinkUnit(identity, [false, false], [true, false], [false, false])
+	let right_functions = Symbols.LinkUnit(identity, [false, false], [false, true], [false, false])
+	let left_literals = Literals.requirements(identity.functions, left_functions.definitions).unit
+	let right_literals = Literals.requirements(identity.functions, right_functions.definitions).unit
+	let left = Symbols.StaticLinkUnit(left_functions, left_literals)
+	let right = Symbols.StaticLinkUnit(right_functions, right_literals)
+	let shared = Literals.Literal(Literals.name("a\0b"), "a\0b", true, false)
+	let empty = Literals.Literal(Literals.name(""), "", true, false)
+	let pool = Literals.LiteralUnit([shared, empty])
+	if Symbols.reconcile_static_link([left, right], pool) != ""
+		return 80
+	# Supplied literals alone reconcile, but omitting one body's requirement
+	# must still fail even when the pool defines that literal.
+	let omitted = Symbols.StaticLinkUnit(left_functions, Literals.LiteralUnit([]))
+	if Literals.reconcile_link([omitted.literals, right_literals, pool]) != ""
+		return 81
+	if Symbols.reconcile_static_link([omitted, right], pool) != "missing static literal requirement metadata"
+		return 82
+	if Symbols.reconcile_static_link([left, right], Literals.LiteralUnit([shared])) != "missing static literal definition across units"
+		return 83
+	let duplicate = Symbols.StaticLinkUnit(right_functions, Literals.LiteralUnit([Literals.Literal(Literals.name("a\0b"), "a\0b", true, true)]))
+	if Symbols.reconcile_static_link([left, duplicate], pool) != "duplicate static literal definition across units"
+		return 84
+	let invalid_functions = Symbols.LinkUnit(identity, [false, false], [true], [false, false])
+	if Symbols.reconcile_static_link([Symbols.StaticLinkUnit(invalid_functions, left_literals), right], pool) != "invalid link metadata"
+		return 85
+	let undefined = Symbols.LinkUnit(identity, [false, false], [false, false], [true, false])
+	if Symbols.reconcile_static_link([Symbols.StaticLinkUnit(undefined, Literals.LiteralUnit([])), right], pool) != "missing function definition across units"
+		return 86
+	if Symbols.reconcile_static_link([], Literals.LiteralUnit([])) != ""
+		return 87
+	return 0
 
 def link_checks() -> i64
 	let table = Types.runtime_types()
@@ -164,6 +271,15 @@ def cross_graph_checks() -> i64
 	return 0
 
 def main() -> i64
+	let literals = literal_link_checks()
+	if literals != 0
+		return literals
+	let requirements = literal_requirement_checks()
+	if requirements != 0
+		return requirements
+	let static_link = static_link_checks()
+	if static_link != 0
+		return static_link
 	let link = link_checks()
 	if link != 0
 		return link

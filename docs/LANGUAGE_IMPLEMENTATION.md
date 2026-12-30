@@ -13,7 +13,7 @@ The remaining modules separate the following responsibilities:
 
 | Modules (`src/`) | Responsibility |
 | --- | --- |
-| `identity`, `function_symbols` | Framing and bounded fingerprints; graph-independent function symbols from explicit origins |
+| `identity`, `function_symbols`, `literal_symbols` | Framing and bounded fingerprints; graph-independent function symbols and static literal identities |
 | `mir_flow`, `mir_cfg` | Packed instruction effects, control-flow boundaries and liveness |
 | `mir_ownership_analysis`, `mir_ownership` | Shared loan/lifetime proofs; ownership demand, ARC elaboration, borrowing, transfers and drops |
 | `mir_verify`, `mir_layout` | Mandatory verification, verified cleanup and physical slot intervals; share one decoded body and CFG partition |
@@ -824,7 +824,7 @@ Cross-function summaries flow from callee to caller. Recompute affected strongly
 
 Before linking independently prepared units, reconcile their complete type and function origins and descriptors rather than trusting fingerprint equality. Verify symbol and handle uniqueness, literal bytes and ownership, dispatcher signatures and transfer patterns, and the ABI and build-option agreement of every referenced definition. Reject missing, duplicate or conflicting definitions; do not silently reuse a unit with incomplete metadata. The current split builder uses C produced by whole-graph preparation and can reuse that complete C set when its inputs are unchanged; none of these proposed independent-emission keys or reconciliation guarantees are implemented by that cache.
 
-The in-memory `function_symbols.reconcile_link` foundation checks exact type and function origins, candidate identities, signatures, borrow conventions, supplied effect facts, direct-call dependency metadata, and missing or duplicate function definitions across prospective units. It assumes the supplied effect and dependency facts have been verified; it does not yet serialize units, reconcile literals or dispatch metadata, or gate the split builder's link.
+The in-memory `function_symbols.reconcile_link` foundation checks exact type and function origins, candidate identities, signatures, borrow conventions, supplied effect facts, direct-call dependency metadata, and missing or duplicate function definitions across prospective units. Separately, `literal_symbols.requirements` extracts distinct static-literal uses from the prepared MIR bodies assigned to a unit, and `verify_requirements` checks supplied requirements for those exact bytes and their canonical identities. `literal_symbols.reconcile_link` checks supplied static-literal definitions and requirements across a complete prospective link. It compares exact bytes for equal candidates, verifies names against those bytes, and rejects duplicate unit entries and missing or duplicate definitions. `function_symbols.reconcile_static_link` combines these checks for each paired function and literal unit plus a separate link-owned pool. The emitter uses the same literal naming function. The caller must supply assigned, verified bodies, verified effects and literal definitions; these helpers do not serialize units, reconcile dispatch metadata, or gate the split builder's link.
 
 Longer-term implementation possibilities include more precise FBIP and ARC optimization, advanced fusion and SIMD, code deduplication, and alternate native backends or JIT only with supporting measurements. These are not scheduling priorities; see [TODO.md](../TODO.md).
 

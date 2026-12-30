@@ -447,6 +447,17 @@ export def value() -> i64
         assert b'reused 0 of 6 native objects; generated whole-graph C' in first.stdout, first.stdout
         assert b'reused 6 of 6 native objects; reused whole-graph C' in second.stdout, second.stdout
         plan = json.loads((root / 'cli-work/generated.c.objects.json').read_text(encoding='utf-8'))
+        right_object = Path(next(unit['object'] for unit in plan['units'] if unit['name'] == 'module:Right'))
+        right_object.write_bytes(b'corrupted cached object')
+        repaired = run_command(cli, capture_output=True, check=True, timeout=600)
+        assert b'reused 5 of 6 native objects; reused whole-graph C' in repaired.stdout, repaired.stdout
+        assert right_object.read_bytes() != b'corrupted cached object'
+        Path(str(right_object) + '.sha256').unlink()
+        repaired = run_command(cli, capture_output=True, check=True, timeout=600)
+        assert b'reused 5 of 6 native objects; reused whole-graph C' in repaired.stdout, repaired.stdout
+        result = run_command([cli_binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+            0, b'saved!\nsaved\nsaved\n20\n', b'')
         altered = Path(next(unit['source'] for unit in plan['units'] if unit['name'] == 'module:Right'))
         altered.write_bytes(altered.read_bytes() + b'\n/* changed output */\n')
         rebuilt = run_command(cli, capture_output=True, check=True, timeout=600)

@@ -123,8 +123,9 @@ formats, D32 package tooling and D33 native build/link contracts remain open.
 - [ ] **Cache native objects.** [The split builder](tools/build_modules.py)
   records each unit, opened input files, preprocessed bytes, runtime inputs,
   target, toolchain and flags in a versioned object manifest and links only
-  that build's units. Body filenames and audit identities are stable across
-  graph order. Extend cache validation and remove or track remaining
+  that build's units. Cached split objects are checked against stored digests
+  under their per-key locks before reuse. Body filenames and audit identities
+  are stable across graph order. Extend cache validation and remove or track remaining
   graph-dependent emission before relying on independently prepared units.
 - [ ] **Emit modules independently.** With item 6, track implementation and
   imported interface fingerprints separately. Record specialization requests,
@@ -133,8 +134,11 @@ formats, D32 package tooling and D33 native build/link contracts remain open.
   reconcile exact type and function origins, handles and literal bytes across
   all units. `function_symbols.reconcile_link` checks in-memory function/type
   identities, signatures, borrow conventions, supplied effects and function
-  requirements, but is not yet wired to persisted unit metadata or the linker;
-  add literal, dispatch and build-option reconciliation as well. Check ABI
+  requirements. `literal_symbols` extracts requirements from assigned MIR
+  bodies and checks literal bytes, identities, requirements and definitions.
+  `function_symbols.reconcile_static_link` combines these checks for paired
+  units and a literal pool. It is not wired to persisted unit metadata or the
+  linker; add dispatch and build-option reconciliation as well. Check ABI
   agreement and reject missing or duplicate definitions.
 - [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
   and [split dispatch](tests/test_split_dispatch.py) with import reordering,

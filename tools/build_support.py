@@ -310,7 +310,8 @@ class BuildCache:
 		self.toolchain = f'{cc}|{Path(cc).resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{identity}|{sys.platform}'
 
 	def _artifact(self, category: str, inputs: tuple[bytes, ...], filename: str,
-		build: Callable[[Path, Path], None], *, cache_dir: Path = BUILD) -> Path:
+		build: Callable[[Path, Path], None], *, cache_dir: Path = BUILD,
+		verify_digest: bool = False) -> Path:
 		hash_value = hashlib.sha256()
 		for value in (self.toolchain.encode(), category.encode(), repr((C_FLAGS, link_flags(self.cc))).encode(),
 			Path(__file__).read_bytes(), (ROOT / 'tools/project_paths.py').read_bytes(), *inputs):
@@ -318,11 +319,21 @@ class BuildCache:
 			hash_value.update(value)
 		folder = cache_dir / category / hash_value.hexdigest()
 		artifact = folder / filename
-		if artifact.is_file():
+		if not verify_digest and artifact.is_file():
 			return artifact
 		folder.parent.mkdir(parents=True, exist_ok=True)
 		with artifact_lock(folder.parent / (folder.name + '.lock')):
-			if artifact.is_file():
+			digest_file = folder / (filename + '.sha256')
+			def valid() -> bool:
+				if not artifact.is_file():
+					return False
+				if not verify_digest:
+					return True
+				try:
+					return digest_file.read_text(encoding='ascii') == hashlib.sha256(artifact.read_bytes()).hexdigest() + '\n'
+				except (OSError, UnicodeError):
+					return False
+			if valid():
 				return artifact
 			with tempfile.TemporaryDirectory(prefix='building-', dir=folder.parent) as tmp:
 				staging = Path(tmp) / 'result'
@@ -330,6 +341,15 @@ class BuildCache:
 				build(staging / filename, staging)
 				if not (staging / filename).is_file():
 					raise RuntimeError(f'Build produced no artifact: {filename}')
+				if verify_digest:
+					(staging / digest_file.name).write_text(
+						hashlib.sha256((staging / filename).read_bytes()).hexdigest() + '\n', encoding='ascii')
+					# Both replacements happen under the same key lock. An interrupted
+					# publication leaves a mismatch that the next reader rebuilds.
+					folder.mkdir(exist_ok=True)
+					os.replace(staging / filename, artifact)
+					os.replace(staging / digest_file.name, digest_file)
+					return artifact
 				try:
 					staging.rename(folder)
 				except OSError:
@@ -403,7 +423,7 @@ class BuildCache:
 					input=preprocessed, capture_output=True, check=True, timeout=600)
 			inputs = (b'sirius-split-object-v1', str(source).encode(), repr(flags).encode(),
 				target.encode(), environment, runtime_abi.encode(), repr(file_inputs).encode(), preprocessed)
-			obj = self._artifact('split-object', inputs, 'unit.o', build)
+			obj = self._artifact('split-object', inputs, 'unit.o', build, verify_digest=True)
 			objects[name] = obj
 			if not built:
 				reused.add(name)

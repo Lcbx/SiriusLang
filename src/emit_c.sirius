@@ -1,5 +1,5 @@
 import function_symbols alias Symbols
-import identity alias Identity
+import literal_symbols alias Literals
 import ir alias IR
 import mir_audit alias Audit
 import mir_kernel alias Kernel
@@ -2659,7 +2659,7 @@ def literal_pool(module: IR.Module, escapes: string, shared: bool) -> LiteralPoo
 			match instruction
 				IR.StringConstant(dst, value)
 					if (ids.get(value) or "") == ""
-						let name = "sl1_" + Identity.fingerprint("sirius-static-literal-v1;" + Identity.field(value))
+						let name = Literals.name(value)
 						if seen.get(name) or false
 							return LiteralPool(Dict[string, string](), "", "", "colliding static literal identities")
 						seen .= insert(name, true)

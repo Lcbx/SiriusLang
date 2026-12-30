@@ -1,5 +1,6 @@
 import identity alias Identity
 import ir alias IR
+import literal_symbols alias Literals
 import types alias Types
 
 export rec Symbols(values: Array[string], error: string)
@@ -11,6 +12,8 @@ export rec IdentityGraph(functions: Array[IR.Function], table: Types.TypeTable, 
 # A prospective independently prepared unit supplies verified function facts.
 # Definitions and requirements are indexed by that unit's local graph IDs.
 export rec LinkUnit(graph: IdentityGraph, effects: Array[bool], definitions: Array[bool], required: Array[bool])
+# A function-bearing unit and its static-literal metadata travel together.
+export rec StaticLinkUnit(functions: LinkUnit, literals: Literals.LiteralUnit)
 rec OriginPair(first: i64, second: i64)
 rec OriginSite(graph: i64, function: i64)
 rec OriginComparison(equal: bool, visited: Dict[string, bool])
@@ -332,3 +335,22 @@ export def reconcile_link(units: Array[LinkUnit]) -> string
 		if (required.get(name) or false) and (definitions.get(name) or 0) != 1
 			return "missing function definition across units"
 	return ""
+
+# Check one complete prospective static-literal link. The pool holds the
+# link-owned literal metadata; function bodies and supplied effects must have
+# already been verified. This does not inspect generated C or emit the pool.
+export def reconcile_static_link(units: Array[StaticLinkUnit], pool: Literals.LiteralUnit) -> string
+	var functions = Array[LinkUnit]()
+	for unit in units
+		functions .= append(unit.functions)
+	let function_error = reconcile_link(functions)
+	if function_error != ""
+		return function_error
+	var literals = Array[Literals.LiteralUnit]()
+	for unit in units
+		let error = Literals.verify_requirements(unit.functions.graph.functions, unit.functions.definitions, unit.literals)
+		if error != ""
+			return error
+		literals .= append(unit.literals)
+	literals .= append(pool)
+	return Literals.reconcile_link(literals)
