@@ -248,6 +248,47 @@ def main():
             previous, previous_header = current, header
         (sources / 'Main.sirius').write_text(MAIN, encoding='utf-8')
 
+        # A private first use of each storage family belongs to Right's unit.
+        # Snapshot reads check that helper placement preserves owned values.
+        previous = {}
+        for managed in (False, True):
+            module = right(20)
+            if managed:
+                module = '''export def value() -> i64
+\tvar words = ["saved"]
+\tlet snapshot = words
+\twords[!0] = "saved" + "!"
+\tvar values = [10, 20]
+\tlet old = values
+\tvalues[!0] = 20
+\tvar lookup = Dict[i64, Array[string]]().insert(1, snapshot)
+\tlookup = lookup.insert(2, words)
+\tprint(snapshot[!0])
+\treturn old[!1]
+'''
+            (sources / 'Right.sirius').write_text(module, encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 2)
+            _, _, clean_result, clean_header = build(clean, {}, 2)
+            expected = b'saved!\nsaved\nsaved\nsaved\n20\n' if managed else b'saved!\nsaved\nsaved\n20\n'
+            assert header == clean_header
+            assert result == clean_result == (0, expected, b'Sirius ARC audit: clean exit\n')
+            helpers = ('store_dict', 'store_array', 'array_index', 'store_managed_array',
+                       'managed_array_index', 'store_string')
+            for helper in helpers:
+                pattern = rb'^static inline (?:void|int64_t) ' + helper.encode() + rb'\('
+                assert not re.search(pattern, header, re.MULTILINE), helper
+                for name in ('entry', 'dispatch', 'literals', 'Left', 'Main', 'Right'):
+                    count = len(re.findall(pattern, current[name][2], re.MULTILINE))
+                    if name == 'Right':
+                        assert count == int(managed), (name, helper, count)
+                    elif helper != 'store_string':
+                        assert count == 0, (name, helper, count)
+            if previous:
+                assert header == previous_header
+                assert reused == {'entry', 'dispatch', 'literals', 'Left', 'Main'}, reused
+                print(f'PASS storage helper edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
+
         # Both scalar functions and the array type exist before the edit.
         # Only the map target in Right changes, so Left must remain reusable.
         previous = {}

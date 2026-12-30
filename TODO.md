@@ -102,6 +102,8 @@ formats, D32 package tooling and D33 native build/link contracts remain open.
   fallbacks. Map helpers depend on their target's prototype; nested rewraps
   depend on child conversions. Per-unit type roots include function slots and
   prototype signatures, with descriptor dependencies closed in layout order.
+  Storage and index helpers are selected conservatively by the resulting C
+  storage families; native C retains graph-wide access to them.
   Definitions remain separate so mutual recursion needs no definition ordering.
   Model the remaining shared and entry/dispatch resources explicitly.
 - [ ] **Place resources per translation unit.** Start from each owner's
@@ -113,13 +115,12 @@ formats, D32 package tooling and D33 native build/link contracts remain open.
   own dependency sets, except that native C retains graph-wide visibility.
   Preserve strict numerics and identical layouts across units while extending
   the model to the remaining shared facilities.
-- [ ] **Plan shared definitions.** Give entry, dispatch and literals their
-  own dependency sets. Define each dispatcher once per signature and
-  transfer pattern, share loan state and register each distinct literal
-  once. Keep `inline C` blocks once per module in graph order with foreign
-  wrappers and all declarations they can see. Preserve cross-module static
-  references and prototype checks until a native visibility contract is
-  agreed.
+- [x] **Plan shared definitions.** Entry, dispatch and literal units use
+  their own dependencies. Dispatcher definitions are shared per signature and
+  transfer pattern, loan state is shared, and each literal is registered once.
+  The entry unit keeps `inline C` blocks in graph order with foreign wrappers
+  and their graph-wide declarations, preserving cross-module static references
+  and prototype checks until a native visibility contract is agreed.
 - [ ] **Cache native objects.** [The split builder](tools/build_modules.py)
   records each unit, opened input files, preprocessed bytes, runtime inputs,
   target, toolchain and flags in a versioned object manifest and links only
@@ -137,9 +138,15 @@ formats, D32 package tooling and D33 native build/link contracts remain open.
   requirements. `literal_symbols` extracts requirements from assigned MIR
   bodies and checks literal bytes, identities, requirements and definitions.
   `function_symbols.reconcile_static_link` combines these checks for paired
-  units and a literal pool. It is not wired to persisted unit metadata or the
-  linker; add dispatch and build-option reconciliation as well. Check ABI
-  agreement and reject missing or duplicate definitions.
+  units and a literal pool. `reconcile_static_dispatch_link` additionally
+  checks MIR invocation requirements, signature/transfer variants, and loan
+  audit agreement. `reconcile_static_dispatch_targets` also checks each
+  dispatcher's declared cases against address-taken targets in assigned MIR,
+  reconciling its function graph and requiring target definitions. The emitter
+  derives its dispatcher definitions and cases from a shared in-memory plan
+  that can supply this check. Wire these checks to persisted metadata and the
+  linker; add remaining build-option
+  checks. Check ABI agreement and reject missing or duplicate definitions.
 - [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
   and [split dispatch](tests/test_split_dispatch.py) with import reordering,
   private type changes, first use of `f64`, changed signatures and callback

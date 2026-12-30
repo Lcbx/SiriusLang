@@ -97,6 +97,34 @@ def main():
                                               capture_output=True, timeout=90)
                         assert missing.returncode != 0 and b's_invoke_' in missing.stderr, missing
                         missing_dispatch_checked = True
+        # A missing switch case can still link; it must trap at invocation.
+        source = root / 'missing-case.sirius'
+        source.write_text('''def twice(x: i64) -> i64
+\treturn x * 2
+def plus(x: i64) -> i64
+\treturn x + 1
+def choose(flag: bool) -> Fn[i64, i64]
+\tif flag
+\t\treturn twice
+\treturn plus
+def main() -> i64
+\tlet f = choose(false)
+\tprint(f(7))
+\treturn 0
+''', encoding='utf-8')
+        run_command([compiler, '--split-dispatch', source, generated], capture_output=True, check=True, timeout=90)
+        build_and_run((), b'8\n')
+        code = dispatcher.read_text(encoding='utf-8')
+        damaged, removed = re.subn(r'^case UINT64_C\(\d+\): return sf1_\d+_\d+_\d+_\d+\([^\n]*\);\n',
+                                   '', code, flags=re.MULTILINE)
+        assert removed == 2, code
+        dispatcher.write_text(damaged, encoding='utf-8')
+        run_command([cc, *C_FLAGS, '-I', str(RUNTIME), '-I', str(ROOT / 'tools'), '-c', dispatcher, '-o', dispatch_obj],
+                    capture_output=True, check=True, timeout=90)
+        run_command([cc, body_obj, dispatch_obj, cache.runtime(()), *link_flags(cc), '-o', binary],
+                    capture_output=True, check=True, timeout=90)
+        result = run_command([binary], capture_output=True, timeout=30)
+        assert result.returncode != 0 and b'invalid function value' in result.stderr, result
         source = root / 'single.sirius'
         source.write_text(MANAGED_FUNCTIONS + MANAGED_BODY, encoding='utf-8')
         plain = ''
@@ -221,11 +249,18 @@ export def parity(n: i64) -> i64
 \treturn even(n)
 ''', encoding='utf-8')
         (root / 'NativeDecl.sirius').write_text(
-            'import Lib alias L\nexport extern C def native_identity(x: i64) -> i64\n', encoding='utf-8')
-        native_helper = 'static int64_t native_identity(int64_t x) { (void)&s_array_f64_fma; s_register_link_literals(); return x; }'
-        split_library = LIBRARY.replace('static int64_t native_identity(int64_t x) { s_register_link_literals(); return x; }', native_helper)
+            'import Lib alias L\ninline C """/* second native block */\n'
+            'static int64_t chain_native(int64_t x) { return native_identity(x) + 1; }"""\n'
+            'export extern C def native_identity(x: i64) -> i64\n'
+            'export extern C def chain_native(x: i64) -> i64\n', encoding='utf-8')
+        native_helper = ('static int64_t native_identity(int64_t x) { (void)&s_array_f64_fma; '
+                         '(void)&store_dict; (void)&store_array; (void)&array_index; '
+                         '(void)&store_managed_array; (void)&managed_array_index; (void)&store_string; '
+                         's_register_link_literals(); return x; }')
+        split_library = LIBRARY.replace('static int64_t native_identity(int64_t x) { s_register_link_literals(); return x; }',
+                                        '/* first native block */\n' + native_helper)
         (root / 'Lib.sirius').write_text(split_library + '\nexport def saved() -> string\n\treturn "saved"\n', encoding='utf-8')
-        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(M.parity(5))\n\tlet mapped = map_intrinsic(M.plus, [5.0])\n\tprint(mapped[!0])\n\tprint(N.native_identity(4))\n\tprint(L.saved())\n\treturn 0\n')
+        body = BODY.replace('\treturn 0\n', '\tprint(M.calculate())\n\tprint(M.parity(5))\n\tlet mapped = map_intrinsic(M.plus, [5.0])\n\tprint(mapped[!0])\n\tprint(N.native_identity(4))\n\tprint(N.chain_native(4))\n\tprint(L.saved())\n\treturn 0\n')
         (root / 'Main.sirius').write_text(
             'import Lib alias L\nimport Math alias M\nimport NativeDecl alias N\nimport Noise alias Q\n' + body,
             encoding='utf-8')
@@ -241,6 +276,24 @@ export def parity(n: i64) -> i64
             assert {owner for owner, _ in entries} == {'Lib', 'Main', 'Math', 'NativeDecl', 'Noise'}, entries
             module_sources = [Path(str(generated) + suffix) for _, suffix in entries]
             assert not re.search(r'\b(sf1_\d+_\d+_\d+_\d+)\(', shared.read_text(encoding='utf-8'))
+            entry_code = generated.read_text(encoding='utf-8')
+            for helper in ('store_dict', 'store_array', 'array_index', 'store_managed_array',
+                           'managed_array_index', 'store_string'):
+                assert entry_code.index(' ' + helper + '(') < entry_code.index('/* first native block */')
+                assert not re.search(r'^static inline [^\n]*\b' + helper + r'\(',
+                                     shared.read_text(encoding='utf-8'), re.MULTILINE)
+            assert entry_code.count('/* first native block */') == 1
+            assert entry_code.count('/* second native block */') == 1
+            assert entry_code.index('/* first native block */') < entry_code.index('/* second native block */')
+            for unit in (dispatcher, literals, *module_sources):
+                assert '/* first native block */' not in unit.read_text(encoding='utf-8')
+                assert '/* second native block */' not in unit.read_text(encoding='utf-8')
+            dispatch_code = dispatcher.read_text(encoding='utf-8')
+            prototype_pattern = r'^(?!return\b)[A-Za-z_]\w*\s+\*?\s*(sf1_\d+_\d+_\d+_\d+)\([^;\n]*\);$'
+            prototypes = re.findall(prototype_pattern, dispatch_code, re.MULTILINE)
+            dispatch_bodies = re.sub(prototype_pattern, '', dispatch_code, flags=re.MULTILINE)
+            calls = re.findall(r'\b(sf1_\d+_\d+_\d+_\d+)\(', dispatch_bodies)
+            assert len(prototypes) == len(set(prototypes)) and set(prototypes) == set(calls), (prototypes, calls)
             for owner, unit in zip((owner for owner, _ in entries), module_sources):
                 code = unit.read_text(encoding='utf-8')
                 definitions = re.findall(r'^static inline [^\n]*\bs_map_(sf1_\d+_\d+_\d+_\d+)\(', code, re.MULTILINE)
@@ -282,7 +335,7 @@ export def parity(n: i64) -> i64
             with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
                 result = run_command([binary], capture_output=True, timeout=30)
             assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
-                0, b'saved!\n3\nsaved\n2\n8\n0\n6\n4\nsaved\n', b''), result
+                0, b'saved!\n3\nsaved\n2\n8\n0\n6\n4\n5\nsaved\n', b''), result
             missing_literal = run_command([cc, *objects[:2], *objects[3:], cache.runtime(runtime_flags),
                                            *link_flags(cc), '-o', binary], capture_output=True, timeout=90)
             assert missing_literal.returncode != 0 and b's_ffi_register_link_literals' in missing_literal.stderr, missing_literal

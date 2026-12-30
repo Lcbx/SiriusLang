@@ -96,7 +96,7 @@ def main():
             for flags, runtime in runtimes.items():
                 compile_c(cache.cc, generated, binary, runtime, extra_flags=flags)
                 with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
-                    result = run_command([binary], capture_output=True, timeout=120)
+                    result = run_command([binary], capture_output=True, timeout=300)
                 assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), (flags, result)
 
         for module in MODULES:

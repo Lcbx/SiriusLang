@@ -15,6 +15,12 @@ export rec IdentityGraph(functions: Array[IR.Function], table: Types.TypeTable, 
 export rec LinkUnit(graph: IdentityGraph, effects: Array[bool], definitions: Array[bool], required: Array[bool])
 # A function-bearing unit and its static-literal metadata travel together.
 export rec StaticLinkUnit(functions: LinkUnit, literals: Literals.LiteralUnit)
+# Dispatch signatures use local function type IDs and exact ordered transfer
+# positions. The dispatcher owner supplies its own type table.
+export rec Dispatch(type: i64, positions: Array[i64], loan_audit: bool, definition: bool, required: bool)
+export rec DispatchUnit(table: Types.TypeTable, entries: Array[Dispatch])
+# Cases use the dispatcher function graph's local type and function IDs.
+export rec DispatchCase(type: i64, positions: Array[i64], target: i64)
 rec OriginPair(first: i64, second: i64)
 rec OriginSite(graph: i64, function: i64)
 rec OriginComparison(equal: bool, visited: Dict[string, bool])
@@ -283,6 +289,9 @@ def reconcile_link_uses(units: Array[LinkUnit], uses: Array[Link.BodyUses]) -> s
 			return names.error
 		identities .= append(Types.IdentityTable(graph.table, names.values))
 		graphs .= append(graph)
+	for use in uses
+		if use.error != ""
+			return use.error
 	let type_error = Types.reconcile_structural_fingerprints(identities)
 	if type_error != ""
 		return type_error
@@ -350,3 +359,173 @@ export def reconcile_static_link(units: Array[StaticLinkUnit], pool: Literals.Li
 		literals .= append(unit.literals)
 	literals .= append(pool)
 	return Literals.reconcile_link(literals)
+
+# Identity uses the full structural type, not a local ID or hash. Transfer
+# order matters because the emitter spells it into the generated C name.
+def dispatch_key(table: Types.TypeTable, type: i64, positions: Array[i64]) -> string
+	var key = Identity.field(Types.structural_identity(table, type))
+	for position in positions
+		key += ":" + str(position)
+	return key
+
+def valid_dispatch(table: Types.TypeTable, entry: Dispatch) -> bool
+	if not Types.is_function(table, entry.type) or (not entry.definition and not entry.required)
+		return false
+	let fields = table.entries[!entry.type].fields
+	var seen = Dict[i64, bool]()
+	for position in entry.positions
+		if position <= 0 or position > len(fields) or (seen.get(position) or false)
+			return false
+		if not Types.has_managed_children(table, fields[!position - 1].type)
+			return false
+		seen .= insert(position, true)
+	return true
+
+# Reconciles only dispatcher signatures and transfer variants. Completeness of
+# the address-taken target cases remains a separate link requirement.
+export def reconcile_dispatch_link(units: Array[DispatchUnit]) -> string
+	var identities = Array[Types.IdentityTable]()
+	for unit in units
+		if Types.verify_types(unit.table) != ""
+			return "invalid dispatch type table"
+		let names = Types.structural_fingerprints(unit.table)
+		if names.error != ""
+			return names.error
+		identities .= append(Types.IdentityTable(unit.table, names.values))
+	let type_error = Types.reconcile_structural_fingerprints(identities)
+	if type_error != ""
+		return type_error
+	var definitions = Dict[string, bool]()
+	var required = Dict[string, bool]()
+	var audits = Dict[string, bool]()
+	var names = Array[string]()
+	var seen = Dict[string, bool]()
+	for unit in units
+		var local = Dict[string, bool]()
+		for entry in unit.entries
+			if not valid_dispatch(unit.table, entry)
+				return "invalid dispatch link metadata"
+			let key = dispatch_key(unit.table, entry.type, entry.positions)
+			if local.get(key) or false
+				return "duplicate dispatch metadata in unit"
+			local .= insert(key, true)
+			if seen.get(key) or false
+				if (audits.get(key) or false) != entry.loan_audit
+					return "inconsistent dispatch audit ABI across units"
+			else
+				seen .= insert(key, true)
+				audits .= insert(key, entry.loan_audit)
+				names .= append(key)
+			if entry.definition
+				if definitions.get(key) or false
+					return "duplicate dispatch definition across units"
+				definitions .= insert(key, true)
+			if entry.required
+				required .= insert(key, true)
+	for key in names
+		if (required.get(key) or false) and not (definitions.get(key) or false)
+			return "missing dispatch definition across units"
+	return ""
+
+# Verify assigned MIR invokes against supplied requirements, then reconcile the
+# prospective dispatcher owner. All bodies and supplied effects are verified
+# before this call, as with reconcile_static_link.
+export def reconcile_static_dispatch_link(units: Array[StaticLinkUnit], pool: Literals.LiteralUnit, metadata: Array[Array[Dispatch]], dispatcher: DispatchUnit, loan_audit: bool) -> string
+	if len(units) != len(metadata)
+		return "invalid dispatch unit metadata"
+	let error = reconcile_static_link(units, pool)
+	if error != ""
+		return error
+	var dispatch_units = Array[DispatchUnit]()
+	for id in 0..len(units)
+		let functions = units[!id].functions
+		let table = functions.graph.table
+		let entries = metadata[!id]
+		var required = Dict[string, bool]()
+		for entry in entries
+			if not valid_dispatch(table, entry) or entry.loan_audit != loan_audit
+				return "invalid dispatch link metadata"
+			if entry.required
+				required .= insert(dispatch_key(table, entry.type, entry.positions), true)
+		let uses = Link.collect(functions.graph.functions, functions.definitions)
+		if uses.error != ""
+			return uses.error
+		for invoke in uses.invokes
+			let entry = Dispatch(invoke.type, invoke.positions, loan_audit, false, true)
+			if not valid_dispatch(table, entry) or not (required.get(dispatch_key(table, entry.type, entry.positions)) or false)
+				return "missing dispatch requirement metadata"
+		dispatch_units .= append(DispatchUnit(table, entries))
+	for entry in dispatcher.entries
+		if entry.loan_audit != loan_audit
+			return "inconsistent dispatch audit ABI across units"
+	dispatch_units .= append(dispatcher)
+	return reconcile_dispatch_link(dispatch_units)
+
+def dispatch_target_signature(graph: IdentityGraph, type: i64, target: i64) -> bool
+	if not Types.is_function(graph.table, type) or not Types.in_bounds(target, len(graph.functions))
+		return false
+	let descriptor = graph.table.entries[!type]
+	let function = graph.functions[!target]
+	if descriptor.payload != function.result or len(descriptor.fields) != len(function.parameters)
+		return false
+	for position in 0..len(function.parameters)
+		if descriptor.fields[!position].type != function.parameters[!position]
+			return false
+	return true
+
+# Check case metadata for a single dispatcher owner against all assigned MIR
+# bodies. Owner functions are declarations, not additional definitions; their
+# required flags include every case target. Bodies and effects are verified.
+export def reconcile_static_dispatch_targets(units: Array[StaticLinkUnit], pool: Literals.LiteralUnit, metadata: Array[Array[Dispatch]], dispatcher: DispatchUnit, owner: LinkUnit, cases: Array[DispatchCase], loan_audit: bool) -> string
+	let error = reconcile_static_dispatch_link(units, pool, metadata, dispatcher, loan_audit)
+	if error != ""
+		return error
+	var functions = Array[LinkUnit]()
+	for unit in units
+		functions .= append(unit.functions)
+	for entries in metadata
+		for entry in entries
+			if entry.definition
+				return "dispatch definition outside dispatcher owner"
+	for definition in owner.definitions
+		if definition
+			return "dispatcher graph contains function definitions"
+	functions .= append(owner)
+	let function_error = reconcile_link(functions)
+	if function_error != ""
+		return function_error
+	let owner_names = Types.structural_fingerprints(owner.graph.table)
+	let dispatcher_names = Types.structural_fingerprints(dispatcher.table)
+	let type_error = Types.reconcile_structural_fingerprints([Types.IdentityTable(owner.graph.table, owner_names.values), Types.IdentityTable(dispatcher.table, dispatcher_names.values)])
+	if type_error != ""
+		return type_error
+	var definitions = Dict[string, bool]()
+	for entry in dispatcher.entries
+		if entry.definition
+			definitions .= insert(dispatch_key(dispatcher.table, entry.type, entry.positions), true)
+	var present = Dict[string, bool]()
+	for case in cases
+		let entry = Dispatch(case.type, case.positions, loan_audit, true, false)
+		if not valid_dispatch(owner.graph.table, entry) or not dispatch_target_signature(owner.graph, case.type, case.target)
+			return "invalid dispatcher case metadata"
+		let variant = dispatch_key(owner.graph.table, case.type, case.positions)
+		if not (definitions.get(variant) or false) or not owner.required[!case.target]
+			return "invalid dispatcher case metadata"
+		let key = Identity.field(variant) + Identity.field(owner.graph.symbols[!case.target])
+		if present.get(key) or false
+			return "duplicate dispatcher case metadata"
+		present .= insert(key, true)
+	for unit in units
+		let graph = unit.functions.graph
+		let uses = Link.collect(graph.functions, unit.functions.definitions)
+		for value in uses.values
+			if not dispatch_target_signature(graph, value.type, value.target)
+				return "invalid function reference metadata"
+			let signature = Types.structural_identity(graph.table, value.type)
+			for entry in dispatcher.entries
+				if entry.definition and Types.structural_identity(dispatcher.table, entry.type) == signature
+					let variant = dispatch_key(dispatcher.table, entry.type, entry.positions)
+					let key = Identity.field(variant) + Identity.field(graph.symbols[!value.target])
+					if not (present.get(key) or false)
+						return "missing dispatcher target case"
+	return ""

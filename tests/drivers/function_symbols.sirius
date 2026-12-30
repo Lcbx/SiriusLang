@@ -97,6 +97,164 @@ def literal_requirement_checks() -> i64
 		return 79
 	return 0
 
+def dispatch_link_checks() -> i64
+	let first = Types.intern_function(Types.runtime_types(), [Types.TYPE_STRING], Types.TYPE_STRING)
+	let extra = Types.intern_optional(Types.runtime_types(), Types.TYPE_BOOL)
+	let second = Types.intern_function(extra.table, [Types.TYPE_STRING], Types.TYPE_STRING)
+	if first.id == second.id
+		return 91
+	let ref = Symbols.Dispatch(first.id, [], false, false, true)
+	let take = Symbols.Dispatch(first.id, [1], false, false, true)
+	let owner = Symbols.Dispatch(second.id, [], false, true, false)
+	let take_owner = Symbols.Dispatch(second.id, [1], false, true, false)
+	let consumer = Symbols.DispatchUnit(first.table, [ref, take])
+	let definitions = Symbols.DispatchUnit(second.table, [owner, take_owner])
+	if Symbols.reconcile_dispatch_link([consumer, definitions]) != ""
+		return 92
+	if Symbols.reconcile_dispatch_link([consumer, Symbols.DispatchUnit(second.table, [owner])]) != "missing dispatch definition across units"
+		return 93
+	if Symbols.reconcile_dispatch_link([consumer, definitions, definitions]) != "duplicate dispatch definition across units"
+		return 94
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(first.table, [ref, ref])]) != "duplicate dispatch metadata in unit"
+		return 95
+	let audit = Symbols.Dispatch(second.id, [], true, true, false)
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(first.table, [ref]), Symbols.DispatchUnit(second.table, [audit])]) != "inconsistent dispatch audit ABI across units"
+		return 96
+	let bad = Symbols.Dispatch(first.id, [0], false, false, true)
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(first.table, [bad])]) != "invalid dispatch link metadata"
+		return 97
+	let repeated = Symbols.Dispatch(first.id, [1, 1], false, false, true)
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(first.table, [repeated])]) != "invalid dispatch link metadata"
+		return 101
+	let scalar_fn = Types.intern_function(first.table, [Types.TYPE_I64], Types.TYPE_STRING)
+	let scalar_take = Symbols.Dispatch(scalar_fn.id, [1], false, false, true)
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(scalar_fn.table, [scalar_take])]) != "invalid dispatch link metadata"
+		return 102
+	let trivial_fn = Types.intern_function(extra.table, [extra.id], Types.TYPE_BOOL)
+	let trivial_take = Symbols.Dispatch(trivial_fn.id, [1], false, false, true)
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(trivial_fn.table, [trivial_take])]) != "invalid dispatch link metadata"
+		return 108
+	let pair = Types.intern_function(first.table, [Types.TYPE_STRING, Types.TYPE_STRING], Types.TYPE_STRING)
+	let forward = Symbols.Dispatch(pair.id, [1, 2], false, false, true)
+	let reverse = Symbols.Dispatch(pair.id, [2, 1], false, true, false)
+	if Symbols.reconcile_dispatch_link([Symbols.DispatchUnit(pair.table, [forward, reverse])]) != "missing dispatch definition across units"
+		return 106
+	var caller = declaration("A", "invoke")
+	caller.parameters = [first.id, Types.TYPE_STRING]
+	caller.result = Types.TYPE_STRING
+	caller.types = [first.id, Types.TYPE_STRING, Types.TYPE_STRING]
+	caller.body = IR.plain_program([IR.Invoke(2, [0, 1], IR.NoTransfer()), IR.Invoke(2, [0, 1], IR.TransferPositions([1])), IR.Return(2)], 3, "", 1)
+	let identity = graph([caller], first.table)
+	let functions = Symbols.LinkUnit(identity, [false], [true], [false])
+	let unit = Symbols.StaticLinkUnit(functions, Literals.LiteralUnit([]))
+	let pool = Literals.LiteralUnit([])
+	if Symbols.reconcile_static_dispatch_link([unit], pool, [[ref, take]], definitions, false) != ""
+		return 98
+	if Symbols.reconcile_static_dispatch_link([unit], pool, [[ref]], definitions, false) != "missing dispatch requirement metadata"
+		return 99
+	if Symbols.reconcile_static_dispatch_link([unit], pool, [], definitions, false) != "invalid dispatch unit metadata"
+		return 100
+	let audit_ref = Symbols.Dispatch(first.id, [], true, false, true)
+	let audit_take = Symbols.Dispatch(first.id, [1], true, false, true)
+	let audit_owner = Symbols.Dispatch(second.id, [], true, true, false)
+	let audit_take_owner = Symbols.Dispatch(second.id, [1], true, true, false)
+	let audited = Symbols.DispatchUnit(second.table, [audit_owner, audit_take_owner])
+	if Symbols.reconcile_static_dispatch_link([unit], pool, [[audit_ref, audit_take]], audited, true) != ""
+		return 103
+	if Symbols.reconcile_static_dispatch_link([unit], pool, [[audit_ref, audit_take]], definitions, true) != "inconsistent dispatch audit ABI across units"
+		return 104
+	let unassigned = Symbols.StaticLinkUnit(Symbols.LinkUnit(identity, [false], [false], [false]), Literals.LiteralUnit([]))
+	if Symbols.reconcile_static_dispatch_link([unassigned], pool, [[]], Symbols.DispatchUnit(second.table, []), false) != ""
+		return 105
+	caller.body = IR.plain_program([IR.Invoke(2, [], IR.NoTransfer())], 3, "", 1)
+	let invalid_graph = graph([caller], first.table)
+	let invalid = Symbols.LinkUnit(invalid_graph, [false], [true], [false])
+	if Symbols.reconcile_link([invalid]) != "invalid dispatch invocation metadata"
+		return 107
+	return 0
+
+def dispatch_target_checks() -> i64
+	let first = Types.intern_function(Types.runtime_types(), [Types.TYPE_STRING], Types.TYPE_STRING)
+	let extra = Types.intern_optional(Types.runtime_types(), Types.TYPE_BOOL)
+	let second = Types.intern_function(extra.table, [Types.TYPE_STRING], Types.TYPE_STRING)
+	var a = declaration("A", "a")
+	a.parameters = [Types.TYPE_STRING]
+	a.result = Types.TYPE_STRING
+	a.types = [Types.TYPE_STRING]
+	var b = a
+	b.identity = IR.DeclarationIdentity("b", false, [])
+	b.name = "b"
+	var caller = declaration("A", "caller")
+	caller.types = [first.id, Types.TYPE_STRING]
+	caller.body = IR.plain_program([IR.FunctionRef(0, 1), IR.FunctionRef(0, 2), IR.Invoke(1, [0, 1], IR.NoTransfer()), IR.Invoke(1, [0, 1], IR.TransferPositions([1])), IR.Return(1)], 2, "", 1)
+	let body_graph = graph([caller, a, b], first.table)
+	let body = Symbols.LinkUnit(body_graph, [false, false, false], [true, true, true], [false, true, true])
+	let units = [Symbols.StaticLinkUnit(body, Literals.LiteralUnit([]))]
+	let pool = Literals.LiteralUnit([])
+	let refs = [Symbols.Dispatch(first.id, [], false, false, true), Symbols.Dispatch(first.id, [1], false, false, true)]
+	let dispatcher = Symbols.DispatchUnit(second.table, [Symbols.Dispatch(second.id, [], false, true, false), Symbols.Dispatch(second.id, [1], false, true, false)])
+	let owner_graph = graph([declaration("Noise", "unused"), b, a], second.table)
+	let owner = Symbols.LinkUnit(owner_graph, [false, false, false], [false, false, false], [false, true, true])
+	let a_ref = Symbols.DispatchCase(second.id, [], 2)
+	let b_ref = Symbols.DispatchCase(second.id, [], 1)
+	let a_take = Symbols.DispatchCase(second.id, [1], 2)
+	let b_take = Symbols.DispatchCase(second.id, [1], 1)
+	let cases = [a_ref, b_ref, a_take, b_take]
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, owner, cases, false) != ""
+		return 110
+	# The emitter and reconciliation consume the same case plan. Duplicate
+	# references and calls must not duplicate definitions or switch cases.
+	var repeated_caller = caller
+	repeated_caller.body = IR.plain_program([IR.FunctionRef(0, 1), IR.FunctionRef(0, 2), IR.FunctionRef(0, 1), IR.Invoke(1, [0, 1], IR.NoTransfer()), IR.Invoke(1, [0, 1], IR.NoTransfer()), IR.Invoke(1, [0, 1], IR.TransferPositions([1])), IR.Return(1)], 2, "", 1)
+	let planned = Emit.dispatch_plan(IR.plain_module([repeated_caller, a, b], 0, first.table, "", 1), false)
+	if planned.error != "" or len(planned.definitions) != 2 or len(planned.cases) != 4
+		return 122
+	let planned_owner = Symbols.LinkUnit(body_graph, [false, false, false], [false, false, false], [false, true, true])
+	let planned_dispatcher = Symbols.DispatchUnit(first.table, planned.definitions)
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], planned_dispatcher, planned_owner, planned.cases, false) != ""
+		return 123
+	var incomplete = planned.cases
+	incomplete = [incomplete[!0], incomplete[!1], incomplete[!2]]
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], planned_dispatcher, planned_owner, incomplete, false) != "missing dispatcher target case"
+		return 124
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, owner, [a_ref, b_ref, a_take], false) != "missing dispatcher target case"
+		return 111
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, owner, [a_ref, b_ref, a_take, b_take, a_ref], false) != "duplicate dispatcher case metadata"
+		return 112
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, owner, [Symbols.DispatchCase(second.id, [], 0)], false) != "invalid dispatcher case metadata"
+		return 113
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, owner, [Symbols.DispatchCase(second.id, [0], 1)], false) != "invalid dispatcher case metadata"
+		return 119
+	let absent = Symbols.StaticLinkUnit(Symbols.LinkUnit(body_graph, [false, false, false], [true, true, false], [false, true, true]), Literals.LiteralUnit([]))
+	if Symbols.reconcile_static_dispatch_targets([absent], pool, [refs], dispatcher, owner, cases, false) != "missing function definition across units"
+		return 120
+	let audit_refs = [Symbols.Dispatch(first.id, [], true, false, true), Symbols.Dispatch(first.id, [1], true, false, true)]
+	let audit_dispatcher = Symbols.DispatchUnit(second.table, [Symbols.Dispatch(second.id, [], true, true, false), Symbols.Dispatch(second.id, [1], true, true, false)])
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [audit_refs], audit_dispatcher, owner, cases, true) != ""
+		return 121
+	var forged = owner
+	forged.graph.handles[!1] = forged.graph.handles[!1] + 1
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, forged, cases, false) == ""
+		return 114
+	var wrong = b
+	wrong.result = Types.TYPE_I64
+	forged = owner
+	forged.graph = graph([declaration("Noise", "unused"), wrong, a], second.table)
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, forged, cases, false) != "inconsistent function ABI or effects across units"
+		return 115
+	forged = owner
+	forged.required[!1] = false
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, forged, cases, false) != "invalid dispatcher case metadata"
+		return 116
+	forged = owner
+	forged.definitions[!1] = true
+	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, forged, cases, false) != "dispatcher graph contains function definitions"
+		return 117
+	let unassigned = Symbols.StaticLinkUnit(Symbols.LinkUnit(body_graph, [false, false, false], [false, true, true], [false, false, false]), Literals.LiteralUnit([]))
+	if Symbols.reconcile_static_dispatch_targets([unassigned], pool, [[]], dispatcher, owner, [], false) != ""
+		return 118
+	return 0
+
 def static_link_checks() -> i64
 	var first = declaration("A", "first")
 	first.body = IR.plain_program([IR.StringConstant(0, "a\0b"), IR.StringConstant(0, ""), IR.Return(0)], 1, "", 1)
@@ -282,6 +440,12 @@ def cross_graph_checks() -> i64
 	return 0
 
 def main() -> i64
+	let targets = dispatch_target_checks()
+	if targets != 0
+		return targets
+	let dispatch = dispatch_link_checks()
+	if dispatch != 0
+		return dispatch
 	let literals = literal_link_checks()
 	if literals != 0
 		return literals
