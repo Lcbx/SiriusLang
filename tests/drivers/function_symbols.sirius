@@ -18,6 +18,72 @@ def force_symbol(first: Symbols.IdentityGraph, first_id: i64, second: Symbols.Id
 	result.handles[!second_id] = first.handles[!first_id]
 	return result
 
+def link_checks() -> i64
+	let table = Types.runtime_types()
+	let function = declaration("A", "work")
+	let identity = graph([function], table)
+	let defining = Symbols.LinkUnit(identity, [false], [true], [false])
+	let using = Symbols.LinkUnit(identity, [false], [false], [true])
+	if Symbols.reconcile_link([defining, using]) != ""
+		return 41
+	if Symbols.reconcile_link([using]) != "missing function definition across units"
+		return 42
+	if Symbols.reconcile_link([defining, defining]) != "duplicate function definition across units"
+		return 43
+	let impure = Symbols.LinkUnit(identity, [true], [false], [true])
+	if Symbols.reconcile_link([defining, impure]) != "inconsistent function ABI or effects across units"
+		return 44
+	var changed = function
+	changed.result = Types.TYPE_BOOL
+	let different_result = Symbols.LinkUnit(graph([changed], table), [false], [false], [true])
+	if Symbols.reconcile_link([defining, different_result]) != "inconsistent function ABI or effects across units"
+		return 45
+	var owned = function
+	owned.parameters = [Types.TYPE_STRING]
+	owned.types = [Types.TYPE_STRING]
+	var borrowed = owned
+	borrowed.borrows = [0]
+	let owner_unit = Symbols.LinkUnit(graph([owned], table), [false], [true], [false])
+	let borrow_unit = Symbols.LinkUnit(graph([borrowed], table), [false], [false], [true])
+	if Symbols.reconcile_link([owner_unit, borrow_unit]) != "inconsistent function ABI or effects across units"
+		return 46
+	let first_array = Types.intern_array(table, Types.TYPE_BOOL)
+	let extra = Types.intern_optional(table, Types.TYPE_BOOL)
+	let second_array = Types.intern_array(extra.table, Types.TYPE_BOOL)
+	var left = function
+	left.parameters = [first_array.id]
+	left.types = [first_array.id]
+	var right = function
+	right.parameters = [second_array.id]
+	right.types = [second_array.id]
+	let first = Symbols.LinkUnit(graph([left], first_array.table), [false], [true], [false])
+	let second = Symbols.LinkUnit(graph([right], second_array.table), [false], [false], [true])
+	if Symbols.reconcile_link([first, second]) != ""
+		return 47
+	var forged = identity
+	forged.symbols[!0] = "forged"
+	if Symbols.reconcile_link([Symbols.LinkUnit(forged, [false], [true], [false])]) != "invalid link identity candidates"
+		return 48
+	if Symbols.reconcile_link([Symbols.LinkUnit(identity, [], [true], [false])]) != "invalid link metadata"
+		return 49
+	var caller = declaration("B", "caller")
+	caller.body = IR.plain_program([IR.Call(0, 1, [], IR.NoTransfer()), IR.Return(0)], 1, "", 1)
+	let linked = graph([caller, function], table)
+	let caller_unit = Symbols.LinkUnit(linked, [false, false], [true, false], [false, true])
+	let callee_unit = Symbols.LinkUnit(linked, [false, false], [false, true], [false, false])
+	if Symbols.reconcile_link([caller_unit, callee_unit]) != ""
+		return 50
+	let incomplete = Symbols.LinkUnit(linked, [false, false], [true, false], [false, false])
+	if Symbols.reconcile_link([incomplete, callee_unit]) != "missing link dependency metadata"
+		return 51
+	if Symbols.reconcile_link([caller_unit]) != "missing function definition across units"
+		return 52
+	caller.body = IR.plain_program([IR.Call(0, -1, [], IR.NoTransfer()), IR.Return(0)], 1, "", 1)
+	let invalid = graph([caller, function], table)
+	if Symbols.reconcile_link([Symbols.LinkUnit(invalid, [false, false], [true, true], [false, true])]) != "missing link dependency metadata"
+		return 53
+	return 0
+
 def cross_graph_checks() -> i64
 	# Structurally equal specialization arguments have different local IDs.
 	let first_array = Types.intern_array(Types.runtime_types(), Types.TYPE_BOOL)
@@ -98,6 +164,9 @@ def cross_graph_checks() -> i64
 	return 0
 
 def main() -> i64
+	let link = link_checks()
+	if link != 0
+		return link
 	let cross = cross_graph_checks()
 	if cross != 0
 		return cross

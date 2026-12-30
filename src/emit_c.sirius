@@ -16,7 +16,14 @@ let OCTAL_ESCAPE_WIDTH = 4
 export rec Result(code: string, error: string, line: i64)
 export rec ModuleBody(owner: string, code: string)
 export rec Emission(code: string, header: string, dispatch: string, error: string, line: i64, modules: Array[ModuleBody], literals: string)
-rec ModuleChunks(owner: string, parts: Array[string], literals: Dict[string, bool], maps: Array[i64], intrinsics: Array[Types.IntrinsicKind])
+rec PrototypeResource(target: i64)
+rec LiteralResource(name: string)
+rec MapResource(target: i64)
+rec IntrinsicResource(kind: Types.IntrinsicKind)
+rec RewrapResource(source: i64, target: i64)
+rec DispatchResource(type: i64, positions: Array[i64], audit: bool)
+let EmissionResource = PrototypeResource | LiteralResource | MapResource | IntrinsicResource | RewrapResource | DispatchResource
+rec ModuleChunks(owner: string, parts: Array[string], seen: Dict[string, bool], types: Array[i64])
 
 # C representation families are backend policy, not logical type identity.
 # Bool uses a bool value in aggregates and parameters but a word in MIR slots.
@@ -216,7 +223,7 @@ def storage_group(table: Types.TypeTable, type: i64) -> i64
 		CWord | CBoolean
 			return SLOT_SCALAR
 
-def storage_prefix(table: Types.TypeTable, group: i64) -> string
+def storage_prefix(type_names: Array[string], table: Types.TypeTable, group: i64, stable: bool) -> string
 	if group == SLOT_SCALAR
 		return "v"
 	if group == SLOT_AGGREGATE_BASE + Types.TYPE_F64
@@ -230,11 +237,39 @@ def storage_prefix(table: Types.TypeTable, group: i64) -> string
 	if group == SLOT_STRING
 		return "s"
 	let type = group - SLOT_AGGREGATE_BASE
+	var name = str(type)
+	if stable
+		name = type_names[!type]
 	if Types.is_record_storage(table, type)
-		return f"r${type}"
+		return f"r${name}"
 	if Types.is_union(table, type)
-		return f"u${type}"
-	return f"o${type}"
+		return f"u${name}"
+	return f"o${name}"
+
+# Only materialized storage groups participate. Sorting aggregate groups by
+# canonical identity makes declaration, cleanup and audit order independent
+# of unrelated descriptors interned elsewhere in the graph.
+def used_storage_groups(type_names: Array[string], table: Types.TypeTable, counts: Array[i64], stable: bool) -> Array[i64]
+	var groups = Array[i64]()
+	for group in 0..SLOT_AGGREGATE_BASE
+		if counts[!group] != 0
+			groups .= append(group)
+	let base = len(groups)
+	for type in 0..len(table.entries)
+		let group = SLOT_AGGREGATE_BASE + type
+		if counts[!group] == 0
+			continue
+		groups .= append(group)
+		if stable
+			var position = len(groups) - 1
+			while position > base
+				let previous = groups[!position - 1] - SLOT_AGGREGATE_BASE
+				if type_names[!previous] < type_names[!type]
+					break
+				groups[!position] = groups[!position - 1]
+				position -= 1
+			groups[!position] = group
+	return groups
 
 # First-fit interval coloring within each compatible C storage class.
 # Buckets order logical IDs by their first point (ties retain logical order).
@@ -258,7 +293,7 @@ def materialized_slot(function: IR.Function, slot: i64, intervals: Array[Layout.
 		return intervals[!slot] != Layout.SlotInterval(0, 0)
 	return true
 
-def slot_layout(type_names: Array[string], function: IR.Function, table: Types.TypeTable, intervals: Array[Layout.SlotInterval], reuse: bool, plan: Verify.CleanupPlan, sparse: bool) -> SlotLayout
+def slot_layout(type_names: Array[string], function: IR.Function, table: Types.TypeTable, intervals: Array[Layout.SlotInterval], reuse: bool, plan: Verify.CleanupPlan, sparse: bool, stable: bool) -> SlotLayout
 	let owning_groups = SLOT_AGGREGATE_BASE + len(table.entries)
 	var counts = Array[i64]()
 	for i in 0..owning_groups
@@ -345,7 +380,7 @@ def slot_layout(type_names: Array[string], function: IR.Function, table: Types.T
 				if index == counts[!group]
 					declarations .= append(c_type(type_names, type, table) + name + f"; (void)&${name};\n")
 		if group < owning_groups
-			names[!slot] = storage_prefix(table, group) + f"[${index}]"
+			names[!slot] = storage_prefix(type_names, table, group, stable) + f"[${index}]"
 		if index == counts[!group]
 			counts[!group] += 1
 	# Check the mapping independently of the color search. Replaying ordered
@@ -389,11 +424,9 @@ def slot_layout(type_names: Array[string], function: IR.Function, table: Types.T
 			let group = slot_group(function, table, slot, owning_groups)
 			if not IR.contains_slot(zero_groups, group)
 				zero_groups .= append(group)
-	for group in 0..owning_groups
+	for group in used_storage_groups(type_names, table, counts, stable)
 		let count = counts[!group]
-		if count == 0
-			continue
-		let prefix = storage_prefix(table, group)
+		let prefix = storage_prefix(type_names, table, group, stable)
 		var c = "uint64_t "
 		if group == SLOT_DICT
 			c = "S_Dict *"
@@ -414,16 +447,16 @@ def slot_layout(type_names: Array[string], function: IR.Function, table: Types.T
 
 # Conservative emission maps ReturnTake's verified full logical list to all
 # physical owning cells, including zero cells and the reset result cell.
-def exit_cleanup(type_names: Array[string], table: Types.TypeTable, counts: Array[i64]) -> string
+def exit_cleanup(type_names: Array[string], table: Types.TypeTable, counts: Array[i64], stable: bool) -> string
 	var cleanup = Array[string]()
 	# The upper half of a reused layout contains only non-owning cells.
-	for group in 1..SLOT_AGGREGATE_BASE + len(table.entries)
+	for group in used_storage_groups(type_names, table, counts, stable)
+		if group == SLOT_SCALAR
+			continue
 		if group == SLOT_AGGREGATE_BASE + Types.TYPE_F64
 			continue
 		let count = counts[!group]
-		if count == 0
-			continue
-		let item = storage_prefix(table, group) + "[i]"
+		let item = storage_prefix(type_names, table, group, stable) + "[i]"
 		var drop = ""
 		if group == SLOT_DICT
 			drop = f"s_dict_release(${item})"
@@ -626,13 +659,13 @@ def audit_scanner(type_names: Array[string], table: Types.TypeTable, type: i64) 
 # pointer groups share a C type even when their logical descriptors differ.
 # Sparse normal builds keep their original initialization behavior. Root
 # audit mode initializes the otherwise unwritten managed cells to empty.
-def audit_frame_setup(type_names: Array[string], function: IR.Function, table: Types.TypeTable, layout: SlotLayout, sparse: bool) -> string
+def audit_frame_setup(type_names: Array[string], function: IR.Function, table: Types.TypeTable, layout: SlotLayout, sparse: bool, stable: bool) -> string
 	var ranges = Array[string]()
 	var zeros = Array[string]()
-	for group in 1..SLOT_AGGREGATE_BASE + len(table.entries)
-		let count = layout.counts[!group]
-		if count == 0
+	for group in used_storage_groups(type_names, table, layout.counts, stable)
+		if group == SLOT_SCALAR
 			continue
+		let count = layout.counts[!group]
 		var type = group - SLOT_AGGREGATE_BASE
 		if group < SLOT_AGGREGATE_BASE
 			for candidate in function.types
@@ -641,7 +674,7 @@ def audit_frame_setup(type_names: Array[string], function: IR.Function, table: T
 					break
 		if not Types.has_managed_children(table, type)
 			continue
-		let prefix = storage_prefix(table, group)
+		let prefix = storage_prefix(type_names, table, group, stable)
 		let size = str(count)
 		ranges .= append(f"{&${prefix}, ${size}, sizeof(${prefix}[0]), " + audit_scanner(type_names, table, type) + "}")
 		if sparse
@@ -690,9 +723,9 @@ def audit_dict_registration(type_names: Array[string], table: Types.TypeTable, k
 
 # Composite layout definitions are emitted in descriptor order: a record may
 # contain an optional and an optional may contain an earlier record.
-def value_definitions(type_names: Array[string], table: Types.TypeTable, floating_types: Array[bool]) -> string
+def value_definitions(type_names: Array[string], table: Types.TypeTable, floating_types: Array[bool], order: Array[i64]) -> string
 	var parts = Array[string]()
-	for type in 0..len(table.entries)
+	for type in order
 		if not Types.runtime_type(table, type)
 			continue
 		if Types.is_record_storage(table, type)
@@ -719,9 +752,9 @@ def array_item_abi(type_names: Array[string], table: Types.TypeTable, layout: CA
 	return "sizeof(" + c_type(type_names, layout.element, table) + "), " + array_callbacks(type_names, layout)
 
 # Generic arrays need a get helper per distinct element descriptor.
-def array_item_helpers(type_names: Array[string], table: Types.TypeTable) -> string
+def array_item_helpers(type_names: Array[string], table: Types.TypeTable, order: Array[i64]) -> string
 	var parts = Array[string]()
-	for type in 0..len(table.entries)
+	for type in order
 		if not managed_array(table, type) or not Types.runtime_type(table, type)
 			continue
 		let layout = array_layout(table, type)
@@ -734,9 +767,9 @@ def array_item_helpers(type_names: Array[string], table: Types.TypeTable) -> str
 		parts .= append(f"static inline ${c} array_get_${name}(const S_Array *a, int64_t i) { " + ordinary_cell_read_body(type_names, table, layout, "a", "i") + " }\n")
 	return "".join(parts)
 
-def dict_item_helpers(type_names: Array[string], table: Types.TypeTable) -> string
+def dict_item_helpers(type_names: Array[string], table: Types.TypeTable, order: Array[i64]) -> string
 	var parts = Array[string]()
-	for type in 0..len(table.entries)
+	for type in order
 		if not Types.is_dict(table, type) or not Types.runtime_type(table, type)
 			continue
 		let key = Types.dict_key(table, type)
@@ -749,6 +782,63 @@ def dict_item_helpers(type_names: Array[string], table: Types.TypeTable) -> stri
 			parts .= append(f"static inline void dict_copy_value_${type_names[!type]}(void *dst, const void *src) { *(${c}*)dst = " + retain_value(type_names, table, value, f"*(${c}const *)src") + "; }\n")
 			parts .= append(f"static inline void dict_drop_value_${type_names[!type]}(void *src) { " + release_value(type_names, table, value, f"*(${c}const *)src") + "; }\n")
 	return "".join(parts)
+
+# Descriptor children precede their parents. Walk backwards so each selected
+# parent's layout, equality, ownership and scanner dependencies are selected.
+def selected_type_closure(table: Types.TypeTable, roots: Array[i64]) -> Array[bool]
+	var selected = Array[bool]()
+	for type in table.entries
+		selected .= append(false)
+	for type in roots
+		if type >= 0
+			selected[!type] = true
+	for offset in 0..len(table.entries)
+		let type = len(table.entries) - 1 - offset
+		if not selected[!type]
+			continue
+		let descriptor = table.entries[!type]
+		if descriptor.payload >= 0
+			selected[!descriptor.payload] = true
+		if descriptor.key >= 0
+			selected[!descriptor.key] = true
+		for field in descriptor.fields
+			if field.type >= 0
+				selected[!field.type] = true
+	return selected
+
+# Order independent layouts by structural identity while keeping each child
+# before its parent. Graph-wide emission retains its original descriptor order.
+def selected_type_order(type_names: Array[string], table: Types.TypeTable, selected: Array[bool]) -> Array[i64]
+	var ranks = Array[i64]()
+	var order = Array[i64]()
+	for type in 0..len(table.entries)
+		let descriptor = table.entries[!type]
+		var rank = 0
+		if descriptor.payload >= 0
+			rank = ranks[!descriptor.payload] + 1
+		if descriptor.key >= 0 and ranks[!descriptor.key] + 1 > rank
+			rank = ranks[!descriptor.key] + 1
+		for field in descriptor.fields
+			if field.type >= 0 and ranks[!field.type] + 1 > rank
+				rank = ranks[!field.type] + 1
+		ranks .= append(rank)
+		if len(selected) != 0 and not selected[!type]
+			continue
+		order .= append(type)
+		if len(selected) != 0
+			var position = len(order) - 1
+			while position > 0
+				let previous = order[!position - 1]
+				if ranks[!previous] < rank or (ranks[!previous] == rank and type_names[!previous] < type_names[!type])
+					break
+				order[!position] = previous
+				position -= 1
+			order[!position] = type
+	return order
+
+def selected_type_definitions(type_names: Array[string], table: Types.TypeTable, floating_types: Array[bool], selected: Array[bool]) -> string
+	let order = selected_type_order(type_names, table, selected)
+	return value_definitions(type_names, table, floating_types, order) + dict_item_helpers(type_names, table, order) + array_item_helpers(type_names, table, order)
 
 # Rewrapping an existing aggregate changes its element representation. Each
 # generated helper returns an owned value; array/dict append copies it and then
@@ -1098,7 +1188,7 @@ def loan_parameters(type_names: Array[string], function: IR.Function, id: i64, t
 		lines .= append("loan_call_parameter(" + loan_probe(function, slot) + f", &loan_incoming->tokens[${index}], &" + names[!slot] + f", &p${slot}, " + audit_scanner(type_names, table, function.types[!slot]) + ", " + loan_cell(layout, slot) + ", " + loan_scope(slot) + ");\n")
 	return "".join(lines)
 
-def loan_before(type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, names: Array[string], layout: LoanLayout, step: Audit.LoanStep, pc: i64) -> string
+def loan_before(type_names: Array[string], function: IR.Function, id: i64, audit_ids: Array[i64], table: Types.TypeTable, names: Array[string], layout: LoanLayout, step: Audit.LoanStep, pc: i64) -> string
 	let label = f"L${pc}"
 	var lines = [loan_location(id, label), f"loan_previous = loan_flow_step(&loan_flow, ${pc}, " + str(step.next) + ", " + str(step.other) + ");\n"]
 	for edge in step.exits
@@ -1126,6 +1216,8 @@ def loan_before(type_names: Array[string], function: IR.Function, id: i64, table
 		var target = step.site.target
 		if target < 0
 			target = 0
+		else
+			target = audit_ids[!target]
 		lines .= append(f"LoanCall loan_outgoing = {${target}, " + str(len(args)) + ", loan_tokens};\n")
 		if step.site.target >= 0
 			lines .= append("loan_call_begin(&loan_outgoing);\n")
@@ -1304,9 +1396,58 @@ enum DispatchMode
 	DispatchDeclarations
 	DispatchDefinitions
 
-def function_dispatch(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], module: IR.Module, loan_audit: bool, mode: DispatchMode) -> string
+def dispatch_signature(type_names: Array[string], table: Types.TypeTable, type: i64, positions: Array[i64], loan_audit: bool, embedded: bool) -> string
+	let descriptor = table.entries[!type]
+	var parameters = ["uint64_t target"]
+	var owning = false
+	for position in 0..len(descriptor.fields)
+		let parameter = descriptor.fields[!position].type
+		parameters .= append(c_type(type_names, parameter, table) + f"a${position}")
+		if Types.ownership_type(table, parameter) and not IR.contains_slot(positions, position + 1)
+			owning = true
+	if loan_audit and owning
+		parameters .= append("LoanCall *caller")
+	var linkage = ""
+	if embedded
+		linkage = "static inline "
+	return linkage + c_type(type_names, descriptor.payload, table) + invoke_name(type_names, type, positions) + "(" + ", ".join(parameters) + ")"
+
+rec DispatchOutput(code: string, types: Array[i64], targets: Array[i64])
+
+def ordered_dispatch_targets(entries: Array[i64], function_names: Array[string], stable: bool) -> Array[i64]
+	var result = Array[i64]()
+	for target in entries
+		result .= append(target)
+		if stable
+			var position = len(result) - 1
+			while position > 0 and function_names[!target] < function_names[!result[!position - 1]]
+				result[!position] = result[!position - 1]
+				position -= 1
+			result[!position] = target
+	return result
+
+def dispatch_variant_key(positions: Array[i64]) -> string
+	var key = ""
+	for position in positions
+		key += ":" + str(position)
+	return key
+
+def ordered_dispatch_variants(variants: Array[Array[i64]], stable: bool) -> Array[Array[i64]]
+	var result = Array[Array[i64]]()
+	for positions in variants
+		result .= append(positions)
+		if stable
+			let key = dispatch_variant_key(positions)
+			var position = len(result) - 1
+			while position > 0 and key < dispatch_variant_key(result[!position - 1])
+				result[!position] = result[!position - 1]
+				position -= 1
+			result[!position] = positions
+	return result
+
+def function_dispatch(function_names: Array[string], function_handles: Array[i64], audit_ids: Array[i64], type_names: Array[string], module: IR.Module, loan_audit: bool, mode: DispatchMode, stable: bool) -> DispatchOutput
 	if not Types.has_function_types(module.type_table)
-		return ""
+		return DispatchOutput("", [], [])
 	var targets = Dict[i64, Array[i64]]()
 	var invoked = Dict[i64, Array[Array[i64]]]()
 	var emitted = Dict[string, bool]()
@@ -1334,35 +1475,36 @@ def function_dispatch(function_names: Array[string], function_handles: Array[i64
 					continue
 	var lines = Array[string]()
 	let table = module.type_table
-	for type in 0..len(table.entries)
-		let variants = invoked.get(type) or Array[Array[i64]]()
+	var selected = Array[bool]()
+	if stable
+		for type in 0..len(table.entries)
+			selected .= append(len(invoked.get(type) or Array[Array[i64]]()) != 0)
+	let order = selected_type_order(type_names, table, selected)
+	var used_types = Array[i64]()
+	var used_targets = Array[i64]()
+	for type in order
+		let variants = ordered_dispatch_variants(invoked.get(type) or Array[Array[i64]](), stable)
+		if len(variants) != 0
+			used_types .= append(type)
 		for positions in variants
 			let descriptor = table.entries[!type]
-			var parameters = ["uint64_t target"]
 			var arguments = Array[string]()
 			var owning = false
 			for position in 0..len(descriptor.fields)
 				let name = f"a${position}"
 				let parameter = descriptor.fields[!position].type
-				parameters .= append(c_type(type_names, parameter, table) + name)
 				arguments .= append(name)
 				if Types.ownership_type(table, parameter) and not IR.contains_slot(positions, position + 1)
 					owning = true
-			if loan_audit and owning
-				parameters .= append("LoanCall *caller")
-			var linkage = ""
-			match mode
-				EmbeddedDispatch
-					linkage = "static inline "
-				DispatchDeclarations | DispatchDefinitions
-					linkage = ""
-			let signature = linkage + c_type(type_names, descriptor.payload, table) + invoke_name(type_names, type, positions) + "(" + ", ".join(parameters) + ")"
+			let signature = dispatch_signature(type_names, table, type, positions, loan_audit, mode == EmbeddedDispatch())
 			if mode == DispatchDeclarations()
 				lines .= append(signature + ";\n")
 				continue
 			lines .= append(signature + " { switch (target) {\n")
-			let entries = targets.get(type) or Array[i64]()
+			let entries = ordered_dispatch_targets(targets.get(type) or Array[i64](), function_names, stable)
 			for target in entries
+				if not IR.contains_slot(used_targets, target)
+					used_targets .= append(target)
 				let callee = module.functions[!target]
 				var actual = Array[string]()
 				var borrowed = Array[string]()
@@ -1400,7 +1542,7 @@ def function_dispatch(function_names: Array[string], function_handles: Array[i64
 						lines .= append("".join(captures))
 						if len(borrowed) != 0
 							# Forward read-only token views in the selected target's order.
-							lines .= append("LoanProbe forwarded[] = {" + ", ".join(borrowed) + f"}; LoanCall frame = {${target}, " + str(len(borrowed)) + ", forwarded}; loan_call_begin(&frame); ")
+							lines .= append("LoanProbe forwarded[] = {" + ", ".join(borrowed) + f"}; LoanCall frame = {${audit_ids[!target]}, " + str(len(borrowed)) + ", forwarded}; loan_call_begin(&frame); ")
 					lines .= append(c_type(type_names, descriptor.payload, table) + f"result = ${call}; ")
 					if loan_audit
 						if owning
@@ -1423,7 +1565,7 @@ def function_dispatch(function_names: Array[string], function_handles: Array[i64
 			if loan_audit and owning
 				lines .= append("(void)caller; ")
 			lines .= append("s_panic(\"invalid function value\"); } }\n")
-	return "".join(lines)
+	return DispatchOutput("".join(lines), used_types, used_targets)
 
 rec MapHelpers(code: string, by_target: Array[string])
 
@@ -1445,7 +1587,7 @@ def map_array_helpers(function_names: Array[string], type_names: Array[string], 
 						let callee = module.functions[!target]
 						let helper = elementwise_array_helper(type_names, f"s_map_${function_names[!target]}", function_names[!target], callee.parameters, callee.result, module.type_table, true)
 						if split_modules
-							by_target[!target] = declaration(function_names, type_names, callee, target, module.type_table, true) + ";\n" + helper
+							by_target[!target] = helper
 						else
 							lines .= append(helper)
 				IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Call | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.FunctionRef | IR.Invoke
@@ -1622,7 +1764,7 @@ export def array_fusion_kernel(type_names: Array[string], function: IR.Function,
 	lines .= append("#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) { s_arc_audit_check_frames(); s_arc_audit_frame_leave(&kernel_frame); }\n#endif\nreturn out;\n#else\n")
 	return "".join(lines)
 
-rec EmittedFunction(code: string, native: string, literals: Array[string], calls: Array[i64], maps: Array[i64], intrinsics: Array[Types.IntrinsicKind])
+rec EmittedFunction(code: string, native: string, resources: Array[EmissionResource])
 
 # A field selector is a canonical index, never a physical offset.
 def indexed_location(receiver: string, path: Array[i64]) -> string
@@ -1674,18 +1816,19 @@ def proven_write(cell: i64, array: string, index: string, item: string, guards: 
 			extra = f", &${name}"
 	return f"${helper}${suffix}(&${array}, signed_value(${index}), ${value}${extra});\n"
 
-def emit_function(function_names: Array[string], function_handles: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts, split: bool, split_modules: bool) -> EmittedFunction
+def emit_function(function_names: Array[string], function_handles: Array[i64], audit_ids: Array[i64], type_names: Array[string], function: IR.Function, id: i64, table: Types.TypeTable, functions: Array[IR.CallSignature], layout: SlotLayout, plan: Verify.CleanupPlan, sparse: bool, audit: Audit.LoanAuditPlan, loan: LoanLayout, occupancy: Audit.SlotAuditPlan, literals: Dict[string, string], escapes: string, fuse: bool, ranges: Ranges.RangeFacts, split: bool, split_modules: bool) -> EmittedFunction
 	let program = function.body
 	let names = layout.names
 	var native = ""
-	var used_literals = Array[string]()
-	var calls = Array[i64]()
-	var used_maps = Array[i64]()
-	var used_intrinsics = Array[Types.IntrinsicKind]()
+	var resources = Array[EmissionResource]()
 	var kernel = ""
 	if fuse and len(audit.steps) == 0 and len(occupancy.steps) == 0
 		kernel = array_fusion_kernel(type_names, function, table)
-	var lines = [declaration(function_names, type_names, function, id, table, split) + f" {\n${kernel}S_MIR_FUNCTION(${id})\n", layout.declarations, audit_frame_setup(type_names, function, table, layout, sparse)]
+	let audit_id = audit_ids[!id]
+	var audit_function = str(audit_id)
+	if split_modules
+		audit_function = "\"" + function_names[!id] + "\""
+	var lines = [declaration(function_names, type_names, function, id, table, split) + f" {\n${kernel}S_MIR_FUNCTION(${audit_function})\n", layout.declarations, audit_frame_setup(type_names, function, table, layout, sparse, split_modules)]
 	let auditing = len(audit.steps) != 0
 	if auditing
 		lines .= append(loan.declarations)
@@ -1725,7 +1868,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 	for i in 0..len(function.parameters)
 		lines .= append(f"${names[!i]} = p${i};\n")
 	if auditing
-		lines .= append(loan_parameters(type_names, function, id, table, names, loan))
+		lines .= append(loan_parameters(type_names, function, audit_id, table, names, loan))
 	lines .= append("s_arc_audit_edge_checkpoint();\ngoto L0;\n")
 	if len(program.instructions) > 0
 		lines .= append("S_MIR_LABEL(0);\n")
@@ -1750,7 +1893,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 		if conditional_read
 			conditional_index += 1
 		if auditing
-			lines .= append(loan_before(type_names, function, id, table, names, loan, audit.steps[!index], index))
+			lines .= append(loan_before(type_names, function, audit_id, audit_ids, table, names, loan, audit.steps[!index], index))
 		var fallthrough = true
 		let initialize = sparse and write_index < len(plan.initial_writes) and plan.initial_writes[!write_index] == index
 		if initialize
@@ -1991,7 +2134,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					lines .= append("}\n")
 			IR.ArrayAppend | IR.DictInsert | IR.CopyArray | IR.CopyDict | IR.CopyRecord | IR.CopyUnion | IR.OptionalCopy | IR.StringCopy
 				# emit() elaborates all typed copies and borrowed updates here first.
-				return EmittedFunction("", "", [], [], [], [])
+				return EmittedFunction("", "", [])
 			IR.ArraySet(input, index, item, take_item)
 				if proven_access
 					lines .= append(proven_write(function.types[!item], names[!input], names[!index], names[!item], guards, guard_edge))
@@ -2061,8 +2204,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					let value = names[!input]
 					lines .= append(store_value(type_names, table, field_type, target, retain_value(type_names, table, field_type, value), false))
 			IR.Call(dst, target, arguments, takes)
-				if split_modules and not IR.contains_slot(calls, target)
-					calls .= append(target)
+				if split_modules
+					resources .= append(PrototypeResource(target))
 				var inputs = Array[string]()
 				let taking = IR.has_transfers(takes)
 				if taking
@@ -2186,7 +2329,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 				if literal != ""
 					expression = f"&${literal}"
 					if split_modules
-						used_literals .= append(literal)
+						resources .= append(LiteralResource(literal))
 				else
 					expression = "s_string_from_bytes(" + c_bytes(value, escapes) + ", " + str(len(value)) + ")"
 				lines .= append(store_named("store_string", names[!dst], expression, initialize))
@@ -2241,6 +2384,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 			IR.RewrapValue(dst, input, take_input)
 				let from_type = function.types[!input]
 				let type = function.types[!dst]
+				if split_modules and not Types.compatible(table, from_type, type)
+					resources .= append(RewrapResource(from_type, type))
 				if take_input
 					lines .= append("{ " + c_type(type_names, type, table) + "taken = " + rewrap_expr(type_names, table, from_type, type, names[!input], "true") + ";\n")
 					lines .= append(names[!input] + " = (" + c_type(type_names, from_type, table) + "){0};\n")
@@ -2333,6 +2478,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 			IR.Invoke(dst, inputs, takes)
 				var arguments = Array[string]()
 				let positions = IR.taken_positions(takes)
+				if split_modules
+					resources .= append(DispatchResource(function.types[!inputs[!0]], positions, auditing))
 				if len(positions) != 0
 					lines .= append("{\n")
 					for position in positions
@@ -2353,8 +2500,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 				if len(positions) != 0
 					lines .= append("}\n")
 			IR.ElementwiseCall(dst, target, inputs)
-				if split_modules and not IR.contains_slot(used_maps, target)
-					used_maps .= append(target)
+				if split_modules
+					resources .= append(MapResource(target))
 				var arguments = Array[string]()
 				for input in inputs
 					arguments .= append(map_operand(function.types[!input], names[!input]))
@@ -2362,8 +2509,8 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 				lines .= append(store_value(type_names, table, function.types[!dst], names[!dst], call, initialize))
 			IR.ElementwiseIntrinsic(dst, kind, inputs)
 				let array = Types.is_array(table, function.types[!dst])
-				if split_modules and array and not contains_intrinsic(used_intrinsics, kind)
-					used_intrinsics .= append(kind)
+				if split_modules and array
+					resources .= append(IntrinsicResource(kind))
 				var arguments = Array[string]()
 				for input in inputs
 					var operand = names[!input]
@@ -2449,7 +2596,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 			IR.Copy(dst, input)
 				lines .= append(f"${names[!dst]} = ${names[!input]};\n")
 			IR.Return
-				return EmittedFunction("", "", [], [], [], [])
+				return EmittedFunction("", "", [])
 			IR.ReturnTake(input, slots)
 				if auditing
 					lines .= append(loan_cleanup(function))
@@ -2466,13 +2613,13 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 					return_index += 1
 				else
 					if not cleanup_known
-						cleanup = exit_cleanup(type_names, table, layout.counts)
+						cleanup = exit_cleanup(type_names, table, layout.counts, split_modules)
 						cleanup_known = true
 					lines .= append(cleanup)
 				lines .= append("return result; }\n")
 				fallthrough = false
 		if auditing
-			lines .= append(loan_after(type_names, function, id, table, names, loan, audit.steps[!index], index))
+			lines .= append(loan_after(type_names, function, audit_id, table, names, loan, audit.steps[!index], index))
 		while guard_index < len(guards) and guards[!guard_index].guard_pc == index
 			let guard = guards[!guard_index]
 			var helper = "s_array_i64_loop_unique"
@@ -2496,7 +2643,7 @@ def emit_function(function_names: Array[string], function_handles: Array[i64], t
 	if kernel != ""
 		lines .= append("#endif\n")
 	lines .= append("}\n")
-	return EmittedFunction("".join(lines), native, used_literals, calls, used_maps, used_intrinsics)
+	return EmittedFunction("".join(lines), native, resources)
 
 # Names depend only on literal bytes; first occurrence controls declaration and
 # registration order, not references. Equal bytes share one descriptor.
@@ -2529,16 +2676,94 @@ def literal_pool(module: IR.Module, escapes: string, shared: bool) -> LiteralPoo
 	let code = "#ifndef SIRIUS_STATIC_STRINGS\n#error static literal emission requires SIRIUS_STATIC_STRINGS in both C translation units\n#endif\n" + "".join(entries)
 	return LiteralPool(ids, code, "".join(registrations), "")
 
-rec LiteralDeclarations(code: string, seen: Dict[string, bool])
+# These keys are local to one emission and one translation unit. Prefixes
+# distinguish resource kinds even when their payloads happen to coincide.
+def resource_key(resource: EmissionResource) -> string
+	match resource
+		PrototypeResource(target)
+			return "p" + str(target)
+		LiteralResource(name)
+			return "l" + name
+		MapResource(target)
+			return "m" + str(target)
+		IntrinsicResource(kind)
+			return "i" + str(Types.IntrinsicKind.index(kind))
+		RewrapResource(source, target)
+			return "r" + str(source) + ":" + str(target)
+		DispatchResource(type, positions, audit)
+			var key = "d" + str(type)
+			for position in positions
+				key += ":" + str(position)
+			return key
 
-def literal_declarations(names: Array[string], previous: Dict[string, bool]) -> LiteralDeclarations
-	var seen = previous
-	var declarations = Array[string]()
-	for name in names
-		if not (seen.get(name) or false)
-			seen .= insert(name, true)
-			declarations .= append("extern S_String " + name + ";\n")
-	return LiteralDeclarations("".join(declarations), seen)
+# Definitions are never dependencies of call sites: only their prototypes
+# are. This permits mutually recursive functions to be emitted independently.
+def resource_dependencies(resource: EmissionResource, table: Types.TypeTable) -> Array[EmissionResource]
+	match resource
+		MapResource(target)
+			return [PrototypeResource(target)]
+		RewrapResource(source, target)
+			var from_child = Types.NO_TYPE
+			var to_child = Types.NO_TYPE
+			if Types.is_optional(table, source) and Types.is_optional(table, target)
+				from_child = Types.optional_payload(table, source)
+				to_child = Types.optional_payload(table, target)
+			elif Types.is_array(table, source) and Types.is_array(table, target)
+				from_child = Types.array_element(table, source)
+				to_child = Types.array_element(table, target)
+			elif Types.is_dict(table, source) and Types.is_dict(table, target)
+				from_child = Types.dict_value(table, source)
+				to_child = Types.dict_value(table, target)
+			if from_child != Types.NO_TYPE and not Types.compatible(table, from_child, to_child)
+				return [RewrapResource(from_child, to_child)]
+			return []
+		PrototypeResource | LiteralResource | IntrinsicResource | DispatchResource
+			return []
+
+rec ResourcePlacement(early: Array[string], body: Array[string], seen: Dict[string, bool])
+
+# Entry-unit declarations and intrinsic helpers precede native C blocks. The
+# entry already has all prototypes; native C also sees all graph intrinsics.
+def place_resource(resource: EmissionResource, placed: ResourcePlacement, prototypes: Array[string], maps: Array[string], type_names: Array[string], table: Types.TypeTable, entry: bool, native_blocks: bool) -> ResourcePlacement
+	let key = resource_key(resource)
+	if placed.seen.get(key) or false
+		return placed
+	var result = placed
+	for dependency in resource_dependencies(resource, table)
+		result = place_resource(dependency, result, prototypes, maps, type_names, table, entry, native_blocks)
+	var early = result.early
+	var body = result.body
+	match resource
+		PrototypeResource(target)
+			if not entry or not native_blocks
+				body .= append(prototypes[!target])
+		LiteralResource(name)
+			let declaration = "extern S_String " + name + ";\n"
+			if entry
+				early .= append(declaration)
+			else
+				body .= append(declaration)
+		MapResource(target)
+			body .= append(maps[!target])
+		IntrinsicResource(kind)
+			if entry
+				if not native_blocks
+					early .= append(intrinsic_array_helper(type_names, kind, table))
+			else
+				body .= append(intrinsic_array_helper(type_names, kind, table))
+		RewrapResource(source, target)
+			if not native_blocks
+				body .= append(rewrap_definition(type_names, table, source, target))
+		DispatchResource(type, positions, audit)
+			if not native_blocks
+				body .= append(dispatch_signature(type_names, table, type, positions, audit, false) + ";\n")
+	return ResourcePlacement(early, body, result.seen.insert(key, true))
+
+def place_resources(resources: Array[EmissionResource], previous: Dict[string, bool], prototypes: Array[string], maps: Array[string], type_names: Array[string], table: Types.TypeTable, entry: bool, native_blocks: bool) -> ResourcePlacement
+	var result = ResourcePlacement([], [], previous)
+	for resource in resources
+		result = place_resource(resource, result, prototypes, maps, type_names, table, entry, native_blocks)
+	return result
 
 # Foreign wrappers remain with the combined native blocks until the native C
 # visibility contract can be split without breaking references to static C.
@@ -2572,8 +2797,19 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	if handles.error != ""
 		return Emission("", "", "", handles.error, prepared.module.line, [], "")
 	let function_handles = handles.values
+	# Split loan identities use the checked graph-independent function handles.
+	# MIR checkpoints use the full function symbol for readable diagnostics.
+	var audit_ids = Array[i64]()
+	for id in 0..len(function_handles)
+		var audit_id = id
+		if split_modules
+			audit_id = function_handles[!id]
+		audit_ids .= append(audit_id)
 	let entry_function = prepared.module.functions[!prepared.module.entry]
+	let isolated_layouts = split_modules
 	var lines = ["#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <string.h>\n#include \"sirius_rewrite_runtime.h\"\n"]
+	if split_modules
+		lines .= append("#ifdef SIRIUS_ARC_AUDIT\n#undef S_MIR_FUNCTION\n#undef S_MIR_LABEL\n#define S_MIR_FUNCTION(function) const char *s_mir_function_name = (function);\n#define S_MIR_LABEL(instruction) L##instruction:; s_arc_audit_mir_named_checkpoint(s_mir_function_name, instruction)\n#endif\n")
 	var body_prefix = Array[string]()
 	var header = ""
 	var dispatch = ""
@@ -2586,8 +2822,9 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 				break
 		if floating
 			break
-	if floating
-		lines .= append("#include <float.h>\n#include <math.h>\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)\n#error Sirius f64 requires strict floating-point semantics\n#endif\n_Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021 && sizeof(double) == 8 && FLT_EVAL_METHOD == 0, \"Sirius requires binary64 evaluation\");\n#if defined(__clang__)\n#pragma clang fp contract(off)\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"fp-contract=off\")\n#else\n#pragma STDC FP_CONTRACT OFF\n#endif\n")
+	let floating_requirements = "#include <float.h>\n#include <math.h>\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)\n#error Sirius f64 requires strict floating-point semantics\n#endif\n_Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021 && sizeof(double) == 8 && FLT_EVAL_METHOD == 0, \"Sirius requires binary64 evaluation\");\n#if defined(__clang__)\n#pragma clang fp contract(off)\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"fp-contract=off\")\n#else\n#pragma STDC FP_CONTRACT OFF\n#endif\n"
+	if floating and not split_modules
+		lines .= append(floating_requirements)
 	if not split
 		for block in prepared.module.native_blocks
 			lines .= append(f"\n${block.source}\n")
@@ -2628,10 +2865,10 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		if managed_array(prepared.module.type_table, type) and Types.runtime_type(prepared.module.type_table, type)
 			has_managed_arrays = true
 			break
-	if has_managed_arrays
+	if has_managed_arrays or isolated_layouts
 		lines .= append("static inline void store_managed_array(S_Array **dst, S_Array *value) { s_array_release(*dst); *dst = value; }\n")
 		lines .= append("static inline int64_t managed_array_index(const S_Array *a, int64_t i) { size_t n = s_array_length(a); if (i < 0 && n <= INT64_MAX && i >= -(int64_t)n) return i + (int64_t)n; return i; }\n")
-	if has_strings
+	if has_strings or isolated_layouts
 		lines .= append("static inline void store_string(S_String **dst, S_String *value) { s_string_release(*dst); *dst = value; }\n")
 	var signed_linkage = "static "
 	if split
@@ -2644,11 +2881,11 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 				body_prefix .= append(intrinsic_array_helpers(type_names, prepared.module))
 		else
 			lines .= append(intrinsic_array_helpers(type_names, prepared.module))
-	lines .= append(value_definitions(type_names, prepared.module.type_table, floating_types))
-	lines .= append(dict_item_helpers(type_names, prepared.module.type_table))
-	if has_managed_arrays
-		lines .= append(array_item_helpers(type_names, prepared.module.type_table))
-	lines .= append(rewrap_definitions(type_names, prepared.module))
+	let all_type_definitions = selected_type_definitions(type_names, prepared.module.type_table, floating_types, [])
+	if not isolated_layouts
+		lines .= append(all_type_definitions)
+	if not split_modules
+		lines .= append(rewrap_definitions(type_names, prepared.module))
 	var prototypes = Array[string]()
 	if split
 		for id in 0..len(prepared.module.functions)
@@ -2656,14 +2893,41 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			prototypes .= append(prototype)
 			if not split_modules
 				lines .= append(prototype)
-		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDeclarations()))
+		if not isolated_layouts
+			let declarations = function_dispatch(function_names, function_handles, audit_ids, type_names, prepared.module, loan_audit, DispatchDeclarations(), false)
+			lines .= append(declarations.code)
 		header = "".join(lines)
-		dispatch = function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, DispatchDefinitions())
+		let dispatcher = function_dispatch(function_names, function_handles, audit_ids, type_names, prepared.module, loan_audit, DispatchDefinitions(), split_modules)
+		dispatch = dispatcher.code
 		if split_modules
-			# Native blocks retain the graph-wide declarations they previously
-			# received from the header. Dispatch targets also need declarations.
-			dispatch = "".join(prototypes) + dispatch
-			var prefixed = ["".join(prototypes)]
+			var dispatch_types = dispatcher.types
+			var dispatch_prototypes = Array[string]()
+			for target in dispatcher.targets
+				let function = prepared.module.functions[!target]
+				dispatch_types .= append(function.result)
+				for type in function.parameters
+					dispatch_types .= append(type)
+				dispatch_prototypes .= append(prototypes[!target])
+			let selected = selected_type_closure(prepared.module.type_table, dispatch_types)
+			var dispatch_layout = ""
+			if selected[!Types.TYPE_F64]
+				dispatch_layout = floating_requirements
+			dispatch_layout += selected_type_definitions(type_names, prepared.module.type_table, floating_types, selected)
+			dispatch = dispatch_layout + "".join(dispatch_prototypes) + dispatch
+			var native_prefix = ""
+			var entry_layout = ""
+			if len(prepared.module.native_blocks) != 0
+				# Native C previously saw every graph-wide helper and dispatch
+				# declaration before its first block. Keep that visibility here.
+				let declarations = function_dispatch(function_names, function_handles, audit_ids, type_names, prepared.module, loan_audit, DispatchDeclarations(), false)
+				native_prefix = rewrap_definitions(type_names, prepared.module) + declarations.code
+				if floating
+					entry_layout = floating_requirements
+				entry_layout += all_type_definitions
+			var entry_prefix = ""
+			if len(prepared.module.native_blocks) != 0
+				entry_prefix = entry_layout + native_prefix + "".join(prototypes)
+			var prefixed = [entry_prefix]
 			for part in body_prefix
 				prefixed .= append(part)
 			body_prefix = prefixed
@@ -2685,11 +2949,13 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	lines .= append(maps.code)
 	var module_chunks = Array[ModuleChunks]()
 	var module_indices = Dict[string, i64]()
-	var entry_literals = Dict[string, bool]()
-	var entry_maps = Array[i64]()
-	var entry_intrinsics = Array[Types.IntrinsicKind]()
+	var entry_resources = Dict[string, bool]()
+	var entry_types = [entry_function.result]
+	for type in entry_function.parameters
+		entry_types .= append(type)
 	if not split
-		lines .= append(function_dispatch(function_names, function_handles, type_names, prepared.module, loan_audit, EmbeddedDispatch()))
+		let dispatcher = function_dispatch(function_names, function_handles, audit_ids, type_names, prepared.module, loan_audit, EmbeddedDispatch(), false)
+		lines .= append(dispatcher.code)
 	# All body-dependent prepasses are complete. Preserve only call ABI facts
 	# across function emission; completed rows are no longer consulted.
 	let signatures = IR.call_signatures(prepared.module.functions)
@@ -2704,7 +2970,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		var plan = Verify.CleanupPlan([], [], [], [])
 		if early_drops
 			plan = prepared.layout.cleanups[!id]
-		let layout = slot_layout(type_names, function, prepared.module.type_table, intervals, reuse, plan, early_drops)
+		let layout = slot_layout(type_names, function, prepared.module.type_table, intervals, reuse, plan, early_drops, split_modules)
 		if len(layout.names) != len(function.types)
 			return Emission("", "", "", function.name + ": invalid physical slot layout", prepared.module.line, [], "")
 		var audit = Audit.LoanAuditPlan([], [], "")
@@ -2729,7 +2995,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		var ranges = Ranges.RangeFacts([], [], [], [], [], [])
 		if len(prepared.layout.bounds) != 0
 			ranges = prepared.layout.bounds[!id]
-		let emitted = emit_function(function_names, function_handles, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges, split, split_modules)
+		let emitted = emit_function(function_names, function_handles, audit_ids, type_names, function, id, prepared.module.type_table, signatures, layout, plan, early_drops, audit, loan, occupancy, pool.ids, escapes, not escape_report, ranges, split, split_modules)
 		if emitted.code == ""
 			return Emission("", "", "", "unelaborated ownership instruction", prepared.module.line, [], "")
 		if split_modules and not uses_foreign(function)
@@ -2737,39 +3003,62 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			if unit < 0
 				unit = len(module_chunks)
 				module_indices .= insert(function.owner, unit)
-				module_chunks .= append(ModuleChunks(function.owner, [], Dict[string, bool](), [], []))
+				module_chunks .= append(ModuleChunks(function.owner, [], Dict[string, bool](), []))
 			var parts = module_chunks[!unit].parts
-			var unit_maps = module_chunks[!unit].maps
-			var unit_intrinsics = module_chunks[!unit].intrinsics
-			let declarations = literal_declarations(emitted.literals, module_chunks[!unit].literals)
-			parts .= append(declarations.code)
-			for target in emitted.calls
-				parts .= append(prototypes[!target])
-			for target in emitted.maps
-				if not IR.contains_slot(unit_maps, target)
-					unit_maps .= append(target)
-					parts .= append(maps.by_target[!target])
-			for kind in emitted.intrinsics
-				if not contains_intrinsic(unit_intrinsics, kind)
-					unit_intrinsics .= append(kind)
-					parts .= append(intrinsic_array_helper(type_names, kind, prepared.module.type_table))
+			var unit_types = module_chunks[!unit].types
+			if isolated_layouts
+				for type in function.types
+					unit_types .= append(type)
+				unit_types .= append(function.result)
+				for type in function.parameters
+					unit_types .= append(type)
+				for resource in emitted.resources
+					match resource
+						PrototypeResource(target)
+							let signature = signatures[!target]
+							unit_types .= append(signature.result)
+							for type in signature.parameters
+								unit_types .= append(type)
+						MapResource(target)
+							let signature = signatures[!target]
+							unit_types .= append(signature.result)
+							for type in signature.parameters
+								unit_types .= append(type)
+						LiteralResource | IntrinsicResource | RewrapResource | DispatchResource
+							continue
+			let placed = place_resources(emitted.resources, module_chunks[!unit].seen, prototypes, maps.by_target, type_names, prepared.module.type_table, false, false)
+			for part in placed.body
+				parts .= append(part)
 			parts .= append(emitted.native)
 			parts .= append(emitted.code)
-			module_chunks[!unit] = ModuleChunks(function.owner, parts, declarations.seen, unit_maps, unit_intrinsics)
+			module_chunks[!unit] = ModuleChunks(function.owner, parts, placed.seen, unit_types)
 		else
 			if split_modules
-				let declarations = literal_declarations(emitted.literals, entry_literals)
-				entry_literals = declarations.seen
-				lines[!literal_slot] += declarations.code
 				if len(prepared.module.native_blocks) == 0
-					for kind in emitted.intrinsics
-						if not contains_intrinsic(entry_intrinsics, kind)
-							entry_intrinsics .= append(kind)
-							lines[!literal_slot] += intrinsic_array_helper(type_names, kind, prepared.module.type_table)
-				for target in emitted.maps
-					if not IR.contains_slot(entry_maps, target)
-						entry_maps .= append(target)
-						lines .= append(maps.by_target[!target])
+					for type in function.types
+						entry_types .= append(type)
+					entry_types .= append(function.result)
+					for type in function.parameters
+						entry_types .= append(type)
+					for resource in emitted.resources
+						match resource
+							PrototypeResource(target)
+								let signature = signatures[!target]
+								entry_types .= append(signature.result)
+								for type in signature.parameters
+									entry_types .= append(type)
+							MapResource(target)
+								let signature = signatures[!target]
+								entry_types .= append(signature.result)
+								for type in signature.parameters
+									entry_types .= append(type)
+							LiteralResource | IntrinsicResource | RewrapResource | DispatchResource
+								continue
+				let placed = place_resources(emitted.resources, entry_resources, prototypes, maps.by_target, type_names, prepared.module.type_table, true, len(prepared.module.native_blocks) != 0)
+				entry_resources = placed.seen
+				lines[!literal_slot] += "".join(placed.early)
+				for part in placed.body
+					lines .= append(part)
 			lines .= append(emitted.code)
 			if emitted.native != ""
 				lines[!native_slot] += emitted.native
@@ -2782,6 +3071,10 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			prepared.layout.cleanups[!id] = empty_plan
 		if len(prepared.layout.bounds) != 0
 			prepared.layout.bounds[!id] = Ranges.RangeFacts([], [], [], [], [], [])
+	if split_modules
+		let entry_declaration = place_resources([PrototypeResource(prepared.module.entry)], entry_resources, prototypes, maps.by_target, type_names, prepared.module.type_table, true, len(prepared.module.native_blocks) != 0)
+		for part in entry_declaration.body
+			lines .= append(part)
 	if len(entry_function.parameters) == 0
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${literal_register} return (int)signed_value(${function_names[!prepared.module.entry]}()); }\n")
 	elif IR.borrow_owner(entry_function.borrows, 0) >= 0
@@ -2789,15 +3082,27 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		var loan_start = ""
 		var loan_end = ""
 		if loan_audit
-			loan_start = f"LoanProbe entry_token = {0}; loan_capture_logical(&entry_token, &args, &args, ${scanner}, NULL, NULL, NULL, NULL, NULL); LoanCall entry_call = {${prepared.module.entry}, 1, &entry_token}; loan_call_begin(&entry_call);\n"
+			loan_start = f"LoanProbe entry_token = {0}; loan_capture_logical(&entry_token, &args, &args, ${scanner}, NULL, NULL, NULL, NULL, NULL); LoanCall entry_call = {${audit_ids[!prepared.module.entry]}, 1, &entry_token}; loan_call_begin(&entry_call);\n"
 			loan_end = "loan_call_end(&entry_call);\n"
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${literal_register} S_Array *args = s_arguments();\n#ifdef SIRIUS_ARC_AUDIT\nS_ArcAuditFrame entry_frame; const S_ArcAuditRootRange entry_roots[] = {{&args, 1, sizeof(args), ${scanner}}};\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_enter(&entry_frame, entry_roots, 1);\n#endif\n${loan_start}uint64_t result = ${function_names[!prepared.module.entry]}(args);\n${loan_end}#ifdef SIRIUS_ARC_AUDIT\nif (s_arc_audit_roots_enabled()) s_arc_audit_frame_leave(&entry_frame);\n#endif\ns_array_release(args); return (int)signed_value(result); }\n")
 	else
 		lines .= append(f"int main(int argc, char **argv) { s_rewrite_init(argc, argv);${literal_register} return (int)signed_value(${function_names[!prepared.module.entry]}(s_arguments())); }\n")
 	var module_bodies = Array[ModuleBody]()
 	for chunks in module_chunks
-		module_bodies .= append(ModuleBody(chunks.owner, "".join(chunks.parts)))
-	return Emission("".join(lines), header, dispatch, "", 0, module_bodies, literal_unit)
+		var definitions = ""
+		if isolated_layouts
+			let selected = selected_type_closure(prepared.module.type_table, chunks.types)
+			if selected[!Types.TYPE_F64]
+				definitions = floating_requirements
+			definitions += selected_type_definitions(type_names, prepared.module.type_table, floating_types, selected)
+		module_bodies .= append(ModuleBody(chunks.owner, definitions + "".join(chunks.parts)))
+	var entry_definitions = ""
+	if isolated_layouts and len(prepared.module.native_blocks) == 0
+		let selected = selected_type_closure(prepared.module.type_table, entry_types)
+		if selected[!Types.TYPE_F64]
+			entry_definitions = floating_requirements
+		entry_definitions += selected_type_definitions(type_names, prepared.module.type_table, floating_types, selected)
+	return Emission(entry_definitions + "".join(lines), header, dispatch, "", 0, module_bodies, literal_unit)
 
 export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
 	let emitted = emit_mode_split(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, escape_report, static_literals, false, false)

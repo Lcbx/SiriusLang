@@ -82,24 +82,27 @@ unchanged checks belongs to item 14.
 
 - [x] **Protect split outputs.** [Build support](tools/build_support.py) stages
   split-module builds in a fresh directory, validates outputs and publishes the
-  manifest last. It leaves unlisted numeric bodies alone and rejects incomplete
+  manifest last. It leaves unlisted bodies alone and rejects incomplete
   builds even when old bodies exist. Callers must serialize builds and readers
   of the same output set. Direct compiler invocations retain their own output
   handling.
-- [ ] **Collect dependencies once.** In the [C emitter](src/emit_c.sirius),
-  give each resource a typed key, dependencies and placement rule. Record
-  uses while emitting each function, including unfused fallbacks, before
-  releasing its MIR. Replace the separate call, literal, map and intrinsic
-  lists. A map helper requires its target's prototype, which requires the
-  signature's layouts. Keep function definitions separate from prototypes
-  so mutually recursive calls need no definition ordering.
+- [ ] **Extend resource dependencies.** The [C emitter](src/emit_c.sirius)
+  records function prototype, literal, map, numeric intrinsic, rewrap and
+  dispatch declaration uses while emitting each function, including unfused
+  fallbacks. Map helpers depend on their target's prototype; nested rewraps
+  depend on child conversions. Per-unit type roots include function slots and
+  prototype signatures, with descriptor dependencies closed in layout order.
+  Definitions remain separate so mutual recursion needs no definition ordering.
+  Model the remaining shared and entry/dispatch resources explicitly.
 - [ ] **Place resources per translation unit.** Start from each owner's
   functions, including specializations and outlined kernels. Compute the
   transitive dependencies and emit each declaration or local helper once
-  in deterministic dependency order. Move layouts, ARC scanners, ownership,
+  in deterministic dependency order. Layouts, ARC scanners, ownership,
   equality, collection and rewrap helpers, dispatch declarations and floating
-  point requirements out of the shared header as their dependencies become
-  explicit. Preserve strict numerics and identical layouts across units.
+  point requirements now leave the shared header. Entry and dispatch use their
+  own dependency sets, except that native C retains graph-wide visibility.
+  Preserve strict numerics and identical layouts across units while extending
+  the model to the remaining shared facilities.
 - [ ] **Plan shared definitions.** Give entry, dispatch and literals their
   own dependency sets. Define each dispatcher once per signature and
   transfer pattern, share loan state and register each distinct literal
@@ -107,17 +110,22 @@ unchanged checks belongs to item 14.
   wrappers and all declarations they can see. Preserve cross-module static
   references and prototype checks until a native visibility contract is
   agreed.
-- [ ] **Cache native objects.** List every unit and its inputs in a versioned
-  manifest. Use stable owner names so import order cannot renumber files.
-  Remove graph numbering from reusable C while preserving audit diagnostics.
-  Key objects by generated source, included headers, runtime ABI, target,
-  toolchain and flags. Relink only the current manifest's objects.
+- [ ] **Cache native objects.** [The split builder](tools/build_modules.py)
+  records each unit, opened input files, preprocessed bytes, runtime inputs,
+  target, toolchain and flags in a versioned object manifest and links only
+  that build's units. Body filenames and audit identities are stable across
+  graph order. Extend cache validation and remove or track remaining
+  graph-dependent emission before relying on independently prepared units.
 - [ ] **Emit modules independently.** With item 6, track implementation and
   imported interface fingerprints separately. Record specialization requests,
   inferred conventions and optimization inputs, including callback budgets.
   Invalidate affected callers through recursive cycles. Before linking,
   reconcile exact type and function origins, handles and literal bytes across
-  all units. Check ABI agreement and reject missing or duplicate definitions.
+  all units. `function_symbols.reconcile_link` checks in-memory function/type
+  identities, signatures, borrow conventions, supplied effects and function
+  requirements, but is not yet wired to persisted unit metadata or the linker;
+  add literal, dispatch and build-option reconciliation as well. Check ABI
+  agreement and reject missing or duplicate definitions.
 - [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
   and [split dispatch](tests/test_split_dispatch.py) with import reordering,
   private type changes, first use of `f64`, changed signatures and callback

@@ -120,7 +120,7 @@ static inline void loan_capture_logical(LoanProbe *loan, const void *value,
 /* A direct call supplies one token per borrowed parameter, in parameter
    order. The callee consumes the pending frame before it can call recursively.
    Tokens live in the caller's C frame until it returns from the call. */
-typedef struct { size_t target, count; LoanProbe *tokens; } LoanCall;
+typedef struct { uint64_t target; size_t count; LoanProbe *tokens; } LoanCall;
 #ifdef SIRIUS_SPLIT_LOAN_STATE
 extern LoanCall *s_split_loan_pending;
 #define loan_pending s_split_loan_pending
@@ -131,7 +131,7 @@ static inline void loan_call_begin(LoanCall *frame) {
     if (loan_pending) loan_fail("unconsumed caller loan frame");
     loan_pending = frame;
 }
-static inline LoanCall *loan_call_accept(size_t target, size_t count) {
+static inline LoanCall *loan_call_accept(uint64_t target, size_t count) {
     LoanCall *frame = loan_pending;
     if (!frame || frame->target != target || frame->count != count)
         loan_fail("missing or mismatched caller loan frame");

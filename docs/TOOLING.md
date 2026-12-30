@@ -13,6 +13,15 @@ The committed C seed builds the compiler from the graph rooted at `src/main.siri
 
 `--cc` overrides `CC`. The default searches GCC, Clang and then `cc`. Give an executable name or path. An invalid override is an error. `--optimize` builds compiler generations and their runtime with `-O2` in a separate cache. It leaves generated test program build flags independent.
 
+For a linked module graph, the experimental split-object builder uses stable module filenames and caches native objects:
+
+```sh
+python tools/build_modules.py src main .build/sirius-split --static-literals
+python tools/build_modules.py src main .build/sirius-split --static-literals
+```
+
+The second build can reuse unchanged objects. `--compiler`, `--cc`, `--work-dir`, `--loan-audit`, `--cflag=FLAG` and `--ldflag=FLAG` select the compiler, work directory and build options. Each work directory is locked through emission and linking; source files must remain stable during a build. If the compiler, source graph and generated outputs are byte-identical to the prior build, the builder reuses the whole generated C set. Otherwise it checks and emits the whole graph again. It preprocesses each current manifest unit, hashes its exact source and opened files along with the preprocessed bytes, toolchain, target, flags and runtime inputs, and compiles those same preprocessed bytes. It publishes `generated.c.objects.json` with versioned unit inputs and object digests, then links only objects from that build. A failed emission or link preserves the previous executable. Direct compiler users must serialize access to a shared output set themselves.
+
 ## Test configuration
 
 ```sh

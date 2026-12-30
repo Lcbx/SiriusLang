@@ -15,6 +15,7 @@ from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import RUNTIME
 from test_support import run_command
 from test_managed_function_values import FUNCTIONS as MANAGED_FUNCTIONS, BODY as MANAGED_BODY, EXPECTED as MANAGED_EXPECTED
+from test_aggregate_rewrap import VALID as REWRAP_CASES, sirius as rewrap_source
 from check_rewrite_loan_operands import check as check_loans
 
 LIBRARY = '''export rec Box(text: string, values: Array[i64])
@@ -302,6 +303,55 @@ export def parity(n: i64) -> i64
                      cache.runtime(flags), *link_flags(cc), '-o', binary], capture_output=True, check=True, timeout=90)
         result = run_command([binary], capture_output=True, timeout=30)
         assert (result.returncode, result.stdout, result.stderr) == (0, b'', b''), result
+        # Exercise the per-unit type closure with nested managed layouts,
+        # collection callbacks and transitive rewrap helpers.
+        for name, program, expected in REWRAP_CASES:
+            (root / 'Empty.sirius').write_text(rewrap_source(program), encoding='utf-8')
+            run_command([compiler, '--split-modules', '--static-literals', '--compile-modules', root, 'Empty', generated],
+                        capture_output=True, check=True, timeout=90)
+            entries = [line.split('\t') for line in Path(str(generated) + '.modules').read_text(encoding='utf-8').splitlines()]
+            units = [generated, dispatcher, literals, *(Path(str(generated) + suffix) for _, suffix in entries)]
+            assert not re.search(r'^typedef struct \{', shared.read_text(encoding='utf-8'), re.MULTILINE), name
+            run_command([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-I', str(ROOT / 'tools'), *units,
+                         cache.runtime(flags), *link_flags(cc), '-o', binary], capture_output=True, check=True, timeout=90)
+            result = run_command([binary], capture_output=True, timeout=30)
+            assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, expected, b''), (name, result)
+        # Dynamic dispatch has per-unit declarations and can involve managed
+        # parameters, transfer variants, aggregate returns and loan auditing.
+        (root / 'Empty.sirius').write_text(MANAGED_FUNCTIONS + MANAGED_BODY, encoding='utf-8')
+        run_command([compiler, '--split-modules', '--static-literals', '--loan-audit',
+                     '--compile-modules', root, 'Empty', generated], capture_output=True, check=True, timeout=90)
+        entries = [line.split('\t') for line in Path(str(generated) + '.modules').read_text(encoding='utf-8').splitlines()]
+        units = [generated, dispatcher, literals, *(Path(str(generated) + suffix) for _, suffix in entries)]
+        assert 's_invoke_' not in shared.read_text(encoding='utf-8')
+        run_command([cc, *C_FLAGS, *flags, '-I', str(RUNTIME), '-I', str(ROOT / 'tools'), *units,
+                     cache.runtime(flags), *link_flags(cc), '-o', binary], capture_output=True, check=True, timeout=90)
+        with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1', 'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
+            result = run_command([binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (0, MANAGED_EXPECTED, b''), result
+        # A split-unit checkpoint identifies its stable function symbol even
+        # when an ARC fault occurs between two prepared MIR instructions.
+        (root / 'Empty.sirius').write_text(
+            'def main() -> i64\n\tlet text = "audit"\n\tprint(text)\n\treturn 0\n', encoding='utf-8')
+        run_command([compiler, '--split-modules', '--compile-modules-conservative-ownership',
+                     root, 'Empty', generated], capture_output=True, check=True, timeout=90)
+        entries = [line.split('\t') for line in Path(str(generated) + '.modules').read_text(encoding='utf-8').splitlines()]
+        units = [generated, dispatcher, literals, *(Path(str(generated) + suffix) for _, suffix in entries)]
+        body = units[-1]
+        code = body.read_text(encoding='utf-8')
+        match = re.search(r'store_string\(&([a-zA-Z_]+\[\d+\]), s_string_from_bytes\([^\n]+\);\ngoto L(\d+);\n(S_MIR_LABEL\(\2\);)', code)
+        assert match, code
+        cell, label, _ = match.groups()
+        function = re.findall(r'S_MIR_FUNCTION\("(sf1_\d+_\d+_\d+_\d+)"\)', code[:match.start()])[-1]
+        bad = code[:match.start(3)] + (f'L{label}:;\ns_string_retain({cell});\n'
+                f's_arc_audit_mir_named_checkpoint(s_mir_function_name, {label});\n'
+                f's_string_release({cell});') + code[match.end(3):]
+        body.write_text(bad, encoding='utf-8')
+        run_command([cc, *C_FLAGS, *ARC_FLAGS, '-I', str(RUNTIME), '-I', str(ROOT / 'tools'), *units,
+                     cache.runtime(ARC_FLAGS), *link_flags(cc), '-o', binary], capture_output=True, check=True, timeout=90)
+        with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1'}):
+            result = run_command([binary], capture_output=True, timeout=30)
+        assert result.returncode == 86 and f'at {function} L{label} (prepared MIR)'.encode() in result.stderr, result
         invalid = run_command([compiler, '--split-modules', source, generated], capture_output=True, timeout=90)
         assert invalid.returncode == 2 and b'requires a module compilation mode' in invalid.stderr, invalid
         invalid = run_command([compiler, '--split-modules', '--escape-report', '--compile-modules',

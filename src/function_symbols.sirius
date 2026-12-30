@@ -8,6 +8,9 @@ export rec Handles(values: Array[i64], error: string)
 # Candidates describe verified graphs prepared with the same identity version.
 # They are lookup keys, never proof that two origins are equal.
 export rec IdentityGraph(functions: Array[IR.Function], table: Types.TypeTable, symbols: Array[string], handles: Array[i64])
+# A prospective independently prepared unit supplies verified function facts.
+# Definitions and requirements are indexed by that unit's local graph IDs.
+export rec LinkUnit(graph: IdentityGraph, effects: Array[bool], definitions: Array[bool], required: Array[bool])
 rec OriginPair(first: i64, second: i64)
 rec OriginSite(graph: i64, function: i64)
 rec OriginComparison(equal: bool, visited: Dict[string, bool])
@@ -216,4 +219,116 @@ export def reconcile(graphs: Array[IdentityGraph]) -> string
 			if previous != "" and previous != symbol
 				return "colliding function handles across graphs"
 			handle_sites .= insert(candidate, symbol)
+	return ""
+
+def valid_link_signature(graph: IdentityGraph, id: i64) -> bool
+	let function = graph.functions[!id]
+	if not Types.valid_type(graph.table, function.result) or len(function.parameters) > len(function.types)
+		return false
+	if len(function.borrows) != 0 and len(function.borrows) != len(function.types)
+		return false
+	for position in 0..len(function.parameters)
+		if not Types.valid_type(graph.table, function.parameters[!position]) or function.types[!position] != function.parameters[!position]
+			return false
+		let owner = IR.borrow_owner(function.borrows, position)
+		if owner != -1 and owner != position
+			return false
+		if owner >= 0 and not Types.ownership_type(graph.table, function.parameters[!position])
+			return false
+	return true
+
+def equal_link_signature(first: IdentityGraph, first_id: i64, second: IdentityGraph, second_id: i64) -> bool
+	let left = first.functions[!first_id]
+	let right = second.functions[!second_id]
+	if len(left.parameters) != len(right.parameters)
+		return false
+	if Types.structural_identity(first.table, left.result) != Types.structural_identity(second.table, right.result)
+		return false
+	for position in 0..len(left.parameters)
+		if Types.structural_identity(first.table, left.parameters[!position]) != Types.structural_identity(second.table, right.parameters[!position])
+			return false
+		if (IR.borrow_owner(left.borrows, position) >= 0) != (IR.borrow_owner(right.borrows, position) >= 0)
+			return false
+	return true
+
+rec LinkTarget(present: bool, target: i64)
+
+def direct_link_target(instruction: IR.Instruction) -> LinkTarget
+	match instruction
+		IR.Call(dst, target, arguments, takes)
+			return LinkTarget(true, target)
+		IR.ElementwiseCall(dst, target, arguments)
+			return LinkTarget(true, target)
+		IR.FunctionRef(dst, target)
+			return LinkTarget(true, target)
+		IR.EnumConstant | IR.EnumIndex | IR.MakeUnion | IR.CopyUnion | IR.RewrapValue | IR.UnionIndex | IR.TagTest | IR.TagAny | IR.UnionField | IR.UnionFields | IR.Trap | IR.MakeDict | IR.CopyDict | IR.DictLength | IR.DictInsert | IR.DictRead | IR.DictGet | IR.DictNext | IR.DictKey | IR.MakeArray | IR.MakeArrayCapacity | IR.CopyArray | IR.ArrayLength | IR.ArrayRead | IR.ArrayGet | IR.ArrayAppend | IR.ArraySet | IR.MakeRecord | IR.CopyRecord | IR.ReadField | IR.BorrowCopy | IR.BorrowField | IR.BorrowPath | IR.SetField | IR.Constant | IR.Negate | IR.Not | IR.Add | IR.Subtract | IR.Multiply | IR.Divide | IR.Remainder | IR.BitAnd | IR.BitOr | IR.ShiftLeft | IR.ShiftRight | IR.Copy | IR.Output | IR.Return | IR.Compare | IR.ValueCompare | IR.Branch | IR.ShortCircuit | IR.Jump | IR.Nop | IR.StringConstant | IR.StringCopy | IR.StringConcat | IR.StringLength | IR.StringCompare | IR.StringSlice | IR.StringStarts | IR.StringEnds | IR.StringFormat | IR.StringByteAt | IR.StringFind | IR.StringJoin | IR.Arguments | IR.ReadText | IR.WriteText | IR.MakeOptional | IR.OptionalCopy | IR.OptionalDefault | IR.OptionalUnwrap | IR.Dup | IR.Move | IR.Drop | IR.Clear | IR.DupInit | IR.MoveInit | IR.ArrayAppendTake | IR.DictInsertTake | IR.FieldUpdate | IR.ReturnTake | IR.OptionalDefaultTake | IR.StringConcatMany | IR.FieldArrayRead | IR.NumericConvert | IR.ElementwiseIntrinsic | IR.ForeignCall | IR.Invoke
+			return LinkTarget(false, 0)
+
+# The inputs describe one complete prospective link. Candidate hashes are
+# checked against their contents and never stand in for exact origins or ABI.
+# Effects and required references are verified facts supplied by the preparer;
+# this function does not infer missing facts from absent bodies.
+export def reconcile_link(units: Array[LinkUnit]) -> string
+	var graphs = Array[IdentityGraph]()
+	var identities = Array[Types.IdentityTable]()
+	for unit in units
+		let graph = unit.graph
+		if len(unit.effects) != len(graph.functions) or len(unit.definitions) != len(graph.functions) or len(unit.required) != len(graph.functions)
+			return "invalid link metadata"
+		if Types.verify_types(graph.table) != ""
+			return "invalid link type table"
+		let names = Types.structural_fingerprints(graph.table)
+		if names.error != ""
+			return names.error
+		identities .= append(Types.IdentityTable(graph.table, names.values))
+		graphs .= append(graph)
+	let type_error = Types.reconcile_structural_fingerprints(identities)
+	if type_error != ""
+		return type_error
+	let origin_error = reconcile(graphs)
+	if origin_error != ""
+		return origin_error
+	var sites = Array[OriginSite]()
+	var by_symbol = Dict[string, i64]()
+	var definitions = Dict[string, i64]()
+	var required = Dict[string, bool]()
+	var names = Array[string]()
+	for graph_id in 0..len(units)
+		let unit = units[!graph_id]
+		let graph = unit.graph
+		let type_names = Types.structural_fingerprints(graph.table)
+		let computed = build(graph.functions, type_names.values)
+		let computed_handles = handles(computed.values)
+		if computed.error != "" or computed_handles.error != "" or computed.values != graph.symbols or computed_handles.values != graph.handles
+			return "invalid link identity candidates"
+		for id in 0..len(graph.functions)
+			if not valid_link_signature(graph, id)
+				return "invalid link signature"
+			if unit.definitions[!id]
+				for instruction in graph.functions[!id].body.instructions
+					let target = direct_link_target(instruction)
+					if target.present
+						if not Types.in_bounds(target.target, len(graph.functions)) or not unit.required[!target.target]
+							return "missing link dependency metadata"
+			let symbol = graph.symbols[!id]
+			let previous = by_symbol.get(symbol) or -1
+			if previous < 0
+				by_symbol .= insert(symbol, len(sites))
+				sites .= append(OriginSite(graph_id, id))
+				names .= append(symbol)
+			else
+				let site = sites[!previous]
+				let other = units[!site.graph]
+				if not equal_link_signature(other.graph, site.function, graph, id) or other.effects[!site.function] != unit.effects[!id]
+					return "inconsistent function ABI or effects across units"
+			if unit.definitions[!id]
+				let count = (definitions.get(symbol) or 0) + 1
+				if count > 1
+					return "duplicate function definition across units"
+				definitions .= insert(symbol, count)
+			if unit.required[!id]
+				required .= insert(symbol, true)
+	for name in names
+		if (required.get(name) or false) and (definitions.get(name) or 0) != 1
+			return "missing function definition across units"
 	return ""

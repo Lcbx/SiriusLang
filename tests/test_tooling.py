@@ -92,12 +92,15 @@ def test_fresh_output(root):
     assert all(path.read_bytes() == b'fresh' for path in [output, *companions])
     manifest = Path(str(output) + '.modules')
     literals = Path(str(output) + '.literals.c')
+    object_manifest = Path(str(output) + '.objects.json')
+    object_manifest.write_text('old object plan', encoding='utf-8')
     module_command = [compiler, '--warnings-as-errors', '--split-modules', '--compile-modules', root, 'Main', output]
     for path in [output, *companions, manifest, literals]:
         path.write_bytes(b'old')
     with patch('build_support.subprocess.run', return_value=ok):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     assert all(path.read_bytes() == b'old' for path in [output, *companions, manifest, literals])
+    assert object_manifest.read_text(encoding='utf-8') == 'old object plan'
     bodies = [Path(str(output) + f'.module.{i}.c') for i in range(2)]
     unrelated = Path(str(output) + '.module.7.c')
     unrelated.write_bytes(b'keep')
@@ -126,6 +129,7 @@ def test_fresh_output(root):
          patch('build_support.os.replace', side_effect=record_replace):
         assert run_list(module_command, check=True) is ok
     assert published[-1] == manifest
+    assert not object_manifest.exists()
     assert [path.read_bytes() for path in bodies] == [b'body 0', b'body 1']
     assert unrelated.read_bytes() == b'keep'
     with patch('build_support.subprocess.run', return_value=fail):
@@ -143,7 +147,8 @@ def test_fresh_output(root):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     for bad_manifest in ('Main\t.module.0.c\nMain\t.module.1.c\n',
                          'Main\t.module.0.c\nLib\t.module.0.c\n',
-                         'Main\t../source.sirius\n', 'Main\t.module.00.c\n', 'bad row\n'):
+                         'Main\t../source.sirius\n', 'Main\t.module.00.c\n',
+                         'Main\t.module.m1_1_2_3_4.c\n', 'bad row\n'):
         with patch('build_support.subprocess.run', side_effect=lambda *a, **k: generate_modules(*a, manifest_data=bad_manifest, **k)):
             rejects(RuntimeError, lambda: run_list(module_command), 'Invalid compiler module manifest')
     # A failed publication must not leave a manifest describing mixed outputs.

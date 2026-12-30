@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare controlled split-module object reuse with a clean native build."""
 import os
+import json
 import re
 import sys
 import tempfile
@@ -40,15 +41,25 @@ def mapped_right(target):
 \treturn x * 2
 def increment(x: i64) -> i64
 \treturn x + 1
+def mapped(values: Array[i64]) -> Array[i64]
+\treturn map_intrinsic(twice, values)
+def even(n: i64) -> i64
+\tif n == 0
+\t\treturn 1
+\treturn odd(n - 1)
+def odd(n: i64) -> i64
+\tif n == 0
+\t\treturn 0
+\treturn even(n - 1)
 export def value() -> i64
 \tlet original = [10, 20]
 \tlet first = map_intrinsic(twice, original)
-\tlet second = map_intrinsic(twice, original)
+\tlet second = mapped(original)
 \tlet third = map_intrinsic({target}, original)
 \tprint(first[!0])
 \tprint(second[!1])
 \tprint(original[!1])
-\treturn third[!0]
+\treturn third[!0] + twice(0) + even(2) - 1
 '''
 
 
@@ -59,6 +70,45 @@ def floating_right(use_fma):
 \tlet result = {expression}
 \tprint(result[!1])
 \treturn 20
+'''
+
+
+def rewrap_right(convert, native=False):
+    value = 'raw' if convert else '[[U.Word(Word("alpha"))]]'
+    native_block = 'inline C """/* graph-wide native visibility */"""\n' if native else ''
+    return f'''{native_block}rec N(value: i64)
+rec Word(value: string)
+let U = N | Word
+export def value() -> i64
+\tvar raw = [[Word("alpha")]]
+\tlet snapshot = raw
+\tlet wrapped: Array[Array[U]] = {value}
+\traw[!0][!0] = Word("changed")
+\tprint(U.index(wrapped[!0][!0]))
+\tprint(snapshot[!0][!0].value)
+\treturn 20
+'''
+
+
+def private_record_right(extra):
+    field = ', flag: bool' if extra else ''
+    argument = ', true' if extra else ''
+    return f'''rec Private(value: i64{field})
+export def value() -> i64
+\tlet item = Private(20{argument})
+\treturn item.value
+'''
+
+
+def callback_right(target):
+    return f'''def twice(x: i64) -> i64
+\treturn x * 2
+def increment(x: i64) -> i64
+\treturn x + 1
+export def value() -> i64
+\tlet callbacks = [{target}]
+\tlet callback = callbacks[!0]
+\treturn callback(10)
 '''
 
 
@@ -131,7 +181,7 @@ def main():
                 (20, '\tprint("new literal")\n', '\nexport def extra(x: i64) -> i64\n\treturn x + 1\n',
                  b'saved!\nsaved\nsaved\nnew literal\n20\n', 3, False),
                 (20, '\tprint("new literal")\n', '\nexport def extra(x: f64) -> f64\n\treturn x + 1.0\n',
-                 b'saved!\nsaved\nsaved\nnew literal\n20\n', 3, True)):
+                 b'saved!\nsaved\nsaved\nnew literal\n20\n', 3, False)):
             (sources / 'Right.sirius').write_text(right(value, extra) + addition, encoding='utf-8')
             current, reused, result, header = build(incremental, previous, literal_count)
             _, clean_reused, clean_result, clean_header = build(clean, {}, literal_count)
@@ -148,8 +198,55 @@ def main():
                     assert 'Left' in reused, reused
                     if literal_count != previous_literal_count:
                         assert 'literals' not in reused
+                if 'f64' in addition:
+                    assert {'Left', 'Main'} <= reused, reused
+                    for name in ('Left', 'Main'):
+                        assert b'Sirius f64 requires strict floating-point semantics' not in current[name][2]
+                    assert b'Sirius f64 requires strict floating-point semantics' in current['Right'][2]
+                    unsafe = run_command([*common, '-ffast-math', '-c', incremental / current['Right'][1],
+                                          '-o', incremental / 'unsafe.o'], capture_output=True, timeout=90)
+                    assert unsafe.returncode != 0 and b'Sirius f64 requires strict floating-point semantics' in unsafe.stderr
+                    run_command([*common, '-ffast-math', '-c', incremental / current['Left'][1],
+                                 '-o', incremental / 'integer.o'], capture_output=True, check=True, timeout=90)
                 print(f'PASS edit {value}, header changed={header != previous_header}, reused={sorted(reused)}')
             previous, previous_header, previous_literal_count = current, header, literal_count
+
+        # A private layout is local to Right. Its declaration and helpers must
+        # not make the header or other module inputs change across the edit.
+        previous = {}
+        for extra in (False, True):
+            (sources / 'Right.sirius').write_text(private_record_right(extra), encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 2)
+            _, _, clean_result, clean_header = build(clean, {}, 2)
+            assert header == clean_header
+            assert result == clean_result == (0, b'saved!\nsaved\nsaved\n20\n',
+                                               b'Sirius ARC audit: clean exit\n')
+            if previous:
+                assert header == previous_header
+                assert {'Left', 'Main'} <= reused and 'Right' not in reused, reused
+                print(f'PASS private layout edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
+
+        # A signature edit changes the defining unit and the actual caller.
+        previous = {}
+        for with_argument in (False, True):
+            source_text = MAIN.replace('R.value()', 'R.value(5)') if with_argument else MAIN
+            module_text = ('export def value(x: i64) -> i64\n\treturn x + 15\n'
+                           if with_argument else right(20))
+            (sources / 'Main.sirius').write_text(source_text, encoding='utf-8')
+            (sources / 'Right.sirius').write_text(module_text, encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 2)
+            _, _, clean_result, clean_header = build(clean, {}, 2)
+            assert header == clean_header
+            assert result == clean_result == (0, b'saved!\nsaved\nsaved\n20\n',
+                                               b'Sirius ARC audit: clean exit\n')
+            if previous:
+                assert header == previous_header
+                assert {'entry', 'dispatch', 'literals', 'Left'} <= reused, reused
+                assert not {'Main', 'Right'} & reused, reused
+                print(f'PASS signature edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
+        (sources / 'Main.sirius').write_text(MAIN, encoding='utf-8')
 
         # Both scalar functions and the array type exist before the edit.
         # Only the map target in Right changes, so Left must remain reusable.
@@ -168,10 +265,79 @@ def main():
                 assert len(definitions) == len(set(definitions)), (name, definitions)
                 assert set(definitions) == set(references), (name, definitions, references)
                 assert len(definitions) == ((1 if target == 'twice' else 2) if name == 'Right' else 0), (name, definitions)
+                prototypes = re.findall(r'^uint64_t (sf1_\d+_\d+_\d+_\d+)\([^;\n]*\);$', code, re.MULTILINE)
+                assert len(prototypes) == len(set(prototypes)), (name, prototypes)
+                if name == 'Right':
+                    for target_name in definitions:
+                        assert prototypes.count(target_name) == 1, (target_name, prototypes)
+                        assert code.index(target_name + '(') < code.index('s_map_' + target_name + '(')
             if previous:
                 assert header == previous_header
                 assert 'Left' in reused and 'Right' not in reused, reused
                 print(f'PASS map target edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
+
+        # A changed function-value target invalidates its dispatcher, while
+        # independent modules and the entry point remain reusable.
+        previous = {}
+        for target, result_value in (('twice', 20), ('increment', 11)):
+            (sources / 'Right.sirius').write_text(callback_right(target), encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 2)
+            _, _, clean_result, clean_header = build(clean, {}, 2)
+            assert header == clean_header
+            assert result == clean_result == (0, f'saved!\nsaved\nsaved\n{result_value}\n'.encode(),
+                                               b'Sirius ARC audit: clean exit\n')
+            if previous:
+                assert header == previous_header
+                assert reused == {'entry', 'literals', 'Left', 'Main'}, reused
+                print(f'PASS callback target edit, reused={sorted(reused)}')
+            previous, previous_header = current, header
+
+        swapped = MAIN.replace('import Left alias L\nimport Right alias R\n',
+                               'import Right alias R\nimport Left alias L\n')
+        (sources / 'Main.sirius').write_text(swapped, encoding='utf-8')
+        current, reused, result, header = build(incremental, previous, 2)
+        assert header == previous_header
+        assert result == (0, b'saved!\nsaved\nsaved\n11\n', b'Sirius ARC audit: clean exit\n')
+        assert reused == {'entry', 'dispatch', 'literals', 'Left', 'Main', 'Right'}, reused
+        (sources / 'Main.sirius').write_text(MAIN, encoding='utf-8')
+        print('PASS dispatcher reuse across import reorder')
+
+        # Native C retains the previous graph-wide visibility of these helpers.
+        (sources / 'Right.sirius').write_text(rewrap_right(True, native=True), encoding='utf-8')
+        current, _, result, header = build(incremental, {}, 4)
+        _, _, clean_result, clean_header = build(clean, {}, 4)
+        assert header == clean_header
+        assert result == clean_result == (0, b'saved!\nsaved\nsaved\n1\nalpha\n20\n',
+                                           b'Sirius ARC audit: clean exit\n')
+        assert not re.search(rb'^static inline [^\n]*\brewrap_\w+\(', header, re.MULTILINE)
+        for name in ('entry', 'Right'):
+            assert len(re.findall(rb'^static inline [^\n]*\brewrap_\w+\(', current[name][2], re.MULTILINE)) == 3, name
+        for name in ('dispatch', 'literals', 'Left', 'Main'):
+            assert not re.search(rb'^static inline [^\n]*\brewrap_\w+\(', current[name][2], re.MULTILINE), name
+        assert current['entry'][2].index(b'rewrap_') < current['entry'][2].index(b'graph-wide native visibility')
+
+        # The nested conversion introduces three dependent rewrap helpers.
+        # Its layouts already exist in both builds, so it only changes Right.
+        previous = {}
+        for convert in (False, True):
+            (sources / 'Right.sirius').write_text(rewrap_right(convert), encoding='utf-8')
+            current, reused, result, header = build(incremental, previous, 4)
+            _, _, clean_result, clean_header = build(clean, {}, 4)
+            assert header == clean_header
+            assert result == clean_result == (0, b'saved!\nsaved\nsaved\n1\nalpha\n20\n',
+                                               b'Sirius ARC audit: clean exit\n')
+            for name in ('entry', 'dispatch', 'literals', 'Left', 'Main', 'Right'):
+                code = current[name][2].decode()
+                definitions = re.findall(r'^static inline [^\n]*\b(rewrap_\w+)\(', code, re.MULTILINE)
+                assert len(definitions) == len(set(definitions)), (name, definitions)
+                assert len(definitions) == (3 if convert and name == 'Right' else 0), (name, definitions)
+            assert b'static inline' not in b'\n'.join(
+                line for line in header.splitlines() if b' rewrap_' in line)
+            if previous:
+                assert header == previous_header
+                assert reused == {'entry', 'dispatch', 'literals', 'Left', 'Main'}, reused
+                print(f'PASS nested rewrap edit, reused={sorted(reused)}')
             previous, previous_header = current, header
 
         # Float types are already present when Right introduces its first
@@ -193,6 +359,115 @@ def main():
                 assert reused == {'entry', 'dispatch', 'literals', 'Left', 'Main'}, reused
                 print(f'PASS intrinsic edit, reused={sorted(reused)}')
             previous, previous_header = current, header
+
+        # Source filenames are derived from owners, not graph load order.
+        (sources / 'Left.sirius').write_text('''rec Label(text: string)
+export def label() -> string
+\tlet item = Label("saved")
+\treturn item.text
+''', encoding='utf-8')
+        (sources / 'Right.sirius').write_text(
+            'rec Private(value: i64, flag: bool)\n' + floating_right(True).replace(
+                '\treturn 20\n', '\tlet item = Private(20, true)\n\treturn item.value\n'), encoding='utf-8')
+        main_with_layout = MAIN.replace('def main() -> i64\n',
+                                        'rec Entry(flag: bool, value: i64)\ndef main() -> i64\n\tlet entry = Entry(true, 0)\n')
+        swapped = main_with_layout.replace('import Left alias L\nimport Right alias R\n',
+                               'import Right alias R\nimport Left alias L\n')
+        names = None
+        previous = {}
+        for source_text in (main_with_layout, swapped):
+            (sources / 'Main.sirius').write_text(source_text, encoding='utf-8')
+            current, reused, result, _ = build(incremental, previous, 2)
+            assert result == (0, b'saved!\nsaved\nsaved\n5\n20\n', b'Sirius ARC audit: clean exit\n')
+            actual = {name: current[name][1] for name in ('Left', 'Main', 'Right')}
+            if names is not None:
+                assert actual == names, (actual, names)
+                assert {'Left', 'Main', 'Right'} <= reused, reused
+            names = actual
+            previous = current
+        print('PASS stable module filenames across import reorder')
+
+        # Exercise the persistent native object cache and its published input
+        # manifest, rather than only the controlled in-process comparison.
+        (sources / 'Main.sirius').write_text(MAIN, encoding='utf-8')
+        (sources / 'Left.sirius').write_text(LEFT, encoding='utf-8')
+        generated = incremental / 'generated.c'
+        for value in (20, 21):
+            (sources / 'Right.sirius').write_text(right(value), encoding='utf-8')
+            run_command([compiler, '--split-modules', '--static-literals', '--loan-audit',
+                         '--compile-modules', sources, 'Main', generated], capture_output=True, check=True, timeout=90)
+            objects, reused = cache.split_module_objects(generated, extra_flags=flags)
+            record = json.loads(Path(str(generated) + '.objects.json').read_text(encoding='utf-8'))
+            assert record['version'] == 1 and {unit['name'] for unit in record['units']} == set(objects)
+            assert all(unit['files'] and unit['preprocessed_sha256'] for unit in record['units'])
+            if value == 20:
+                assert not reused, reused
+            else:
+                assert {'entry', 'dispatch', 'literals', 'module:Left', 'module:Main'} <= reused, reused
+                assert 'module:Right' not in reused
+            binary = executable_path(incremental / 'cached-program')
+            run_command([cc, *objects.values(), runtime, *link_flags(cc), '-o', binary],
+                        capture_output=True, check=True, timeout=90)
+            with patch.dict(os.environ, {'SIRIUS_ARC_AUDIT_ROOT_INTERVAL': '1',
+                                         'SIRIUS_ARC_AUDIT_MIR_INTERVAL': '1',
+                                         'SIRIUS_ARC_AUDIT_REPORT': '1'}):
+                result = run_command([binary], capture_output=True, timeout=30)
+            assert (result.returncode, normalize_newlines(result.stdout), normalize_newlines(result.stderr)) == (
+                0, f'saved!\nsaved\nsaved\n{value}\n'.encode(), b'Sirius ARC audit: clean exit\n')
+        print('PASS persistent split object cache and manifest')
+
+        # A native include belongs to the entry unit. Even a byte-only header
+        # edit invalidates its object while unrelated module objects stay hot.
+        (sources / 'Right.sirius').write_text('''inline C """#include "cache_config.h"
+static int64_t cached_value(void) { return CACHE_VALUE; }"""
+extern C def cached_value() -> i64
+export def value() -> i64
+\treturn cached_value()
+''', encoding='utf-8')
+        config = incremental / 'cache_config.h'
+        config.write_text('#define CACHE_VALUE 20\n/* first */\n', encoding='utf-8')
+        run_command([compiler, '--split-modules', '--static-literals', '--loan-audit',
+                     '--compile-modules', sources, 'Main', generated], capture_output=True, check=True, timeout=90)
+        _, _ = cache.split_module_objects(generated, extra_flags=flags)
+        config.write_text('#define CACHE_VALUE 20\n/* second */\n', encoding='utf-8')
+        objects, reused = cache.split_module_objects(generated, extra_flags=flags)
+        assert 'entry' not in reused and set(objects) - {'entry'} <= reused, reused
+        record = json.loads(Path(str(generated) + '.objects.json').read_text(encoding='utf-8'))
+        entry = next(unit for unit in record['units'] if unit['name'] == 'entry')
+        assert str(config.resolve()) in {path for path, _ in entry['files']}, entry
+        print('PASS included-header cache invalidation')
+
+        (sources / 'Right.sirius').write_text(right(20), encoding='utf-8')
+        cli_binary = executable_path(root / 'cli-program')
+        cli = [sys.executable, ROOT / 'tools/build_modules.py', '--compiler', compiler,
+               '--work-dir', root / 'cli-work', '--static-literals', '--loan-audit',
+               sources, 'Main', cli_binary]
+        first = run_command(cli, capture_output=True, check=True, timeout=600)
+        second = run_command(cli, capture_output=True, check=True, timeout=600)
+        assert b'reused 0 of 6 native objects; generated whole-graph C' in first.stdout, first.stdout
+        assert b'reused 6 of 6 native objects; reused whole-graph C' in second.stdout, second.stdout
+        plan = json.loads((root / 'cli-work/generated.c.objects.json').read_text(encoding='utf-8'))
+        altered = Path(next(unit['source'] for unit in plan['units'] if unit['name'] == 'module:Right'))
+        altered.write_bytes(altered.read_bytes() + b'\n/* changed output */\n')
+        rebuilt = run_command(cli, capture_output=True, check=True, timeout=600)
+        assert b'reused 6 of 6 native objects; generated whole-graph C' in rebuilt.stdout, rebuilt.stdout
+        result = run_command([cli_binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+            0, b'saved!\nsaved\nsaved\n20\n', b'')
+        (sources / 'Main.sirius').write_text(
+            MAIN.replace('import Right alias R\n', '').replace('print(R.value())', 'print(20)'), encoding='utf-8')
+        run_command(cli, capture_output=True, check=True, timeout=600)
+        record_path = root / 'cli-work/generated.c.objects.json'
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+        assert 'module:Right' not in {unit['name'] for unit in record['units']}
+        result = run_command([cli_binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+            0, b'saved!\nsaved\nsaved\n20\n', b'')
+        old_binary, old_record = cli_binary.read_bytes(), record_path.read_bytes()
+        (sources / 'Main.sirius').write_text('invalid source\n', encoding='utf-8')
+        failed = run_command(cli, capture_output=True, timeout=600)
+        assert failed.returncode != 0 and cli_binary.read_bytes() == old_binary and record_path.read_bytes() == old_record
+        print('PASS cached module build command')
 
 
 if __name__ == '__main__':

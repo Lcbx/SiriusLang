@@ -9,6 +9,7 @@ import atexit
 from contextlib import contextmanager
 import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -101,7 +102,18 @@ def compiler_override() -> Path | None:
 
 _OWNERSHIP_OPTIONS = ('--conservative-ownership', '--scope-drops', '--reuse-slots', '--combined-drops', '--combined-reuse')
 _MODULE_OPTIONS = ('--compile-modules', *('--compile-modules' + option[1:] for option in _OWNERSHIP_OPTIONS))
-_MODULE_SUFFIX = re.compile(r'\.module\.(?:0|[1-9][0-9]*)\.c\Z', re.ASCII)
+_MODULE_SUFFIX = re.compile(r'\.module\.(?:(?:0|[1-9][0-9]*)|m1_(?:0|[1-9][0-9]*)(?:_(?:0|[1-9][0-9]*)){3})\.c\Z', re.ASCII)
+
+
+def _owner_suffix(owner: str) -> str:
+	"""Mirror the compiler's domain-separated, byte-framed owner identity."""
+	encoded = owner.encode('utf-8')
+	frame = b'sirius-module-file-v1;' + str(len(encoded)).encode() + b':' + encoded
+	values = [1, 1, 1, 1]
+	for byte in frame:
+		for i, multiplier in enumerate((257, 263, 269, 271)):
+			values[i] = (values[i] * multiplier + byte) % 2147483647
+	return '.module.m1_' + '_'.join(map(str, values)) + '.c'
 
 
 def _manifest_outputs(output: Path, manifest: Path) -> list[Path]:
@@ -117,6 +129,8 @@ def _manifest_outputs(output: Path, manifest: Path) -> list[Path]:
 				or parts[0] in owners or parts[1] in suffixes):
 			raise RuntimeError(f'Invalid compiler module manifest: {manifest}')
 		owner, suffix = parts
+		if suffix.startswith('.module.m1_') and suffix != _owner_suffix(owner):
+			raise RuntimeError(f'Invalid compiler module manifest: {manifest}')
 		owners.add(owner)
 		suffixes.add(suffix)
 		result.append(Path(str(output) + suffix))
@@ -163,7 +177,7 @@ def run_command(command, **kwargs):
 			if path.resolve() in inputs:
 				raise ValueError(f'Compiler output aliases an input: {path}')
 		if modules:
-			# A numeric body can be named only after the compiler produces the
+			# A module body can be named only after the compiler produces the
 			# manifest. Reject possible input aliases before invoking the compiler.
 			for path in inputs:
 				name = str(path)
@@ -183,6 +197,7 @@ def run_command(command, **kwargs):
 					bodies = _manifest_outputs(staged, manifest)
 					# An absent manifest marks an interrupted publication as incomplete.
 					Path(str(output) + '.modules').unlink(missing_ok=True)
+					Path(str(output) + '.objects.json').unlink(missing_ok=True)
 					for path in [*(p for p in staged_outputs if p != manifest), *bodies, manifest]:
 						suffix = str(path)[len(str(staged)):]
 						os.replace(path, Path(str(output) + suffix))
@@ -334,6 +349,83 @@ class BuildCache:
 		def build(output: Path, _: Path) -> None:
 			execute([self.cc, *C_FLAGS, *extra_flags, '-I', str(directory), '-c', str(source), '-o', str(output)])
 		return self._artifact('runtime', inputs, source.with_suffix('.o').name, build)
+
+	def split_module_objects(self, generated: Path, *, extra_flags: tuple[str, ...] = (),
+		include_dirs: tuple[Path, ...] = ()) -> tuple[dict[str, Path], set[str]]:
+		"""Compile exactly the current split manifest, caching preprocessed inputs.
+
+		The compiler sees the same preprocessed bytes that are keyed, so a header
+		change between dependency discovery and compilation cannot poison a key.
+		Callers serialize emission, object planning and publication for this output.
+		"""
+		generated = Path(generated).absolute()
+		manifest = Path(str(generated) + '.modules')
+		output = Path(str(generated) + '.objects.json')
+		# A previous record must not describe a newly emitted or failed build.
+		output.unlink(missing_ok=True)
+		bodies = _manifest_outputs(generated, manifest)
+		rows = [line.split('\t') for line in manifest.read_text(encoding='utf-8').splitlines()]
+		units = [('entry', generated), ('dispatch', Path(str(generated) + '.dispatch.c')),
+			('literals', Path(str(generated) + '.literals.c')),
+			*(('module:' + owner, path) for (owner, _), path in zip(rows, bodies))]
+		includes = (ROOT / 'runtime', ROOT / 'tools', *(Path(path).absolute() for path in include_dirs))
+		flags = (*C_FLAGS, *extra_flags, *(item for directory in includes for item in ('-I', str(directory))))
+		target = execute([self.cc, '-dumpmachine']).stdout.strip()
+		# This session identifier changes per tool invocation and is not visible
+		# to the C toolchain as a build input.
+		env_inputs = [(key, value) for key, value in os.environ.items() if key != 'CODEX_TOOL_CALL_ID']
+		environment = hashlib.sha256(repr(sorted(env_inputs)).encode()).digest()
+		runtime_inputs = ((ROOT / 'runtime/sirius_rewrite_runtime.c').read_bytes(), *self._headers())
+		runtime_abi = hashlib.sha256(b''.join(hashlib.sha256(part).digest() for part in runtime_inputs)).hexdigest()
+		objects, reused, unit_records = {}, set(), []
+		for name, source in units:
+			if not source.is_file() or source.stat().st_size == 0:
+				raise RuntimeError(f'Missing split module unit: {source}')
+			preprocessed = run_command([self.cc, *flags, '-E', '-x', 'c', source],
+				capture_output=True, check=True, timeout=600).stdout
+			# GCC/Clang line markers identify files actually opened by the
+			# preprocessor. Hash their exact bytes as well as the preprocessed
+			# result, which also captures macros and conditional include choices.
+			files = {source.resolve()}
+			for marker in re.findall(rb'^#\s+\d+\s+"([^"\r\n]+)"', preprocessed, re.MULTILINE):
+				path = Path(os.fsdecode(marker).replace('\\\\', '\\'))
+				if not path.is_absolute():
+					path = source.parent / path
+				if path.is_file():
+					files.add(path.resolve())
+			file_inputs = [(str(path), hashlib.sha256(path.read_bytes()).hexdigest())
+				for path in sorted(files, key=str)]
+			built = False
+			def build(output: Path, _: Path) -> None:
+				nonlocal built
+				built = True
+				run_command([self.cc, *flags, '-x', 'cpp-output', '-c', '-', '-o', output],
+					input=preprocessed, capture_output=True, check=True, timeout=600)
+			inputs = (b'sirius-split-object-v1', str(source).encode(), repr(flags).encode(),
+				target.encode(), environment, runtime_abi.encode(), repr(file_inputs).encode(), preprocessed)
+			obj = self._artifact('split-object', inputs, 'unit.o', build)
+			objects[name] = obj
+			if not built:
+				reused.add(name)
+			unit_records.append({'name': name, 'source': str(source),
+				'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
+				'preprocessed_sha256': hashlib.sha256(preprocessed).hexdigest(),
+				'files': file_inputs, 'object': str(obj), 'object_sha256': hashlib.sha256(obj.read_bytes()).hexdigest()})
+		record = {'version': 1, 'toolchain': self.toolchain, 'target': target, 'flags': flags,
+			'environment_sha256': environment.hex(),
+			'runtime_abi_sha256': runtime_abi, 'units': unit_records}
+		temporary_path = None
+		try:
+			with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='\n',
+					prefix='.sirius-objects-', dir=output.parent, delete=False) as temporary:
+				temporary_path = Path(temporary.name)
+				json.dump(record, temporary, indent=2)
+				temporary.write('\n')
+			os.replace(temporary_path, output)
+		finally:
+			if temporary_path is not None:
+				temporary_path.unlink(missing_ok=True)
+		return objects, reused
 
 	def rewrite_seed(self) -> Path:
 		"""Build the checked-in compiler seed."""

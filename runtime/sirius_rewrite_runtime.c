@@ -58,10 +58,16 @@ typedef struct S_ArcAuditSampling {
 static S_ArcAuditSampling s_arc_audit_edge, s_arc_audit_root, s_arc_audit_mir;
 static bool s_arc_audit_in_mir_check;
 static size_t s_arc_audit_mir_function, s_arc_audit_mir_instruction;
+static const char *s_arc_audit_mir_name;
 static void s_arc_audit_fail(const char *problem) {
-    if (s_arc_audit_in_mir_check)
-        fprintf(stderr, "Sirius ARC audit: at f%zu L%zu (prepared MIR)\n",
-                s_arc_audit_mir_function, s_arc_audit_mir_instruction);
+    if (s_arc_audit_in_mir_check) {
+        if (s_arc_audit_mir_name)
+            fprintf(stderr, "Sirius ARC audit: at %s L%zu (prepared MIR)\n",
+                    s_arc_audit_mir_name, s_arc_audit_mir_instruction);
+        else
+            fprintf(stderr, "Sirius ARC audit: at f%zu L%zu (prepared MIR)\n",
+                    s_arc_audit_mir_function, s_arc_audit_mir_instruction);
+    }
     fprintf(stderr, "Sirius ARC audit: %s\n", problem);
     fflush(stderr);
     _Exit(86);
@@ -303,7 +309,17 @@ void s_arc_audit_edge_checkpoint(void) {
    Never enter this checker in the middle of a multi-step C instruction. */
 void s_arc_audit_mir_checkpoint(size_t function, size_t instruction) {
     if (!s_arc_audit_due(&s_arc_audit_mir)) return;
+    s_arc_audit_mir_name = NULL;
     s_arc_audit_mir_function = function;
+    s_arc_audit_mir_instruction = instruction;
+    s_arc_audit_in_mir_check = true;
+    s_arc_audit_check_generated_frames();
+    s_arc_audit_in_mir_check = false;
+    s_arc_audit_checked(&s_arc_audit_mir);
+}
+void s_arc_audit_mir_named_checkpoint(const char *function, size_t instruction) {
+    if (!s_arc_audit_due(&s_arc_audit_mir)) return;
+    s_arc_audit_mir_name = function;
     s_arc_audit_mir_instruction = instruction;
     s_arc_audit_in_mir_check = true;
     s_arc_audit_check_generated_frames();
