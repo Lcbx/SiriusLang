@@ -6,7 +6,10 @@ import mir_interpret alias Interpret
 import parser alias Parser
 import identity alias Identity
 import link_metadata alias Metadata
+import link_requirements alias Link
 import literal_symbols alias Literals
+import function_symbols alias Symbols
+import types alias Types
 
 let EXIT_COMPILE_ERROR = 1
 let EXIT_IO_OR_USAGE_ERROR = 2
@@ -77,6 +80,12 @@ def write_emission(path: string, result: Emit.Emission, split: bool, split_modul
 			if not write_text(path + ".literal-meta", result.split.entry_metadata)
 				eprint("cannot write output: " + path + ".literal-meta")
 				return false
+			if not write_text(path + ".function-meta", result.split.entry_functions)
+				eprint("cannot write output: " + path + ".function-meta")
+				return false
+			if not write_text(path + ".dispatch-meta", result.split.entry_dispatch) or not write_text(path + ".dispatch.c.dispatch-meta", result.split.dispatcher_metadata)
+				eprint("cannot write dispatch metadata: " + path)
+				return false
 			if not write_text(path + ".literals.c.literal-meta", result.split.pool_metadata)
 				eprint("cannot write output: " + path + ".literals.c.literal-meta")
 				return false
@@ -88,6 +97,12 @@ def write_emission(path: string, result: Emit.Emission, split: bool, split_modul
 					return false
 				if not write_text(path + suffix + ".literal-meta", result.split.modules[!i].literal_metadata)
 					eprint("cannot write output: " + path + suffix + ".literal-meta")
+					return false
+				if not write_text(path + suffix + ".function-meta", result.split.modules[!i].function_metadata)
+					eprint("cannot write output: " + path + suffix + ".function-meta")
+					return false
+				if not write_text(path + suffix + ".dispatch-meta", result.split.modules[!i].dispatch_metadata)
+					eprint("cannot write dispatch metadata: " + path + suffix)
 					return false
 				manifest .= append(result.split.modules[!i].owner + "\t" + suffix + "\n")
 			if not write_text(path + ".modules", "".join(manifest))
@@ -154,6 +169,77 @@ def check_literal_metadata(path_list: string) -> i64
 		return EXIT_COMPILE_ERROR
 	return 0
 
+def check_function_metadata(path_list: string) -> i64
+	let text = read_text(path_list) else return literal_read_error("function metadata path list", path_list)
+	let paths = Metadata.decode_paths(text)
+	if paths.error != ""
+		eprint("ERROR " + paths.error)
+		return EXIT_COMPILE_ERROR
+	var units = Array[Symbols.LinkUnit]()
+	for path in paths.paths
+		let contents = read_text(path) else return literal_read_error("function metadata", path)
+		let decoded = Metadata.decode_functions(contents)
+		if decoded.error != ""
+			eprint("ERROR " + path + ": " + decoded.error)
+			return EXIT_COMPILE_ERROR
+		units .= append(decoded.unit)
+	let error = Symbols.reconcile_link(units)
+	if error != ""
+		eprint("ERROR " + error)
+		return EXIT_COMPILE_ERROR
+	return 0
+
+# The list contains the entry C path followed by its module body paths. Each
+# sidecar is paired with the local function graph emitted beside the same C.
+def check_dispatch_metadata(path_list: string, audit: bool) -> i64
+	let text = read_text(path_list) else return literal_read_error("dispatch metadata path list", path_list)
+	let paths = Metadata.decode_paths(text)
+	if paths.error != ""
+		eprint("ERROR " + paths.error)
+		return EXIT_COMPILE_ERROR
+	var units = Array[Symbols.LinkUnit]()
+	var entries = Array[Array[Symbols.Dispatch]]()
+	var values = Array[Array[Link.FunctionValueUse]]()
+	for path in paths.paths
+		let function_path = path + ".function-meta"
+		let function_text = read_text(function_path) else return literal_read_error("function metadata", function_path)
+		let functions = Metadata.decode_functions(function_text)
+		let dispatch_path = path + ".dispatch-meta"
+		let dispatch_text = read_text(dispatch_path) else return literal_read_error("dispatch metadata", dispatch_path)
+		let facts = Metadata.decode_dispatch(dispatch_text)
+		if functions.error != "" or facts.error != ""
+			eprint("ERROR invalid dispatch or function metadata: " + path)
+			return EXIT_COMPILE_ERROR
+		if facts.facts.audit != audit or len(facts.facts.cases) != 0
+			eprint("ERROR invalid dispatch unit metadata: " + path)
+			return EXIT_COMPILE_ERROR
+		units .= append(functions.unit)
+		entries .= append(facts.facts.entries)
+		values .= append(facts.facts.values)
+	let dispatcher_path = paths.paths[!0] + ".dispatch.c.dispatch-meta"
+	let dispatcher_text = read_text(dispatcher_path) else return literal_read_error("dispatch metadata", dispatcher_path)
+	let dispatcher = Metadata.decode_dispatch(dispatcher_text)
+	if dispatcher.error != "" or dispatcher.facts.audit != audit or len(dispatcher.facts.values) != 0
+		eprint("ERROR invalid dispatcher metadata: " + dispatcher_path)
+		return EXIT_COMPILE_ERROR
+	let graph = units[!0].graph
+	var definitions = Array[bool]()
+	var required = Array[bool]()
+	for function in graph.functions
+		definitions .= append(false)
+		required .= append(false)
+	for case in dispatcher.facts.cases
+		if not Types.in_bounds(case.target, len(required))
+			eprint("ERROR invalid dispatcher case target")
+			return EXIT_COMPILE_ERROR
+		required[!case.target] = true
+	let owner = Symbols.LinkUnit(graph, units[!0].effects, definitions, required)
+	let error = Symbols.reconcile_dispatch_facts(units, entries, values, Symbols.DispatchUnit(graph.table, dispatcher.facts.entries), owner, dispatcher.facts.cases, audit)
+	if error != ""
+		eprint("ERROR " + error)
+		return EXIT_COMPILE_ERROR
+	return 0
+
 def main(cli_args: Array[string]) -> i64
 	var args = cli_args
 	let strict_warnings = len(args) > 1 and args[!1] == "--warnings-as-errors"
@@ -188,6 +274,16 @@ def main(cli_args: Array[string]) -> i64
 			eprint("usage: rewrite --check-literal-metadata path-list")
 			return EXIT_IO_OR_USAGE_ERROR
 		return check_literal_metadata(args[!2])
+	if len(args) > 1 and args[!1] == "--check-function-metadata"
+		if len(args) != 3 or split or static_literals or loan_audit or slot_audit or escape_report or strict_warnings
+			eprint("usage: rewrite --check-function-metadata path-list")
+			return EXIT_IO_OR_USAGE_ERROR
+		return check_function_metadata(args[!2])
+	if len(args) > 1 and args[!1] == "--check-dispatch-metadata"
+		if len(args) != 3 or split or static_literals or slot_audit or escape_report or strict_warnings
+			eprint("usage: rewrite [--loan-audit] --check-dispatch-metadata path-list")
+			return EXIT_IO_OR_USAGE_ERROR
+		return check_dispatch_metadata(args[!2], loan_audit)
 	if split_modules and (len(args) != 5 or not (args[!1] == "--compile-modules" or args[!1] == "--compile-modules-reuse-slots" or args[!1] == "--compile-modules-scope-drops" or args[!1] == "--compile-modules-conservative-ownership" or args[!1] == "--compile-modules-combined-drops" or args[!1] == "--compile-modules-combined-reuse"))
 		eprint("--split-modules requires a module compilation mode")
 		return EXIT_IO_OR_USAGE_ERROR
@@ -244,6 +340,8 @@ def main(cli_args: Array[string]) -> i64
 		if split_modules
 			var bodies = result.split.modules
 			let empty_metadata = Metadata.encode_literals(Literals.LiteralUnit([])).text
+			let empty_functions = Metadata.encode_functions(Symbols.LinkUnit(Symbols.IdentityGraph([], Types.initial_types(), [], []), [], [], [])).text
+			let empty_dispatch = Metadata.encode_dispatch(Metadata.DispatchFacts(loan_audit, [], [], [])).text
 			for unit in graph.units
 				var found = false
 				for body in bodies
@@ -251,8 +349,8 @@ def main(cli_args: Array[string]) -> i64
 						found = true
 						break
 				if not found
-					bodies .= append(Emit.ModuleBody(unit.name, "", empty_metadata))
-			result.split = Emit.SplitEmission(result.split.header, result.split.dispatch, bodies, result.split.literals, result.split.entry_metadata, result.split.pool_metadata)
+					bodies .= append(Emit.ModuleBody(unit.name, "", empty_metadata, empty_functions, empty_dispatch))
+			result.split = Emit.SplitEmission(result.split.header, result.split.dispatch, bodies, result.split.literals, result.split.entry_metadata, result.split.pool_metadata, result.split.entry_functions, result.split.entry_dispatch, result.split.dispatcher_metadata)
 		if not write_emission(args[!4], result, split, split_modules)
 			return EXIT_IO_OR_USAGE_ERROR
 		return 0

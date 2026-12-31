@@ -506,6 +506,34 @@ export def value() -> i64
             alias = run_command([*cli[:-1], metadata], capture_output=True, timeout=600)
             assert alias.returncode != 0 and b'output aliases' in alias.stderr, alias.stderr
             assert metadata.read_bytes() == expected_metadata
+        function_paths = [Path(str(path) + '.function-meta') for path in (cli_generated, right_source)]
+        for metadata in function_paths:
+            expected_metadata = metadata.read_bytes()
+            for missing in (False, True):
+                if missing:
+                    metadata.unlink()
+                else:
+                    metadata.write_bytes(expected_metadata + b'corrupt')
+                rebuilt = run_command(cli, capture_output=True, check=True, timeout=600)
+                assert b'reused 6 of 6 native objects; generated whole-graph C' in rebuilt.stdout, rebuilt.stdout
+                assert metadata.read_bytes() == expected_metadata
+            alias = run_command([*cli[:-1], metadata], capture_output=True, timeout=600)
+            assert alias.returncode != 0 and b'output aliases' in alias.stderr, alias.stderr
+            assert metadata.read_bytes() == expected_metadata
+        dispatch_paths = [Path(str(path) + '.dispatch-meta') for path in
+                          (cli_generated, Path(str(cli_generated) + '.dispatch.c'), right_source)]
+        for metadata in dispatch_paths:
+            expected_metadata = metadata.read_bytes()
+            for missing in (False, True):
+                if missing:
+                    metadata.unlink()
+                else:
+                    metadata.write_bytes(expected_metadata + b'corrupt')
+                rebuilt = run_command(cli, capture_output=True, check=True, timeout=600)
+                assert b'reused 6 of 6 native objects; generated whole-graph C' in rebuilt.stdout, rebuilt.stdout
+                assert metadata.read_bytes() == expected_metadata
+            alias = run_command([*cli[:-1], metadata], capture_output=True, timeout=600)
+            assert alias.returncode != 0 and b'output aliases' in alias.stderr, alias.stderr
         # A corrupt sidecar with a matching cache record reaches the link gate;
         # the previous executable and object plan must survive every rejection.
         emission_record = Path(str(cli_generated) + '.emission.json')
@@ -513,6 +541,38 @@ export def value() -> i64
         saved_binary = cli_binary.read_bytes()
         object_plan = Path(str(cli_generated) + '.objects.json')
         saved_plan = object_plan.read_bytes()
+        for metadata, content, diagnostic in (
+                (dispatch_paths[0], b'invalid', b'invalid dispatch or function metadata'),
+                (dispatch_paths[1], b'sirius-dispatch-unit-v1\n1:01:01:01:0!', b'invalid dispatcher metadata')):
+            original = metadata.read_bytes()
+            metadata.write_bytes(content)
+            record = json.loads(saved_record)
+            record['units'][str(metadata)] = hashlib.sha256(content).hexdigest()
+            emission_record.write_text(json.dumps(record), encoding='utf-8')
+            rejected = run_command(cli, capture_output=True, timeout=600)
+            assert rejected.returncode != 0 and diagnostic in rejected.stderr, rejected.stderr
+            assert cli_binary.read_bytes() == saved_binary and object_plan.read_bytes() == saved_plan
+            metadata.write_bytes(original)
+            emission_record.write_bytes(saved_record)
+        # A matching cache digest must not let invalid or conflicting function
+        # facts reach the native linker or replace the previous executable.
+        entry_facts = function_paths[0].read_bytes()
+        right_facts = function_paths[1].read_bytes()
+        for metadata, content, diagnostic in (
+                (function_paths[0], b'invalid', b'unsupported function metadata version'),
+                (function_paths[0], right_facts, b'duplicate function definition'),
+                (function_paths[1], entry_facts, b'missing function definition')):
+            original = metadata.read_bytes()
+            metadata.write_bytes(content)
+            record = json.loads(saved_record)
+            record['units'][str(metadata)] = hashlib.sha256(content).hexdigest()
+            emission_record.write_text(json.dumps(record), encoding='utf-8')
+            rejected = run_command(cli, capture_output=True, timeout=600)
+            assert rejected.returncode != 0 and diagnostic in rejected.stderr, rejected.stderr
+            assert cli_binary.read_bytes() == saved_binary and object_plan.read_bytes() == saved_plan
+            metadata.write_bytes(original)
+            emission_record.write_bytes(saved_record)
+        assert function_paths[0].read_bytes() == entry_facts
         pool_data = metadata_paths[1].read_bytes()
         invalid_identity = pool_data.replace(b'saved', b'savex')
         assert invalid_identity != pool_data

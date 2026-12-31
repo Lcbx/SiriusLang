@@ -18,6 +18,8 @@ rec Field(value: string, next: i64, error: string)
 # Function metadata is an experimental link-facts format, not a library ABI.
 # Descriptor and origin references are local indices into the framed graph.
 export rec FunctionDecoded(unit: Functions.LinkUnit, error: string)
+export rec DispatchFacts(audit: bool, entries: Array[Functions.Dispatch], values: Array[Link.FunctionValueUse], cases: Array[Functions.DispatchCase])
+export rec DispatchDecoded(facts: DispatchFacts, error: string)
 rec Tokens(values: Array[string], error: string)
 rec Number(value: i64, error: string)
 rec Kind(value: Types.TypeKind, error: string)
@@ -226,10 +228,10 @@ def number(text: string) -> Number
 		value = value * 10 + digit
 	return Number(value, "")
 
-def parse_tokens(text: string) -> Tokens
-	if not text.starts_with(function_header())
+def parse_framed_tokens(text: string, header: string) -> Tokens
+	if not text.starts_with(header)
 		return Tokens([], "unsupported function metadata version")
-	var cursor = len(function_header())
+	var cursor = len(header)
 	var values = Array[string]()
 	while cursor < len(text)
 		if (text.byte_at(cursor) or 0) == 33
@@ -242,6 +244,9 @@ def parse_tokens(text: string) -> Tokens
 		values .= append(item.value)
 		cursor = item.next
 	return Tokens([], "truncated function metadata")
+
+def parse_tokens(text: string) -> Tokens
+	return parse_framed_tokens(text, function_header())
 
 def unit_error(unit: Functions.LinkUnit) -> string
 	let error = Functions.reconcile_link([unit])
@@ -467,3 +472,97 @@ export def decode_functions(text: string) -> FunctionDecoded
 	if error != ""
 		return function_failure(error)
 	return FunctionDecoded(unit, "")
+
+# Local IDs refer to the accompanying function graph. Requirements and
+# address-taken values are extracted before the prepared bodies are released.
+export def encode_dispatch(facts: DispatchFacts) -> Encoded
+	var values = [bit(facts.audit), str(len(facts.entries))]
+	for entry in facts.entries
+		values .= append(str(entry.type))
+		values .= append(str(len(entry.positions)))
+		for position in entry.positions
+			values .= append(str(position))
+		values .= append(bit(entry.definition))
+		values .= append(bit(entry.required))
+	values .= append(str(len(facts.values)))
+	for value in facts.values
+		values .= append(str(value.type))
+		values .= append(str(value.target))
+	values .= append(str(len(facts.cases)))
+	for case in facts.cases
+		values .= append(str(case.type))
+		values .= append(str(len(case.positions)))
+		for position in case.positions
+			values .= append(str(position))
+		values .= append(str(case.target))
+	var parts = ["sirius-dispatch-unit-v1\n"]
+	for value in values
+		parts .= append(Identity.field(value))
+	parts .= append("!")
+	return Encoded("".join(parts), "")
+
+def dispatch_failure(message: string) -> DispatchDecoded
+	return DispatchDecoded(DispatchFacts(false, [], [], []), message)
+
+export def decode_dispatch(text: string) -> DispatchDecoded
+	let parsed = parse_framed_tokens(text, "sirius-dispatch-unit-v1\n")
+	if parsed.error != ""
+		return dispatch_failure(parsed.error)
+	let values = parsed.values
+	let audit = number_at(values, 0)
+	let count = number_at(values, 1)
+	var cursor = 2
+	if not valid_bit(audit) or count < 0 or count > len(values) - cursor
+		return dispatch_failure("invalid dispatch metadata header")
+	var entries = Array[Functions.Dispatch]()
+	for i in 0..count
+		let type = number_at(values, cursor)
+		let length = number_at(values, cursor + 1)
+		cursor += 2
+		if type < 0 or length < 0 or length > len(values) - cursor
+			return dispatch_failure("invalid dispatch metadata entry")
+		var positions = Array[i64]()
+		for j in 0..length
+			positions .= append(number_at(values, cursor))
+			cursor += 1
+		let definition = number_at(values, cursor)
+		let required = number_at(values, cursor + 1)
+		cursor += 2
+		if not valid_bit(definition) or not valid_bit(required)
+			return dispatch_failure("invalid dispatch metadata flags")
+		entries .= append(Functions.Dispatch(type, positions, audit == 1, definition == 1, required == 1))
+	let value_count = number_at(values, cursor)
+	cursor += 1
+	if value_count < 0 or value_count > (len(values) - cursor) / 2
+		return dispatch_failure("invalid dispatch metadata values")
+	var references = Array[Link.FunctionValueUse]()
+	for i in 0..value_count
+		let type = number_at(values, cursor)
+		let target = number_at(values, cursor + 1)
+		cursor += 2
+		if type < 0 or target < 0
+			return dispatch_failure("invalid dispatch metadata value")
+		references .= append(Link.FunctionValueUse(type, target))
+	let case_count = number_at(values, cursor)
+	cursor += 1
+	if case_count < 0 or case_count > len(values) - cursor
+		return dispatch_failure("invalid dispatch metadata cases")
+	var cases = Array[Functions.DispatchCase]()
+	for i in 0..case_count
+		let type = number_at(values, cursor)
+		let length = number_at(values, cursor + 1)
+		cursor += 2
+		if type < 0 or length < 0 or length > len(values) - cursor
+			return dispatch_failure("invalid dispatch metadata case")
+		var positions = Array[i64]()
+		for j in 0..length
+			positions .= append(number_at(values, cursor))
+			cursor += 1
+		let target = number_at(values, cursor)
+		cursor += 1
+		if target < 0
+			return dispatch_failure("invalid dispatch metadata target")
+		cases .= append(Functions.DispatchCase(type, positions, target))
+	if cursor != len(values)
+		return dispatch_failure("trailing dispatch metadata fields")
+	return DispatchDecoded(DispatchFacts(audit == 1, entries, references, cases), "")

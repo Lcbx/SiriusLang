@@ -46,6 +46,10 @@ def test_manifest_entries(root):
         Path(str(output) + suffix).write_text(suffix or 'entry', encoding='utf-8')
     for path in (output, Path(str(output) + '.literals.c'), *(path for _, path in bodies)):
         Path(str(path) + '.literal-meta').write_bytes(b'metadata')
+    for path in (output, *(path for _, path in bodies)):
+        Path(str(path) + '.function-meta').write_bytes(b'metadata')
+    for path in (output, Path(str(output) + '.dispatch.c'), *(path for _, path in bodies)):
+        Path(str(path) + '.dispatch-meta').write_bytes(b'metadata')
 
     read_text = Path.read_text
     reads = []
@@ -122,6 +126,7 @@ def test_fresh_output(root):
     manifest = Path(str(output) + '.modules')
     literals = Path(str(output) + '.literals.c')
     literal_metadata = [Path(str(output) + '.literal-meta'), Path(str(literals) + '.literal-meta')]
+    function_metadata = Path(str(output) + '.function-meta')
     object_manifest = Path(str(output) + '.objects.json')
     object_manifest.write_text('old object plan', encoding='utf-8')
     module_command = [compiler, '--warnings-as-errors', '--split-modules', '--compile-modules', root, 'Main', output]
@@ -147,10 +152,15 @@ def test_fresh_output(root):
             Path(str(staged) + '.literals.c').write_bytes(literal_data)
         for path in (Path(str(staged) + '.literal-meta'), Path(str(staged) + '.literals.c.literal-meta')):
             path.write_bytes(b'metadata')
+        Path(str(staged) + '.function-meta').write_bytes(b'function metadata')
+        for path in (staged, Path(str(staged) + '.dispatch.c')):
+            Path(str(path) + '.dispatch-meta').write_bytes(b'dispatch metadata')
         for path, data in zip(staged_bodies, body_data):
             if data is not None:
                 path.write_bytes(data)
                 Path(str(path) + '.literal-meta').write_bytes(b'metadata')
+                Path(str(path) + '.function-meta').write_bytes(b'function metadata')
+                Path(str(path) + '.dispatch-meta').write_bytes(b'dispatch metadata')
         return ok
     published = []
     replace = os.replace
@@ -166,12 +176,28 @@ def test_fresh_output(root):
     assert [path.read_bytes() for path in bodies] == [b'body 0', b'body 1']
     assert all(path.read_bytes() == b'metadata' for path in literal_metadata)
     assert all(Path(str(path) + '.literal-meta').read_bytes() == b'metadata' for path in bodies)
+    assert function_metadata.read_bytes() == b'function metadata'
+    assert all(Path(str(path) + '.function-meta').read_bytes() == b'function metadata' for path in bodies)
+    assert all(Path(str(path) + '.dispatch-meta').read_bytes() == b'dispatch metadata'
+               for path in (output, Path(str(output) + '.dispatch.c'), *bodies))
     assert unrelated.read_bytes() == b'keep'
     def missing_body_metadata(*args, **kwargs):
         result = generate_modules(*args, **kwargs)
         Path(str(Path(args[0][-1])) + '.module.0.c.literal-meta').unlink()
         return result
     with patch('build_support.subprocess.run', side_effect=missing_body_metadata):
+        rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
+    def missing_body_function_metadata(*args, **kwargs):
+        result = generate_modules(*args, **kwargs)
+        Path(str(Path(args[0][-1])) + '.module.0.c.function-meta').unlink()
+        return result
+    with patch('build_support.subprocess.run', side_effect=missing_body_function_metadata):
+        rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
+    def missing_body_dispatch_metadata(*args, **kwargs):
+        result = generate_modules(*args, **kwargs)
+        Path(str(Path(args[0][-1])) + '.module.0.c.dispatch-meta').unlink()
+        return result
+    with patch('build_support.subprocess.run', side_effect=missing_body_dispatch_metadata):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     assert manifest.read_text(encoding='utf-8') == 'Main\t.module.0.c\nLib\t.module.1.c\n'
     with patch('build_support.subprocess.run', return_value=fail):

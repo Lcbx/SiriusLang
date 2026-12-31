@@ -202,6 +202,16 @@ def dispatch_target_checks() -> i64
 	let cases = [a_ref, b_ref, a_take, b_take]
 	if Symbols.reconcile_static_dispatch_targets(units, pool, [refs], dispatcher, owner, cases, false) != ""
 		return 110
+	# Persisted facts must also reconcile structurally equal types and targets
+	# when both type IDs and function IDs differ between the two graphs.
+	let values = [[Link.FunctionValueUse(first.id, 1), Link.FunctionValueUse(first.id, 2)]]
+	if Symbols.reconcile_dispatch_facts([body], [refs], values, dispatcher, owner, cases, false) != ""
+		return 125
+	if Symbols.reconcile_dispatch_facts([body], [refs], values, dispatcher, owner, [a_ref, b_ref, a_take], false) != "missing dispatcher target case"
+		return 126
+	let bad_values = [[Link.FunctionValueUse(first.id, 0)]]
+	if Symbols.reconcile_dispatch_facts([body], [refs], bad_values, dispatcher, owner, cases, false) != "invalid function reference metadata"
+		return 127
 	# The emitter and reconciliation consume the same case plan. Duplicate
 	# references and calls must not duplicate definitions or switch cases.
 	var repeated_caller = caller

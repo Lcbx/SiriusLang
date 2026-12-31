@@ -66,6 +66,42 @@ def function_wire(values):
         str(len(value)).encode('ascii') + b':' + value for value in values) + b'!'
 
 
+def function_entries(data):
+    values = function_tokens(data)
+    pos = 1
+    for _ in range(int(values[0])):
+        fields = int(values[pos + 4])
+        pos += 5 + 2 * fields
+    count = int(values[pos])
+    pos += 1
+    entries = []
+    for _ in range(count):
+        owner, kind = values[pos:pos + 2]
+        pos += 2
+        if kind == b'd':
+            name, specialized, length = values[pos:pos + 3]
+            pos += 3 + int(length)
+        elif kind == b'c':
+            length = int(values[pos + 1])
+            pos += 2 + length
+            name = b''
+        else:
+            assert kind == b'r'
+            pos += 4
+            name = b''
+        effect_index = pos + 2
+        symbol, handle, effect, definition, required = values[pos:pos + 5]
+        pos += 5
+        parameters = int(values[pos])
+        pos += 1 + 2 * parameters
+        pos += 1  # result
+        dependencies = int(values[pos])
+        pos += 1 + dependencies
+        entries.append((owner, name, symbol, effect, definition, required, effect_index))
+    assert pos == len(values)
+    return entries
+
+
 def main():
     cache = BuildCache(require_cc())
     compiler = compiler_override() or cache.rewrite_compiler()
@@ -133,6 +169,33 @@ def main():
             bodies = {owner: Path(str(split) + suffix) for owner, suffix in (row.split('\t') for row in manifest)}
             pool = Path(str(split) + '.literals.c')
             consumers = [split, *bodies.values()]
+            function_paths = [Path(str(unit) + '.function-meta') for unit in consumers]
+            function_facts = [function_entries(path.read_bytes()) for path in function_paths]
+            for unit, entries in zip(consumers, function_facts):
+                code = unit.read_bytes()
+                for owner, name, symbol, effect, definition, required, _ in entries:
+                    if definition == b'1':
+                        assert re.search(rb'\b' + re.escape(symbol) + rb'\([^;]*\) \{', code), (unit, symbol)
+            assert any(name == b'identity' and definition == b'1' for _, name, _, _, definition, _, _ in function_facts[0])
+            assert any(name == b'main' and effect == b'1' and definition == b'1'
+                       for _, name, _, effect, definition, _, _ in function_facts[consumers.index(bodies['Main'])])
+            function_list = root / 'function paths'
+            write_path_list(function_list, function_paths)
+            checked_functions = run_command([compiler, '--check-function-metadata', function_list], capture_output=True, timeout=90)
+            assert (checked_functions.returncode, checked_functions.stdout, checked_functions.stderr) == (0, b'', b''), checked_functions
+            altered = root / 'altered.function-meta'
+            tokens = function_tokens(function_paths[0].read_bytes())
+            main_effect = next(index for _, name, _, _, _, _, index in function_facts[0] if name == b'main')
+            tokens[main_effect] = b'0' if tokens[main_effect] == b'1' else b'1'
+            altered.write_bytes(function_wire(tokens))
+            write_path_list(function_list, [altered, *function_paths[1:]])
+            conflict = run_command([compiler, '--check-function-metadata', function_list], capture_output=True, timeout=90)
+            assert conflict.returncode != 0 and b'inconsistent function ABI or effects' in conflict.stderr, conflict
+            for entries, diagnostic in (([path for path in function_paths if path != Path(str(bodies['Lib']) + '.function-meta')], b'missing function definition'),
+                                        ([*function_paths, root / 'missing'], b'cannot read function metadata')):
+                write_path_list(function_list, entries)
+                rejected = run_command([compiler, '--check-function-metadata', function_list], capture_output=True, timeout=90)
+                assert rejected.returncode != 0 and diagnostic in rejected.stderr, rejected
             paths = [Path(str(unit) + '.literal-meta') for unit in (*consumers, pool)]
             decoded = [read_metadata(path) for path in paths]
             for unit, entries in zip(consumers, decoded):

@@ -473,6 +473,66 @@ def dispatch_target_signature(graph: IdentityGraph, type: i64, target: i64) -> b
 			return false
 	return true
 
+# Reconcile persisted requirements and address-taken values against the
+# dispatcher plan. These facts are not proof that generated C matches them.
+export def reconcile_dispatch_facts(units: Array[LinkUnit], metadata: Array[Array[Dispatch]], values: Array[Array[Link.FunctionValueUse]], dispatcher: DispatchUnit, owner: LinkUnit, cases: Array[DispatchCase], loan_audit: bool) -> string
+	if len(units) != len(metadata) or len(units) != len(values)
+		return "invalid dispatch unit metadata"
+	var dispatch_units = Array[DispatchUnit]()
+	for i in 0..len(units)
+		for entry in metadata[!i]
+			if entry.definition or not entry.required or entry.loan_audit != loan_audit
+				return "invalid dispatch link metadata"
+		dispatch_units .= append(DispatchUnit(units[!i].graph.table, metadata[!i]))
+	for entry in dispatcher.entries
+		if not entry.definition or entry.required or entry.loan_audit != loan_audit
+			return "invalid dispatcher definition metadata"
+	dispatch_units .= append(dispatcher)
+	let dispatch_error = reconcile_dispatch_link(dispatch_units)
+	if dispatch_error != ""
+		return dispatch_error
+	for definition in owner.definitions
+		if definition
+			return "dispatcher graph contains function definitions"
+	var all_units = units
+	all_units .= append(owner)
+	let function_error = reconcile_link(all_units)
+	if function_error != ""
+		return function_error
+	let owner_names = Types.structural_fingerprints(owner.graph.table)
+	let dispatcher_names = Types.structural_fingerprints(dispatcher.table)
+	let type_error = Types.reconcile_structural_fingerprints([Types.IdentityTable(owner.graph.table, owner_names.values), Types.IdentityTable(dispatcher.table, dispatcher_names.values)])
+	if type_error != ""
+		return type_error
+	var definitions = Dict[string, bool]()
+	for entry in dispatcher.entries
+		definitions .= insert(dispatch_key(dispatcher.table, entry.type, entry.positions), true)
+	var present = Dict[string, bool]()
+	for case in cases
+		let entry = Dispatch(case.type, case.positions, loan_audit, true, false)
+		if not valid_dispatch(owner.graph.table, entry) or not dispatch_target_signature(owner.graph, case.type, case.target)
+			return "invalid dispatcher case metadata"
+		let variant = dispatch_key(owner.graph.table, case.type, case.positions)
+		if not (definitions.get(variant) or false) or not owner.required[!case.target]
+			return "invalid dispatcher case metadata"
+		let key = Identity.field(variant) + Identity.field(owner.graph.symbols[!case.target])
+		if present.get(key) or false
+			return "duplicate dispatcher case metadata"
+		present .= insert(key, true)
+	for i in 0..len(units)
+		let graph = units[!i].graph
+		for value in values[!i]
+			if not dispatch_target_signature(graph, value.type, value.target) or not units[!i].required[!value.target]
+				return "invalid function reference metadata"
+			let signature = Types.structural_identity(graph.table, value.type)
+			for entry in dispatcher.entries
+				if Types.structural_identity(dispatcher.table, entry.type) == signature
+					let variant = dispatch_key(dispatcher.table, entry.type, entry.positions)
+					let key = Identity.field(variant) + Identity.field(graph.symbols[!value.target])
+					if not (present.get(key) or false)
+						return "missing dispatcher target case"
+	return ""
+
 # Check case metadata for a single dispatcher owner against all assigned MIR
 # bodies. Owner functions are declarations, not additional definitions; their
 # required flags include every case target. Bodies and effects are verified.

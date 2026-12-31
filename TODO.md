@@ -147,10 +147,13 @@ D32 package tooling and D33 native build/link contracts remain open.
   derives its dispatcher definitions and cases from a shared in-memory plan
   that can supply this check. Split builds emit versioned literal definitions
   and per-unit requirements as sidecars; the split builder reconciles these
-  before invoking the native linker. An experimental function-facts codec
-  round-trips descriptor and origin graphs, ABI facts and direct dependencies
-  through the in-memory reconciler. Emit those facts for split units, persist
-  dispatcher facts, wire the remaining checks to emitted metadata
+  before invoking the native linker. Split units also emit versioned function
+  facts (descriptor and origin graphs, ABI facts and direct dependencies),
+  which the builder reconciles before native compilation and linking. Split
+  units also persist invocation requirements and address-taken targets; the
+  dispatcher persists definitions and cases. The builder checks their
+  signatures, transfer variants, loan-audit agreement and case coverage
+  against function facts. Wire the remaining checks to emitted metadata
   and the linker, and add remaining build-option
   checks. Check ABI agreement and reject missing or duplicate definitions.
 - [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)

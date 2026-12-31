@@ -16,8 +16,8 @@ import escape alias Escape
 let OCTAL_ESCAPE_WIDTH = 4
 
 export rec Result(code: string, error: string, line: i64)
-export rec ModuleBody(owner: string, code: string, literal_metadata: string)
-export rec SplitEmission(header: string, dispatch: string, modules: Array[ModuleBody], literals: string, entry_metadata: string, pool_metadata: string)
+export rec ModuleBody(owner: string, code: string, literal_metadata: string, function_metadata: string, dispatch_metadata: string)
+export rec SplitEmission(header: string, dispatch: string, modules: Array[ModuleBody], literals: string, entry_metadata: string, pool_metadata: string, entry_functions: string, entry_dispatch: string, dispatcher_metadata: string)
 export rec Emission(code: string, split: SplitEmission, error: string, line: i64)
 rec PrototypeResource(target: i64)
 rec LiteralResource(name: string)
@@ -2858,7 +2858,44 @@ def uses_foreign(function: IR.Function) -> bool
 	return false
 
 def emission_error(error: string, line: i64) -> Emission
-	return Emission("", SplitEmission("", "", [], "", "", ""), error, line)
+	return Emission("", SplitEmission("", "", [], "", "", "", "", "", ""), error, line)
+
+# Extract dependencies before emission releases the prepared function bodies.
+def function_unit(graph: Symbols.IdentityGraph, effects: Array[bool], owner: string, entry: bool, entry_id: i64) -> Metadata.Encoded
+	var definitions = Array[bool]()
+	var required = Array[bool]()
+	for function in graph.functions
+		let foreign = uses_foreign(function)
+		definitions .= append((entry and foreign) or (not entry and not foreign and function.owner == owner))
+		required .= append(false)
+	let uses = Link.collect(graph.functions, definitions)
+	if uses.error != ""
+		return Metadata.Encoded("", uses.error)
+	for targets in uses.targets
+		for target in targets
+			if not Types.in_bounds(target, len(required))
+				return Metadata.Encoded("", "invalid link dependency target")
+			required[!target] = true
+	if entry
+		required[!entry_id] = true
+	return Metadata.encode_functions(Symbols.LinkUnit(graph, effects, definitions, required))
+
+def dispatch_unit(graph: Symbols.IdentityGraph, owner: string, entry: bool, audit: bool) -> Metadata.Encoded
+	var definitions = Array[bool]()
+	for function in graph.functions
+		let foreign = uses_foreign(function)
+		definitions .= append((entry and foreign) or (not entry and not foreign and function.owner == owner))
+	let uses = Link.collect(graph.functions, definitions)
+	if uses.error != ""
+		return Metadata.Encoded("", uses.error)
+	var entries = Array[Symbols.Dispatch]()
+	var seen = Dict[string, bool]()
+	for invoke in uses.invokes
+		let key = str(invoke.type) + dispatch_variant_key(invoke.positions)
+		if not (seen.get(key) or false)
+			seen .= insert(key, true)
+			entries .= append(Symbols.Dispatch(invoke.type, invoke.positions, audit, false, true))
+	return Metadata.encode_dispatch(Metadata.DispatchFacts(audit, entries, uses.values, []))
 
 export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool, split_modules: bool) -> Emission
 	if escape_report and static_literals
@@ -2887,6 +2924,36 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	let dispatch_plan = dispatch_plan(prepared.module, loan_audit)
 	if dispatch_plan.error != ""
 		return emission_error(dispatch_plan.error, prepared.module.line)
+	var entry_functions = ""
+	var module_functions = Dict[string, string]()
+	var entry_dispatch = ""
+	var module_dispatch = Dict[string, string]()
+	var dispatcher_metadata = ""
+	if split_modules
+		let graph = Symbols.IdentityGraph(prepared.module.functions, prepared.module.type_table, function_names, function_handles)
+		let origins = Verify.function_effect_origins(prepared.module)
+		var effects = Array[bool]()
+		for origin in origins
+			effects .= append(origin >= 0)
+		let entry_facts = function_unit(graph, effects, "", true, prepared.module.entry)
+		if entry_facts.error != ""
+			return emission_error(entry_facts.error, prepared.module.line)
+		entry_functions = entry_facts.text
+		let entry_dispatch_facts = dispatch_unit(graph, "", true, loan_audit)
+		if entry_dispatch_facts.error != ""
+			return emission_error(entry_dispatch_facts.error, prepared.module.line)
+		entry_dispatch = entry_dispatch_facts.text
+		dispatcher_metadata = Metadata.encode_dispatch(Metadata.DispatchFacts(loan_audit, dispatch_plan.definitions, [], dispatch_plan.cases)).text
+		for function in prepared.module.functions
+			if not uses_foreign(function) and (module_functions.get(function.owner) or "") == ""
+				let facts = function_unit(graph, effects, function.owner, false, prepared.module.entry)
+				if facts.error != ""
+					return emission_error(facts.error, prepared.module.line)
+				module_functions .= insert(function.owner, facts.text)
+				let dispatch_facts = dispatch_unit(graph, function.owner, false, loan_audit)
+				if dispatch_facts.error != ""
+					return emission_error(dispatch_facts.error, prepared.module.line)
+				module_dispatch .= insert(function.owner, dispatch_facts.text)
 	# Split loan identities use the checked graph-independent function handles.
 	# MIR checkpoints use the full function symbol for readable diagnostics.
 	var audit_ids = Array[i64]()
@@ -3162,7 +3229,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 		let metadata = Metadata.encode_literals(Literals.LiteralUnit(chunks.literals.entries))
 		if metadata.error != ""
 			return emission_error(metadata.error, prepared.module.line)
-		module_bodies .= append(ModuleBody(chunks.owner, definitions + "".join(chunks.parts), metadata.text))
+		module_bodies .= append(ModuleBody(chunks.owner, definitions + "".join(chunks.parts), metadata.text, module_functions.get(chunks.owner) or "", module_dispatch.get(chunks.owner) or ""))
 	var entry_definitions = ""
 	if isolated_layouts and len(prepared.module.native_blocks) == 0
 		let selected = selected_type_closure(prepared.module.type_table, entry_types)
@@ -3181,7 +3248,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			return emission_error(pool_encoded.error, prepared.module.line)
 		entry_metadata = entry_encoded.text
 		pool_metadata = pool_encoded.text
-	return Emission(entry_definitions + "".join(lines), SplitEmission(header, dispatch, module_bodies, literal_unit, entry_metadata, pool_metadata), "", 0)
+	return Emission(entry_definitions + "".join(lines), SplitEmission(header, dispatch, module_bodies, literal_unit, entry_metadata, pool_metadata, entry_functions, entry_dispatch, dispatcher_metadata), "", 0)
 
 export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
 	let emitted = emit_mode_split(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, escape_report, static_literals, false, false)
