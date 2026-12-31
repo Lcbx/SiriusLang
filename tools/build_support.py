@@ -174,7 +174,8 @@ def run_command(command, **kwargs):
 			outputs += [Path(str(output) + '.modules'), Path(str(output) + '.literals.c'),
 				Path(str(output) + '.literal-meta'), Path(str(output) + '.literals.c.literal-meta'),
 				Path(str(output) + '.function-meta'), Path(str(output) + '.dispatch-meta'),
-				Path(str(output) + '.dispatch.c.dispatch-meta')]
+				Path(str(output) + '.dispatch.c.dispatch-meta'),
+				*(Path(str(output) + suffix + '.build-meta') for suffix in ('', '.shared.h', '.dispatch.c', '.literals.c'))]
 		inputs = {(cwd / arg).resolve() for arg in args[:-1]}
 		for path in outputs:
 			if path.resolve() in inputs:
@@ -187,7 +188,7 @@ def run_command(command, **kwargs):
 				prefix = str(output.resolve())
 				if os.name == 'nt':
 					name, prefix = name.casefold(), prefix.casefold()
-				if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):].removesuffix('.literal-meta').removesuffix('.function-meta').removesuffix('.dispatch-meta')):
+				if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):].removesuffix('.literal-meta').removesuffix('.function-meta').removesuffix('.dispatch-meta').removesuffix('.build-meta')):
 					raise ValueError(f'Compiler output aliases an input: {path}')
 			with tempfile.TemporaryDirectory(prefix='.sirius-emission-', dir=output.parent) as tmp:
 				staged = Path(tmp) / output.name
@@ -199,7 +200,7 @@ def run_command(command, **kwargs):
 				if result.returncode == 0:
 					bodies = [path for _, path in _manifest_entries(staged, manifest)]
 					# Every manifest-listed body must publish its link-fact sidecars.
-					metadata = [Path(str(path) + suffix) for path in bodies for suffix in ('.literal-meta', '.function-meta', '.dispatch-meta')]
+					metadata = [Path(str(path) + suffix) for path in bodies for suffix in ('.literal-meta', '.function-meta', '.dispatch-meta', '.build-meta')]
 					# An absent manifest marks an interrupted publication as incomplete.
 					Path(str(output) + '.modules').unlink(missing_ok=True)
 					Path(str(output) + '.objects.json').unlink(missing_ok=True)
@@ -252,7 +253,7 @@ def _run_checked_command(args, kwargs, executable, outputs, manifest):
 			for _, path in _manifest_entries(outputs[0], manifest):
 				if not path.is_file() or path.stat().st_size == 0:
 					raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
-				for suffix in ('.literal-meta', '.function-meta', '.dispatch-meta'):
+				for suffix in ('.literal-meta', '.function-meta', '.dispatch-meta', '.build-meta'):
 					metadata = Path(str(path) + suffix)
 					if not metadata.is_file() or metadata.stat().st_size == 0:
 						raise RuntimeError(f'Compiler reported success without producing nonempty C: {metadata}')

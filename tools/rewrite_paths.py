@@ -12,7 +12,7 @@ BENCHMARKS = REWRITE / 'benchmarks'
 ENTRY = SOURCE / 'main.sirius'
 MODULES = tuple(SOURCE / name for name in (
     'lexer.sirius', 'parser.sirius', 'semantic.sirius', 'ir.sirius',
-    'lower.sirius', 'emit_c.sirius', 'modules.sirius', 'escape.sirius', 'mir_interpret.sirius',
+    'lower.sirius', 'emit_c.sirius', 'modules.sirius', 'module_fingerprints.sirius', 'escape.sirius', 'mir_interpret.sirius',
     'types.sirius', 'identity.sirius', 'function_symbols.sirius', 'literal_symbols.sirius', 'link_metadata.sirius', 'link_requirements.sirius', 'mir_flow.sirius', 'mir_cfg.sirius',
     'mir_ownership_analysis.sirius', 'mir_verify.sirius', 'mir_rewrite.sirius',
     'mir_kernel.sirius', 'mir_ownership.sirius', 'mir_regions.sirius',

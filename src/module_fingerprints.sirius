@@ -1,0 +1,50 @@
+import identity alias Identity
+import modules alias Modules
+
+# These are exact comparison inputs, not a persisted interface format. The
+# caller must encode every external input affecting preparation in context.
+# In particular, compiler, target, flags, environment and resolution inputs
+# are not inferred by this module.
+export rec Inputs(graph: string, context: string, owners: Dict[string, bool], error: string)
+export rec Fingerprint(candidate: string, exact: string, error: string)
+
+# Preserve graph order: preparation may depend on it. Use complete sources
+# until individual interface facts and their dependencies are verified.
+export def inputs(graph: Modules.Graph, context: string) -> Inputs
+	var owners = Dict[string, bool]()
+	if graph.error != "" or len(graph.units) == 0 or context == ""
+		return Inputs("", "", owners, "invalid graph or empty build context")
+	var parts = ["sirius-module-graph-v1;", Identity.field(str(len(graph.units)))]
+	for unit in graph.units
+		if not Modules.valid_name(unit.name) or (owners.get(unit.name) or false) or unit.parsed.error != ""
+			return Inputs("", "", owners, "invalid or duplicate module")
+		for imported in unit.parsed.imports
+			if not (owners.get(imported.path) or false)
+				return Inputs("", "", owners, "missing or unordered dependency")
+		owners .= insert(unit.name, true)
+		parts .= append(Identity.field(unit.name))
+		parts .= append(Identity.field(unit.parsed.source))
+	return Inputs("".join(parts), context, owners, "")
+
+def make(inputs: Inputs, owner: string, domain: string) -> Fingerprint
+	if inputs.error != "" or inputs.graph == "" or inputs.context == "" or not (inputs.owners.get(owner) or false)
+		return Fingerprint("", "", "invalid fingerprint inputs or module")
+	let exact = domain + Identity.field(owner) + Identity.field(inputs.context) + Identity.field(inputs.graph)
+	return Fingerprint("mf1_" + Identity.fingerprint(exact), exact, "")
+
+export def implementation(inputs: Inputs, owner: string) -> Fingerprint
+	return make(inputs, owner, "sirius-module-implementation-v1;")
+
+export def interface(inputs: Inputs, owner: string) -> Fingerprint
+	return make(inputs, owner, "sirius-module-interface-v1;")
+
+# Candidates are only an index. Exact comparison is mandatory even when they
+# agree; never interpret a collision as an unchanged module.
+export def compare(first: Fingerprint, second: Fingerprint) -> string
+	if first.error != "" or second.error != "" or first.candidate == "" or second.candidate == "" or first.exact == "" or second.exact == ""
+		return "invalid"
+	if first.candidate != second.candidate
+		return "different"
+	if first.exact != second.exact
+		return "collision"
+	return "equal"

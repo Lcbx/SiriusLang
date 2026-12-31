@@ -13,7 +13,7 @@ The order below guides task selection; stated prerequisites take precedence over
 - [ ] **3. Integer division.** Implement accepted D7: float-only `/`, floor integer `//` and matching `%`. Migrate compiler code and tests; cover negative operands, zero and overflow traps in native and interpreted execution.
 - [ ] **4. Unit, call statements and effects.** Implement `{}` as a result type, calls returning `{}` as statements, and `_ = expression` as an explicit discard, rejecting `let _`, `var _` and reads of `_`. Implement exported `impure` contracts and the other [effect boundaries](docs/LANGUAGE_DESIGN.md#55-evaluation-lambdas-and-callbacks), including builtin effects, recursive and generic cases and no impure `Fn` values (M1). Migrate affected compiler code and examples; test discarded values, effects, traps and compile-time restrictions.
 - [ ] **5. Library results and file I/O.** Implement generic records and unions and a library `Result[T, E]`; use `match` for failures and defer dedicated refutable union bindings (D4/D14). The chosen structured-result filesystem API and its migration are in the [I/O plan](#standard-library-io-migration-d33) (items 12–13); retain bootstrap builtins until parity and self-hosting are verified.
-- [ ] **6. Incremental facts and interfaces.** Implement the documented conservative invalidation contract: propagate cross-function facts from callee to caller through recursive cycles, include purity and other D31 facts in interface fingerprints, and track generic and overload bodies available to dependents. Do not rely on cached resolutions until all inputs are represented.
+- [ ] **6. Incremental facts and interfaces.** Implement the documented conservative invalidation contract: propagate cross-function facts from callee to caller through recursive cycles, include purity and other D31 facts in interface fingerprints, and track generic and overload bodies available to dependents. `module_fingerprints` supplies experimental exact, whole-graph fallback inputs and collision-checked candidates; capture and validate complete build contexts and represent verified interface facts before using them for reuse. Do not rely on cached resolutions until all inputs are represented.
 
 ### Make it pleasant and safe (7–10)
 
@@ -153,9 +153,10 @@ D32 package tooling and D33 native build/link contracts remain open.
   units also persist invocation requirements and address-taken targets; the
   dispatcher persists definitions and cases. The builder checks their
   signatures, transfer variants, loan-audit agreement and case coverage
-  against function facts. Wire the remaining checks to emitted metadata
-  and the linker, and add remaining build-option
-  checks. Check ABI agreement and reject missing or duplicate definitions.
+  against function facts. Per-unit build facts also check static-literal and
+  loan-audit modes, including the shared header and literal pool. Wire remaining
+  checks to emitted metadata and the linker, including target, runtime and
+  other ABI-affecting build inputs; reject missing or duplicate definitions.
 - [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
   and [split dispatch](tests/test_split_dispatch.py) with import reordering,
   private type changes, first use of `f64`, changed signatures and callback

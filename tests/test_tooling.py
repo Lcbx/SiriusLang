@@ -50,6 +50,9 @@ def test_manifest_entries(root):
         Path(str(path) + '.function-meta').write_bytes(b'metadata')
     for path in (output, Path(str(output) + '.dispatch.c'), *(path for _, path in bodies)):
         Path(str(path) + '.dispatch-meta').write_bytes(b'metadata')
+    for path in (output, Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c'),
+                 Path(str(output) + '.literals.c'), *(path for _, path in bodies)):
+        Path(str(path) + '.build-meta').write_bytes(b'metadata')
 
     read_text = Path.read_text
     reads = []
@@ -155,12 +158,15 @@ def test_fresh_output(root):
         Path(str(staged) + '.function-meta').write_bytes(b'function metadata')
         for path in (staged, Path(str(staged) + '.dispatch.c')):
             Path(str(path) + '.dispatch-meta').write_bytes(b'dispatch metadata')
+        for path in (staged, Path(str(staged) + '.shared.h'), Path(str(staged) + '.dispatch.c'), Path(str(staged) + '.literals.c')):
+            Path(str(path) + '.build-meta').write_bytes(b'build metadata')
         for path, data in zip(staged_bodies, body_data):
             if data is not None:
                 path.write_bytes(data)
                 Path(str(path) + '.literal-meta').write_bytes(b'metadata')
                 Path(str(path) + '.function-meta').write_bytes(b'function metadata')
                 Path(str(path) + '.dispatch-meta').write_bytes(b'dispatch metadata')
+                Path(str(path) + '.build-meta').write_bytes(b'build metadata')
         return ok
     published = []
     replace = os.replace
@@ -180,6 +186,8 @@ def test_fresh_output(root):
     assert all(Path(str(path) + '.function-meta').read_bytes() == b'function metadata' for path in bodies)
     assert all(Path(str(path) + '.dispatch-meta').read_bytes() == b'dispatch metadata'
                for path in (output, Path(str(output) + '.dispatch.c'), *bodies))
+    assert all(Path(str(path) + '.build-meta').read_bytes() == b'build metadata'
+               for path in (output, *companions, literals, *bodies))
     assert unrelated.read_bytes() == b'keep'
     def missing_body_metadata(*args, **kwargs):
         result = generate_modules(*args, **kwargs)
@@ -198,6 +206,12 @@ def test_fresh_output(root):
         Path(str(Path(args[0][-1])) + '.module.0.c.dispatch-meta').unlink()
         return result
     with patch('build_support.subprocess.run', side_effect=missing_body_dispatch_metadata):
+        rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
+    def missing_body_build_metadata(*args, **kwargs):
+        result = generate_modules(*args, **kwargs)
+        Path(str(Path(args[0][-1])) + '.module.0.c.build-meta').unlink()
+        return result
+    with patch('build_support.subprocess.run', side_effect=missing_body_build_metadata):
         rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
     assert manifest.read_text(encoding='utf-8') == 'Main\t.module.0.c\nLib\t.module.1.c\n'
     with patch('build_support.subprocess.run', return_value=fail):

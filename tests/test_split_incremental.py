@@ -534,6 +534,21 @@ export def value() -> i64
                 assert metadata.read_bytes() == expected_metadata
             alias = run_command([*cli[:-1], metadata], capture_output=True, timeout=600)
             assert alias.returncode != 0 and b'output aliases' in alias.stderr, alias.stderr
+        build_paths = [Path(str(path) + '.build-meta') for path in
+                       (cli_generated, Path(str(cli_generated) + '.shared.h'),
+                        Path(str(cli_generated) + '.dispatch.c'), Path(str(cli_generated) + '.literals.c'), right_source)]
+        for metadata in build_paths:
+            expected_metadata = metadata.read_bytes()
+            for missing in (False, True):
+                if missing:
+                    metadata.unlink()
+                else:
+                    metadata.write_bytes(expected_metadata + b'corrupt')
+                rebuilt = run_command(cli, capture_output=True, check=True, timeout=600)
+                assert b'reused 6 of 6 native objects; generated whole-graph C' in rebuilt.stdout, rebuilt.stdout
+                assert metadata.read_bytes() == expected_metadata
+            alias = run_command([*cli[:-1], metadata], capture_output=True, timeout=600)
+            assert alias.returncode != 0 and b'output aliases' in alias.stderr, alias.stderr
         # A corrupt sidecar with a matching cache record reaches the link gate;
         # the previous executable and object plan must survive every rejection.
         emission_record = Path(str(cli_generated) + '.emission.json')
@@ -541,6 +556,20 @@ export def value() -> i64
         saved_binary = cli_binary.read_bytes()
         object_plan = Path(str(cli_generated) + '.objects.json')
         saved_plan = object_plan.read_bytes()
+        for metadata in build_paths:
+            original = metadata.read_bytes()
+            for content in (b'invalid', original.replace(b'static=1', b'static=0'),
+                            original.replace(b'loan=1', b'loan=0')):
+                assert content != original
+                metadata.write_bytes(content)
+                record = json.loads(saved_record)
+                record['units'][str(metadata)] = hashlib.sha256(content).hexdigest()
+                emission_record.write_text(json.dumps(record), encoding='utf-8')
+                rejected = run_command(cli, capture_output=True, timeout=600)
+                assert rejected.returncode != 0 and b'incompatible or invalid build metadata' in rejected.stderr, rejected.stderr
+                assert cli_binary.read_bytes() == saved_binary and object_plan.read_bytes() == saved_plan
+            metadata.write_bytes(original)
+            emission_record.write_bytes(saved_record)
         for metadata, content, diagnostic in (
                 (dispatch_paths[0], b'invalid', b'invalid dispatch or function metadata'),
                 (dispatch_paths[1], b'sirius-dispatch-unit-v1\n1:01:01:01:0!', b'invalid dispatcher metadata')):

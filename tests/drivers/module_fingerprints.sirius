@@ -1,0 +1,65 @@
+import module_fingerprints alias Facts
+import modules alias Modules
+import parser alias Parser
+
+def unit(name: string, source: string) -> Modules.Unit
+	return Modules.Unit(name, Parser.parse(source))
+
+def graph(units: Array[Modules.Unit]) -> Modules.Graph
+	return Modules.Graph(units, Dict[string, i64](), "")
+
+def main() -> i64
+	let lib = "def private(x: i64) -> i64\n\treturn x + 1\nexport def generic(x)\n\treturn private(x)\nexport def even(x: i64) -> i64\n\tif x == 0\n\t\treturn 1\n\treturn odd(x - 1)\ndef odd(x: i64) -> i64\n\tif x == 0\n\t\treturn 0\n\treturn even(x - 1)\n"
+	let main = "import Lib alias L\ndef main() -> i64\n\treturn L.generic(L.even(2))\n"
+	let units = [unit("Lib", lib), unit("Main", main)]
+	let base = Facts.inputs(graph(units), "compiler=1;target=1;flags=;resolution=1")
+	let again = Facts.inputs(graph(units), "compiler=1;target=1;flags=;resolution=1")
+	let before = Facts.interface(base, "Lib")
+	let impl = Facts.implementation(base, "Lib")
+	if before.error != "" or impl.error != "" or Facts.compare(before, Facts.interface(again, "Lib")) != "equal"
+		return 1
+	if Facts.compare(before, impl) != "different" or Facts.compare(before, Facts.interface(base, "Main")) != "different"
+		return 2
+	let private_edit = Facts.inputs(graph([unit("Lib", lib + "# private edit\n"), units[!1]]), base.context)
+	if Facts.compare(before, Facts.interface(private_edit, "Lib")) != "different" or Facts.compare(Facts.implementation(base, "Main"), Facts.implementation(private_edit, "Main")) != "different"
+		return 3
+	let context_edit = Facts.inputs(graph(units), "compiler=2;target=1;flags=;resolution=1")
+	if Facts.compare(before, Facts.interface(context_edit, "Lib")) != "different"
+		return 4
+	let changed_signature = Facts.inputs(graph([unit("Lib", lib + "export def added(x: string) -> string\n\treturn x\n"), units[!1]]), base.context)
+	if Facts.compare(before, Facts.interface(changed_signature, "Lib")) != "different"
+		return 5
+	let changed_effect = Facts.inputs(graph([unit("Lib", lib + "def effect() -> i64\n\tprint(1)\n\treturn 0\n"), units[!1]]), base.context)
+	if Facts.compare(before, Facts.interface(changed_effect, "Lib")) != "different"
+		return 6
+	var collision = before
+	collision.exact += "x"
+	if Facts.compare(before, collision) != "collision"
+		return 7
+	if Facts.interface(base, "Missing").error == "" or Facts.compare(before, Facts.interface(base, "Missing")) != "invalid"
+		return 8
+	if Facts.inputs(graph([units[!1], units[!0]]), base.context).error == "" or Facts.inputs(graph([units[!0], units[!0]]), base.context).error == ""
+		return 9
+	if Facts.inputs(graph(units), "").error == "" or Facts.inputs(graph(Array[Modules.Unit]()), base.context).error == ""
+		return 10
+	if Facts.inputs(graph([unit("Bad", "def broken(\n")]), base.context).error == ""
+		return 11
+	let framed_a = Facts.inputs(graph([unit("A", "# b\n"), unit("B", "# c\n")]), "x")
+	let framed_b = Facts.inputs(graph([unit("A", "# b\n# c\n"), unit("B", "")]), "x")
+	if Facts.compare(Facts.interface(framed_a, "A"), Facts.interface(framed_b, "A")) != "different"
+		return 12
+	let reorder = Facts.inputs(graph([unit("B", "# c\n"), unit("A", "# b\n")]), "x")
+	if Facts.compare(Facts.interface(framed_a, "A"), Facts.interface(reorder, "A")) != "different"
+		return 13
+	let generic_a = Facts.inputs(graph([unit("G", "export def id(x)\n\treturn x\n")]), "context")
+	let generic_b = Facts.inputs(graph([unit("G", "export def id(x)\n\treturn x + 1\n")]), "context")
+	if Facts.compare(Facts.interface(generic_a, "G"), Facts.interface(generic_b, "G")) != "different"
+		return 14
+	let pure = Facts.inputs(graph([unit("G", "export def value() -> i64\n\treturn 1\n")]), "context")
+	let impure = Facts.inputs(graph([unit("G", "export def value() -> i64\n\tprint(1)\n\treturn 1\n")]), "context")
+	if Facts.compare(Facts.interface(pure, "G"), Facts.interface(impure, "G")) != "different"
+		return 15
+	let signature = Facts.inputs(graph([unit("G", "export def value() -> string\n\treturn \"é\"\n")]), "context")
+	if Facts.compare(Facts.interface(pure, "G"), Facts.interface(signature, "G")) != "different"
+		return 16
+	return 0
