@@ -38,7 +38,7 @@ Edge cases (accepted, D27): blank lines and comment-only lines never affect inde
 | `export` | Expose a module definition |
 | `recur` | Guaranteed tail recursion |
 
-Other keywords used below: `def`, `rec`, `enum`, `match`, `fn`, `import`, `alias`, `inline`, `extern`, `impure`, `if`/`elif`/`else`, `for`/`in`, `while`, `return`, `break`, `continue`, `del`, `and`/`or`/`not`. Provisional additions, not yet designed in detail: the annotations `@layout`, `@fast`, and `@inplace`. `with ... as` is proposed for task scopes (8.6).
+Other keywords used below: `def`, `rec`, `enum`, `match`, `fn`, `import`, `alias`, `inline`, `extern`, `impure`, `if`/`elif`/`else`, `for`/`in`, `while`, `return`, `break`, `continue`, `del`, `and`/`or`/`not`. Provisional additions, not yet designed in detail: the annotations `@layout`, `@fast`, and `@inplace`. `with ... as` is accepted for the first release of task scopes; the rest of concurrency remains proposed (8.6).
 
 ```sirius
 let x = 10
@@ -114,15 +114,15 @@ D2 records the scoped-closure design. A lambda or nested `def` may capture an im
 
 Purity is inferred transitively, including recursive cycles. A pure function can update locals and trap. Observable I/O is sequenced in imperative code and proposed tasks, not in `Fn` callbacks. C externals are pure by contract unless declared `impure` (§13.1). Diagnostics identify the first impure call in the chain. Callbacks may be reordered or parallelized subject to flat-type and trap rules (§7.6, §8.1).
 
-**Effect boundaries (accepted).** Private functions may have their effects inferred. An exported function that may perform effects must be declared `impure`; an unmarked export promises purity. The declaration is part of the interface and calls to an `impure` export are treated as effectful even if a particular implementation has no effects. Every specialization of an exported generic must satisfy its declared contract. Only pure functions can become `Fn` values. A bare call statement is permitted only for an impure function returning `{}`; other calls require an explicit use of the result. `print` and `eprint` are effectful and return `{}`. Filesystem operations and process-argument access are effectful; reading an already supplied argument value is pure. An `extern C impure def` is effectful; unmarked C externals retain their trusted purity contract. Effectful calls and operations retain their execution and relative order, including across traps. These surface rules are not yet fully implemented; see the [supported subset](LANGUAGE_SUBSET.md).
+**Effect boundaries (accepted).** Private functions may have their effects inferred. An exported function that may perform effects must be declared `impure`; an unmarked export promises purity. The declaration is part of the interface and calls to an `impure` export are treated as effectful even if a particular implementation has no effects. Every specialization of an exported generic must satisfy its declared contract. Only pure functions can become `Fn` values. A call returning `{}` may be used as a statement whether pure or impure. For another result type, `_ = expression` evaluates the expression once, discards its value and creates no binding; it works for calls such as `_ = s.spawn(f, ctx)`. This specific statement form is a discard even if `_` is otherwise used as a binding. Evaluation, effects and traps remain observable; purity alone does not justify removing a potentially trapping call. `print` and `eprint` are effectful and return `{}`. Filesystem operations and process-argument access are effectful; reading an already supplied argument value is pure. An `extern C impure def` is effectful; unmarked C externals retain their trusted purity contract. Effectful calls and operations retain their execution and relative order, including across traps. These surface rules are not yet implemented; see the [supported subset](LANGUAGE_SUBSET.md).
 
 ### 5.6 Errors and fatal failures
 
 - **Recoverable errors are ordinary returned values**, normally constructor-based `Result` unions (6.3). `match` must cover every alternative. There is no exception-unwinding mechanism.
-- **No propagation operator (accepted, D4).** There is no `?`-style sugar. Absence is handled with `let value = optional else return fallback`. Handle `Result` unions with `match`, including an explicit return or other exit on failure. Generic union definitions and helpers belong in the library; they do not return from a caller. A separate refutable binding for unions is deferred until actual use justifies it (D14).
+- **No propagation operator (accepted, D4).** There is no `?`-style sugar. Absence is handled with `let value = optional else return fallback`. Handle `Result` unions with `match`, including an explicit return or other exit on failure. Generic union definitions and helpers belong in the library; they do not return from a caller. Match binders are scoped to their arm, so continuing after a success can require nesting or a separately initialized mutable binding. A separate refutable binding for unions is deferred until actual use justifies it (D14).
 - **`Optional[T]`** remains the form for simple absence. Status values or documented numeric sentinels avoid mandatory wrapping of routine operations.
 - **IEEE-754 results are in-band:** `0.0 / 0.0` and negative `sqrt` give `NaN`; a nonzero finite value divided by zero gives infinity. No runtime error occurs.
-- **Fatal traps** terminate the process instead of returning an error. Integer `//` or `%` by zero, `//` or `%` of the `i64` minimum by `-1`, failed `a[!i]` checks, invalid MIR, out-of-memory, and fatal assertions follow this policy. Process exit may discard live frames, so no cleanup is promised after a trap. A trap in any task ends the whole process (8.6). Integer `+`, `-`, `*`, and negation wrap instead of trapping (6.1).
+- **Fatal traps** terminate the process instead of returning an error. Integer `//` or `%` by zero, `//` or `%` of the `i64` minimum by `-1`, an out-of-range shift count, failed `a[!i]` checks, invalid MIR, out-of-memory, and fatal assertions follow this policy. Process exit may discard live frames, so no cleanup is promised after a trap. A trap in any task ends the whole process (8.6). Integer `+`, `-`, `*`, and negation wrap instead of trapping (6.1).
 
 ## 6. Type System
 
@@ -134,7 +134,7 @@ Purity is inferred transitively, including recursive cycles. A pure function can
 - **Integer overflow wraps** (defined behavior, two's complement): `+`, `-`, `*`, and unary `-` wrap modulo 2^64 on `i64`. This vectorizes cleanly and keeps results deterministic.
 - **Checked and saturating arithmetic** are named functions, not operators (accepted, D18): `checked_add(a, b) -> Optional[i64]`, `saturating_add(a, b) -> i64`, and likewise for `sub`, `mul`, and `neg`. Wrapping stays the operator default.
 - **Division (accepted, D7).** `/` is IEEE division on floats and is a compile-time error on integers. Integer `//` rounds toward negative infinity, and `%` satisfies `a == (a // b) * b + a % b`, so a nonzero remainder has the divisor's sign, as in Python. Both trap as listed in 5.6. Truncating division and remainder are the library functions `div_trunc` and `rem_trunc`; `rem_euclid` is also a library function.
-- Bitwise `&`, `|`, `<<`, and `>>` operate on `i64`; shift counts must be 0–63 and right shifts zero-fill. They are distinct from `|` in type-union expressions and from elementwise `&`, `|`, `~` on boolean arrays. Specify wrapping, conversions and shift counts for each additional integer width before adding it.
+- Bitwise `&`, `|`, `<<`, and `>>` operate on `i64`; shift counts must be 0–63 inclusive and an out-of-range count traps; right shifts zero-fill. They are distinct from `|` in type-union expressions and from elementwise `&`, `|`, `~` on boolean arrays. Specify wrapping, conversions and shift counts for each additional integer width before adding it.
 - Floating-point arithmetic follows IEEE-754, with explicit FMA contraction (7.6). Decimal literals must be correctly rounded (7.6). The scalar and rank-one array `f64` subset is implemented; see the [supported subset](LANGUAGE_SUBSET.md#scalar-floating-point) for current limits.
 - `Vec2`, `Vec3`, `Vec4`, `Mat4`, and similar small vector types are ordinary records, not special SIMD registers (7.3).
 
@@ -316,7 +316,7 @@ Reject overlapping operand signatures at declaration checking, even if unused, i
 - **Dictionary equality:** `Dict[K,V]` is an unordered mapping. Two dictionaries of the same type compare equal when they contain equivalent keys and equal corresponding values, regardless of insertion order or storage layout. Equal dictionaries can therefore iterate in different orders. Values compare recursively, as in records (including nested arrays). Key matching uses dictionary key equivalence, not ordinary `==`. Direct and nested dictionary comparison follow the same rule.
 - **Dictionary iteration (D23):** Iteration observes a snapshot in unspecified order. An insertion-ordered collection is deferred as a separate `OrderedDict`.
 - **Structural equality** recursively selects component equality, including custom newtype equality within arrays, records and optionals. A comparison requiring unsupported equality (for example, a function field) is an error unless an outer custom equality handles it.
-- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, tagged unions and newtypes whose fields or payloads are recursively eligible keys. Arrays, dictionaries, and functions are not keys. A newtype with custom equality, or any type recursively containing one, is initially ineligible pending a key-equivalence protocol. Key equivalence is structural and differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. The library needs a consistent structural key hash and equivalence pair: equivalent keys have equal hashes. User-defined hash or key equivalence is excluded for now; API names and boundary remain open. Per-process randomized seeding is permitted as implementation policy. Hashes depend on values and union tags, never identities, and are not stable serialized values. A fixed seed is not hash-flooding resistant.
+- **Dictionary keys:** `i64`, `bool`, `string`, `f64`, and records, optionals, tagged unions and newtypes whose fields or payloads are recursively eligible keys. Arrays, dictionaries, and functions are not keys. A newtype with custom equality, or any type recursively containing one, is initially ineligible pending a key-equivalence protocol. Key equivalence is structural and differs deliberately from IEEE `==`: all NaNs are one key, and `-0.0` and `+0.0` are the same key, including inside composite keys. The library needs a consistent structural key hash and equivalence pair: equivalent keys have equal hashes. User-defined hash or key equivalence is excluded for now; API names and boundary remain open. Per-process randomized seeding is permitted at runtime; compile-time evaluation uses a fixed seed and reproducible traversal policy (11.1). Hashes depend on values and union tags, never identities, and are not stable serialized values. A fixed seed is not hash-flooding resistant.
 
 ### 6.6 Layout and recursive types
 
@@ -555,7 +555,7 @@ def main() -> i64
 
 **Effects and determinism**
 
-- A scope is *pure* when every function spawned in it is pure and it uses no channel. Its reference semantics is sequential: each task runs to completion at its `spawn`, in spawn order, and `join` returns the result. Every conforming implementation produces exactly the reference results for any scheduling policy, including a single thread. Pure scopes may appear inside `Fn` bodies, so fork-join code composes with `map` and the other higher-order functions:
+- A scope is *pure* when every function spawned in it is pure and it uses no channel. Its reference semantics is sequential: each task runs to completion at its `spawn`, in spawn order, and `join` returns the result. Every conforming implementation produces exactly the reference results for any scheduling policy, including a single thread. Pure scopes may appear inside `Fn` bodies. A future function-value spawn form would also allow this generic helper to compose with `map`:
 
 ```sirius
 def both[A, B](f: Fn[A], g: Fn[B])
@@ -582,7 +582,7 @@ Scheduling is implementation policy, not language semantics. This section states
 
 - **Thread budget.** The scheduler runs at most as many tasks at once as the target has available hardware parallelism, or a build or run-time setting outside the language (D32). The language exposes neither the budget nor thread identity, so a program cannot observe them and library code must not let results depend on them (7.6).
 - **Start may be delayed.** `spawn` records a runnable task and returns. While all threads are busy the task waits for a free one. Tasks may start in any order and long after being spawned; a program may assume a task will run, never that it has started.
-- **Blocked tasks do not use the budget.** A task waiting at a runtime scheduling point gives up its slot so other tasks, including ones that have not started, can run. Scheduling points include `join`, scope exit, `send` and `recv` when they wait, `try_send` and `try_recv`, and task completion. How a waiting task is held (parked thread, suspended stack or continuation) is policy. This does not prevent program-level deadlocks; blocking native calls have the separate limitation below.
+- **Blocked tasks do not use the budget.** A task waiting at a runtime scheduling point gives up its slot so other tasks, including ones that have not started, can run. The scheduling points are `join`, scope exit, `send` and `recv` when they wait, `try_send`, `try_recv`, and task completion. How a waiting task is held (parked thread, suspended stack or continuation) is policy. Subject to the progress condition below and excluding blocking native calls, thread scarcity alone cannot cause a deadlock that would not occur with unlimited execution slots. Program-level deadlocks remain possible.
 - **Progress, not fairness.** Every runnable task eventually runs, provided running tasks eventually reach a scheduling point or finish. A task that computes without reaching one can hold its slot and starve queued tasks; a budget of one makes this visible. No priorities, affinity or time slicing are promised.
 - **Meaning does not depend on the budget.** Pure scopes give identical results for every budget, including one. Effectful programs have unspecified interleavings under any scheduler, so a program that is correct under all interleavings is correct under all budgets. A single-threaded interpreter or a seeded deterministic scheduler is a conforming policy.
 - **Native calls are opaque.** A task inside an `extern C` call (13.1) counts as running even if the native code blocks, so blocking natives can reduce effective parallelism. Declaring blocking externals is open (D34).
@@ -624,7 +624,7 @@ let literal = f"Braces: {x}; marker: \${name}"
 - `Std.Functional`: `fold` and friends (`count_if`, `any`, `all`, `find_index`, `partition`, `enumerate`, `map_with_context`), written as ordinary functions over loops.
 - `Std.Numeric` and math: matrices and vectors, quaternions, explicitly seeded deterministic random number generators, FFT, and linear algebra.
 - `Std.Filesystem`, I/O, and time. Filesystem failures are returned as `Result`-style unions.
-- `Std.Concurrency`: scopes, tasks and channels (8.6). Fork-join helpers such as `both` are ordinary library code over them.
+- `Std.Concurrency`: scopes, tasks and channels (8.6). Generic fork-join helpers such as `both` are ordinary library code once function-value spawn is available; that form is deferred beyond the first release.
 - Handles and pools (`Pool[T]`, `Handle[T]`).
 - Optional string-related modules, linked only when used.
 
@@ -701,7 +701,7 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 
 1. Imported modules are evaluated first, each once, in import-statement order wherever the imports appear. Then the module body runs top to bottom.
 2. A module's evaluation depends only on its source, its package arguments, its dependencies' interfaces and granted effect inputs. An importer cannot influence an imported module's evaluation.
-3. Module-level statements are declarations, `let`, `var`, assignment, `if`/`elif`/`else`, `for`, `while` and call statements subject to the effect and unit-result rules of 5.5.
+3. Module-level statements are declarations, `let`, `var`, assignment, `if`/`elif`/`else`, `for`, `while`, unit-result call statements and explicit discards, subject to the effect rules of 5.5 and compile-time restrictions below.
 4. Each statement is checked immediately before it executes. A compound statement's header (condition or iterable) is checked on entry and each block on its first entry. Top-level code sees only names already registered at that point.
 5. All source must lex and parse, including inactive branches. Only code that executes is type-checked.
 
@@ -725,7 +725,7 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 15. Supported constant values are `i64`, `f64`, `bool` and `string`; records, enums, unions and optionals; arrays and nested arrays; `SoA`; and noncapturing named function references. Pure scopes evaluate sequentially by their reference semantics (8.6).
 16. Not supported: scoped closures, channels, handles, effectful scopes and anything that refers to native state.
 17. Constants are immutable values with ordinary value semantics; mutating a copy detaches it. They can be shared across tasks without freezing (8.5).
-18. `Dict` constants remain deferred. The proposed insertion-order gate needs revision under D23.
+18. `Dict` constants remain deferred. Compile-time dictionary operations use a fixed seed and a reproducible traversal policy, including where a dictionary is local to evaluation. A fixed seed alone does not ensure reproducibility: the traversal and related hashing behavior must also be specified independently of host and execution. This does not give runtime programs a stable iteration order.
 19. Floating-point constants are bit-exact. Compile-time evaluation supports `+ - * /`, `sqrt`, `fma`, `abs`, `min`, `max` and comparisons. Functions whose results are not correctly rounded across libraries (`sin`, `exp`, `pow`) are not compile-evaluable in v1.
 20. A configurable per-constant size cap turns an oversized table into a diagnostic rather than a huge data section.
 
@@ -737,7 +737,7 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 
 **Effects, diagnostics and limits**
 
-24. Evaluation is pure: no `print` and no I/O. Failure is reported by a trap (5.6). A dedicated assertion form with a message is proposed, but its syntax is open.
+24. Evaluation is pure by default: no `print` and no I/O outside the grants of rule 25. Failure is reported by a trap (5.6). A dedicated assertion form with a message is proposed, but its syntax is open.
 25. Effects are granted in the package manifest of the *consuming* package, per dependency (D32). A dependency cannot grant itself any. v1 permits only `read_text`, rooted in the package directory; path resolution must stay within the grant, and successful reads and relevant failures are tracked as dependencies. File content hashes enter the interface fingerprints. Writes, network, environment, clocks and randomness are excluded.
 26. A trap, failed assertion or exceeded limit during evaluation is a compile error that reports the module, the statement and a Sirius call stack. Evaluation of that module stops and its dependents are not compiled.
 27. Limits (step fuel counted in MIR instructions, never wall-clock time; call depth; memory; constant size) apply per module evaluation, are configurable per package, and default well above the interpreter's current guards. An exceeded limit names itself and never truncates silently.
@@ -748,7 +748,7 @@ These rules complete the module-evaluation semantics above. They are **proposed*
 29. Checking takes an argument set. Results are cached by source hash, arguments, dependency interface hashes and effect inputs.
 30. If branches export the same name with different signatures, a lint reports it (default warning).
 31. Optimizers may prune function-level `if` conditions on constants, but both branches are always type-checked, so no semantics depend on pruning.
-32. Every compile-evaluable function must give identical results in the interpreter and in native code. Differential tests enforce this (13).
+32. Interpreter and native execution must both satisfy the same Sirius semantics. For computations whose results do not depend on unspecified behavior, differential tests compare results and traps. Dictionary traversal order is unspecified at runtime: order-dependent results or traps may differ between native execution and compile-time evaluation, and each must be a permitted outcome. Tests of such programs must validate permitted outcomes or control the traversal policy; a fixed compile-time seed alone does not make runtime order identical. The floating-point portability limits of 7.6 also apply.
 
 **Out of scope for v1:** generated names, syntax or types and type values; conditional imports; declarations in loops; executing native C; replacing or shadowing registered declarations; compile-time reflection; effects beyond `read_text`; compile-time blocks inside functions and "must be constant" assertions, which wait for value parameters (D11, D26).
 
@@ -768,9 +768,11 @@ Module-level `inline C` embeds raw source. `extern C def` declares a symbol with
 
 For the planned string adapter, input is borrowed bytes and an explicit length
 valid for the call; owned results use runtime allocation and ownership helpers,
-not the private string layout. An explicit C-string adapter must specify and
-enforce its embedded-NUL policy. Exact adapter signatures and the aggregate and
-buffer ABIs remain to be designed.
+not the private string layout. The adapter validates bytes returned by C before
+constructing a Sirius `string` and rejects invalid UTF-8; each API must specify
+how it reports that failure and releases native resources. An explicit C-string
+adapter must specify and enforce its embedded-NUL policy. Exact adapter
+signatures and the aggregate and buffer ABIs remain to be designed.
 
 Pure externals depend only on explicit arguments and a fixed environment. They can allocate temporarily and mutate local storage, and must tolerate reordering and concurrent calls where the language allows them. They cannot expose I/O, hidden state changes or `errno` and FP status flags to Sirius. They must not retain or mutate Sirius-owned memory or change the caller's rounding mode or trap configuration. Purity alone does not establish termination, totality or freedom from traps. Speculative execution and duplication require separate justification.
 
@@ -818,7 +820,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 **Strings and library**
 
 - **D22 Strings.** *Accepted (9).*
-- **D23 Dict order and hashing.** *Accepted (6.5):* `Dict` is unordered and uses structural key equivalence; per-process randomized hash seeding is permitted. `OrderedDict` is deferred.
+- **D23 Dict order and hashing.** *Accepted (6.5):* `Dict` is unordered and uses structural key equivalence; per-process randomized hash seeding is permitted at runtime. Compile-time evaluation uses a fixed seed and reproducible traversal; the exact policy remains to be specified. `OrderedDict` is deferred.
 - **D24 Prelude contents.** *Accepted (10).* Keep `Result` imported initially; reconsider prelude inclusion after broader library use.
 
 **Syntax**
@@ -830,8 +832,8 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 
 **Concurrency**
 
-- **D34 Scheduling.** *Proposed (8.7):* scheduling is implementation policy. The scheduler bounds running tasks by available threads, may delay starting tasks until a thread is free, and releases the slot of a task blocked at a runtime scheduling point. This does not prevent program deadlocks, and native calls can occupy a slot. Open: declaring blocking externals, a user-set thread budget, and start-delay diagnostics.
-- **D35 Task and channel details.** *First-release direction (8.6):* `with ... as`, named functions with explicit context records, required capacity and `Task[{}]` for unit results. Deferred: `select`, timeouts, cancellation, separate sender and receiver types, channel iteration and spawn closure forms. Task stacks and overflow handling remain open.
+- **D34 Scheduling.** *Proposed (8.7):* scheduling is implementation policy. The scheduler bounds running tasks by available threads, may delay starting tasks until a thread is free, and releases the slot of a task blocked at a runtime scheduling point. Under the stated progress condition, scarcity alone does not cause deadlock; native calls are an exception. Program-level deadlocks remain possible. Open: declaring blocking externals, a user-set thread budget, and start-delay diagnostics.
+- **D35 Task and channel details.** *Accepted for the first release (8.6):* `with ... as`, named functions with explicit context records, required capacity and `Task[{}]` for unit results. *Deferred:* `select`, timeouts, cancellation, separate sender and receiver types, channel iteration and spawn closure forms. Task stacks and overflow handling remain open.
 
 **Implementation and tooling**
 
@@ -843,7 +845,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 
 **Unresolved gaps without a decision ID**
 
-- Overflow, conversion and bitwise rules for integer widths other than `i64`, and shift behavior.
+- Overflow, conversion, bitwise and shift rules for integer widths other than `i64`.
 - Default arguments and implicit unit returns are deferred.
 - The iteration protocol, and stack size and overflow behavior (including per-task stacks).
 

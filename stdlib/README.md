@@ -24,16 +24,18 @@ Callbacks can take and return managed values. Empty inputs skip callbacks. Exact
 
 [`Std.Types`](Std/Types.sirius) provides `narrow[S, T](value: S) -> Optional[T]` using generic match patterns and set subtraction. `T` must be a nonempty proper subset of `S` from the same parent. A successful result preserves the payload and remaps the tag. Import `Std.Types alias N` to call `N.narrow[Source, Subset](value)`.
 
-[`Std.Filesystem`](Std/Filesystem.sirius) currently wraps bootstrap I/O with
-concrete structured results. The accepted [whole-file API](../docs/LANGUAGE_DESIGN.md#10-standard-library)
-uses a library `Result[T, E]`, reports invalid UTF-8 and provides separate byte
-operations; generic unions, `u8` and the required native adapters are pending.
+[`Std.Filesystem`](Std/Filesystem.sirius) is a porting reference, not a usable
+current library: its record bodies use unsupported syntax and its directory and
+error helpers are not exposed by the active compiler. The accepted
+[whole-file API](../docs/LANGUAGE_DESIGN.md#10-standard-library) uses a library
+`Result[T, E]`, reports invalid UTF-8 and provides separate byte operations;
+generic unions, `u8` and the required native adapters are pending.
 
 ## Porting references
 
 | Module | Original role | Main porting dependencies |
 | --- | --- | --- |
 | [`Std.Numeric`](Std/Numeric.sirius) | Checked matrix operations | `f64`, record and union syntax, design-conformant numerical behavior |
-| [`Std.Filesystem`](Std/Filesystem.sirius) | Directory walking and structured filesystem results | Current record syntax and exposed directory/error primitives |
+| [`Std.Filesystem`](Std/Filesystem.sirius) | Directory walking and structured filesystem results | Port record syntax and implement the chosen library APIs and native adapters |
 
 When porting a module, check the [library design](../docs/LANGUAGE_DESIGN.md#10-standard-library) and add native, invalid-input and ownership tests.

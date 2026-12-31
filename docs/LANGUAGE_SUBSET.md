@@ -6,13 +6,13 @@ Current compiler behavior and limits. Start with the [language guide](LANGUAGE_G
 
 Source files must be valid UTF-8. Invalid sequences are diagnosed by line and one-based byte column. Blocks use tabs and no trailing colon. A `#` starts a comment.
 
-`main` returns `i64` and takes either no arguments or a single `Array[string]` parameter (whose annotation may be omitted). Every reachable function exit returns a value of the result type. Direct calls, forward calls and mutual recursion are supported. Calls are expressions, with arguments evaluated once in source order. Standalone call statements and trailing commas in call arguments are unsupported.
+`main` returns `i64` and takes either no arguments or a single `Array[string]` parameter (whose annotation may be omitted). Every reachable function exit returns a value of the result type. Direct calls, forward calls and mutual recursion are supported. Calls are expressions, with arguments evaluated once in source order. Standalone call statements, `_ = expression` discards, `{}` as a result type and trailing commas in call arguments are unsupported. Exported Sirius functions do not yet enforce the accepted `impure` contract.
 
 `let`, parameters and loop variables are immutable. `var` permits assignment and `+=`, `-=`, `*=`, `/=` on supported local paths. Nested scopes may shadow outer bindings. `if`/`elif`/`else`, `while`, `break`, `continue` and `return` are sequential. A guard such as `condition else return value` evaluates the exit only on false. `for i in start..end` ascends over a half-open range. Bound expressions are evaluated before iteration, except a bare mutable upper-bound name stays live. Use `end + 0` to snapshot that name.
 
 ## Scalars and strings
 
-`i64` addition, subtraction, multiplication and negation wrap modulo 2^64. Division `/` truncates toward zero and remainder `%` has the numerator's sign. Both trap on zero and on minimum `i64` divided by `-1`. The design's floor division is pending. Operators `&`, `|`, `<<` and `>>` are supported. Shift counts must be 0–63 and right shifts zero-fill. Integer literal magnitudes must fit positive `i64`, so the minimum value has no direct decimal spelling.
+`i64` addition, subtraction, multiplication and negation wrap modulo 2^64. Division `/` truncates toward zero and remainder `%` has the numerator's sign. Both trap on zero and on minimum `i64` divided by `-1`. The design's floor division is pending. Operators `&`, `|`, `<<` and `>>` are supported. Shift counts must be 0–63; out-of-range counts trap and right shifts zero-fill. Integer literal magnitudes must fit positive `i64`, so the minimum value has no direct decimal spelling.
 
 Boolean conditions use `bool`. Scalar comparisons and `and`, `or`, `not` support ordinary short-circuit conditions.
 
