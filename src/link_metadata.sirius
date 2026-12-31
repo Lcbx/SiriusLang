@@ -1,0 +1,105 @@
+import identity alias Identity
+import literal_symbols alias Literals
+
+# This format stores literal facts only. It is not a library interface, a
+# complete link manifest, or evidence that the facts match generated code.
+def literal_header() -> string
+	return "sirius-literal-unit-v1\n"
+
+export rec Encoded(text: string, error: string)
+export rec Decoded(unit: Literals.LiteralUnit, error: string)
+rec Field(value: string, next: i64, error: string)
+
+def validate_literal_unit(unit: Literals.LiteralUnit) -> string
+	var names = Dict[string, bool]()
+	for literal in unit.literals
+		if not literal.definition and not literal.required
+			return "invalid static literal link metadata"
+		# Sirius slices cannot start at a UTF-8 continuation byte, even when
+		# a string was read from a file containing arbitrary bytes.
+		let first = literal.value.byte_at(0) or 0
+		if first >= 128 and first < 192
+			return "unsupported literal metadata value"
+		if literal.name != Literals.name(literal.value)
+			return "invalid static literal identity"
+		if names.get(literal.name) or false
+			return "duplicate static literal metadata in unit"
+		names .= insert(literal.name, true)
+	return ""
+
+# Lengths count bytes, so delimiters, newlines and NUL in values are safe.
+export def encode_literals(unit: Literals.LiteralUnit) -> Encoded
+	let error = validate_literal_unit(unit)
+	if error != ""
+		return Encoded("", error)
+	var parts = [literal_header()]
+	for literal in unit.literals
+		var flags = "r"
+		if literal.definition and literal.required
+			flags = "b"
+		elif literal.definition
+			flags = "d"
+		parts .= append(flags + Identity.field(literal.name) + Identity.field(literal.value))
+	parts .= append("!")
+	return Encoded("".join(parts), "")
+
+def field(text: string, start: i64) -> Field
+	var cursor = start
+	var size = 0
+	if cursor >= len(text)
+		return Field("", cursor, "invalid literal metadata field")
+	let first = text.byte_at(cursor) or 0
+	if first < 48 or first > 57
+		return Field("", cursor, "invalid literal metadata field")
+	while cursor < len(text)
+		let byte = text.byte_at(cursor) or 0
+		if byte < 48 or byte > 57
+			break
+		if cursor > start and first == 48
+			return Field("", cursor, "invalid literal metadata field")
+		let digit = byte - 48
+		# A field cannot exceed the input. This also prevents overflow.
+		if size > len(text) / 10 or (size == len(text) / 10 and digit > len(text) % 10)
+			return Field("", cursor, "invalid literal metadata field")
+		size = size * 10 + digit
+		cursor += 1
+	if cursor >= len(text) or (text.byte_at(cursor) or 0) != 58
+		return Field("", cursor, "invalid literal metadata field")
+	cursor += 1
+	if size > len(text) - cursor
+		return Field("", cursor, "invalid literal metadata field")
+	let end = cursor + size
+	# A malformed byte length must not make string.slice trap.
+	let start_byte = text.byte_at(cursor) or 0
+	let end_byte = text.byte_at(end) or 0
+	if (start_byte >= 128 and start_byte < 192) or (end_byte >= 128 and end_byte < 192)
+		return Field("", cursor, "invalid literal metadata field")
+	return Field(text.slice(cursor, end), end, "")
+
+export def decode_literals(text: string) -> Decoded
+	let empty = Literals.LiteralUnit([])
+	if not text.starts_with(literal_header())
+		return Decoded(empty, "unsupported literal metadata version")
+	var cursor = len(literal_header())
+	var literals = Array[Literals.Literal]()
+	while cursor < len(text)
+		let flag = text.byte_at(cursor) or 0
+		if flag == 33
+			if cursor != len(text) - 1
+				return Decoded(empty, "trailing literal metadata")
+			let unit = Literals.LiteralUnit(literals)
+			let error = validate_literal_unit(unit)
+			if error != ""
+				return Decoded(empty, error)
+			return Decoded(unit, "")
+		if flag != 100 and flag != 114 and flag != 98
+			return Decoded(empty, "invalid literal metadata flags")
+		let name = field(text, cursor + 1)
+		if name.error != ""
+			return Decoded(empty, name.error)
+		let value = field(text, name.next)
+		if value.error != ""
+			return Decoded(empty, value.error)
+		literals .= append(Literals.Literal(name.value, value.value, flag == 100 or flag == 98, flag == 114 or flag == 98))
+		cursor = value.next
+	return Decoded(empty, "truncated literal metadata")

@@ -12,7 +12,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import build_runtime, run_list
-from build_support import BuildCache, compiler_override, link_flags, register_compiler, require_cc
+from build_support import BuildCache, _manifest_entries, compiler_override, link_flags, register_compiler, require_cc
+from build_modules import emission_inputs
 from benchmark_prepared_declarations import dependency_fixture, ordinary_fixture, ordinary_modules_fixture
 from profile_result_retries import instrument_semantic, summarize
 from benchmark_slot_promotion import pe_stack_reserve, windows_constrained_stack
@@ -29,6 +30,32 @@ def rejects(error, action, diagnostic=None):
             assert diagnostic in str(caught), caught
     else:
         raise AssertionError(f'Expected {error.__name__}')
+
+
+def test_manifest_entries(root):
+    output = root / 'manifest-check.c'
+    manifest = Path(str(output) + '.modules')
+    manifest.write_text('Lib\t.module.1.c\nMain\t.module.0.c\n', encoding='utf-8')
+    bodies = [(owner, Path(str(output) + suffix)) for owner, suffix in
+              [('Lib', '.module.1.c'), ('Main', '.module.0.c')]]
+    assert _manifest_entries(output, manifest) == bodies
+    for owner, path in bodies:
+        (root / f'{owner}.sirius').write_text(owner, encoding='utf-8')
+        path.write_text(owner, encoding='utf-8')
+    for suffix in ('', '.shared.h', '.dispatch.c', '.literals.c'):
+        Path(str(output) + suffix).write_text(suffix or 'entry', encoding='utf-8')
+
+    read_text = Path.read_text
+    reads = []
+    def tracked_read(path, *args, **kwargs):
+        if path == manifest:
+            reads.append(path)
+            assert len(reads) == 1, 'manifest read more than once'
+        return read_text(path, *args, **kwargs)
+    with patch.object(Path, 'read_text', tracked_read):
+        sources, units = emission_inputs(root, output)
+    assert set(sources) == {str(root / 'Lib.sirius'), str(root / 'Main.sirius')}
+    assert all(str(path) in units for _, path in bodies) and reads == [manifest]
 
 
 def test_fresh_output(root):
@@ -511,6 +538,7 @@ def main():
     cc = require_cc()
     with tempfile.TemporaryDirectory(prefix='sirius-tooling-') as td:
         root = Path(td)
+        test_manifest_entries(root)
         test_fresh_output(root)
         test_annotated_benchmark(root)
         test_dependency_benchmark(root)

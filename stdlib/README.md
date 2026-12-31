@@ -24,6 +24,11 @@ Callbacks can take and return managed values. Empty inputs skip callbacks. Exact
 
 [`Std.Types`](Std/Types.sirius) provides `narrow[S, T](value: S) -> Optional[T]` using generic match patterns and set subtraction. `T` must be a nonempty proper subset of `S` from the same parent. A successful result preserves the payload and remaps the tag. Import `Std.Types alias N` to call `N.narrow[Source, Subset](value)`.
 
+[`Std.Filesystem`](Std/Filesystem.sirius) currently wraps bootstrap I/O with
+concrete structured results. The accepted [whole-file API](../docs/LANGUAGE_DESIGN.md#10-standard-library)
+uses a library `Result[T, E]`, reports invalid UTF-8 and provides separate byte
+operations; generic unions, `u8` and the required native adapters are pending.
+
 ## Porting references
 
 | Module | Original role | Main porting dependencies |

@@ -116,7 +116,7 @@ def _owner_suffix(owner: str) -> str:
 	return '.module.m1_' + '_'.join(map(str, values)) + '.c'
 
 
-def _manifest_outputs(output: Path, manifest: Path) -> list[Path]:
+def _manifest_entries(output: Path, manifest: Path) -> list[tuple[str, Path]]:
 	try:
 		rows = manifest.read_text(encoding='utf-8').splitlines()
 	except (OSError, UnicodeError) as error:
@@ -133,7 +133,7 @@ def _manifest_outputs(output: Path, manifest: Path) -> list[Path]:
 			raise RuntimeError(f'Invalid compiler module manifest: {manifest}')
 		owners.add(owner)
 		suffixes.add(suffix)
-		result.append(Path(str(output) + suffix))
+		result.append((owner, Path(str(output) + suffix)))
 	if not result:
 		raise RuntimeError(f'Invalid compiler module manifest: {manifest}')
 	return result
@@ -194,7 +194,7 @@ def run_command(command, **kwargs):
 				manifest = Path(str(staged) + '.modules')
 				result = _run_checked_command(staged_args, kwargs, executable, staged_outputs, manifest)
 				if result.returncode == 0:
-					bodies = _manifest_outputs(staged, manifest)
+					bodies = [path for _, path in _manifest_entries(staged, manifest)]
 					# An absent manifest marks an interrupted publication as incomplete.
 					Path(str(output) + '.modules').unlink(missing_ok=True)
 					Path(str(output) + '.objects.json').unlink(missing_ok=True)
@@ -244,7 +244,7 @@ def _run_checked_command(args, kwargs, executable, outputs, manifest):
 			if not path.is_file() or path.stat().st_size == 0:
 				raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
 		if manifest is not None:
-			for path in _manifest_outputs(outputs[0], manifest):
+			for _, path in _manifest_entries(outputs[0], manifest):
 				if not path.is_file() or path.stat().st_size == 0:
 					raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
 	return result
@@ -383,11 +383,10 @@ class BuildCache:
 		output = Path(str(generated) + '.objects.json')
 		# A previous record must not describe a newly emitted or failed build.
 		output.unlink(missing_ok=True)
-		bodies = _manifest_outputs(generated, manifest)
-		rows = [line.split('\t') for line in manifest.read_text(encoding='utf-8').splitlines()]
+		bodies = _manifest_entries(generated, manifest)
 		units = [('entry', generated), ('dispatch', Path(str(generated) + '.dispatch.c')),
 			('literals', Path(str(generated) + '.literals.c')),
-			*(('module:' + owner, path) for (owner, _), path in zip(rows, bodies))]
+			*(('module:' + owner, path) for owner, path in bodies)]
 		includes = (ROOT / 'runtime', ROOT / 'tools', *(Path(path).absolute() for path in include_dirs))
 		flags = (*C_FLAGS, *extra_flags, *(item for directory in includes for item in ('-I', str(directory))))
 		target = execute([self.cc, '-dumpmachine']).stdout.strip()

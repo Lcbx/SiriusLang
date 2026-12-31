@@ -124,7 +124,7 @@ A bare generic reference needs a concrete `Fn` context, or a direct call with a 
 
 In native programs, an entry parameter receives the executable name at index zero and user arguments thereafter. `print` and `eprint` write scalar values with a newline to stdout or stderr. Optionals need unwrapping, a default or explicit formatting.
 
-`read_text(path)` returns `Optional[string]` (including present empty files) and reads bytes without UTF-8 validation. `write_text(path, text)` creates or replaces a file and returns success as `bool`. Text may include NUL bytes. Paths may not. File I/O is excluded transitively from function values and scalar maps.
+`read_text(path)` returns `Optional[string]` (including present empty files) and reads bytes without UTF-8 validation. `write_text(path, text)` creates or replaces a file and returns success as `bool`. Text may include NUL bytes. Paths may not. File I/O is excluded transitively from function values and scalar maps. These bootstrap operations differ from the accepted [structured-result filesystem API](LANGUAGE_DESIGN.md#10-standard-library), which requires generic unions, byte arrays and interpreter-to-native adapters before migration can finish.
 
 ## Native C interop
 

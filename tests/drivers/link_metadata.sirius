@@ -1,0 +1,76 @@
+import link_metadata alias Metadata
+import literal_symbols alias Literals
+import ir alias IR
+import types alias Types
+
+def check() -> i64
+	let value = "line\n:a\0é"
+	let symbol = Literals.name(value)
+	let consumer = Literals.LiteralUnit([Literals.Literal(symbol, value, false, true), Literals.Literal(Literals.name(""), "", true, true)])
+	let pool = Literals.LiteralUnit([Literals.Literal(symbol, value, true, false)])
+	let encoded = Metadata.encode_literals(consumer)
+	let decoded = Metadata.decode_literals(encoded.text)
+	let owner = Metadata.decode_literals(Metadata.encode_literals(pool).text)
+	if encoded.error != "" or decoded.error != "" or owner.error != "" or decoded.unit != consumer or owner.unit != pool
+		return 1
+	if Literals.reconcile_link([decoded.unit, owner.unit]) != ""
+		return 2
+	var function = IR.owned_function("main", IR.plain_program([IR.StringConstant(0, value), IR.Return(0)], 1, "", 1), [], Types.TYPE_STRING, [Types.TYPE_STRING])
+	if Literals.verify_requirements([function], [true], decoded.unit) != ""
+		return 19
+	function.body = IR.plain_program([IR.StringConstant(0, "other"), IR.Return(0)], 1, "", 1)
+	if Literals.verify_requirements([function], [true], decoded.unit) != "missing static literal requirement metadata"
+		return 20
+	if Literals.reconcile_link([decoded.unit]) != "missing static literal definition across units"
+		return 3
+	if Literals.reconcile_link([decoded.unit, owner.unit, owner.unit]) != "duplicate static literal definition across units"
+		return 4
+	if Metadata.decode_literals(Metadata.encode_literals(Literals.LiteralUnit([])).text).unit != Literals.LiteralUnit([])
+		return 5
+	let bad = Literals.LiteralUnit([Literals.Literal("bad", value, true, false)])
+	if Metadata.encode_literals(bad).error != "invalid static literal identity"
+		return 6
+	let duplicates = Literals.LiteralUnit([pool.literals[!0], pool.literals[!0]])
+	if Metadata.encode_literals(duplicates).error != "duplicate static literal metadata in unit"
+		return 7
+	let unused = Literals.LiteralUnit([Literals.Literal(symbol, value, false, false)])
+	if Metadata.encode_literals(unused).error != "invalid static literal link metadata"
+		return 8
+	let header = "sirius-literal-unit-v1\n"
+	if Metadata.decode_literals("sirius-literal-unit-v2\n").error != "unsupported literal metadata version"
+		return 9
+	for malformed in ["", "x", "!x", "r", "r00:", "r999999999999999999999999:", "r1:é", "r0:1:é", "r0:0:", "r-1:", "r1:a0:"]
+		if Metadata.decode_literals(header + malformed).error == ""
+			return 10
+	let pool_text = Metadata.encode_literals(pool).text
+	let duplicate_text = pool_text.slice(0, len(pool_text) - 1) + pool_text.slice(len(header), len(pool_text))
+	if Metadata.decode_literals(duplicate_text).error != "duplicate static literal metadata in unit"
+		return 11
+	# Every byte-boundary truncation, including after a complete entry, fails.
+	for end in len(header)..len(encoded.text)
+		let byte = encoded.text.byte_at(end) or 0
+		if byte < 128 or byte >= 192
+			if Metadata.decode_literals(encoded.text.slice(0, end)).error == ""
+				return 18
+	return 0
+
+def main(args: Array[string]) -> i64
+	let result = check()
+	if result != 0
+		return result
+	if len(args) != 3
+		return 12
+	let value = "line\n:a\0é"
+	let unit = Literals.LiteralUnit([Literals.Literal(Literals.name(value), value, true, true)])
+	let encoded = Metadata.encode_literals(unit)
+	if not write_text(args[!1], encoded.text)
+		return 13
+	let saved = read_text(args[!1]) else return 14
+	let decoded = Metadata.decode_literals(saved)
+	if decoded.error != "" or decoded.unit != unit or Literals.reconcile_link([decoded.unit]) != ""
+		return 15
+	let arbitrary = read_text(args[!2]) else return 16
+	let raw = Literals.LiteralUnit([Literals.Literal(Literals.name(arbitrary), arbitrary, true, true)])
+	if Metadata.encode_literals(raw).error != "unsupported literal metadata value"
+		return 17
+	return 0

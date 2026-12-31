@@ -83,11 +83,11 @@ def main(args) -> i64
 	var mixed = IR.plain_module([mixed_entry, mixed_target], 0, Types.runtime_types(), "", 0)
 	mixed.native_blocks = [IR.NativeBlock("", "static int64_t abs64(int64_t x) { return x < 0 ? -x : x; }")]
 	let split = Emit.emit_mode_split(mixed, true, false, false, true, false, false, true, true, true)
-	if split.error != "" or len(split.modules) != 0 or (split.code.find("extern S_String sl1_") or -1) < 0 or (split.header.find("extern S_String sl1_") or -1) >= 0 or (split.code.find("static inline S_Array_i64 *s_map_") or -1) < 0
+	if split.error != "" or len(split.split.modules) != 0 or (split.code.find("extern S_String sl1_") or -1) < 0 or (split.split.header.find("extern S_String sl1_") or -1) >= 0 or (split.code.find("static inline S_Array_i64 *s_map_") or -1) < 0
 		return 17
 	let prefix = args[!1] + "/ffi_split"
 	let include = "#include \"ffi_split.shared.h\"\n"
-	if not write_text(prefix + ".shared.h", split.header) or not write_text(prefix + ".c", include + split.code) or not write_text(prefix + ".dispatch.c", include + split.dispatch) or not write_text(prefix + ".literals.c", include + split.literals)
+	if not write_text(prefix + ".shared.h", split.split.header) or not write_text(prefix + ".c", include + split.code) or not write_text(prefix + ".dispatch.c", include + split.split.dispatch) or not write_text(prefix + ".literals.c", include + split.split.literals)
 		return 18
 	# Foreign calls pin the containing function to the entry unit even when
 	# there are no native blocks. Its array intrinsic still needs a helper.
@@ -96,11 +96,11 @@ def main(args) -> i64
 	let float_entry = IR.owned_function("main", IR.plain_program(float_code, 8, "", 0), [], i, [f, f, float_array.id, f, f, float_array.id, i, f])
 	let float_module = IR.plain_module([float_entry], 0, float_array.table, "", 0)
 	let float_split = Emit.emit_mode_split(float_module, true, false, false, true, false, false, true, true, true)
-	if float_split.error != "" or len(float_split.modules) != 0 or (float_split.code.find("static inline S_Array *s_array_f64_fma(") or -1) < 0
+	if float_split.error != "" or len(float_split.split.modules) != 0 or (float_split.code.find("static inline S_Array *s_array_f64_fma(") or -1) < 0
 		return 19
 	let float_prefix = args[!1] + "/ffi_float_split"
 	let float_include = "#include \"ffi_float_split.shared.h\"\n"
-	if not write_text(float_prefix + ".shared.h", float_split.header) or not write_text(float_prefix + ".c", float_include + float_split.code) or not write_text(float_prefix + ".dispatch.c", float_include + float_split.dispatch) or not write_text(float_prefix + ".literals.c", float_include + float_split.literals)
+	if not write_text(float_prefix + ".shared.h", float_split.split.header) or not write_text(float_prefix + ".c", float_include + float_split.code) or not write_text(float_prefix + ".dispatch.c", float_include + float_split.split.dispatch) or not write_text(float_prefix + ".literals.c", float_include + float_split.split.literals)
 		return 20
 	let invalid = [entry([IR.Constant(0, 0), IR.ForeignCall(1, "bad-symbol", [0], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "s_ffi_arg0", [0], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [-1], false), IR.Return(1)], [i, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [2], false), IR.Return(1)], [i, i, f]), entry([IR.StringConstant(0, "x"), IR.ForeignCall(1, "foreign", [0], false), IR.Return(1)], [s, i]), entry([IR.Constant(0, 0), IR.ForeignCall(1, "foreign", [0], false), IR.Return(0)], [i, s])]
 	for module in invalid

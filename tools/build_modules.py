@@ -10,7 +10,7 @@ import tempfile
 
 from build_support import (ARC_FLAGS, BuildCache, artifact_lock, link_flags,
                            register_compiler, require_cc, resolve_executable, run_command,
-                           _manifest_outputs)
+                           _manifest_entries)
 from project_paths import ROOT
 
 
@@ -20,16 +20,15 @@ def digest(path: Path) -> str:
 
 def emission_inputs(root: Path, generated: Path) -> tuple[dict[str, str], dict[str, str]]:
     manifest = Path(str(generated) + '.modules')
-    bodies = _manifest_outputs(generated, manifest)
-    rows = [line.split('\t') for line in manifest.read_text(encoding='utf-8').splitlines()]
+    bodies = _manifest_entries(generated, manifest)
     sources = {}
-    for owner, _ in rows:
+    for owner, _ in bodies:
         if not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*', owner):
             raise RuntimeError('Invalid module name in compiler manifest')
         source = root.joinpath(*owner.split('.')).with_suffix('.sirius')
         sources[str(source)] = digest(source)
     units = [generated, Path(str(generated) + '.shared.h'), Path(str(generated) + '.dispatch.c'),
-             Path(str(generated) + '.literals.c'), manifest, *bodies]
+             Path(str(generated) + '.literals.c'), manifest, *(path for _, path in bodies)]
     return sources, {str(path): digest(path) for path in units}
 
 
