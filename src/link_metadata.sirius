@@ -1,14 +1,26 @@
 import identity alias Identity
+import function_symbols alias Functions
+import ir alias IR
+import link_requirements alias Link
 import literal_symbols alias Literals
+import types alias Types
 
-# This format stores literal facts only. It is not a library interface, a
-# complete link manifest, or evidence that the facts match generated code.
+# These experimental fact encodings are not a library interface, a complete
+# link manifest, or evidence that the facts match generated code.
 def literal_header() -> string
 	return "sirius-literal-unit-v1\n"
 
 export rec Encoded(text: string, error: string)
 export rec Decoded(unit: Literals.LiteralUnit, error: string)
+export rec Paths(paths: Array[string], error: string)
 rec Field(value: string, next: i64, error: string)
+
+# Function metadata is an experimental link-facts format, not a library ABI.
+# Descriptor and origin references are local indices into the framed graph.
+export rec FunctionDecoded(unit: Functions.LinkUnit, error: string)
+rec Tokens(values: Array[string], error: string)
+rec Number(value: i64, error: string)
+rec Kind(value: Types.TypeKind, error: string)
 
 def validate_literal_unit(unit: Literals.LiteralUnit) -> string
 	var names = Dict[string, bool]()
@@ -76,6 +88,31 @@ def field(text: string, start: i64) -> Field
 		return Field("", cursor, "invalid literal metadata field")
 	return Field(text.slice(cursor, end), end, "")
 
+# The build driver supplies a length-framed list so paths can contain
+# whitespace or newlines without depending on the command-line size limit.
+export def decode_paths(text: string) -> Paths
+	let header = "sirius-literal-paths-v1\n"
+	if not text.starts_with(header)
+		return Paths([], "unsupported literal metadata path list")
+	var cursor = len(header)
+	var paths = Array[string]()
+	var seen = Dict[string, bool]()
+	while cursor < len(text)
+		if (text.byte_at(cursor) or 0) == 33
+			if cursor != len(text) - 1 or len(paths) == 0
+				return Paths([], "invalid literal metadata path list")
+			return Paths(paths, "")
+		let item = field(text, cursor)
+		if item.error != "" or item.value == "" or (seen.get(item.value) or false)
+			return Paths([], "invalid literal metadata path list")
+		for i in 0..len(item.value)
+			if (item.value.byte_at(i) or 0) == 0
+				return Paths([], "invalid literal metadata path list")
+		seen .= insert(item.value, true)
+		paths .= append(item.value)
+		cursor = item.next
+	return Paths([], "truncated literal metadata path list")
+
 export def decode_literals(text: string) -> Decoded
 	let empty = Literals.LiteralUnit([])
 	if not text.starts_with(literal_header())
@@ -103,3 +140,330 @@ export def decode_literals(text: string) -> Decoded
 		literals .= append(Literals.Literal(name.value, value.value, flag == 100 or flag == 98, flag == 114 or flag == 98))
 		cursor = value.next
 	return Decoded(empty, "truncated literal metadata")
+
+def function_header() -> string
+	return "sirius-function-unit-v1\n"
+
+def kind_name(kind: Types.TypeKind) -> string
+	match kind
+		Types.I64
+			return "i"
+		Types.Bool
+			return "b"
+		Types.String
+			return "s"
+		Types.Optional
+			return "o"
+		Types.Record
+			return "r"
+		Types.Array
+			return "a"
+		Types.Dictionary
+			return "d"
+		Types.Enum
+			return "e"
+		Types.Union
+			return "u"
+		Types.ColumnArray
+			return "c"
+		Types.F64
+			return "f"
+		Types.FunctionType
+			return "n"
+
+def parse_kind(name: string) -> Kind
+	if name == "i"
+		return Kind(Types.I64(), "")
+	if name == "b"
+		return Kind(Types.Bool(), "")
+	if name == "s"
+		return Kind(Types.String(), "")
+	if name == "o"
+		return Kind(Types.Optional(), "")
+	if name == "r"
+		return Kind(Types.Record(), "")
+	if name == "a"
+		return Kind(Types.Array(), "")
+	if name == "d"
+		return Kind(Types.Dictionary(), "")
+	if name == "e"
+		return Kind(Types.Enum(), "")
+	if name == "u"
+		return Kind(Types.Union(), "")
+	if name == "c"
+		return Kind(Types.ColumnArray(), "")
+	if name == "f"
+		return Kind(Types.F64(), "")
+	if name == "n"
+		return Kind(Types.FunctionType(), "")
+	return Kind(Types.I64(), "invalid function metadata type kind")
+
+def bit(value: bool) -> string
+	if value
+		return "1"
+	return "0"
+
+def token(values: Array[string], index: i64) -> string
+	if index < 0 or index >= len(values)
+		return ""
+	return values[!index]
+
+# Only -1 is used as a negative sentinel. The bound prevents signed overflow
+# while parsing untrusted text, including large region boundaries.
+def number(text: string) -> Number
+	if text == "-1"
+		return Number(-1, "")
+	if text == "" or (len(text) > 1 and (text.byte_at(0) or 0) == 48)
+		return Number(0, "invalid function metadata number")
+	var value = 0
+	for i in 0..len(text)
+		let byte = text.byte_at(i) or 0
+		if byte < 48 or byte > 57
+			return Number(0, "invalid function metadata number")
+		let digit = byte - 48
+		if value > 922337203685477580 or (value == 922337203685477580 and digit > 7)
+			return Number(0, "invalid function metadata number")
+		value = value * 10 + digit
+	return Number(value, "")
+
+def parse_tokens(text: string) -> Tokens
+	if not text.starts_with(function_header())
+		return Tokens([], "unsupported function metadata version")
+	var cursor = len(function_header())
+	var values = Array[string]()
+	while cursor < len(text)
+		if (text.byte_at(cursor) or 0) == 33
+			if cursor != len(text) - 1
+				return Tokens([], "trailing function metadata")
+			return Tokens(values, "")
+		let item = field(text, cursor)
+		if item.error != ""
+			return Tokens([], "invalid function metadata field")
+		values .= append(item.value)
+		cursor = item.next
+	return Tokens([], "truncated function metadata")
+
+def unit_error(unit: Functions.LinkUnit) -> string
+	let error = Functions.reconcile_link([unit])
+	# A single prospective unit may legitimately depend on another unit.
+	if error == "missing function definition across units"
+		return ""
+	return error
+
+# Values are individually byte-framed. Type descriptors retain local IDs,
+# and origins retain earlier function IDs; neither is a persistent identity.
+# Dependencies are extracted from assigned bodies before they are discarded.
+export def encode_functions(unit: Functions.LinkUnit) -> Encoded
+	let error = unit_error(unit)
+	if error != ""
+		return Encoded("", error)
+	let graph = unit.graph
+	let uses = Link.collect(graph.functions, unit.definitions)
+	var values = [str(len(graph.table.entries))]
+	for descriptor in graph.table.entries
+		values .= append(kind_name(descriptor.kind))
+		values .= append(str(descriptor.payload))
+		values .= append(str(descriptor.key))
+		values .= append(bit(descriptor.managed))
+		values .= append(str(len(descriptor.fields)))
+		for item in descriptor.fields
+			values .= append(item.name)
+			values .= append(str(item.type))
+	values .= append(str(len(graph.functions)))
+	for id in 0..len(graph.functions)
+		let function = graph.functions[!id]
+		values .= append(function.owner)
+		match function.identity
+			IR.DeclarationIdentity(name, specialized, arguments)
+				values .= append("d")
+				values .= append(name)
+				values .= append(bit(specialized))
+				values .= append(str(len(arguments)))
+				for argument in arguments
+					values .= append(str(argument))
+			IR.CallbackIdentity(parent, bindings)
+				values .= append("c")
+				values .= append(str(parent))
+				values .= append(str(len(bindings)))
+				for target in bindings
+					values .= append(str(target))
+			IR.RegionIdentity(parent, start, end, column)
+				values .= append("r")
+				values .= append(str(parent))
+				values .= append(str(start))
+				values .= append(str(end))
+				values .= append(bit(column))
+		values .= append(graph.symbols[!id])
+		values .= append(str(graph.handles[!id]))
+		values .= append(bit(unit.effects[!id]))
+		values .= append(bit(unit.definitions[!id]))
+		values .= append(bit(unit.required[!id]))
+		values .= append(str(len(function.parameters)))
+		for position in 0..len(function.parameters)
+			values .= append(str(function.parameters[!position]))
+			values .= append(bit(IR.borrow_owner(function.borrows, position) >= 0))
+		values .= append(str(function.result))
+		values .= append(str(len(uses.targets[!id])))
+		for target in uses.targets[!id]
+			values .= append(str(target))
+	var parts = [function_header()]
+	for value in values
+		# field() cannot safely slice a field beginning with a continuation byte.
+		let first = value.byte_at(0) or 0
+		if first >= 128 and first < 192
+			return Encoded("", "unsupported function metadata value")
+		parts .= append(Identity.field(value))
+	parts .= append("!")
+	return Encoded("".join(parts), "")
+
+def number_at(values: Array[string], index: i64) -> i64
+	let parsed = number(token(values, index))
+	if parsed.error != ""
+		return -2
+	return parsed.value
+
+def valid_bit(value: i64) -> bool
+	return value == 0 or value == 1
+
+def empty_function_unit() -> Functions.LinkUnit
+	return Functions.LinkUnit(Functions.IdentityGraph([], Types.initial_types(), [], []), [], [], [])
+
+def function_failure(message: string) -> FunctionDecoded
+	return FunctionDecoded(empty_function_unit(), message)
+
+# Rebuilt bodies contain only direct dependency targets. They support the
+# existing reconciliation scan but are not executable MIR or proof of a body.
+export def decode_functions(text: string) -> FunctionDecoded
+	let parsed = parse_tokens(text)
+	if parsed.error != ""
+		return function_failure(parsed.error)
+	let values = parsed.values
+	var cursor = 0
+	let type_count = number_at(values, cursor)
+	cursor += 1
+	if type_count < 0 or type_count > len(values)
+		return function_failure("invalid function metadata type count")
+	var descriptors = Array[Types.TypeDescriptor]()
+	for id in 0..type_count
+		let kind = parse_kind(token(values, cursor))
+		let payload = number_at(values, cursor + 1)
+		let key = number_at(values, cursor + 2)
+		let managed = number_at(values, cursor + 3)
+		let count = number_at(values, cursor + 4)
+		cursor += 5
+		if kind.error != "" or payload < -1 or key < -1 or not valid_bit(managed) or count < 0 or count > (len(values) - cursor) / 2
+			return function_failure("invalid function metadata descriptor")
+		var fields = Array[Types.RecordField]()
+		for i in 0..count
+			let name = token(values, cursor)
+			let type = number_at(values, cursor + 1)
+			cursor += 2
+			if type < -1
+				return function_failure("invalid function metadata field")
+			fields .= append(Types.RecordField(name, type))
+		descriptors .= append(Types.TypeDescriptor(kind.value, payload, fields, key, managed == 1))
+	let table = Types.table_from_descriptors(descriptors)
+	if Types.verify_types(table) != ""
+		return function_failure("invalid function metadata type table")
+	let function_count = number_at(values, cursor)
+	cursor += 1
+	if function_count < 0 or function_count > len(values) - cursor
+		return function_failure("invalid function metadata function count")
+	var functions = Array[IR.Function]()
+	var symbols = Array[string]()
+	var handles = Array[i64]()
+	var effects = Array[bool]()
+	var definitions = Array[bool]()
+	var required = Array[bool]()
+	for id in 0..function_count
+		let owner = token(values, cursor)
+		let tag = token(values, cursor + 1)
+		cursor += 2
+		var identity: IR.FunctionIdentity = IR.DeclarationIdentity("", false, [])
+		if tag == "d"
+			let name = token(values, cursor)
+			let specialized = number_at(values, cursor + 1)
+			let count = number_at(values, cursor + 2)
+			cursor += 3
+			if not valid_bit(specialized) or count < 0 or count > len(values) - cursor
+				return function_failure("invalid function metadata declaration")
+			var arguments = Array[i64]()
+			for i in 0..count
+				let argument = number_at(values, cursor)
+				cursor += 1
+				if argument < 0
+					return function_failure("invalid function metadata argument")
+				arguments .= append(argument)
+			identity = IR.DeclarationIdentity(name, specialized == 1, arguments)
+		elif tag == "c"
+			let parent = number_at(values, cursor)
+			let count = number_at(values, cursor + 1)
+			cursor += 2
+			if parent < 0 or count < 0 or count > len(values) - cursor
+				return function_failure("invalid function metadata callback")
+			var bindings = Array[i64]()
+			for i in 0..count
+				let binding = number_at(values, cursor)
+				cursor += 1
+				if binding < -1
+					return function_failure("invalid function metadata binding")
+				bindings .= append(binding)
+			identity = IR.CallbackIdentity(parent, bindings)
+		elif tag == "r"
+			let parent = number_at(values, cursor)
+			let start = number_at(values, cursor + 1)
+			let end = number_at(values, cursor + 2)
+			let column = number_at(values, cursor + 3)
+			cursor += 4
+			if parent < 0 or start < 0 or end < 0 or not valid_bit(column)
+				return function_failure("invalid function metadata region")
+			identity = IR.RegionIdentity(parent, start, end, column == 1)
+		else
+			return function_failure("invalid function metadata origin")
+		let symbol = token(values, cursor)
+		let handle = number_at(values, cursor + 1)
+		let effect = number_at(values, cursor + 2)
+		let definition = number_at(values, cursor + 3)
+		let requirement = number_at(values, cursor + 4)
+		let count = number_at(values, cursor + 5)
+		cursor += 6
+		if symbol == "" or handle < 0 or not valid_bit(effect) or not valid_bit(definition) or not valid_bit(requirement) or count < 0 or count > (len(values) - cursor) / 2
+			return function_failure("invalid function metadata facts")
+		var parameters = Array[i64]()
+		var borrows = Array[i64]()
+		for position in 0..count
+			let type = number_at(values, cursor)
+			let borrow = number_at(values, cursor + 1)
+			cursor += 2
+			if type < 0 or not valid_bit(borrow)
+				return function_failure("invalid function metadata signature")
+			parameters .= append(type)
+			if borrow == 1
+				borrows .= append(position)
+			else
+				borrows .= append(-1)
+		let result = number_at(values, cursor)
+		let targets = number_at(values, cursor + 1)
+		cursor += 2
+		if result < 0 or targets < 0 or targets > len(values) - cursor or (definition == 0 and targets != 0)
+			return function_failure("invalid function metadata dependencies")
+		var instructions = Array[IR.Instruction]()
+		for i in 0..targets
+			let target = number_at(values, cursor)
+			cursor += 1
+			if target < 0
+				return function_failure("invalid function metadata target")
+			instructions .= append(IR.Call(0, target, [], IR.NoTransfer()))
+		functions .= append(IR.Function("", IR.plain_program(instructions, len(parameters), "", 1), parameters, result, parameters, borrows, owner, identity))
+		symbols .= append(symbol)
+		handles .= append(handle)
+		effects .= append(effect == 1)
+		definitions .= append(definition == 1)
+		required .= append(requirement == 1)
+	if cursor != len(values)
+		return function_failure("trailing function metadata fields")
+	let unit = Functions.LinkUnit(Functions.IdentityGraph(functions, table, symbols, handles), effects, definitions, required)
+	let error = unit_error(unit)
+	if error != ""
+		return function_failure(error)
+	return FunctionDecoded(unit, "")

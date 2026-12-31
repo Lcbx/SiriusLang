@@ -11,7 +11,7 @@ The order below guides task selection; stated prerequisites take precedence over
 - [ ] **1. Per-module C emission and caching.** Follow the [module resource plan](#module-resource-plan) to emit and cache one C file per module plus shared link units. Verify incremental builds against clean builds (D29–D32).
 - [ ] **2. Source locations and diagnostics.** Carry source spans through AST and MIR, including origins of generated instructions; report both definition and use sites for generic errors. Reuse the locations and Sirius call frames for interpreter diagnostics (C1).
 - [ ] **3. Integer division.** Implement accepted D7: float-only `/`, floor integer `//` and matching `%`. Migrate compiler code and tests; cover negative operands, zero and overflow traps in native and interpreted execution.
-- [ ] **4. Unit, call statements and effects.** Implement `{}` as a result type, calls returning `{}` as statements, and `_ = expression` as an explicit discard. Implement exported `impure` contracts and the other [effect boundaries](docs/LANGUAGE_DESIGN.md#55-evaluation-lambdas-and-callbacks), including builtin effects, recursive and generic cases and no impure `Fn` values (M1). Migrate affected compiler code and examples; test discarded values, effects, traps and compile-time restrictions.
+- [ ] **4. Unit, call statements and effects.** Implement `{}` as a result type, calls returning `{}` as statements, and `_ = expression` as an explicit discard, rejecting `let _`, `var _` and reads of `_`. Implement exported `impure` contracts and the other [effect boundaries](docs/LANGUAGE_DESIGN.md#55-evaluation-lambdas-and-callbacks), including builtin effects, recursive and generic cases and no impure `Fn` values (M1). Migrate affected compiler code and examples; test discarded values, effects, traps and compile-time restrictions.
 - [ ] **5. Library results and file I/O.** Implement generic records and unions and a library `Result[T, E]`; use `match` for failures and defer dedicated refutable union bindings (D4/D14). The chosen structured-result filesystem API and its migration are in the [I/O plan](#standard-library-io-migration-d33) (items 12–13); retain bootstrap builtins until parity and self-hosting are verified.
 - [ ] **6. Incremental facts and interfaces.** Implement the documented conservative invalidation contract: propagate cross-function facts from callee to caller through recursive cycles, include purity and other D31 facts in interface fingerprints, and track generic and overload bodies available to dependents. Do not rely on cached resolutions until all inputs are represented.
 
@@ -25,7 +25,7 @@ The order below guides task selection; stated prerequisites take precedence over
 ### Shrink the core and iterate faster (11–18)
 
 - [ ] **11. String ABI and native calls from the interpreter.** Define adapters for borrowed bytes and lengths and runtime-owned results. Enable calls from the interpreter to externals in compiled modules and libraries via explicit ABI adapters, with correct ownership and effect ordering. Raise or replace the current 128-frame and 1,000,000-step-per-call limits (see C1 for configurable budgets). Runtime native calls do not permit native execution at compile time (C0).
-- [ ] **12. Library file I/O.** Move file operations to the standard library, following the [I/O migration plan](#standard-library-io-migration-d33), after items 4, 5, 11 and 13. Keep the built-in operations until interpreted programs can reach the library externals and binary round trips are available. Preserve self-hosting.
+- [ ] **12. Library file I/O.** Move file operations to the standard library, following the [I/O migration plan](#standard-library-io-migration-d33), after items 4, 5 and 11 and the `u8` part of item 13. Keep the built-in operations until interpreted programs can reach the library externals and binary round trips are available. Preserve self-hosting.
 - [ ] **13. Numeric types.** Decide and implement `f32` and `u8`, with explicit layout, conversion, overflow and shift contracts, contextual numeric literals and native/interpreter parity. `u8` is a prerequisite for binary file I/O in item 12.
 - [ ] **14. Incremental checking.** Skip re-checking unchanged modules when their dependency interfaces and other relevant build inputs are unchanged. Reuse only valid facts under the rules from items 1 and 6.
 - [ ] **15. Version-tagged library bundles and static linking.** Follow the [module resource plan](#module-resource-plan) to ship generated C and interface metadata, the AST of exported generics and reachable declarations, and any overload bodies that dependents may inline. Implement compatibility-version checks, dependency tracking and registration (D29–D33). Precompiled concrete implementations may accelerate interpretation, but new generic instantiations (including library `Dict`) still need specialization and interpretation from AST or MIR.
@@ -145,9 +145,12 @@ D32 package tooling and D33 native build/link contracts remain open.
   dispatcher's declared cases against address-taken targets in assigned MIR,
   reconciling its function graph and requiring target definitions. The emitter
   derives its dispatcher definitions and cases from a shared in-memory plan
-  that can supply this check. A versioned literal-unit codec round-trips
-  literal definitions and requirements, but split builds do not emit it yet.
-  Persist function and dispatcher facts, wire the checks to emitted metadata
+  that can supply this check. Split builds emit versioned literal definitions
+  and per-unit requirements as sidecars; the split builder reconciles these
+  before invoking the native linker. An experimental function-facts codec
+  round-trips descriptor and origin graphs, ABI facts and direct dependencies
+  through the in-memory reconciler. Emit those facts for split units, persist
+  dispatcher facts, wire the remaining checks to emitted metadata
   and the linker, and add remaining build-option
   checks. Check ABI agreement and reject missing or duplicate definitions.
 - [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
@@ -213,7 +216,7 @@ D32 package tooling and D33 native build/link contracts remain open.
 
 ## Standard library I/O migration (D33)
 
-> **Item 12, after items 4, 5, 11 and 13 and the relevant M1 effect plumbing: whole-file I/O in `Std.Filesystem`.** Keep open,
+> **Item 12, after items 4, 5 and 11, `u8` from item 13 and the relevant M1 effect plumbing: whole-file I/O in `Std.Filesystem`.** Keep open,
 > read or write, and close inside one native call. This lets the library
 > own platform code before Sirius needs a public file handle.
 

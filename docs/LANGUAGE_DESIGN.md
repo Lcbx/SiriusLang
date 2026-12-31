@@ -4,7 +4,7 @@ This document specifies intended semantics and records design decisions. For cur
 
 ## 1. Summary
 
-Sirius is a statically typed, compiled-first language for simulations, games, signal and image processing, and numerical tools. Python-like syntax combines local state changes with independent values, static specialization and functional arrays. Native and interpreted execution share typed MIR. The target includes compile-time module execution and proposed message-passing concurrency.
+Sirius is a statically typed, compiled-first language for simulations, games, signal and image processing, and numerical tools. Python-like syntax combines local state changes with independent values, static specialization and functional arrays. Native and interpreted execution share typed MIR. The target includes compile-time module execution and message-passing concurrency.
 
 ## 2. Goals and Non-Goals
 
@@ -38,7 +38,7 @@ Edge cases (accepted, D27): blank lines and comment-only lines never affect inde
 | `export` | Expose a module definition |
 | `recur` | Guaranteed tail recursion |
 
-Other keywords used below: `def`, `rec`, `enum`, `match`, `fn`, `import`, `alias`, `inline`, `extern`, `impure`, `if`/`elif`/`else`, `for`/`in`, `while`, `return`, `break`, `continue`, `del`, `and`/`or`/`not`. Provisional additions, not yet designed in detail: the annotations `@layout`, `@fast`, and `@inplace`. `with ... as` is accepted for the first release of task scopes; the rest of concurrency remains proposed (8.6).
+Other keywords used below: `def`, `rec`, `enum`, `match`, `fn`, `import`, `alias`, `inline`, `extern`, `impure`, `if`/`elif`/`else`, `for`/`in`, `while`, `return`, `break`, `continue`, `del`, `and`/`or`/`not`. Provisional additions, not yet designed in detail: the annotations `@layout`, `@fast`, and `@inplace`. `with ... as` opens task scopes (8.6). First-release concurrency is accepted; scheduling (8.7), freezing and `Shared[T]` (8.5) remain proposed.
 
 ```sirius
 let x = 10
@@ -112,9 +112,9 @@ A pure `Fn[parameters..., result]` has a concrete structural signature. Higher-o
 
 D2 records the scoped-closure design. A lambda or nested `def` may capture an immutable snapshot by value and pass it to a non-escaping `Fn` parameter without heap allocation. Scoped closures cannot be stored, returned or converted to function references. Each `Fn` parameter has an inferred escape flag if stored, returned, converted or forwarded into an escaping position. Indirect calls are conservatively escaping. Interfaces record these flags, and invalid arguments are diagnosed at the call site. Module constants do not require capture. Escaping closures are deferred, and the active v1 implementation target is noncapturing functions.
 
-Purity is inferred transitively, including recursive cycles. A pure function can update locals and trap. Observable I/O is sequenced in imperative code and proposed tasks, not in `Fn` callbacks. C externals are pure by contract unless declared `impure` (§13.1). Diagnostics identify the first impure call in the chain. Callbacks may be reordered or parallelized subject to flat-type and trap rules (§7.6, §8.1).
+Purity is inferred transitively, including recursive cycles. A pure function can update locals and trap. Observable I/O is sequenced in imperative code and tasks, not in `Fn` callbacks. C externals are pure by contract unless declared `impure` (§13.1). Diagnostics identify the first impure call in the chain. Callbacks may be reordered or parallelized subject to flat-type and trap rules (§7.6, §8.1).
 
-**Effect boundaries (accepted).** Private functions may have their effects inferred. An exported function that may perform effects must be declared `impure`; an unmarked export promises purity. The declaration is part of the interface and calls to an `impure` export are treated as effectful even if a particular implementation has no effects. Every specialization of an exported generic must satisfy its declared contract. Only pure functions can become `Fn` values. A call returning `{}` may be used as a statement whether pure or impure. For another result type, `_ = expression` evaluates the expression once, discards its value and creates no binding; it works for calls such as `_ = s.spawn(f, ctx)`. This specific statement form is a discard even if `_` is otherwise used as a binding. Evaluation, effects and traps remain observable; purity alone does not justify removing a potentially trapping call. `print` and `eprint` are effectful and return `{}`. Filesystem operations and process-argument access are effectful; reading an already supplied argument value is pure. An `extern C impure def` is effectful; unmarked C externals retain their trusted purity contract. Effectful calls and operations retain their execution and relative order, including across traps. These surface rules are not yet implemented; see the [supported subset](LANGUAGE_SUBSET.md).
+**Effect boundaries (accepted).** Private functions may have their effects inferred. An exported function that may perform effects must be declared `impure`; an unmarked export promises purity. The declaration is part of the interface and calls to an `impure` export are treated as effectful even if a particular implementation has no effects. Every specialization of an exported generic must satisfy its declared contract. Only pure functions can become `Fn` values. A call returning `{}` may be used as a statement whether pure or impure. For another result type, `_ = expression` evaluates the expression once, discards its value and creates no binding; it works for calls such as `_ = s.spawn(f, ctx)`. `_` never names a readable value: expressions cannot read it, and `let` and `var` cannot declare it. Other binding positions can use it as a placeholder, as in `for _ in 0..n`. Evaluation, effects and traps remain observable; purity alone does not justify removing a potentially trapping call. `print` and `eprint` are effectful and return `{}`. Filesystem operations and process-argument access are effectful; reading an already supplied argument value is pure. An `extern C impure def` is effectful; unmarked C externals retain their trusted purity contract. Effectful calls and operations retain their execution and relative order, including across traps. These surface rules are not yet fully implemented; see the [supported subset](LANGUAGE_SUBSET.md).
 
 ### 5.6 Errors and fatal failures
 
@@ -499,11 +499,13 @@ Controls:
 
 ### 8.5 Shared data
 
-`Shared[T]` is the opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](LANGUAGE_IMPLEMENTATION.md#85-shared-data).
+`Shared[T]` is the proposed opt-in shared-ownership type for frozen immutable data, readable from any thread. Cycles are impossible because the contents are frozen. Reading through it borrows; storing or dropping a shared handle manages shared ownership. Atomic RC and the treatment of nested frozen buffers are proposed implementation choices (D5), described in [implementation](LANGUAGE_IMPLEMENTATION.md#85-shared-data).
 
 **Freezing (proposed, D5).** A value used by more than one task is *frozen*: its reachable buffers are marked shared and their reference counts become atomic. A write through a frozen buffer follows ordinary CoW: it copies unless the writer holds the only reference. Moves and sends freeze a value when it is not uniquely owned or the sender keeps using it (8.6); `Shared[T]` is the explicit, typed form. Freezing is a one-way mark per buffer, so it is O(1) for flat buffers and proportional to the number of nested buffers otherwise. The copies and freezes it causes are reported by the diagnostics of 8.4 (for example, *this send freezes 4 MB because `a` is used again on line 14*). Freezing never changes what a program means.
 
-### 8.6 Tasks, scopes, and channels (proposed, D5, D35)
+### 8.6 Tasks, scopes, and channels (D5, D35)
+
+**Accepted for the first release; not yet implemented.** Scheduling policy (8.7) and the move-or-freeze transfer mechanism (8.5) remain proposed. Whatever the mechanism, values that cross a task boundary stay independent.
 
 Concurrency has three parts: **scopes** bound lifetimes, **tasks** run functions concurrently, and **channels** carry values between tasks. There is no shared mutable state, no lock or atomic in the surface language, no `async`/`await` and no future type. Waiting is an ordinary blocking call, so concurrency adds no function coloring beyond the purity already inferred (5.5). Implicit parallel transformations (5.5, 7.4, 8.1) are unaffected and keep their own rules.
 
@@ -532,7 +534,7 @@ def main() -> i64
 **Scopes**
 
 - `with C.scope() as s` opens a scope whose lifetime is the block. Leaving the block by any path (normal end, `return`, `break`, `continue`) first waits for every task spawned in it, including tasks never joined; their results are discarded. A task never outlives its scope.
-- `with` accepts only scope values in this proposal. The scope handle `s` cannot be stored, returned, captured by a closure or sent to a task. A task that needs subtasks opens its own scope.
+- `with` accepts only scope values in the first release. The scope handle `s` cannot be stored, returned, captured by a closure or sent to a task. A task that needs subtasks opens its own scope.
 - Scope exit is a scheduling point (8.7).
 
 **Tasks**
@@ -547,7 +549,7 @@ def main() -> i64
 **Channels**
 
 - `C.Chan[T](capacity)` creates a bounded FIFO channel; `capacity` is a nonnegative `i64`, and 0 is a rendezvous. `C.Chan[T].unbounded()` is the explicit opt-in for an unbounded queue, because unbounded buffering hides a memory cost (principle 5).
-- `send(v) -> bool` waits while the channel is full and returns `false` without delivering when it is closed. `recv() -> Optional[T]` waits while the channel is empty and open, and returns `None` only when it is closed and drained. `try_send` and `try_recv` never wait. `close()` is idempotent. Sending to a closed channel is an ordinary runtime condition, not a trap.
+- `send(v) -> bool` waits while the channel is full and returns `false` without delivering when it is closed. `recv() -> Optional[T]` waits while the channel is empty and open, and returns `None` only when it is closed and drained. `try_send` and `try_recv` never wait. `close()` returns `{}` and is idempotent. Sending to a closed channel is an ordinary runtime condition, not a trap.
 - Messages are values. A send moves or freezes (8.5), so the receiver never observes a later change by the sender. Any value type may be sent except scoped closures and scope handles; function references and channel handles may be sent, for example a reply channel inside a request.
 - Order: FIFO per channel, each message goes to exactly one receiver, and messages from one sender arrive in the order sent. Several senders or receivers interleave arbitrarily.
 - **Close is explicit.** It is never inferred from drops or task completion, because drop timing is unobservable (8.2). A channel that nobody closes keeps its receivers waiting.
@@ -790,7 +792,7 @@ IDs (D1 to D35) are stable references. **Accepted** entries are settled design, 
 - **D2 Closures.** *Accepted (5.5):* scoped closures capture by value; escape flags are inferred per parameter. Deferred: escaping closures, their cost model, and consumed captures.
 - **D3 Uniqueness polymorphism.** *Accepted (8.3):* inference per specialization, a fixed-point rule for recursion and a borrowed convention for `Fn` values. Open: explicit convention annotations at exported boundaries.
 - **D4 Error propagation.** *Accepted (5.6, 7.6):* no `?` operator; use `match` for `Result` failures and `let ... else` for optional extraction; a parallel trap reports the lowest element index. Deferred: a dedicated refutable union binding, pending demonstrated need.
-- **D5 Concurrency.** *Accepted for v1 (8.1):* thread-confined counts and flat-only implicit parallel transformations. *Proposed (8.5, 8.6):* structured scopes, tasks and bounded channels with no shared mutable state; values cross tasks by move or freeze; pure scopes are deterministic and add no function coloring. Deferred: widening the flat-only rule for implicit parallel transformations, and the atomic-RC representation of frozen buffers.
+- **D5 Concurrency.** *Accepted for v1 (8.1):* thread-confined counts and flat-only implicit parallel transformations. *Accepted for the first release (8.6, D35):* structured scopes, tasks and channels with no shared mutable state; values cross tasks as independent values; pure scopes are deterministic and add no function coloring. *Proposed (8.5):* transfer by move or freeze, and `Shared[T]`. Deferred: widening the flat-only rule for implicit parallel transformations, and the atomic-RC representation of frozen buffers.
 - **D6 Comprehensions and tuples.** *Accepted (5.2, 12):* neither is included.
 - **D7 Integer division.** *Accepted (6.1):* `//` and `%` floor as in Python; `/` is float-only.
 - **D8 Multiple assignment.** *Accepted (5.2).*

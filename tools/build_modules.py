@@ -27,8 +27,11 @@ def emission_inputs(root: Path, generated: Path) -> tuple[dict[str, str], dict[s
             raise RuntimeError('Invalid module name in compiler manifest')
         source = root.joinpath(*owner.split('.')).with_suffix('.sirius')
         sources[str(source)] = digest(source)
+    literals = Path(str(generated) + '.literals.c')
+    module_bodies = [path for _, path in bodies]
     units = [generated, Path(str(generated) + '.shared.h'), Path(str(generated) + '.dispatch.c'),
-             Path(str(generated) + '.literals.c'), manifest, *(path for _, path in bodies)]
+             literals, manifest, *module_bodies,
+             *(Path(str(path) + '.literal-meta') for path in (generated, literals, *module_bodies))]
     return sources, {str(path): digest(path) for path in units}
 
 
@@ -66,6 +69,24 @@ def record_emission(record_path: Path, config: dict, root: Path, generated: Path
             temporary_path.unlink(missing_ok=True)
 
 
+def check_literal_metadata(compiler: Path, generated: Path) -> None:
+    manifest = Path(str(generated) + '.modules')
+    bodies = _manifest_entries(generated, manifest)
+    units = [generated, *(path for _, path in bodies), Path(str(generated) + '.literals.c')]
+    with tempfile.TemporaryDirectory(prefix='.sirius-literal-check-', dir=generated.parent) as tmp:
+        path_list = Path(tmp) / 'paths'
+        with path_list.open('wb') as stream:
+            stream.write(b'sirius-literal-paths-v1\n')
+            for unit in units:
+                path = os.fsencode(str(unit) + '.literal-meta')
+                stream.write(str(len(path)).encode('ascii') + b':' + path)
+            stream.write(b'!')
+        result = run_command([compiler, '--check-literal-metadata', path_list],
+                             capture_output=True, timeout=600)
+        if result.returncode:
+            raise RuntimeError(f'Literal metadata check failed:\n{result.stderr.decode("utf-8", errors="replace")}')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source_root', type=Path)
@@ -87,6 +108,7 @@ def main() -> None:
     generated = work / 'generated.c'
     if output in {generated, Path(str(generated) + '.shared.h'), Path(str(generated) + '.dispatch.c'),
                   Path(str(generated) + '.literals.c'), Path(str(generated) + '.modules'),
+                  Path(str(generated) + '.literal-meta'), Path(str(generated) + '.literals.c.literal-meta'),
                   Path(str(generated) + '.objects.json'), Path(str(generated) + '.emission.json')}:
         parser.error('output aliases a generated split input')
     if output.name.startswith(generated.name + '.module.') or output.suffix.lower() == '.sirius':
@@ -105,6 +127,7 @@ def main() -> None:
             run_command([compiler, '--split-modules', *compiler_flags, '--compile-modules', root, args.entry, generated],
                         capture_output=True, check=True, timeout=600)
             record_emission(record, config, root, generated)
+        check_literal_metadata(compiler, generated)
         objects, reused = cache.split_module_objects(generated, extra_flags=flags)
         runtime = cache.runtime(flags)
         with tempfile.TemporaryDirectory(prefix='.sirius-link-', dir=output.parent) as tmp:

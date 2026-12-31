@@ -566,6 +566,21 @@ def record_key(fields: Array[RecordField]) -> string
 		key += str(len(field.name)) + f":${field.name}:" + str(field.type) + ";"
 	return key
 
+# Reconstruct lookup caches for persisted descriptor graphs. The caller must
+# run verify_types before using the result as an interned table.
+export def table_from_descriptors(entries: Array[TypeDescriptor]) -> TypeTable
+	var table = TypeTable(entries, Dict[i64, i64](), Dict[string, i64](), Dict[i64, i64]())
+	for id in 0..len(entries)
+		let descriptor = entries[!id]
+		match descriptor.kind
+			Optional
+				table.optionals .= insert(descriptor.payload, id)
+			Record
+				table.records .= insert(record_key(descriptor.fields), id)
+			I64 | Bool | String | Array | Dictionary | Enum | Union | ColumnArray | F64 | FunctionType
+				continue
+	return table
+
 export def intern_record(table: TypeTable, fields: Array[RecordField]) -> InternedType
 	var ordered = Array[RecordField]()
 	for field in fields

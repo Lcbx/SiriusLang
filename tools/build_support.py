@@ -171,7 +171,8 @@ def run_command(command, **kwargs):
 		if split:
 			outputs += [Path(str(output) + '.shared.h'), Path(str(output) + '.dispatch.c')]
 		if modules:
-			outputs += [Path(str(output) + '.modules'), Path(str(output) + '.literals.c')]
+			outputs += [Path(str(output) + '.modules'), Path(str(output) + '.literals.c'),
+				Path(str(output) + '.literal-meta'), Path(str(output) + '.literals.c.literal-meta')]
 		inputs = {(cwd / arg).resolve() for arg in args[:-1]}
 		for path in outputs:
 			if path.resolve() in inputs:
@@ -184,7 +185,7 @@ def run_command(command, **kwargs):
 				prefix = str(output.resolve())
 				if os.name == 'nt':
 					name, prefix = name.casefold(), prefix.casefold()
-				if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):]):
+				if name.startswith(prefix) and _MODULE_SUFFIX.fullmatch(name[len(prefix):].removesuffix('.literal-meta')):
 					raise ValueError(f'Compiler output aliases an input: {path}')
 			with tempfile.TemporaryDirectory(prefix='.sirius-emission-', dir=output.parent) as tmp:
 				staged = Path(tmp) / output.name
@@ -195,10 +196,11 @@ def run_command(command, **kwargs):
 				result = _run_checked_command(staged_args, kwargs, executable, staged_outputs, manifest)
 				if result.returncode == 0:
 					bodies = [path for _, path in _manifest_entries(staged, manifest)]
+					metadata = [Path(str(path) + '.literal-meta') for path in bodies]
 					# An absent manifest marks an interrupted publication as incomplete.
 					Path(str(output) + '.modules').unlink(missing_ok=True)
 					Path(str(output) + '.objects.json').unlink(missing_ok=True)
-					for path in [*(p for p in staged_outputs if p != manifest), *bodies, manifest]:
+					for path in [*(p for p in staged_outputs if p != manifest), *bodies, *metadata, manifest]:
 						suffix = str(path)[len(str(staged)):]
 						os.replace(path, Path(str(output) + suffix))
 				result.args = args
@@ -247,6 +249,9 @@ def _run_checked_command(args, kwargs, executable, outputs, manifest):
 			for _, path in _manifest_entries(outputs[0], manifest):
 				if not path.is_file() or path.stat().st_size == 0:
 					raise RuntimeError(f'Compiler reported success without producing nonempty C: {path}')
+				metadata = Path(str(path) + '.literal-meta')
+				if not metadata.is_file() or metadata.stat().st_size == 0:
+					raise RuntimeError(f'Compiler reported success without producing nonempty C: {metadata}')
 	return result
 
 

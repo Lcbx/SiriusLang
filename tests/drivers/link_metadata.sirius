@@ -2,8 +2,89 @@ import link_metadata alias Metadata
 import literal_symbols alias Literals
 import ir alias IR
 import types alias Types
+import function_symbols alias Functions
+
+def function_graph(table: Types.TypeTable, argument: i64) -> Functions.IdentityGraph
+	var parent = IR.owned_function("parent", IR.plain_program([IR.Call(0, 1, [], IR.NoTransfer())], 1, "", 1), [Types.TYPE_STRING], Types.TYPE_STRING, [Types.TYPE_STRING])
+	parent.owner = "M"
+	var target = IR.owned_function("target", IR.plain_program([], 1, "", 1), [Types.TYPE_STRING], Types.TYPE_STRING, [Types.TYPE_STRING])
+	target.owner = "M"
+	target.identity = IR.DeclarationIdentity("target", true, [argument])
+	var callback = parent
+	callback.body = IR.plain_program([], 1, "", 1)
+	callback.identity = IR.CallbackIdentity(0, [1])
+	var region = callback
+	region.identity = IR.RegionIdentity(2, 1, 3, true)
+	let functions = [parent, target, callback, region]
+	let symbols = Functions.build(functions, Types.structural_fingerprints(table).values)
+	return Functions.IdentityGraph(functions, table, symbols.values, Functions.handles(symbols.values).values)
+
+def function_checks() -> i64
+	let left_type = Types.intern_optional(Types.initial_types(), Types.TYPE_BOOL)
+	let extra = Types.intern_array(Types.initial_types(), Types.TYPE_I64)
+	let right_type = Types.intern_optional(extra.table, Types.TYPE_BOOL)
+	let left_graph = function_graph(left_type.table, left_type.id)
+	let right_graph = function_graph(right_type.table, right_type.id)
+	let left = Functions.LinkUnit(left_graph, [false, true, false, false], [true, false, true, true], [false, true, false, false])
+	let right = Functions.LinkUnit(right_graph, [false, true, false, false], [false, true, false, false], [false, false, false, false])
+	let left_text = Metadata.encode_functions(left)
+	let right_text = Metadata.encode_functions(right)
+	let decoded_left = Metadata.decode_functions(left_text.text)
+	let decoded_right = Metadata.decode_functions(right_text.text)
+	if left_text.error != "" or right_text.error != "" or decoded_left.error != "" or decoded_right.error != ""
+		return 30
+	if Functions.reconcile_link([decoded_left.unit, decoded_right.unit]) != ""
+		return 31
+	if Metadata.encode_functions(decoded_left.unit).text != left_text.text
+		return 32
+	if Functions.reconcile_link([decoded_left.unit]) != "missing function definition across units"
+		return 33
+	if Functions.reconcile_link([decoded_left.unit, decoded_right.unit, decoded_right.unit]) != "duplicate function definition across units"
+		return 34
+	var conflict = right
+	conflict.effects = [false, false, false, false]
+	let decoded_conflict = Metadata.decode_functions(Metadata.encode_functions(conflict).text)
+	if Functions.reconcile_link([decoded_left.unit, decoded_conflict.unit]) != "inconsistent function ABI or effects across units"
+		return 35
+	conflict = right
+	conflict.graph.functions[!1].borrows = [0]
+	let borrowed = Metadata.decode_functions(Metadata.encode_functions(conflict).text)
+	if borrowed.error != "" or Functions.reconcile_link([decoded_left.unit, borrowed.unit]) != "inconsistent function ABI or effects across units"
+		return 36
+	conflict = right
+	conflict.graph.functions[!1].result = Types.TYPE_BOOL
+	let signature = Metadata.decode_functions(Metadata.encode_functions(conflict).text)
+	if signature.error != "" or Functions.reconcile_link([decoded_left.unit, signature.unit]) != "inconsistent function ABI or effects across units"
+		return 40
+	var missing = left
+	missing.required = [false, false, false, false]
+	if Metadata.encode_functions(missing).error != "missing link dependency metadata"
+		return 37
+	for malformed in ["", "sirius-function-unit-v2\n!", "sirius-function-unit-v1\n!", "sirius-function-unit-v1\n01:a!", "sirius-function-unit-v1\n1:0!extra"]
+		if Metadata.decode_functions(malformed).error == ""
+			return 38
+	let header_end = len("sirius-function-unit-v1\n")
+	for end in [header_end, header_end + 1, len(left_text.text) / 2, len(left_text.text) - 2, len(left_text.text) - 1]
+		if Metadata.decode_functions(left_text.text.slice(0, end)).error == ""
+			return 39
+	# Preserve every descriptor kind, including physical SoA columns.
+	let record = Types.intern_record(Types.initial_types(), [Types.RecordField("é:\nlabel", Types.TYPE_STRING)])
+	let soa = Types.intern_soa(record.table, record.id)
+	let dictionary = Types.intern_dict(soa.table, Types.TYPE_STRING, record.id)
+	let enumeration = Types.intern_enum(dictionary.table, ["one", "two"])
+	let union = Types.intern_union_set(enumeration.table, [Types.RecordField("named", record.id)])
+	let callable = Types.intern_function(union.table, [record.id], record.id)
+	let all = function_graph(callable.table, record.id)
+	let full = Functions.LinkUnit(all, [false, true, false, false], [true, true, true, true], [false, true, false, false])
+	let full_decoded = Metadata.decode_functions(Metadata.encode_functions(full).text)
+	if full_decoded.error != "" or full_decoded.unit.graph.table.entries != callable.table.entries or Functions.reconcile_link([full_decoded.unit]) != ""
+		return 41
+	return 0
 
 def check() -> i64
+	let function_result = function_checks()
+	if function_result != 0
+		return function_result
 	let value = "line\n:a\0é"
 	let symbol = Literals.name(value)
 	let consumer = Literals.LiteralUnit([Literals.Literal(symbol, value, false, true), Literals.Literal(Literals.name(""), "", true, true)])
@@ -55,6 +136,28 @@ def check() -> i64
 	return 0
 
 def main(args: Array[string]) -> i64
+	if len(args) > 2 and args[!1] == "--functions"
+		var units = Array[Functions.LinkUnit]()
+		for i in 2..len(args)
+			let text = read_text(args[!i]) else return 24
+			let decoded = Metadata.decode_functions(text)
+			if decoded.error != ""
+				return 25
+			units .= append(decoded.unit)
+		if Functions.reconcile_link(units) != ""
+			return 26
+		return 0
+	if len(args) > 2 and args[!1] == "--files"
+		var units = Array[Literals.LiteralUnit]()
+		for i in 2..len(args)
+			let text = read_text(args[!i]) else return 21
+			let decoded = Metadata.decode_literals(text)
+			if decoded.error != ""
+				return 22
+			units .= append(decoded.unit)
+		if Literals.reconcile_link(units) != ""
+			return 23
+		return 0
 	let result = check()
 	if result != 0
 		return result
@@ -73,4 +176,13 @@ def main(args: Array[string]) -> i64
 	let raw = Literals.LiteralUnit([Literals.Literal(Literals.name(arbitrary), arbitrary, true, true)])
 	if Metadata.encode_literals(raw).error != "unsupported literal metadata value"
 		return 17
+	let graph = function_graph(Types.initial_types(), Types.TYPE_STRING)
+	let functions = Functions.LinkUnit(graph, [false, true, false, false], [true, true, true, true], [false, true, false, false])
+	let function_text = Metadata.encode_functions(functions)
+	if function_text.error != "" or not write_text(args[!1] + ".functions", function_text.text)
+		return 42
+	let loaded = read_text(args[!1] + ".functions") else return 43
+	let restored = Metadata.decode_functions(loaded)
+	if restored.error != "" or Functions.reconcile_link([restored.unit]) != ""
+		return 44
 	return 0

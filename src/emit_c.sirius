@@ -1,6 +1,7 @@
 import function_symbols alias Symbols
 import link_requirements alias Link
 import literal_symbols alias Literals
+import link_metadata alias Metadata
 import ir alias IR
 import mir_audit alias Audit
 import mir_kernel alias Kernel
@@ -15,8 +16,8 @@ import escape alias Escape
 let OCTAL_ESCAPE_WIDTH = 4
 
 export rec Result(code: string, error: string, line: i64)
-export rec ModuleBody(owner: string, code: string)
-export rec SplitEmission(header: string, dispatch: string, modules: Array[ModuleBody], literals: string)
+export rec ModuleBody(owner: string, code: string, literal_metadata: string)
+export rec SplitEmission(header: string, dispatch: string, modules: Array[ModuleBody], literals: string, entry_metadata: string, pool_metadata: string)
 export rec Emission(code: string, split: SplitEmission, error: string, line: i64)
 rec PrototypeResource(target: i64)
 rec LiteralResource(name: string)
@@ -25,7 +26,16 @@ rec IntrinsicResource(kind: Types.IntrinsicKind)
 rec RewrapResource(source: i64, target: i64)
 rec DispatchResource(type: i64, positions: Array[i64], audit: bool)
 let EmissionResource = PrototypeResource | LiteralResource | MapResource | IntrinsicResource | RewrapResource | DispatchResource
-rec ModuleChunks(owner: string, parts: Array[string], seen: Dict[string, bool], types: Array[i64])
+rec LiteralFacts(entries: Array[Literals.Literal], seen: Dict[string, bool])
+rec ModuleChunks(owner: string, parts: Array[string], seen: Dict[string, bool], types: Array[i64], literals: LiteralFacts)
+
+def add_literal_facts(facts: LiteralFacts, incoming: Literals.LiteralUnit, definition: bool) -> LiteralFacts
+	var result = facts
+	for literal in incoming.literals
+		if not (result.seen.get(literal.value) or false)
+			result.seen .= insert(literal.value, true)
+			result.entries .= append(Literals.Literal(literal.name, literal.value, definition, not definition))
+	return result
 
 # C representation families are backend policy, not logical type identity.
 # Bool uses a bool value in aggregates and parameters but a word in MIR slots.
@@ -2848,7 +2858,7 @@ def uses_foreign(function: IR.Function) -> bool
 	return false
 
 def emission_error(error: string, line: i64) -> Emission
-	return Emission("", SplitEmission("", "", [], ""), error, line)
+	return Emission("", SplitEmission("", "", [], "", "", ""), error, line)
 
 export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool, split: bool, split_modules: bool) -> Emission
 	if escape_report and static_literals
@@ -3025,6 +3035,8 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	lines .= append(maps.code)
 	var module_chunks = Array[ModuleChunks]()
 	var module_indices = Dict[string, i64]()
+	var entry_literals = LiteralFacts([], Dict[string, bool]())
+	var pool_literals = LiteralFacts([], Dict[string, bool]())
 	var entry_resources = Dict[string, bool]()
 	var entry_types = [entry_function.result]
 	for type in entry_function.parameters
@@ -3040,6 +3052,13 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 	let empty_plan = Verify.CleanupPlan([], [], [], [])
 	for id in 0..len(prepared.module.functions)
 		let function = prepared.module.functions[!id]
+		var literal_uses = Literals.LiteralUnit([])
+		if split_modules and static_literals
+			let extracted = Literals.requirements([function], [true])
+			if extracted.error != ""
+				return emission_error(extracted.error, prepared.module.line)
+			literal_uses = extracted.unit
+			pool_literals = add_literal_facts(pool_literals, literal_uses, true)
 		var intervals = Array[Layout.SlotInterval]()
 		if reuse
 			intervals = prepared.layout.intervals[!id]
@@ -3079,7 +3098,7 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			if unit < 0
 				unit = len(module_chunks)
 				module_indices .= insert(function.owner, unit)
-				module_chunks .= append(ModuleChunks(function.owner, [], Dict[string, bool](), []))
+				module_chunks .= append(ModuleChunks(function.owner, [], Dict[string, bool](), [], LiteralFacts([], Dict[string, bool]())))
 			var parts = module_chunks[!unit].parts
 			var unit_types = module_chunks[!unit].types
 			if isolated_layouts
@@ -3090,9 +3109,11 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 				parts .= append(part)
 			parts .= append(emitted.native)
 			parts .= append(emitted.code)
-			module_chunks[!unit] = ModuleChunks(function.owner, parts, placed.seen, unit_types)
+			let unit_literals = add_literal_facts(module_chunks[!unit].literals, literal_uses, false)
+			module_chunks[!unit] = ModuleChunks(function.owner, parts, placed.seen, unit_types, unit_literals)
 		else
 			if split_modules
+				entry_literals = add_literal_facts(entry_literals, literal_uses, false)
 				if len(prepared.module.native_blocks) == 0
 					for type in function_type_seeds(function, emitted.resources, signatures)
 						entry_types .= append(type)
@@ -3138,7 +3159,10 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 				definitions = floating_requirements
 			definitions += storage_helpers(prepared.module.type_table, selected)
 			definitions += selected_type_definitions(type_names, prepared.module.type_table, floating_types, selected)
-		module_bodies .= append(ModuleBody(chunks.owner, definitions + "".join(chunks.parts)))
+		let metadata = Metadata.encode_literals(Literals.LiteralUnit(chunks.literals.entries))
+		if metadata.error != ""
+			return emission_error(metadata.error, prepared.module.line)
+		module_bodies .= append(ModuleBody(chunks.owner, definitions + "".join(chunks.parts), metadata.text))
 	var entry_definitions = ""
 	if isolated_layouts and len(prepared.module.native_blocks) == 0
 		let selected = selected_type_closure(prepared.module.type_table, entry_types)
@@ -3146,7 +3170,18 @@ export def emit_mode_split(raw: IR.Module, early_drops: bool, scope_drops: bool,
 			entry_definitions = floating_requirements
 		entry_definitions += storage_helpers(prepared.module.type_table, selected)
 		entry_definitions += selected_type_definitions(type_names, prepared.module.type_table, floating_types, selected)
-	return Emission(entry_definitions + "".join(lines), SplitEmission(header, dispatch, module_bodies, literal_unit), "", 0)
+	var entry_metadata = ""
+	var pool_metadata = ""
+	if split_modules
+		let entry_encoded = Metadata.encode_literals(Literals.LiteralUnit(entry_literals.entries))
+		let pool_encoded = Metadata.encode_literals(Literals.LiteralUnit(pool_literals.entries))
+		if entry_encoded.error != ""
+			return emission_error(entry_encoded.error, prepared.module.line)
+		if pool_encoded.error != ""
+			return emission_error(pool_encoded.error, prepared.module.line)
+		entry_metadata = entry_encoded.text
+		pool_metadata = pool_encoded.text
+	return Emission(entry_definitions + "".join(lines), SplitEmission(header, dispatch, module_bodies, literal_unit, entry_metadata, pool_metadata), "", 0)
 
 export def emit_mode_with_escape(raw: IR.Module, early_drops: bool, scope_drops: bool, reuse: bool, loan_audit: bool, slot_audit: bool, escape_report: bool, static_literals: bool) -> Result
 	let emitted = emit_mode_split(raw, early_drops, scope_drops, reuse, loan_audit, slot_audit, escape_report, static_literals, false, false)

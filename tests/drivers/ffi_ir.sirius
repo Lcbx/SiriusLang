@@ -7,6 +7,8 @@ import lower alias Lower
 import modules alias Modules
 import parser alias Parser
 import mir_pipeline alias Pipeline
+import link_metadata alias Metadata
+import literal_symbols alias Literals
 
 def entry(code: Array[IR.Instruction], types: Array[i64]) -> IR.Module
 	return IR.plain_module([IR.owned_function("main", IR.plain_program(code, len(types), "", 0), [], Types.TYPE_I64, types)], 0, Types.runtime_types(), "", 0)
@@ -85,6 +87,11 @@ def main(args) -> i64
 	let split = Emit.emit_mode_split(mixed, true, false, false, true, false, false, true, true, true)
 	if split.error != "" or len(split.split.modules) != 0 or (split.code.find("extern S_String sl1_") or -1) < 0 or (split.split.header.find("extern S_String sl1_") or -1) >= 0 or (split.code.find("static inline S_Array_i64 *s_map_") or -1) < 0
 		return 17
+	let entry_facts = Metadata.decode_literals(split.split.entry_metadata)
+	let pool_facts = Metadata.decode_literals(split.split.pool_metadata)
+	let name = Literals.name("foreign literal")
+	if entry_facts.error != "" or pool_facts.error != "" or entry_facts.unit != Literals.LiteralUnit([Literals.Literal(name, "foreign literal", false, true)]) or pool_facts.unit != Literals.LiteralUnit([Literals.Literal(name, "foreign literal", true, false)]) or Literals.reconcile_link([entry_facts.unit, pool_facts.unit]) != ""
+		return 21
 	let prefix = args[!1] + "/ffi_split"
 	let include = "#include \"ffi_split.shared.h\"\n"
 	if not write_text(prefix + ".shared.h", split.split.header) or not write_text(prefix + ".c", include + split.code) or not write_text(prefix + ".dispatch.c", include + split.split.dispatch) or not write_text(prefix + ".literals.c", include + split.split.literals)

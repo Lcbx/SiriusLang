@@ -44,6 +44,8 @@ def test_manifest_entries(root):
         path.write_text(owner, encoding='utf-8')
     for suffix in ('', '.shared.h', '.dispatch.c', '.literals.c'):
         Path(str(output) + suffix).write_text(suffix or 'entry', encoding='utf-8')
+    for path in (output, Path(str(output) + '.literals.c'), *(path for _, path in bodies)):
+        Path(str(path) + '.literal-meta').write_bytes(b'metadata')
 
     read_text = Path.read_text
     reads = []
@@ -119,6 +121,7 @@ def test_fresh_output(root):
     assert all(path.read_bytes() == b'fresh' for path in [output, *companions])
     manifest = Path(str(output) + '.modules')
     literals = Path(str(output) + '.literals.c')
+    literal_metadata = [Path(str(output) + '.literal-meta'), Path(str(literals) + '.literal-meta')]
     object_manifest = Path(str(output) + '.objects.json')
     object_manifest.write_text('old object plan', encoding='utf-8')
     module_command = [compiler, '--warnings-as-errors', '--split-modules', '--compile-modules', root, 'Main', output]
@@ -142,9 +145,12 @@ def test_fresh_output(root):
         Path(str(staged) + '.modules').write_text(manifest_data, encoding='utf-8')
         if literal_data is not None:
             Path(str(staged) + '.literals.c').write_bytes(literal_data)
+        for path in (Path(str(staged) + '.literal-meta'), Path(str(staged) + '.literals.c.literal-meta')):
+            path.write_bytes(b'metadata')
         for path, data in zip(staged_bodies, body_data):
             if data is not None:
                 path.write_bytes(data)
+                Path(str(path) + '.literal-meta').write_bytes(b'metadata')
         return ok
     published = []
     replace = os.replace
@@ -158,7 +164,16 @@ def test_fresh_output(root):
     assert published[-1] == manifest
     assert not object_manifest.exists()
     assert [path.read_bytes() for path in bodies] == [b'body 0', b'body 1']
+    assert all(path.read_bytes() == b'metadata' for path in literal_metadata)
+    assert all(Path(str(path) + '.literal-meta').read_bytes() == b'metadata' for path in bodies)
     assert unrelated.read_bytes() == b'keep'
+    def missing_body_metadata(*args, **kwargs):
+        result = generate_modules(*args, **kwargs)
+        Path(str(Path(args[0][-1])) + '.module.0.c.literal-meta').unlink()
+        return result
+    with patch('build_support.subprocess.run', side_effect=missing_body_metadata):
+        rejects(RuntimeError, lambda: run_list(module_command), 'without producing nonempty C')
+    assert manifest.read_text(encoding='utf-8') == 'Main\t.module.0.c\nLib\t.module.1.c\n'
     with patch('build_support.subprocess.run', return_value=fail):
         assert run_list(module_command) is fail
     assert manifest.read_text(encoding='utf-8') == 'Main\t.module.0.c\nLib\t.module.1.c\n'
@@ -195,6 +210,12 @@ def test_fresh_output(root):
     with patch('build_support.subprocess.run', return_value=ok):
         rejects(ValueError, lambda: run_list(alias_command), 'aliases an input')
     assert bodies[0].read_bytes() == b'input' and output.read_bytes() == b'keep output'
+    body_metadata = Path(str(bodies[0]) + '.literal-meta')
+    body_metadata.write_bytes(b'input')
+    alias_command = [compiler, '--split-modules', '--compile-modules', body_metadata, 'Main', output]
+    with patch('build_support.subprocess.run', return_value=ok):
+        rejects(ValueError, lambda: run_list(alias_command), 'aliases an input')
+    assert body_metadata.read_bytes() == b'input' and output.read_bytes() == b'keep output'
     literals.write_bytes(b'input')
     alias_command = [compiler, '--split-modules', '--compile-modules', literals, 'Main', output]
     with patch('build_support.subprocess.run', return_value=ok):
