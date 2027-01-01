@@ -484,12 +484,19 @@ export def value() -> i64
         (sources / 'Right.sirius').write_text(right(20), encoding='utf-8')
         cli_binary = executable_path(root / 'cli-program')
         cli = [sys.executable, ROOT / 'tools/build_modules.py', '--compiler', compiler,
+               '--compiler-inputs-complete',
                '--work-dir', root / 'cli-work', '--static-literals', '--loan-audit',
                sources, 'Main', cli_binary]
+        untrusted_cli = [arg for arg in cli if arg != '--compiler-inputs-complete']
+        for _ in range(2):
+            assert b'generated whole-graph C' in run_command(untrusted_cli, capture_output=True, check=True, timeout=600).stdout
         first = run_command(cli, capture_output=True, check=True, timeout=600)
         second = run_command(cli, capture_output=True, check=True, timeout=600)
-        assert b'reused 0 of 6 native objects; generated whole-graph C' in first.stdout, first.stdout
+        assert b'reused 6 of 6 native objects; generated whole-graph C' in first.stdout, first.stdout
         assert b'reused 6 of 6 native objects; reused whole-graph C' in second.stdout, second.stdout
+        assert b'generated whole-graph C' in run_command(untrusted_cli, capture_output=True, check=True, timeout=600).stdout
+        assert b'generated whole-graph C' in run_command(cli, capture_output=True, check=True, timeout=600).stdout
+        assert b'reused whole-graph C' in run_command(cli, capture_output=True, check=True, timeout=600).stdout
 
         compiler_input = root / 'compiler-input'
         compiler_input.write_bytes(b'first')

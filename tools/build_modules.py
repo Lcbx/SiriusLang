@@ -83,16 +83,17 @@ def emission_inputs(root: Path, generated: Path) -> tuple[dict[str, str], dict[s
 
 def emission_config(compiler: Path, root: Path, entry: str, flags: list[str],
                     generated: Path, cwd: Path, environment: dict[str, str],
-                    compiler_inputs: list[Path] | tuple[Path, ...] = ()) -> dict:
+                    compiler_inputs: list[Path] | tuple[Path, ...] = (),
+                    compiler_inputs_complete: bool = False) -> dict:
     # Keep values out of the record: environments can contain credentials. The
     # captured mapping is also passed to the compiler, so this digest describes
     # the environment the invocation actually receives.
     environment_bytes = repr(sorted(environment.items())).encode('utf-8')
     inputs = [{'path': str(path.absolute()), 'resolved': str(path.resolve()), 'sha256': digest(path)}
               for path in compiler_inputs]
-    return {'version': 4, 'compiler': str(compiler.absolute()),
+    return {'version': 5, 'compiler': str(compiler.absolute()),
             'compiler_resolved': str(compiler.resolve()), 'compiler_sha256': digest(compiler),
-            'compiler_inputs': inputs,
+            'compiler_inputs': inputs, 'compiler_inputs_complete': compiler_inputs_complete,
             'root': str(root), 'entry': entry, 'flags': list(flags),
             'output': str(generated), 'cwd': str(cwd),
             'environment_sha256': hashlib.sha256(environment_bytes).hexdigest()}
@@ -158,6 +159,8 @@ def main() -> None:
     parser.add_argument('--compiler', help='existing Sirius compiler; default builds current sources')
     parser.add_argument('--compiler-input', type=Path, action='append', default=[],
                         help='additional compiler dependency to fingerprint; repeat for each file')
+    parser.add_argument('--compiler-inputs-complete', action='store_true',
+                        help='assert captured inputs completely determine compiler output and enable emission reuse')
     parser.add_argument('--no-emission-cache', action='store_true',
                         help='always regenerate whole-graph C')
     parser.add_argument('--cc', help='C compiler (default: CC or project selection)')
@@ -201,13 +204,16 @@ def main() -> None:
         record = Path(str(generated) + '.emission.json')
         environment = dict(os.environ)
         cwd = Path.cwd().resolve()
-        config = emission_config(compiler, root, args.entry, compiler_flags, generated, cwd, environment, args.compiler_input)
-        reused_emission = not args.no_emission_cache and emission_is_current(record, config, root, generated)
+        config = emission_config(compiler, root, args.entry, compiler_flags, generated, cwd, environment,
+                                 args.compiler_input, args.compiler_inputs_complete)
+        reused_emission = (args.compiler_inputs_complete and not args.no_emission_cache
+                           and emission_is_current(record, config, root, generated))
         if not reused_emission:
             consumed = {}
 
             def validate_sources(staged, bodies):
-                if emission_config(compiler, root, args.entry, compiler_flags, generated, cwd, environment, args.compiler_input) != config:
+                if emission_config(compiler, root, args.entry, compiler_flags, generated, cwd, environment,
+                                   args.compiler_input, args.compiler_inputs_complete) != config:
                     raise RuntimeError('Compiler or compiler input changed during split emission; refusing to publish the result')
                 consumed.update(consumed_source_digests(root, staged, bodies))
                 for path, expected in consumed.items():

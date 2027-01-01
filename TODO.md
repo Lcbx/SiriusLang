@@ -80,12 +80,13 @@ in place. A Sirius cache miss still loads, checks, prepares and emits the
 whole graph. The native cache can already reuse unaffected objects after a
 private edit. See [current split emission and link checks](docs/LANGUAGE_IMPLEMENTATION.md#split-emission-and-incremental-builds).
 
-1. **Finish tracking build inputs.** The split builder now captures the compiler
-   invocation and stores digests of the source bytes the compiler read. Explicit
-   compiler inputs can be tracked, and `--no-emission-cache` bypasses reuse, but
-   the builder does not discover external dependencies or automatically bypass
-   reuse when they are unknown. Close that gap. Verify that changing a tracked input invalidates the cache and
-   that a failed build preserves the previous executable.
+1. **Build inputs (conservative reuse in place).** The split builder captures the
+   compiler invocation and digests the source bytes it read. Declared compiler
+   inputs are tracked, and whole-graph C reuse requires the caller to assert
+   that all compiler inputs are complete. Otherwise emission runs every time;
+   native object caching remains available. Automatic discovery of external
+   dependencies remains open. Changing a tracked input invalidates reuse and a
+   detected change during emission preserves the previous executable.
 2. **Plan resources before C generation (item 1).** Move dependency discovery
    out of [`emit_function`](src/emit_c.sirius). Plan each unit's declarations,
    layouts and transitive helpers from prepared MIR, including unfused

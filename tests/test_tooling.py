@@ -82,6 +82,7 @@ def test_emission_context(root):
     assert 'private-value' not in repr(original)
     for changed in (dict(root=root / 'other'), dict(entry='Other'), dict(flags=[]),
                     dict(generated=root / 'other.c'), dict(cwd=root / 'other'),
+                    dict(compiler_inputs_complete=True),
                     dict(environment={**environment, 'TOKEN': 'different'}),
                     dict(environment={**environment, 'CODEX_TOOL_CALL_ID': 'second'}),
                     dict(environment={'TOKEN': 'private-value'})):
