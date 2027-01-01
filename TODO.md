@@ -87,12 +87,17 @@ private edit. See [current split emission and link checks](docs/LANGUAGE_IMPLEME
    native object caching remains available. Automatic discovery of external
    dependencies remains open. Changing a tracked input invalidates reuse and a
    detected change during emission preserves the previous executable.
-2. **Plan resources before C generation (item 1).** Move dependency discovery
-   out of [`emit_function`](src/emit_c.sirius). Plan each unit's declarations,
-   layouts and transitive helpers from prepared MIR, including unfused
-   fallbacks, the shared header, entry, dispatcher and literal pool. Preserve
-   graph-wide visibility for native blocks. Verify the plan against existing
-   emission and require byte-identical split output before enabling reuse.
+2. **Plan resources before C generation (item 1).** Split emission scans
+   prepared function bodies before rendering C, checks their direct uses
+   against the renderer, and plans ordered per-unit dependencies, literal
+   identities and facts, map and numeric helpers, module layouts, storage
+   families and dispatcher targets and layouts. For entry units containing inline C it
+   also plans graph-wide type order, rewrap dependencies and prototypes.
+   Complete the plan for shared header, entry, dispatcher and literal pool
+   generation, including graph-wide helpers.
+   Preserve unfused fallbacks and graph-wide visibility for native blocks.
+   Verify the complete plan and require byte-identical split output before
+   enabling reuse.
 3. **Reuse module C after whole-graph preparation (item 1).** Derive each
    unit's key from its plan, assigned MIR bodies and specializations, inferred
    conventions, optimization decisions and output-affecting build inputs.

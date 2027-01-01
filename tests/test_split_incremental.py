@@ -78,7 +78,17 @@ def floating_right(use_fma):
 
 def rewrap_right(convert, native=False):
     value = 'raw' if convert else '[[U.Word(Word("alpha"))]]'
-    native_block = 'inline C """/* graph-wide native visibility */"""\n' if native else ''
+    native_block = ('''inline C """/* graph-wide native visibility */
+static inline int64_t native_visible(S_String **dst, S_String *value,
+                                     S_Dict **dict, S_Array_i64 **integers,
+                                     S_Array **generic) {
+    store_string(dst, value);
+    store_dict(dict, NULL);
+    store_array(integers, NULL);
+    store_managed_array(generic, NULL);
+    return signed_value(0);
+}
+"""\n''' if native else '')
     return f'''{native_block}rec N(value: i64)
 rec Word(value: string)
 let U = N | Word
@@ -141,6 +151,29 @@ def main():
         clean.mkdir()
         previous = {}
 
+        # The pre-render resource scan is checked against the renderer for
+        # every function. Exercise each resource family with and without
+        # static literals and loan instrumentation, including native blocks.
+        resource_cases = (
+            (mapped_right('twice'), b's_map_'),
+            (callback_right('increment'), b's_invoke_'),
+            (rewrap_right(True), b'rewrap_'),
+            (rewrap_right(True, native=True), b'graph-wide native visibility'),
+            (floating_right(True), b's_array_f64_fma'),
+        )
+        for source, marker in resource_cases:
+            (sources / 'Right.sirius').write_text(source, encoding='utf-8')
+            for static in (False, True):
+                for audit in (False, True):
+                    generated = incremental / 'resource-plan.c'
+                    options = (['--static-literals'] if static else []) + (['--loan-audit'] if audit else [])
+                    run_command([compiler, '--split-modules', *options, '--compile-modules',
+                                 sources, 'Main', generated], capture_output=True, check=True, timeout=90)
+                    manifest = Path(str(generated) + '.modules').read_text(encoding='utf-8').splitlines()
+                    body = b''.join(Path(str(generated) + line.split('\t')[1]).read_bytes() for line in manifest)
+                    assert marker in body or marker in generated.read_bytes(), (marker, options)
+        print('PASS pre-render resources across literal and loan-audit modes')
+
         def build(directory, old, expected_literals):
             generated = directory / 'generated.c'
             run_command([compiler, '--split-modules', '--static-literals', '--loan-audit',
@@ -162,6 +195,11 @@ def main():
             for name, source in units:
                 obj = directory / f'{name}.o'
                 inputs = (fixed_inputs, source.name, source.read_bytes(), header)
+                # Repeated uses across functions in one unit share a single
+                # declaration, while each unit may declare the same literal.
+                declarations = re.findall(rb'^extern S_String (sl1_\w+);$', inputs[2], re.MULTILINE)
+                assert len(declarations) == len(set(declarations)), (name, declarations)
+                assert set(declarations) <= {literal.encode() for literal in literal_names}, name
                 current[name] = inputs
                 if old.get(name) == inputs and obj.is_file():
                     reused.add(name)
@@ -360,6 +398,17 @@ def main():
         for name in ('dispatch', 'literals', 'Left', 'Main'):
             assert not re.search(rb'^static inline [^\n]*\brewrap_\w+\(', current[name][2], re.MULTILINE), name
         assert current['entry'][2].index(b'rewrap_') < current['entry'][2].index(b'graph-wide native visibility')
+        native_entry = current['entry'][2]
+        native_offset = native_entry.index(b'graph-wide native visibility')
+        for helper in (b'store_dict', b'store_array', b'store_managed_array', b'store_string',
+                       b'array_index', b'managed_array_index'):
+            definitions = list(re.finditer(rb'^static inline (?:void|int64_t) ' + helper + rb'\(',
+                                           native_entry, re.MULTILINE))
+            assert len(definitions) == 1 and definitions[0].start() < native_offset, helper
+        assert native_entry.index(b'store_string(') < native_offset
+        assert b'signed_value(' in header
+        helpers = re.findall(rb'^static inline [^\n]*\b(rewrap_\w+)\(', native_entry, re.MULTILINE)
+        assert len(helpers) == len(set(helpers)) == 3
 
         # The nested conversion introduces three dependent rewrap helpers.
         # Its layouts already exist in both builds, so it only changes Right.
