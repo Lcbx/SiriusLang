@@ -142,7 +142,9 @@ def _manifest_entries(output: Path, manifest: Path) -> list[tuple[str, Path]]:
 def _emits_c(args: list[str]) -> bool:
 	if len(args) > 1 and args[1] == '--warnings-as-errors':
 		args = [args[0], *args[2:]]
-	if len(args) > 1 and args[1] in ('--split-dispatch', '--split-modules'):
+	if len(args) > 2 and args[1:3] == ['--split-modules', '--record-module-sources']:
+		args = [args[0], *args[3:]]
+	elif len(args) > 1 and args[1] in ('--split-dispatch', '--split-modules'):
 		args = [args[0], *args[2:]]
 	if len(args) > 1 and args[1] == '--static-literals':
 		args = [args[0], *args[2:]]
@@ -153,11 +155,13 @@ def _emits_c(args: list[str]) -> bool:
 		or (len(args) == 5 and args[1] in _MODULE_OPTIONS))
 
 
-def run_command(command, **kwargs):
+def run_command(command, *, before_split_publish=None, **kwargs):
 	"""Run a command; enforce fresh C output for registered Sirius compilations.
 
 	Split-module emissions are staged and validated before publishing their
-	manifest. Other emissions retain subprocess.run's normal failure semantics.
+	manifest. The optional callback receives the staging path and manifest
+	entries after validation, while the previous outputs are still in place.
+	Other emissions retain subprocess.run's normal failure semantics.
 	"""
 	args = [os.fspath(arg) if isinstance(arg, os.PathLike) else str(arg) for arg in command]
 	cwd = Path(kwargs.get('cwd') or Path.cwd()).resolve()
@@ -198,9 +202,12 @@ def run_command(command, **kwargs):
 				manifest = Path(str(staged) + '.modules')
 				result = _run_checked_command(staged_args, kwargs, executable, staged_outputs, manifest)
 				if result.returncode == 0:
-					bodies = [path for _, path in _manifest_entries(staged, manifest)]
+					entries = _manifest_entries(staged, manifest)
+					bodies = [path for _, path in entries]
 					# Every manifest-listed body must publish its link-fact sidecars.
 					metadata = [Path(str(path) + suffix) for path in bodies for suffix in ('.literal-meta', '.function-meta', '.dispatch-meta', '.build-meta')]
+					if before_split_publish is not None:
+						before_split_publish(staged, entries)
 					# An absent manifest marks an interrupted publication as incomplete.
 					Path(str(output) + '.modules').unlink(missing_ok=True)
 					Path(str(output) + '.objects.json').unlink(missing_ok=True)
@@ -209,8 +216,12 @@ def run_command(command, **kwargs):
 						os.replace(path, Path(str(output) + suffix))
 				result.args = args
 				return result
+		if before_split_publish is not None:
+			raise ValueError('Split publication callback requires a split module compile')
 		for path in outputs:
 			path.unlink(missing_ok=True)
+	if before_split_publish is not None:
+		raise ValueError('Split publication callback requires a registered compiler')
 	return _run_checked_command(args, kwargs, executable, outputs, None)
 
 

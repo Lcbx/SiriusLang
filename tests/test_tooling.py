@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from test_support import build_runtime, run_list
 from build_support import BuildCache, _manifest_entries, compiler_override, link_flags, register_compiler, require_cc
-from build_modules import emission_inputs
+from build_modules import consumed_source_digests, digest, emission_config, emission_inputs
 from benchmark_prepared_declarations import dependency_fixture, ordinary_fixture, ordinary_modules_fixture
 from profile_result_retries import instrument_semantic, summarize
 from benchmark_slot_promotion import pe_stack_reserve, windows_constrained_stack
@@ -65,6 +65,58 @@ def test_manifest_entries(root):
         sources, units = emission_inputs(root, output)
     assert set(sources) == {str(root / 'Lib.sirius'), str(root / 'Main.sirius')}
     assert all(str(path) in units for _, path in bodies) and reads == [manifest]
+
+
+def test_emission_context(root):
+    compiler = root / 'context-compiler'
+    compiler.write_bytes(b'compiler one')
+    generated = root / 'output.c'
+    environment = {'TOKEN': 'private-value', 'CODEX_TOOL_CALL_ID': 'first', 'OTHER': 'x'}
+    def config(**changes):
+        values = dict(compiler=compiler, root=root, entry='Main', flags=['--loan-audit'],
+                      generated=generated, cwd=root, environment=environment)
+        values.update(changes)
+        return emission_config(**values)
+    original = config()
+    assert original == config(environment=dict(reversed(list(environment.items()))))
+    assert 'private-value' not in repr(original)
+    for changed in (dict(root=root / 'other'), dict(entry='Other'), dict(flags=[]),
+                    dict(generated=root / 'other.c'), dict(cwd=root / 'other'),
+                    dict(environment={**environment, 'TOKEN': 'different'}),
+                    dict(environment={**environment, 'CODEX_TOOL_CALL_ID': 'second'}),
+                    dict(environment={'TOKEN': 'private-value'})):
+        assert config(**changed) != original, changed
+    compiler.write_bytes(b'compiler two')
+    assert config() != original
+    dependency = root / 'compiler-dependency'
+    dependency.write_bytes(b'first')
+    with_input = config(compiler_inputs=[dependency])
+    assert with_input != config()
+    dependency.write_bytes(b'second')
+    assert config(compiler_inputs=[dependency]) != with_input
+    dependency.unlink()
+    rejects(OSError, lambda: config(compiler_inputs=[dependency]))
+    print('PASS split emission context captures compiler, paths, flags and full environment')
+
+
+def test_staged_module_sources(root):
+    output = root / 'staged.c'
+    receipt = Path(str(output) + '.module-sources')
+    source = root / 'Main.sirius'
+    content = '# été\r\n'.encode() + b'\x00'
+    source.write_bytes(content)
+    bodies = [('Main', Path(str(output) + '.module.0.c'))]
+    header = b'sirius-module-sources-v1\n'
+    frame = b'4:Main' + str(len(content)).encode() + b':' + content
+    receipt.write_bytes(header + frame)
+    assert consumed_source_digests(root, output, bodies) == {str(source): digest(source)}
+    for data in (b'bad header' + frame, header, header + frame[:-1],
+                 header + frame * 2, header + frame.replace(b'Main', b'Fake'),
+                 header + b'04:Main0:'):
+        receipt.write_bytes(data)
+        rejects(RuntimeError, lambda: consumed_source_digests(root, output, bodies))
+    receipt.unlink()
+    rejects(RuntimeError, lambda: consumed_source_digests(root, output, bodies))
 
 
 def test_fresh_output(root):
@@ -600,6 +652,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sirius-tooling-') as td:
         root = Path(td)
         test_manifest_entries(root)
+        test_emission_context(root)
+        test_staged_module_sources(root)
         test_fresh_output(root)
         test_annotated_benchmark(root)
         test_dependency_benchmark(root)

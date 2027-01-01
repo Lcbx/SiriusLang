@@ -58,6 +58,15 @@ def build_metadata(static_literals: bool, loan_audit: bool) -> string
 		audit = "1"
 	return "sirius-build-unit-v1\nstatic=" + static + "\nloan=" + audit + "\n"
 
+# Record the parser's inputs while the loaded graph is available. The split
+# builder hashes these byte-framed fields in its private staging directory.
+def write_module_sources(path: string, units: Array[Modules.Unit]) -> bool
+	var fields = ["sirius-module-sources-v1\n"]
+	for unit in units
+		fields .= append(Identity.field(unit.name))
+		fields .= append(Identity.field(unit.parsed.source))
+	return write_text(path + ".module-sources", "".join(fields))
+
 def write_emission(path: string, result: Emit.Emission, split: bool, split_modules: bool, static_literals: bool, loan_audit: bool) -> bool
 	if split
 		let header_name = split_header_name(path)
@@ -286,6 +295,15 @@ def main(cli_args: Array[string]) -> i64
 		args = [original[!0]]
 		for i in 2..len(original)
 			args .= append(original[!i])
+	let record_sources = len(args) > 1 and args[!1] == "--record-module-sources"
+	if record_sources
+		if not split_modules
+			eprint("--record-module-sources requires --split-modules")
+			return EXIT_IO_OR_USAGE_ERROR
+		let original = args
+		args = [original[!0]]
+		for i in 2..len(original)
+			args .= append(original[!i])
 	let static_literals = len(args) > 1 and args[!1] == "--static-literals"
 	if static_literals
 		let original = args
@@ -368,6 +386,9 @@ def main(cli_args: Array[string]) -> i64
 			return EXIT_COMPILE_ERROR
 		if not report_module_warnings(graph, strict_warnings)
 			return EXIT_COMPILE_ERROR
+		if record_sources and not write_module_sources(args[!4], graph.units)
+			eprint("cannot record module sources: " + args[!4])
+			return EXIT_IO_OR_USAGE_ERROR
 		let raw = Lower.lower_units(graph.units)
 		var result = emit_policy(raw, args[!1], loan_audit, slot_audit, escape_report, static_literals, split, split_modules)
 		if result.error != ""

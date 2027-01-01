@@ -8,12 +8,12 @@ The order below guides task selection; stated prerequisites take precedence over
 
 ### Decide or fix now (1–6)
 
-- [ ] **1. Per-module C emission and caching.** Follow the [module resource plan](#module-resource-plan) to emit and cache one C file per module plus shared link units. Verify incremental builds against clean builds (D29–D32).
+- [ ] **1. Selective C emission.** Reuse unchanged module C after whole-graph preparation. Follow the [module resource plan](#module-resource-plan) and verify incremental builds against clean builds (D29–D32).
 - [ ] **2. Source locations and diagnostics.** Carry source spans through AST and MIR, including origins of generated instructions; report both definition and use sites for generic errors. Reuse the locations and Sirius call frames for interpreter diagnostics (C1).
 - [ ] **3. Integer division.** Implement accepted D7: float-only `/`, floor integer `//` and matching `%`. Migrate compiler code and tests; cover negative operands, zero and overflow traps in native and interpreted execution.
 - [ ] **4. Unit, call statements and effects.** Implement `{}` as a result type, calls returning `{}` as statements, and `_ = expression` as an explicit discard, rejecting `let _`, `var _` and reads of `_`. Implement exported `impure` contracts and the other [effect boundaries](docs/LANGUAGE_DESIGN.md#55-evaluation-lambdas-and-callbacks), including builtin effects, recursive and generic cases and no impure `Fn` values (M1). Migrate affected compiler code and examples; test discarded values, effects, traps and compile-time restrictions.
 - [ ] **5. Library results and file I/O.** Implement generic records and unions and a library `Result[T, E]`; use `match` for failures and defer dedicated refutable union bindings (D4/D14). The chosen structured-result filesystem API and its migration are in the [I/O plan](#standard-library-io-migration-d33) (items 12–13); retain bootstrap builtins until parity and self-hosting are verified.
-- [ ] **6. Incremental facts and interfaces.** Implement the documented conservative invalidation contract: propagate cross-function facts from callee to caller through recursive cycles, include purity and other D31 facts in interface fingerprints, and track generic and overload bodies available to dependents. `module_fingerprints` supplies experimental exact, whole-graph fallback inputs and collision-checked candidates; capture and validate complete build contexts and represent verified interface facts before using them for reuse. Do not rely on cached resolutions until all inputs are represented.
+- [ ] **6. Incremental preparation and interfaces.** Persist verified interface facts and specialization requests. Use them to reuse lowering, specialization and optimization results under the [module resource plan](#module-resource-plan) and the D31 invalidation contract.
 
 ### Make it pleasant and safe (7–10)
 
@@ -75,96 +75,68 @@ The order below guides task selection; stated prerequisites take precedence over
 
 ## Module resource plan
 
-Start with `--split-modules` and whole-graph preparation. First make an
-unrelated private edit leave other modules' C and header inputs unchanged.
-Independent emission and reuse of cached C depend on item 6. Skipping
-unchanged checks belongs to item 14.
+Split emission, native object caching and unchanged whole-graph C reuse are
+in place. A Sirius cache miss still loads, checks, prepares and emits the
+whole graph. The native cache can already reuse unaffected objects after a
+private edit. See [current split emission and link checks](docs/LANGUAGE_IMPLEMENTATION.md#split-emission-and-incremental-builds).
 
-The longer-term goal is to compile Sirius libraries separately and link their
-concrete implementations into a program using the existing C toolchain. The
-Sirius compiler performs interface and resource reconciliation; the C compiler
-and platform linker handle native objects, archives and executable formats.
-Static linkage of Sirius library code does not require a fully static C runtime
-or system libraries; any fully static executable mode needs separate toolchain
-support and an explicit choice. Item 1 covers split emission and caching;
-library artifacts and consumption belong to item 15. D31 compatibility versions
-reject mismatches without backward compatibility; interface and ABI formats,
-D32 package tooling and D33 native build/link contracts remain open.
+1. **Finish tracking build inputs.** The split builder now captures the compiler
+   invocation and stores digests of the source bytes the compiler read. Explicit
+   compiler inputs can be tracked, and `--no-emission-cache` bypasses reuse, but
+   the builder does not discover external dependencies or automatically bypass
+   reuse when they are unknown. Close that gap. Verify that changing a tracked input invalidates the cache and
+   that a failed build preserves the previous executable.
+2. **Plan resources before C generation (item 1).** Move dependency discovery
+   out of [`emit_function`](src/emit_c.sirius). Plan each unit's declarations,
+   layouts and transitive helpers from prepared MIR, including unfused
+   fallbacks, the shared header, entry, dispatcher and literal pool. Preserve
+   graph-wide visibility for native blocks. Verify the plan against existing
+   emission and require byte-identical split output before enabling reuse.
+3. **Reuse module C after whole-graph preparation (item 1).** Derive each
+   unit's key from its plan, assigned MIR bodies and specializations, inferred
+   conventions, optimization decisions and output-affecting build inputs.
+   Regenerate units whose inputs cannot be fully established. Refresh metadata
+   when graph-wide facts change, even for cached C. Reconcile cached and newly
+   emitted units before native compilation and linking, including target,
+   runtime and ABI compatibility. Exit when a private edit that preserves shared inputs skips
+   C generation for other modules and produces the same result as a clean build.
+4. **Record verified interfaces (item 6).** Refine the experimental
+   whole-graph fingerprints with verified exports (including constant values),
+   type identities and layouts, inferred conventions and effects, and generic
+   and overload bodies available to dependents with their declaration context.
+   Keep source dependencies for missing facts. Exit when an isolated private edit
+   can preserve the interface and a change to an inferred or exported fact
+   invalidates the consumers of that fact.
+5. **Reuse preparation results (item 6).** Track specialization requests
+   from callers to defining modules, including concrete types, callback targets
+   and budgets. Propagate changed callee summaries through recursive cycles.
+   Resolve cached function and type references by stable identity, remap them
+   to the current graph and verify the assembled MIR. Rebuild on failure.
+   Exit when unchanged modules can skip lowering, specialization and optimization
+   even after a private declaration shifts graph IDs, and changed requests
+   still regenerate all affected instances.
+6. **Reuse checking results (item 14).** Validate cached checking results
+   against source and dependency interfaces. An unchanged dependent should
+   skip checking when its inputs are unchanged and report the same diagnostic
+   as a clean build when a dependency change makes its source invalid.
 
-- [x] **Protect split outputs.** [Build support](tools/build_support.py) stages
-  split-module builds in a fresh directory, validates outputs and publishes the
-  manifest last. It leaves unlisted bodies alone and rejects incomplete
-  builds even when old bodies exist. Callers must serialize builds and readers
-  of the same output set. Direct compiler invocations retain their own output
-  handling.
-- [ ] **Extend resource dependencies.** The [C emitter](src/emit_c.sirius)
-  records function prototype, literal, map, numeric intrinsic, rewrap and
-  dispatch declaration uses while emitting each function, including unfused
-  fallbacks. Map helpers depend on their target's prototype; nested rewraps
-  depend on child conversions. Per-unit type roots include function slots and
-  prototype signatures, with descriptor dependencies closed in layout order.
-  Storage and index helpers are selected conservatively by the resulting C
-  storage families; native C retains graph-wide access to them.
-  Definitions remain separate so mutual recursion needs no definition ordering.
-  Model the remaining shared and entry/dispatch resources explicitly.
-- [ ] **Place resources per translation unit.** Start from each owner's
-  functions, including specializations and outlined kernels. Compute the
-  transitive dependencies and emit each declaration or local helper once
-  in deterministic dependency order. Layouts, ARC scanners, ownership,
-  equality, collection and rewrap helpers, dispatch declarations and floating
-  point requirements now leave the shared header. Entry and dispatch use their
-  own dependency sets, except that native C retains graph-wide visibility.
-  Preserve strict numerics and identical layouts across units while extending
-  the model to the remaining shared facilities.
-- [x] **Plan shared definitions.** Entry, dispatch and literal units use
-  their own dependencies. Dispatcher definitions are shared per signature and
-  transfer pattern, loan state is shared, and each literal is registered once.
-  The entry unit keeps `inline C` blocks in graph order with foreign wrappers
-  and their graph-wide declarations, preserving cross-module static references
-  and prototype checks until a native visibility contract is agreed.
-- [ ] **Cache native objects.** [The split builder](tools/build_modules.py)
-  records each unit, opened input files, preprocessed bytes, runtime inputs,
-  target, toolchain and flags in a versioned object manifest and links only
-  that build's units. Cached split objects are checked against stored digests
-  under their per-key locks before reuse. Body filenames and audit identities
-  are stable across graph order. Extend cache validation and remove or track remaining
-  graph-dependent emission before relying on independently prepared units.
-- [ ] **Emit modules independently.** With item 6, track implementation and
-  imported interface fingerprints separately. Record specialization requests,
-  inferred conventions and optimization inputs, including callback budgets.
-  Invalidate affected callers through recursive cycles. Before linking,
-  reconcile exact type and function origins, handles and literal bytes across
-  all units. `function_symbols.reconcile_link` checks in-memory function/type
-  identities, signatures, borrow conventions, supplied effects and function
-  requirements. `literal_symbols` extracts requirements from assigned MIR
-  bodies and checks literal bytes, identities, requirements and definitions.
-  `function_symbols.reconcile_static_link` combines these checks for paired
-  units and a literal pool. `reconcile_static_dispatch_link` additionally
-  checks MIR invocation requirements, signature/transfer variants, and loan
-  audit agreement. `reconcile_static_dispatch_targets` also checks each
-  dispatcher's declared cases against address-taken targets in assigned MIR,
-  reconciling its function graph and requiring target definitions. The emitter
-  derives its dispatcher definitions and cases from a shared in-memory plan
-  that can supply this check. Split builds emit versioned literal definitions
-  and per-unit requirements as sidecars; the split builder reconciles these
-  before invoking the native linker. Split units also emit versioned function
-  facts (descriptor and origin graphs, ABI facts and direct dependencies),
-  which the builder reconciles before native compilation and linking. Split
-  units also persist invocation requirements and address-taken targets; the
-  dispatcher persists definitions and cases. The builder checks their
-  signatures, transfer variants, loan-audit agreement and case coverage
-  against function facts. Per-unit build facts also check static-literal and
-  loan-audit modes, including the shared header and literal pool. Wire remaining
-  checks to emitted metadata and the linker, including target, runtime and
-  other ABI-affecting build inputs; reject missing or duplicate definitions.
-- [ ] **Verify reuse at each stage.** Extend [incremental builds](tests/test_split_incremental.py)
-  and [split dispatch](tests/test_split_dispatch.py) with import reordering,
-  private type changes, first use of `f64`, changed signatures and callback
-  targets. Assert which objects rebuild and compare output, traps, CoW
-  snapshots and ARC/loan audits with clean builds. Check bootstrap fixed
-  points and run `python tools/test_all.py` at milestones.
+For each reuse milestone, report work performed at each stage and compare
+clean, no-change, private-edit and interface-edit builds. Extend the
+[incremental tests](tests/test_split_incremental.py) and
+[dispatch tests](tests/test_split_dispatch.py) to assert affected units for
+changes to signatures, layouts, effects, generic bodies, callback targets,
+exported constants and build options. Cover import reordering, first use
+of `f64` and insertion of a private function that takes over a cached callee's
+ID with the same signature but different behavior. Compare output, traps,
+CoW snapshots and ARC/loan audits against clean builds. Measure the cost of
+computing cache keys and validating hits alongside the savings from skipped work.
 
 ### Static Sirius libraries (item 15)
+
+Compile library implementations separately and use the platform linker for
+native objects and archives. Static Sirius libraries can link against the
+usual C runtime and system libraries. Fully static executables require a
+separate toolchain decision.
 
 - [ ] **Define the artifact and compatibility contract.** Design a versioned
   bundle containing generated C for concrete implementations and the

@@ -4,6 +4,7 @@ import os
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from build_support import ARC_FLAGS, C_FLAGS, BuildCache, compiler_override, link_flags, require_cc
+from build_modules import main as build_modules
 from project_paths import ROOT, executable_path, normalize_newlines
 from rewrite_paths import RUNTIME
 from test_support import require_assertions, run_command
@@ -488,8 +490,92 @@ export def value() -> i64
         second = run_command(cli, capture_output=True, check=True, timeout=600)
         assert b'reused 0 of 6 native objects; generated whole-graph C' in first.stdout, first.stdout
         assert b'reused 6 of 6 native objects; reused whole-graph C' in second.stdout, second.stdout
+
+        compiler_input = root / 'compiler-input'
+        compiler_input.write_bytes(b'first')
+        tracked_cli = [*cli[:2], '--compiler-input', compiler_input, *cli[2:]]
+        alias_cli = [*cli[:2], '--compiler-input', cli_binary, *cli[2:]]
+        assert b'compiler input aliases a build output' in run_command(alias_cli, capture_output=True, timeout=600).stderr
+        assert b'generated whole-graph C' in run_command(tracked_cli, capture_output=True, check=True, timeout=600).stdout
+        assert b'reused whole-graph C' in run_command(tracked_cli, capture_output=True, check=True, timeout=600).stdout
+        compiler_input.write_bytes(b'second')
+        assert b'generated whole-graph C' in run_command(tracked_cli, capture_output=True, check=True, timeout=600).stdout
+        assert b'reused whole-graph C' in run_command(tracked_cli, capture_output=True, check=True, timeout=600).stdout
+        assert b'generated whole-graph C' in run_command([*tracked_cli, '--no-emission-cache'], capture_output=True, check=True, timeout=600).stdout
+        assert b'generated whole-graph C' in run_command([*tracked_cli, '--no-emission-cache'], capture_output=True, check=True, timeout=600).stdout
+        saved = {path: path.read_bytes() for path in [cli_binary, *(root / 'cli-work').glob('generated.c*')]}
+        execute = subprocess.run
+
+        def change_compiler_input(command, **kwargs):
+            result = execute(command, **kwargs)
+            if '--record-module-sources' in command:
+                compiler_input.write_bytes(b'changed during emission')
+            return result
+
+        with patch.object(sys, 'argv', list(map(str, [*tracked_cli[1:], '--no-emission-cache']))), patch('build_support.subprocess.run', change_compiler_input):
+            try:
+                build_modules()
+            except RuntimeError as error:
+                assert 'Compiler or compiler input changed during split emission' in str(error), error
+            else:
+                raise AssertionError('Changed compiler input unexpectedly published')
+        assert all(path.read_bytes() == prior for path, prior in saved.items())
+        assert b'generated whole-graph C' in run_command(tracked_cli, capture_output=True, check=True, timeout=600).stdout
+        compiler_input.unlink()
+        assert run_command(tracked_cli, capture_output=True, timeout=600).returncode != 0
+        run_command(cli, capture_output=True, check=True, timeout=600)
+        print('PASS declared compiler inputs invalidate emission and cache bypass regenerates')
+
+        # Edit a dependency after the compiler has read it but before the
+        # builder publishes anything. Use the actual compiler and no timing
+        # assumptions. The old cache used to record the newer source bytes.
+        cli_work = root / 'cli-work'
+        cli_generated = cli_work / 'generated.c'
+        saved = {path: path.read_bytes() for path in [cli_binary, *cli_work.glob('generated.c*')]}
+        right_file = sources / 'Right.sirius'
+        right_file.write_bytes(right(30).encode())
+        execute = subprocess.run
+
+        def edit_after_compile(command, **kwargs):
+            result = execute(command, **kwargs)
+            if '--record-module-sources' in command:
+                right_file.write_bytes(('# éditée\n' + right(31)).replace('\n', '\r\n').encode())
+            return result
+
+        with patch.object(sys, 'argv', list(map(str, cli[1:]))), patch('build_support.subprocess.run', edit_after_compile):
+            try:
+                build_modules()
+            except RuntimeError as error:
+                assert 'Source changed during split emission:' in str(error), error
+                assert str(right_file) in str(error), error
+            else:
+                raise AssertionError('Changed source unexpectedly published')
+        assert all(path.read_bytes() == prior for path, prior in saved.items())
+        assert not list(cli_work.glob('.sirius-emission-*'))
+        assert not Path(str(cli_generated) + '.module-sources').exists()
+        retry = run_command(cli, capture_output=True, check=True, timeout=600)
+        assert b'generated whole-graph C' in retry.stdout, retry.stdout
+        result = run_command([cli_binary], capture_output=True, timeout=30)
+        assert (result.returncode, normalize_newlines(result.stdout), result.stderr) == (
+            0, b'saved!\nsaved\nsaved\n31\n', b'')
+        repeat = run_command(cli, capture_output=True, check=True, timeout=600)
+        assert b'reused whole-graph C' in repeat.stdout, repeat.stdout
+        right_file.write_bytes(right(20).encode())
+        print('PASS source edit during split emission preserves previous outputs and rebuilds on retry')
+
+        # The complete environment and working directory affect emission reuse,
+        # including variables that previously were intentionally excluded.
+        alternate_env = dict(os.environ, CODEX_TOOL_CALL_ID='sirius-context-test')
+        env_build = run_command(cli, env=alternate_env, capture_output=True, check=True, timeout=600)
+        assert b'generated whole-graph C' in env_build.stdout, env_build.stdout
+        env_repeat = run_command(cli, env=alternate_env, capture_output=True, check=True, timeout=600)
+        assert b'reused whole-graph C' in env_repeat.stdout, env_repeat.stdout
+        cwd_build = run_command(cli, env=alternate_env, cwd=root, capture_output=True, check=True, timeout=600)
+        assert b'generated whole-graph C' in cwd_build.stdout, cwd_build.stdout
+        cwd_repeat = run_command(cli, env=alternate_env, cwd=root, capture_output=True, check=True, timeout=600)
+        assert b'reused whole-graph C' in cwd_repeat.stdout, cwd_repeat.stdout
+        run_command(cli, capture_output=True, check=True, timeout=600)
         plan = json.loads((root / 'cli-work/generated.c.objects.json').read_text(encoding='utf-8'))
-        cli_generated = root / 'cli-work/generated.c'
         right_source = Path(next(unit['source'] for unit in plan['units'] if unit['name'] == 'module:Right'))
         metadata_paths = [Path(str(path) + '.literal-meta') for path in
                           (cli_generated, Path(str(cli_generated) + '.literals.c'), right_source)]
